@@ -921,10 +921,12 @@ Deleting a project definition makes a valid same-name global definition effectiv
 
 A workspace and global config that resolve to the same directory are read-only in
 management because a scoped mutation would affect both entries. Writes return 409.
-Scoped document access checks the on-disk spelling of each directory and of
-`SKILL.md`. A case-insensitive volume that resolves a differently spelled entry
-returns 409. For example, creating `review` inside an existing `Review` directory
-requires choosing its exact name or renaming the directory first.
+The skill name must match the on-disk skill directory exactly. On a case-insensitive
+volume, requesting `review` when the directory is named `Review` returns 409.
+The fixed directories and filename follow the filesystem's lookup rules, as in CLI
+discovery. For example, a skill at `.Agents/Skills/review/skill.md` on such a volume
+can be opened, edited and deleted as `review`. Creating another `review` in the same
+scope returns 409 and preserves the existing document.
 A duplicate create, stale revision or busy writer also returns 409. Open the latest document
 before retrying an edit. An invalid scope, name, content or missing revision returns 400.
 A missing document returns 404. Mutations serialize across cooperating server processes

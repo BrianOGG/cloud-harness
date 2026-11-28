@@ -110,8 +110,9 @@ func skillDirectory(workspace, scope, name string, create bool) (*os.Root, error
 	if err != nil {
 		return nil, err
 	}
-	for _, part := range []string{".agents", "skills", name} {
-		next, err := skillSubdir(root, part, create)
+	parts := [...]string{".agents", "skills", name}
+	for i, part := range parts {
+		next, err := skillSubdir(root, part, create, i == len(parts)-1)
 		_ = root.Close()
 		if err != nil {
 			return nil, err
@@ -121,18 +122,23 @@ func skillDirectory(workspace, scope, name string, create bool) (*os.Root, error
 	return root, nil
 }
 
-func skillSubdir(root *os.Root, part string, create bool) (*os.Root, error) {
+func skillSubdir(root *os.Root, part string, create, requireExactName bool) (*os.Root, error) {
 	if create {
 		if err := root.Mkdir(part, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
 	}
-	info, err := scopedSkillLstat(root, part)
+	info, err := root.Lstat(part)
 	if err != nil {
 		return nil, err
 	}
 	if !info.IsDir() {
 		return nil, domain.E(domain.CodeInvalidArgument, "技能路径必须是普通目录")
+	}
+	if requireExactName {
+		if err := checkSkillDirectoryName(root, part); err != nil {
+			return nil, err
+		}
 	}
 	dir, err := root.OpenRoot(part)
 	if err != nil {
@@ -146,29 +152,24 @@ func skillSubdir(root *os.Root, part string, create bool) (*os.Root, error) {
 	return dir, nil
 }
 
-// Lstat and OpenRoot can resolve a differently spelled entry on a case-folding
-// volume. Check the names stored in the pinned parent before accepting that
-// lookup. Distinct case variants on a case-sensitive volume are valid.
-func scopedSkillLstat(parent *os.Root, name string) (fs.FileInfo, error) {
-	info, err := parent.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
+// Discovery uses the directory entry's spelling as the skill identity.
+// Lstat and OpenRoot alone can resolve a differently spelled name.
+func checkSkillDirectoryName(parent *os.Root, name string) error {
 	d, err := parent.Open(".")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = d.Close() }()
 	for {
 		names, err := d.Readdirnames(128)
 		if slices.Contains(names, name) {
-			return info, nil
+			return nil
 		}
 		if errors.Is(err, io.EOF) {
-			return nil, domain.E(domain.CodeConflict, fmt.Sprintf("磁盘条目与 %q 大小写不符或已改变，请检查技能路径", name))
+			return domain.E(domain.CodeConflict, fmt.Sprintf("技能目录与 %q 大小写不符或已改变，请检查技能路径", name))
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
 }
@@ -182,7 +183,7 @@ func skillRevision(content string) string {
 }
 
 func readSkillDocument(dir *os.Root, scope, name string) (SkillDocument, fs.FileMode, error) {
-	info, err := scopedSkillLstat(dir, skillFile)
+	info, err := dir.Lstat(skillFile)
 	if err != nil {
 		return SkillDocument{}, 0, err
 	}

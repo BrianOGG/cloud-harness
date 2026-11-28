@@ -12,82 +12,114 @@ import (
 
 const reviewDoc = "---\r\nname: review\r\nx-author: Local\r\ndescription: 'Review: API'\r\n---\r\n# Review\r\n"
 
+func requireSkillConflict(t *testing.T, err error) {
+	t.Helper()
+	var de *domain.Error
+	if !errors.As(err, &de) || de.Code != domain.CodeConflict {
+		t.Fatalf("expected skill conflict, got %v", err)
+	}
+}
+
 func TestSkillManagementExactPathCase(t *testing.T) {
 	t.Setenv("CLOUD_HARNESS_CONFIG", filepath.Join(t.TempDir(), "config.json"))
-	for _, variant := range []string{
-		".Agents/skills/review/SKILL.md",
-		".agents/Skills/review/SKILL.md",
-		".agents/skills/Review/SKILL.md",
-		".agents/skills/review/skill.md",
-	} {
-		t.Run(variant, func(t *testing.T) {
-			workspace := t.TempDir()
-			existing := filepath.Join(workspace, filepath.FromSlash(variant))
-			if err := os.MkdirAll(filepath.Dir(existing), 0o755); err != nil {
+	workspace := t.TempDir()
+	dir := filepath.Join(workspace, skillDir, "Review")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	_, lookupErr := os.Stat(filepath.Join(workspace, skillDir, "review"))
+	created, err := SaveSkillDocument(workspace, "project", "", reviewDoc, "")
+	if errors.Is(lookupErr, os.ErrNotExist) {
+		// A case-sensitive volume can have two distinct directories.
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := LoadSkill(workspace, created.Name); err != nil || got.Content != reviewDoc {
+			t.Fatalf("load newly created skill: %v", err)
+		}
+		return
+	}
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	requireSkillConflict(t, err)
+	file := filepath.Join(dir, skillFile)
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected file after failed create: %v", err)
+	}
+	if err := os.WriteFile(file, []byte(reviewDoc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = OpenSkillDocument(workspace, "project", "review")
+	requireSkillConflict(t, err)
+	revision := skillRevision(reviewDoc)
+	_, err = SaveSkillDocument(workspace, "project", "review", reviewDoc+"edit", revision)
+	requireSkillConflict(t, err)
+	requireSkillConflict(t, DeleteSkillDocument(workspace, "project", "review", revision))
+	if got, err := os.ReadFile(file); err != nil || string(got) != reviewDoc {
+		t.Fatalf("changed original skill: %q, %v", got, err)
+	}
+}
+
+func TestSkillManagementDiscoverableCaseAliases(t *testing.T) {
+	for _, scope := range []string{"project", "global"} {
+		t.Run(scope, func(t *testing.T) {
+			workspace, global := t.TempDir(), t.TempDir()
+			t.Setenv("CLOUD_HARNESS_CONFIG", filepath.Join(global, "config.json"))
+			base := workspace
+			if scope == "global" {
+				base = global
+			}
+			// The skill can even have the same name as its parent container.
+			const name = "skills"
+			dir := filepath.Join(base, ".Agents", "Skills", name)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			// Start with an empty pre-existing directory for directory case
-			// collisions. A differently spelled filename must already exist.
-			probe := filepath.Join(workspace, skillDir, "review")
-			const authored = reviewDoc + "authored elsewhere"
-			if filepath.Base(existing) != skillFile {
-				if err := os.WriteFile(existing, []byte(authored), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				probe = filepath.Join(probe, skillFile)
+			content := strings.Replace(reviewDoc, "name: review", "name: "+name, 1)
+			file := filepath.Join(dir, "skill.md")
+			if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
 			}
-			_, lookupErr := os.Stat(probe)
-			if lookupErr != nil && !errors.Is(lookupErr, os.ErrNotExist) {
-				t.Fatal(lookupErr)
+			if _, err := os.Stat(filepath.Join(base, skillDir, name, skillFile)); errors.Is(err, os.ErrNotExist) {
+				t.Skip("filesystem is case-sensitive")
+			} else if err != nil {
+				t.Fatal(err)
 			}
-			created, err := SaveSkillDocument(workspace, "project", "", reviewDoc, "")
-			if lookupErr != nil {
-				// On a case-sensitive volume the canonical path is distinct.
-				if err != nil {
-					t.Fatal(err)
-				}
-				loaded, err := LoadSkill(workspace, created.Name)
-				if err != nil || loaded.Content != reviewDoc {
-					t.Fatalf("canonical skill not loadable: %v", err)
-				}
-				catalog := DiscoverSkills(workspace)
-				if len(catalog.Skills) != 1 || catalog.Skills[0].Name != "review" {
-					t.Fatalf("canonical skill not discoverable: %+v", catalog)
-				}
-				if err := DeleteSkillDocument(workspace, "project", created.Name, created.Revision); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				// Case-preserving, case-insensitive volumes (default macOS) must
-				// refuse the alias even when the directory has no SKILL.md yet.
-				conflict := func(err error) {
-					t.Helper()
-					var de *domain.Error
-					if !errors.As(err, &de) || de.Code != domain.CodeConflict {
-						t.Fatalf("expected a casing conflict, got %v", err)
-					}
-				}
-				conflict(err)
-				if filepath.Base(existing) == skillFile {
-					if _, err := os.Stat(existing); !errors.Is(err, os.ErrNotExist) {
-						t.Fatalf("unexpected file after failed create: %v", err)
-					}
-					if err := os.WriteFile(existing, []byte(authored), 0o600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				_, err = OpenSkillDocument(workspace, "project", "review")
-				conflict(err)
-				revision := skillRevision(authored)
-				_, err = SaveSkillDocument(workspace, "project", "review", reviewDoc, revision)
-				conflict(err)
-				conflict(DeleteSkillDocument(workspace, "project", "review", revision))
+			catalog := DiscoverSkills(workspace)
+			if len(catalog.Skills) != 1 || catalog.Skills[0].Name != name {
+				t.Fatalf("CLI catalog = %+v", catalog)
 			}
-			if lookupErr == nil || filepath.Base(existing) != skillFile {
-				got, err := os.ReadFile(existing)
-				if err != nil || string(got) != authored {
-					t.Fatalf("changed original skill: %q, %v", got, err)
-				}
+			rows, err := ListScopedSkills(workspace)
+			if err != nil || len(rows) != 1 || rows[0].Skill != catalog.Skills[0] || rows[0].Scope != scope || !rows[0].Effective {
+				t.Fatalf("scoped catalog = %+v, %v", rows, err)
+			}
+			doc, err := OpenSkillDocument(workspace, rows[0].Scope, rows[0].Name)
+			if err != nil || doc.Content != content {
+				t.Fatalf("open listed skill: %+v, %v", doc, err)
+			}
+			_, err = SaveSkillDocument(workspace, scope, "", content+"duplicate", "")
+			requireSkillConflict(t, err)
+			if got, err := os.ReadFile(file); err != nil || string(got) != content {
+				t.Fatalf("duplicate create changed original skill: %q, %v", got, err)
+			}
+			edited, err := SaveSkillDocument(workspace, scope, name, content+"edit", doc.Revision)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := LoadSkill(workspace, name); err != nil || got.Content != content+"edit" {
+				t.Fatalf("CLI load after edit: %+v, %v", got, err)
+			}
+			requireSkillConflict(t, DeleteSkillDocument(workspace, scope, name, doc.Revision))
+			if err := DeleteSkillDocument(workspace, scope, name, edited.Revision); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("original document survived deletion: %v", err)
+			}
+			if rows, err := ListScopedSkills(workspace); err != nil || len(rows) != 0 {
+				t.Fatalf("catalog after delete = %+v, %v", rows, err)
 			}
 		})
 	}
