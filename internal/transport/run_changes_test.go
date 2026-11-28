@@ -392,6 +392,48 @@ func TestRunChangesIncompleteForeignDispatch(t *testing.T) {
 	}
 }
 
+func TestRunChangesBeforeLegacyRewind(t *testing.T) {
+	f := setupChanges(t, false)
+	ctx := t.Context()
+	old := f.run
+	old.ID = "run_old"
+	old.CreatedAt = f.run.CreatedAt.Add(-time.Hour)
+	old.UpdatedAt = old.CreatedAt
+	if err := f.db.CreateRun(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	// A later rewind of this old run took a pre-016 safety snapshot.
+	now := time.Now().UTC()
+	marker := f.after
+	marker.ID, marker.RunID = "", old.ID
+	marker.Label = "rewind-safety/" + old.ID + "/" + now.Format("20060102T150405.000000000Z")
+	marker.CaptureStartedAt, marker.CreatedAt = time.Time{}, now
+	if _, err := f.db.CreateWorkspaceSnapshot(ctx, marker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.AcquireLease(ctx, old.ID, "rewind_test", now, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	f.diff("review [a].txt", 200)
+	f.restore("review [a].txt", true, 409)
+	if err := f.db.ReleaseLease(ctx, old.ID, "rewind_test"); err != nil {
+		t.Fatal(err)
+	}
+	var receipt struct {
+		ID string `json:"safety_snapshot"`
+	}
+	if err := json.Unmarshal([]byte(f.restore("review [a].txt", true, 200)), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	safety, err := f.db.GetWorkspaceSnapshot(ctx, receipt.ID)
+	if err != nil || safety.RestoreFinishedAt.Before(safety.CreatedAt) {
+		t.Fatalf("restore completion: %+v, %v", safety, err)
+	}
+	if got := f.read("review [a].txt"); got != "before\n" {
+		t.Fatalf("restored contents %q", got)
+	}
+}
+
 func TestRunChangesCancelledForeignDispatch(t *testing.T) {
 	f := setupChanges(t, false)
 	earlier := f.before.CreatedAt.Add(-time.Minute)

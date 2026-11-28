@@ -247,6 +247,12 @@ func (s *Server) restoreRunFile(w http.ResponseWriter, r *http.Request) {
 			return restore()
 		})
 	})
+	if finisher, ok := store.(interface {
+		FinishSnapshotRestore(context.Context, string) error
+	}); ok && safety.ID != "" {
+		// A missing completion keeps the window open on the next review.
+		_ = finisher.FinishSnapshotRestore(context.WithoutCancel(ctx), safety.ID)
+	}
 	if err != nil {
 		writeErr(w, err)
 		return

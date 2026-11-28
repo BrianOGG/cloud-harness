@@ -65,6 +65,45 @@ func TestReviewPairsCaptureDuration(t *testing.T) {
 	}
 }
 
+func TestReviewPairsRewindWindow(t *testing.T) {
+	at := func(sec int) time.Time { return time.Unix(int64(sec), 0).UTC() }
+	label := func(sec int) string { return "rewind-safety/b/" + at(sec).Format("20060102T150405.000000000Z") }
+	pair := []storage.WorkspaceSnapshot{
+		{ID: "pre", RunID: "a", Label: "a/batch-1/exec_x/pre", WorkspaceID: "ws", CaptureStartedAt: at(10), CreatedAt: at(11)},
+		{ID: "post", RunID: "a", Label: "a/batch-1/exec_x/post", WorkspaceID: "ws", CaptureStartedAt: at(19), CreatedAt: at(20)},
+	}
+	for _, tc := range []struct {
+		name, label, owner  string
+		runCreated, created int
+		finished            time.Time
+		visible             bool
+	}{
+		{"pair finished before rewind", label(21), "b", 1, 25, time.Time{}, true},
+		{"pair touches rewind start", label(20), "b", 1, 25, time.Time{}, false},
+		{"rewind during pair", label(15), "b", 1, 25, time.Time{}, false},
+		{"writes can follow safety tree", label(4), "b", 1, 5, time.Time{}, false},
+		{"rewind finished before pair", label(4), "b", 1, 5, at(9), true},
+		{"rewind finish touches baseline", label(4), "b", 1, 5, at(10), false},
+		{"contradictory finish", label(4), "b", 1, 5, at(3), false},
+		{"timestamp predates owner", label(15), "b", 22, 25, time.Time{}, false},
+		{"tree predates owner", label(21), "b", 26, 25, time.Time{}, false},
+		{"timestamp after tree", label(26), "b", 1, 25, time.Time{}, false},
+		{"malformed timestamp", "rewind-safety/b/bad", "b", 1, 25, time.Time{}, false},
+		{"wrong label owner", label(21), "a", 1, 25, time.Time{}, false},
+		{"unknown owner", label(21), "", 1, 25, time.Time{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			history := append(slices.Clone(pair), storage.WorkspaceSnapshot{ID: "safety", RunID: tc.owner, Label: tc.label, WorkspaceID: "ws", CreatedAt: at(tc.created), RestoreFinishedAt: tc.finished})
+			slices.SortFunc(history, func(a, b storage.WorkspaceSnapshot) int { return a.CreatedAt.Compare(b.CreatedAt) })
+			// The original run completed long before its code was rewound.
+			pairs, incomplete := ReviewPairs(history, "a", "ws", "/workspace", func(string) (time.Time, time.Time) { return at(tc.runCreated), at(tc.runCreated + 1) })
+			if (len(pairs) == 1) != tc.visible || incomplete == tc.visible {
+				t.Fatalf("pairs=%v incomplete=%v, want visible=%v", pairs, incomplete, tc.visible)
+			}
+		})
+	}
+}
+
 func TestReviewPairsPartialForeignOverlap(t *testing.T) {
 	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	var records []storage.WorkspaceSnapshot
