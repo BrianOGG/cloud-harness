@@ -6,7 +6,7 @@ import type { Root } from 'react-dom/client';
 import type { CustomProvider, ModelDetection, ModelOption, SessionPreferences } from '../src/api';
 import type { MCPForm } from '../src/mcpApi';
 
-const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://fixture.invalid/ui/' });
+const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://fixture.invalid/ui/' });
 for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event', 'MouseEvent', 'FocusEvent']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }
@@ -370,6 +370,26 @@ try {
     assert.equal(callback(), current);
     await click('保存配置');
     assert.equal(saved.at(-1)?.oauth?.redirect_uri, current);
+    await click('使用已登记的地址');
+    assert.equal(callback(), oauth.redirect_uri);
+  });
+  await test('non-loopback HTTP can keep a registered callback but cannot select an invalid one', async () => {
+    await reset();
+    const originalURL = window.location.href;
+    const oauth = { issuer: 'https://id.invalid', client_id: 'public', redirect_uri: 'https://old.invalid/v1/mcp/oauth/callback' };
+    const saved: MCPForm[] = [];
+    try {
+      dom.reconfigure({ url: 'http://remote.invalid/ui/' });
+      const render = (initial: MCPForm, editing: boolean) => mount(<MCPConnectorForm initial={initial} editing={editing} operator={false} busy={false} onSave={form => saved.push(form)} onCancel={() => {}} />);
+      await render({ name: 'demo', url: 'https://demo.invalid/mcp', readonly: false, oauth }, true);
+      assert.ok(!container.textContent?.includes('使用当前 Web 地址'));
+      await type('.mcp-form [name="client_id"]', 'updated');
+      await click('保存配置');
+      assert.deepEqual(saved.at(-1)?.oauth, { ...oauth, client_id: 'updated', scopes: [] });
+      await reset();
+      await render({ name: '', readonly: false }, false);
+      assert.equal(container.querySelector<HTMLOptionElement>('option[value="oauth"]')?.disabled, true);
+    } finally { dom.reconfigure({ url: originalURL }); }
   });
   await test('MCP settings refresh status, search the inventory and disconnect a server', async () => {
     await reset();

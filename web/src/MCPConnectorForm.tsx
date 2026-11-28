@@ -10,6 +10,15 @@ type Props = {
   onCancel: () => void;
 };
 
+// Browser Location canonicalizes IP literals. Match ParseMCPEndpoint's HTTPS
+// and loopback HTTP rules, including IPv4-mapped IPv6 loopback addresses.
+function callbackForPage({ protocol, hostname, origin }: Location): string {
+  const loopback = hostname === 'localhost' || hostname === '[::1]' ||
+    /^127(?:\.\d{1,3}){3}$/.test(hostname) || /^\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\]$/.test(hostname);
+  return protocol === 'https:' || (protocol === 'http:' && loopback)
+    ? origin + '/v1/mcp/oauth/callback' : '';
+}
+
 export function MCPConnectorForm({ initial, editing, operator, busy, onSave, onCancel }: Props) {
   const [name, setName] = useState(initial.name);
   const [url, setURL] = useState(initial.url || '');
@@ -19,8 +28,9 @@ export function MCPConnectorForm({ initial, editing, operator, busy, onSave, onC
   const [client, setClient] = useState(initial.oauth?.client_id || '');
   const [scopes, setScopes] = useState(initial.oauth?.scopes?.join(' ') || '');
   const [readonly, setReadonly] = useState(initial.readonly);
-  const currentCallback = window.location.origin + '/v1/mcp/oauth/callback';
-  const [callback, setCallback] = useState((editing && initial.oauth?.redirect_uri) || currentCallback);
+  const currentCallback = callbackForPage(window.location);
+  const registered = (editing && initial.oauth?.redirect_uri) || '';
+  const [callback, setCallback] = useState(registered || currentCallback);
   const instructions = local || auth === 'token_env';
 
   function submit(event: FormEvent) {
@@ -45,7 +55,7 @@ export function MCPConnectorForm({ initial, editing, operator, busy, onSave, onC
         {!operator && <>
           <label>远程 MCP URL<input name="url" required type="url" value={url} onChange={(e) => setURL(e.target.value)} placeholder="https://example.com/mcp" /></label>
           <label>认证方式<select name="auth" value={auth} onChange={(e) => setAuth(e.target.value)}>
-            <option value="none">无需认证</option><option value="oauth">OAuth（公开客户端）</option>
+            <option value="none">无需认证</option><option value="oauth" disabled={!callback}>{callback ? 'OAuth（公开客户端）' : 'OAuth（需要 HTTPS 或回环地址）'}</option>
             {!editing && <option value="token_env">环境令牌（运维配置）</option>}
           </select></label>
           {auth === 'oauth' && <>
@@ -53,8 +63,10 @@ export function MCPConnectorForm({ initial, editing, operator, busy, onSave, onC
             <label>公开客户端 ID<input name="client_id" required value={client} onChange={(e) => setClient(e.target.value)} /></label>
             <label>权限范围（空格分隔，可选）<input value={scopes} onChange={(e) => setScopes(e.target.value)} /></label>
             <label>注册时填写的回调地址<input readOnly value={callback} /></label>
-            {callback !== currentCallback && !window.__cloudHarnessDesktopToken &&
-              <button type="button" className="link-button" onClick={() => setCallback(currentCallback)}>使用当前 Web 地址</button>}
+            {registered && currentCallback && registered !== currentCallback && !window.__cloudHarnessDesktopToken &&
+              <button type="button" className="link-button" onClick={() => setCallback(callback === registered ? currentCallback : registered)}>
+                {callback === registered ? '使用当前 Web 地址' : '使用已登记的地址'}
+              </button>}
           </>}
         </>}
       </>}
