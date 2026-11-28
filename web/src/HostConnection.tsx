@@ -13,7 +13,7 @@ export function HostConnection({ onConnected }: { onConnected: () => void }) {
     <p className="muted">{window.location.origin}</p>
     {window.__cloudHarnessDesktopToken
       ? <p role="status">桌面端已自动连接本地服务。</p>
-      : <form className="provider-form" onSubmit={async event => {
+      : <form className="provider-form host-credential-form" onSubmit={async event => {
         event.preventDefault();
         setBusy(true); setError(''); setNotice('');
         const candidate = token.trim();

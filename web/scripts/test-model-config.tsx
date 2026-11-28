@@ -15,6 +15,7 @@ dom.window.HTMLElement.prototype.scrollIntoView = function () {};
 const { createRoot } = await import('react-dom/client');
 const { default: App } = await import('../src/App');
 const { Settings } = await import('../src/Settings');
+const { MCPSettings } = await import('../src/MCPSettings');
 const { api } = await import('../src/api');
 api.streamEvents = async (_id, _after, _cb, signal) => { if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true })); };
 const container = document.getElementById('root')!;
@@ -318,7 +319,7 @@ try {
       return fetchSettings(input, init);
     };
     try {
-      await mount(<Settings onModelsChanged={async () => {}} onBack={() => {}} />);
+      await mount(<MCPSettings />);
       assert.equal(container.querySelectorAll('.mcp-inventory li').length, 50);
       await click('显示更多');
       assert.equal(container.querySelectorAll('.mcp-inventory li').length, 80);

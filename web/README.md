@@ -46,13 +46,8 @@ Open `http://127.0.0.1:5173/ui/`. The API sends no CORS headers, so the Vite
 dev server proxies `/v1` and `/healthz` to `serve` on `127.0.0.1:19421`
 (`vite.config.ts`). The proxy forwards the browser's `Host` unchanged
 (`changeOrigin: false`), because `serve` refuses a request whose `Origin`
-differs from its `Host`. If `serve` runs with an HTTP token, set it for the dev
-origin in the browser console, because `localStorage` is per origin and the
-token pasted on `http://127.0.0.1:19421/approval` is not visible on port 5173:
-
-```js
-localStorage.setItem('cloud-harness.http-token', 'TOKEN')
-```
+differs from its `Host`. If `serve` runs with an HTTP token, open **设置 → 服务连接**
+on the development origin to verify it. The browser stores the token per origin.
 
 The app is built with `base: '/ui/'`, so asset URLs in `dist/index.html` start
 with `/ui/`.
