@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -72,7 +73,7 @@ func MainWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stdout, usage)
 		return 0
 	case "serve":
-		return cmdServe(args[1:], stdout, stderr)
+		return cmdServe(args[1:], stdin, stdout, stderr)
 	case "run":
 		return cmdRun(args[1:], stdout, stderr)
 	case "chat":
@@ -403,14 +404,18 @@ func buildProvider(cfg config.Config) (provider.Provider, error) {
 	}
 }
 
-func cmdServe(args []string, stdout, stderr io.Writer) int {
+func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c := addCommon(fs)
+	desktop := fs.Bool("desktop", false, "use the desktop parent's private startup pipe")
 	useWorktree := fs.Bool("worktree", false, "run HTTP-created runs in retained isolated Git worktrees")
 	allowedHosts := fs.String("http-allowed-hosts", "", "comma-separated extra Host header values accepted by the HTTP API")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if *desktop && c.addr == "" {
+		c.addr = "127.0.0.1:0"
 	}
 	cfg, err := load(c)
 	if err != nil {
@@ -419,6 +424,15 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	}
 	if *allowedHosts != "" {
 		if cfg.HTTPAllowedHosts, err = config.ParseHTTPAllowedHosts(strings.Split(*allowedHosts, ",")); err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	// On Windows, SIGTERM also covers console close, logoff, and shutdown.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *desktop {
+		if err := configureDesktopHost(&cfg, stdin, stop); err != nil {
 			_, _ = fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -432,9 +446,15 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	// On Windows, SIGTERM is delivered for console close, logoff, and shutdown.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	listener, err := net.Listen("tcp", cfg.ListenAddr)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer func() { _ = listener.Close() }()
+	if *desktop {
+		cfg.ListenAddr = listener.Addr().String()
+	}
 	mgr, db, err := openRunManager(ctx, cfg, c.workspace, *useWorktree)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -468,9 +488,15 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		LoopbackBind: loopback, AllowedHosts: cfg.HTTPAllowedHosts,
 	}).NewHTTPServer(cfg.ListenAddr)
 	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
-	safe, _ := json.Marshal(cfg.Redacted())
-	_, _ = fmt.Fprintf(stdout, "listening on http://%s %s\n", cfg.ListenAddr, safe)
+	if *desktop {
+		if err := json.NewEncoder(stdout).Encode(map[string]any{"protocol": 1, "url": "http://" + cfg.ListenAddr}); err != nil {
+			return 1
+		}
+	} else {
+		safe, _ := json.Marshal(cfg.Redacted())
+		_, _ = fmt.Fprintf(stdout, "listening on http://%s %s\n", cfg.ListenAddr, safe)
+	}
+	go func() { errCh <- srv.Serve(listener) }()
 	select {
 	case <-ctx.Done():
 		stopRuns(mgr, stderr)
