@@ -1,0 +1,81 @@
+import { useState, type FormEvent } from 'react';
+import type { MCPForm } from './mcpApi';
+
+type Props = {
+  initial: MCPForm;
+  editing: boolean;
+  operator: boolean;
+  busy: boolean;
+  onSave: (form: MCPForm) => void;
+  onCancel: () => void;
+};
+
+export function MCPConnectorForm({ initial, editing, operator, busy, onSave, onCancel }: Props) {
+  const [name, setName] = useState(initial.name);
+  const [url, setURL] = useState(initial.url || '');
+  const [local, setLocal] = useState(false);
+  const [auth, setAuth] = useState(initial.oauth ? 'oauth' : 'none');
+  const [issuer, setIssuer] = useState(initial.oauth?.issuer || '');
+  const [client, setClient] = useState(initial.oauth?.client_id || '');
+  const [scopes, setScopes] = useState(initial.oauth?.scopes?.join(' ') || '');
+  const [readonly, setReadonly] = useState(initial.readonly);
+  const callback = window.location.origin + '/v1/mcp/oauth/callback';
+  const instructions = local || auth === 'token_env';
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (instructions || busy) return;
+    const form: MCPForm = { name: name.trim(), readonly };
+    if (!operator) {
+      form.url = url.trim();
+      if (auth === 'oauth') form.oauth = { issuer: issuer.trim(), client_id: client.trim(), redirect_uri: callback, scopes: scopes.trim().split(/\s+/).filter(Boolean) };
+    }
+    onSave(form);
+  }
+
+  return <form className="mcp-form provider-form" onSubmit={submit}>
+    <h3>{editing ? '编辑 MCP 服务' : '添加 MCP 服务'}</h3>
+    <fieldset disabled={busy} className="provider-form-fields">
+      {!editing && <label>连接方式<select value={local ? 'stdio' : 'http'} onChange={(e) => setLocal(e.target.value === 'stdio')}>
+        <option value="http">远程 URL</option><option value="stdio">本地命令（stdio）</option>
+      </select></label>}
+      {!local && <>
+        <label>服务名称<input name="name" required maxLength={64} pattern="[A-Za-z0-9_\-]+" value={name} disabled={editing} onChange={(e) => setName(e.target.value)} placeholder="例如 docs" /></label>
+        {!operator && <>
+          <label>远程 MCP URL<input name="url" required type="url" value={url} onChange={(e) => setURL(e.target.value)} placeholder="https://example.com/mcp" /></label>
+          <label>认证方式<select name="auth" value={auth} onChange={(e) => setAuth(e.target.value)}>
+            <option value="none">无需认证</option><option value="oauth">OAuth（公开客户端）</option>
+            {!editing && <option value="token_env">环境令牌（运维配置）</option>}
+          </select></label>
+          {auth === 'oauth' && <>
+            <label>授权服务器 URL<input name="issuer" required type="url" value={issuer} onChange={(e) => setIssuer(e.target.value)} /></label>
+            <label>公开客户端 ID<input name="client_id" required value={client} onChange={(e) => setClient(e.target.value)} /></label>
+            <label>权限范围（空格分隔，可选）<input value={scopes} onChange={(e) => setScopes(e.target.value)} /></label>
+            <label>注册时填写的回调地址<input readOnly value={callback} /></label>
+          </>}
+        </>}
+      </>}
+      {instructions ? <OperatorSetup local={local} /> : <>
+        {operator && <p className="muted">命令、参数和环境令牌绑定仅可在本地配置中修改。</p>}
+        <label className="mcp-readonly"><input type="checkbox" checked={readonly} onChange={(e) => setReadonly(e.target.checked)} /> 此服务的所有工具均为只读</label>
+        <small>{editing ? '保存后断开当前连接；重新连接后使用新配置。' : '保存后可连接并读取工具列表。'}</small>
+      </>}
+    </fieldset>
+    <div className="settings-actions">
+      {!instructions && <button disabled={busy} className="button primary" type="submit">保存配置</button>}
+      <button disabled={busy} className="button" type="button" onClick={onCancel}>{instructions ? '关闭' : '取消'}</button>
+    </div>
+  </form>;
+}
+
+function OperatorSetup({ local }: { local: boolean }) {
+  const example = local ? { name: 'local_docs', command: '/absolute/path/to/mcp-server', args: [] }
+    : { name: 'docs', url: 'https://example.com/mcp', token_env: 'DOCS_MCP_TOKEN' };
+  return <div className="mcp-operator">
+    <strong>{local ? '由运维批准本地命令' : '由运维绑定令牌和地址'}</strong>
+    <ol><li>在 CLOUD_HARNESS_CONFIG 指向的 JSON 文件中，将以下条目追加到 servers 数组。使用 mcp_servers 的配置可继续沿用该字段。</li>
+      <li>{local ? '将示例路径替换为已审核的本地程序绝对路径，并按需填写参数。' : '填写受信任的目标地址，并在服务进程环境中设置对应令牌。'}</li>
+      <li>使用此配置重新启动 cloud-harness serve，刷新后即可管理连接。</li></ol>
+    <pre>{JSON.stringify(example, null, 2)}</pre>
+  </div>;
+}

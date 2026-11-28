@@ -12,6 +12,7 @@ const mcpCallbackPath = config.MCPOAuthCallbackPath
 const mcpCookie = "cloud_harness_mcp_state"
 
 func (s *Server) mcpRoutes(mux *http.ServeMux) {
+	s.mcpManagementRoutes(mux)
 	mux.HandleFunc("GET /v1/mcp/servers", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		status := s.MCP.Status()

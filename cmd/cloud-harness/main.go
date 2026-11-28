@@ -209,6 +209,10 @@ func addCommon(fs *flag.FlagSet) *commonFlags {
 
 func load(c *commonFlags) (config.Config, error) {
 	cfg, err := config.Load("", nil)
+	if err == nil && os.Getenv("CLOUD_HARNESS_CONFIG") == "" {
+		cfg.Servers, err = config.LoadDefaultMCPServers()
+		cfg.MCPServers = cfg.Servers
+	}
 	if err != nil {
 		return config.Config{}, err
 	}
@@ -485,6 +489,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		ModelsDev: catalog,
 		Manager:   mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Doctor: diagnostics.doctor,
 		MCP:          mcpSet,
+		MCPFile:      config.ActiveMCPFile(providerStore.Directory),
 		LoopbackBind: loopback, AllowedHosts: cfg.HTTPAllowedHosts,
 	}).NewHTTPServer(cfg.ListenAddr)
 	errCh := make(chan error, 1)

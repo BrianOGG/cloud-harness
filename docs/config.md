@@ -89,7 +89,28 @@ expiring tokens and requests a fresh authorization when the grant expires.
 Disconnect clears both credentials and any pending authorization. After a
 process restart, authorize again in Settings. For separate CLI or unattended
 processes use `token_env`. Settings can reconnect either transport and reload
-its inventory. Changing server definitions requires restarting the process.
+its inventory.
+
+In **扩展 → MCP**, choose **添加 MCP 服务**, enter a name and remote URL,
+then select no authentication or a public OAuth client. **保存配置** makes
+the service available to the running process in a disconnected state.
+**连接** discovers tools. Editing a connected service closes its old
+session and withdraws its tools, including from workspace brokers.
+**断开** keeps the saved record. **删除** removes it from disk and the live
+registry. The next process starts each remaining configured service.
+
+Remote settings can be changed from the default direct loopback UI or with
+the configured HTTP bearer. The usual Host and Origin checks apply. Operators
+add stdio commands and bind token environment variables to specific URLs in
+the local configuration, then restart. The web form includes examples for
+both. A bearer-authenticated operator can edit the readonly setting or delete
+these records. Command arguments and environment bindings stay private.
+
+Web changes update only the target entry in `CLOUD_HARNESS_CONFIG`, retaining
+the existing `servers` or `mcp_servers` field. If both contain records, clear
+the fallback list before deleting the last primary entry. Without an explicit config, the CLI and server
+use `mcp-servers.json` in the user's cloud-harness config directory. Changes
+made directly to configuration files take effect at the next process start.
 
 `serve`, `run`, `chat`, `runs resume`, and `runs recover` start the servers,
 discover their tools, and stop them on exit. A server that fails to start is

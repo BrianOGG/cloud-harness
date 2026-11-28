@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
+	"github.com/BrianOGG/cloud-harness/internal/domain"
 )
 
 // DefaultMCPStartTimeout bounds one server's start, initialize, and tools/list.
@@ -87,6 +89,9 @@ type mcpServer struct {
 
 // MCPSet owns connections and their broker registrations for the process.
 type MCPSet struct {
+	mu      sync.RWMutex // protects membership and shutdown
+	closed  bool
+	remote  func(config.MCPServerConfig) RemoteMCPServer
 	broker  *Broker
 	timeout time.Duration
 	servers []*mcpServer
@@ -105,41 +110,15 @@ func StartMCPConnections(ctx context.Context, broker *Broker, cfgs []config.MCPS
 	if timeout <= 0 {
 		timeout = DefaultMCPStartTimeout
 	}
-	set := &MCPSet{broker: broker, timeout: timeout}
+	set := &MCPSet{broker: broker, timeout: timeout, remote: remote}
 	seen := map[string]bool{}
 	var wg sync.WaitGroup
 	for _, cfg := range cfgs {
-		st := MCPServerStatus{Name: cfg.Name, Readonly: cfg.Readonly, State: MCPStateFailed, Transport: cfg.TransportName(), Auth: "none"}
-		srv := &mcpServer{cfg: cfg, status: st}
-		set.servers = append(set.servers, srv)
-		switch {
-		case !mcpServerNameRE.MatchString(cfg.Name):
-			srv.status.Error = "server name must contain only letters, digits, underscore, or dash"
-		case seen[cfg.Name]:
-			srv.status.Error = "duplicate server name"
-		default:
-			if err := cfg.Validate(); err != nil {
-				srv.status.Error = err.Error()
-			}
-		}
+		srv := set.newServer(cfg, seen[cfg.Name])
 		seen[cfg.Name] = true
-		if srv.status.Error != "" {
-			srv.invalid = true
+		set.servers = append(set.servers, srv)
+		if srv.invalid {
 			continue
-		}
-		if cfg.TokenEnv != "" {
-			srv.status.Auth = "token_env"
-		}
-		if srv.status.Transport != "stdio" {
-			if remote == nil {
-				srv.invalid = true
-				srv.status.Error = "HTTP MCP transport unavailable"
-				continue
-			}
-			srv.remote = remote(cfg)
-		}
-		if cfg.OAuth != nil {
-			srv.status.Auth = "oauth"
 		}
 		wg.Add(1)
 		go func() {
@@ -149,6 +128,99 @@ func StartMCPConnections(ctx context.Context, broker *Broker, cfgs []config.MCPS
 	}
 	wg.Wait()
 	return set
+}
+
+func (s *MCPSet) newServer(cfg config.MCPServerConfig, duplicate bool) *mcpServer {
+	st := MCPServerStatus{Name: cfg.Name, Readonly: cfg.Readonly, State: MCPStateFailed, Transport: cfg.TransportName(), Auth: "none"}
+	srv := &mcpServer{cfg: cfg, status: st}
+	switch {
+	case !mcpServerNameRE.MatchString(cfg.Name):
+		srv.status.Error = "server name must contain only letters, digits, underscore, or dash"
+	case duplicate:
+		srv.status.Error = "duplicate server name"
+	default:
+		if err := cfg.Validate(); err != nil {
+			srv.status.Error = err.Error()
+		} else if st.Transport != "stdio" {
+			if s.remote == nil {
+				srv.status.Error = "HTTP MCP transport unavailable"
+			} else {
+				srv.remote = s.remote(cfg)
+			}
+		}
+	}
+	if cfg.TokenEnv != "" {
+		srv.status.Auth = "token_env"
+	}
+	if cfg.OAuth != nil {
+		srv.status.Auth = "oauth"
+	}
+	srv.invalid = srv.status.Error != ""
+	return srv
+}
+
+func (s *MCPSet) snapshot() []*mcpServer {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Clone(s.servers)
+}
+
+// Configuration is for the settings adapter. Its private command and auth
+// fields must never be serialized to an HTTP response.
+func (s *MCPSet) Configuration(name string) (config.MCPServerConfig, bool) {
+	for _, server := range s.snapshot() {
+		if server.cfg.Name == name {
+			return server.cfg, true
+		}
+	}
+	return config.MCPServerConfig{}, false
+}
+
+// Change serializes a durable edit with registry replacement. edit validates
+// and persists the desired configuration before any live tools are removed.
+// A new record starts disconnected until the user connects or the process restarts.
+func (s *MCPSet) Change(name string, edit func(*config.MCPServerConfig) (*config.MCPServerConfig, error)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errors.New("MCP manager is closed")
+	}
+	index := -1
+	var old *config.MCPServerConfig
+	for i, srv := range s.servers {
+		if srv.cfg.Name != name {
+			continue
+		}
+		if old != nil {
+			return domain.E(domain.CodeConflict, "配置中存在重名服务，请先在配置文件中修复。")
+		}
+		index = i
+		c := srv.cfg
+		old = &c
+	}
+	next, err := edit(old)
+	if err != nil {
+		return err
+	}
+	if index >= 0 {
+		s.stopServer(s.servers[index])
+	}
+	if next == nil {
+		if index >= 0 {
+			s.servers = slices.Delete(s.servers, index, index+1)
+		}
+		return nil
+	}
+	fresh := s.newServer(*next, false)
+	if !fresh.invalid {
+		fresh.status.State = "disconnected"
+	}
+	if index >= 0 {
+		s.servers[index] = fresh
+	} else {
+		s.servers = append(s.servers, fresh)
+	}
+	return nil
 }
 
 // unregister first so an approval resumed while disconnected finds no tool.
@@ -239,7 +311,7 @@ func (s *MCPSet) Status() []MCPServerStatus {
 	if s == nil {
 		return out
 	}
-	for _, srv := range s.servers {
+	for _, srv := range s.snapshot() {
 		srv.mu.Lock()
 		st := srv.status
 		st.Tools = append([]string(nil), st.Tools...)
@@ -268,7 +340,7 @@ func (s *MCPSet) Status() []MCPServerStatus {
 }
 func (s *MCPSet) named(name string) (*mcpServer, error) {
 	if s != nil {
-		for _, srv := range s.servers {
+		for _, srv := range s.snapshot() {
 			if srv.cfg.Name == name && !srv.invalid {
 				return srv, nil
 			}
@@ -317,7 +389,7 @@ func (s *MCPSet) BeginOAuth(ctx context.Context, name, host string) (location, s
 }
 func (s *MCPSet) FinishOAuth(ctx context.Context, state, code, issuer, host string) error {
 	if s != nil && state != "" {
-		for _, srv := range s.servers {
+		for _, srv := range s.snapshot() {
 			if srv.remote.OAuth == nil {
 				continue
 			}
@@ -343,23 +415,27 @@ func (s *MCPSet) finishOAuth(ctx context.Context, srv *mcpServer, state, code, i
 	}
 	return matched, err
 }
+func (s *MCPSet) stopServer(srv *mcpServer) {
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	srv.closed = true
+	s.disconnect(srv)
+	if srv.remote.OAuth != nil {
+		srv.remote.OAuth.Forget()
+	}
+}
+
 func (s *MCPSet) Close() error {
 	if s == nil {
 		return nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
 	var wg sync.WaitGroup
 	for _, srv := range s.servers {
 		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			srv.mu.Lock()
-			defer srv.mu.Unlock()
-			srv.closed = true
-			s.disconnect(srv)
-			if srv.remote.OAuth != nil {
-				srv.remote.OAuth.Forget()
-			}
-		}()
+		go func() { defer wg.Done(); s.stopServer(srv) }()
 	}
 	wg.Wait()
 	return nil

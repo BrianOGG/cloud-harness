@@ -53,6 +53,7 @@ globalThis.fetch = async (input, init) => {
     result = { ...providers[0], catalog: detection.models, catalog_fetched_at: fetchedAt };
   }
   else if (path === '/v1/mcp/servers') result = [];
+  else if (path === '/v1/mcp/management') result = { can_edit: true, can_edit_operator: false };
   else if (path === '/healthz') result = { status: 'ok', provider: 'fixture' };
   else if (path === '/v1/models') result = [{ id: 'default', name: 'Agnes', model: 'agnes-3.0-flash', provider: 'openai', thinking, ...modelOverrides }, { id: 'custom:' + customProviderID + '/sonnet', legacy_id: 'custom:' + customProviderID, name: '服务 · sonnet', model: 'sonnet', provider: 'anthropic', provider_id: customProviderID, provider_name: '服务', thinking: 'supported' }];
   else if (path === '/v1/sessions') result = [{ id: 'session', created_at: fetchedAt, updated_at: fetchedAt, run_count: 0 }];
@@ -302,6 +303,47 @@ try {
   await test('a service named default still has its own model group', async () => {
     await reset(); customProviderID = 'default'; await mount(<App />); await openModelList();
     assert.deepEqual([...document.querySelectorAll('.reasoning-popover .model-group-label')].map((group) => group.textContent), ['默认服务', '服务']);
+  });
+  await test('MCP form creates and edits a remote service, keeps failed drafts and confirms deletion', async () => {
+    await reset();
+    const originalFetch = globalThis.fetch;
+    let saved: { name: string; url: string; oauth?: { client_id: string; issuer: string; redirect_uri: string } } | undefined;
+    let failSave = true;
+    globalThis.fetch = async (input, init) => {
+      const method = init?.method || 'GET';
+      if (input === '/v1/mcp/servers' && method === 'GET') {
+        return Response.json(saved ? [{ name: saved.name, transport: 'streamable_http', state: 'disconnected', readonly: false, auth: saved.oauth ? 'oauth' : 'none' }] : []);
+      }
+      if (input === '/v1/mcp/servers/demo' && method === 'GET') return Response.json(saved);
+      if ((input === '/v1/mcp/servers' && method === 'POST') || (input === '/v1/mcp/servers/demo' && method === 'PUT')) {
+        if (failSave) return Response.json({ error: '配置未保存' }, { status: 409 });
+        saved = JSON.parse(String(init?.body));
+        return new Response(null, { status: 204 });
+      }
+      if (input === '/v1/mcp/servers/demo' && method === 'DELETE') {
+        saved = undefined; return new Response(null, { status: 204 });
+      }
+      return originalFetch(input, init);
+    };
+    try {
+      await mount(<MCPSettings />);
+      await click('添加 MCP 服务'); await choose('.mcp-form select', 'stdio');
+      assert.match(container.textContent!, /由运维批准本地命令/);
+      assert.equal(container.querySelector('.mcp-form input[name="command"]'), null);
+      await choose('.mcp-form select', 'http');
+      await type('.mcp-form [name="name"]', 'demo'); await type('.mcp-form [name="url"]', 'https://demo.invalid/mcp');
+      await click('保存配置'); assert.match(container.textContent!, /配置未保存/);
+      assert.equal(container.querySelector<HTMLInputElement>('.mcp-form [name="name"]')!.value, 'demo');
+      failSave = false; await click('保存配置'); assert.match(container.textContent!, /已断开/);
+      await click('编辑配置'); assert.ok(container.querySelector<HTMLInputElement>('.mcp-form [name="name"]')!.disabled);
+      await choose('.mcp-form [name="auth"]', 'oauth');
+      await type('.mcp-form [name="issuer"]', 'https://id.invalid'); await type('.mcp-form [name="client_id"]', 'public');
+      await click('保存配置'); assert.equal(saved?.oauth?.client_id, 'public');
+      assert.equal(saved?.oauth?.redirect_uri, window.location.origin + '/v1/mcp/oauth/callback');
+      await click('删除'); await click('取消'); assert.ok(saved);
+      await click('删除'); await click('确认删除'); assert.equal(saved, undefined);
+      assert.match(container.textContent!, /暂无 MCP 服务/);
+    } finally { globalThis.fetch = originalFetch; }
   });
   await test('MCP settings refresh status, search the inventory and disconnect a server', async () => {
     await reset();

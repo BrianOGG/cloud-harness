@@ -59,6 +59,7 @@ type Server struct {
 	Stats             http.HandlerFunc
 	Doctor            http.HandlerFunc
 	MCP               *tools.MCPSet
+	MCPFile           config.MCPFile
 	// LoopbackBind is set when the listener is bound to a loopback address.
 	// The Host header must then name a loopback address or an AllowedHosts entry.
 	LoopbackBind bool
