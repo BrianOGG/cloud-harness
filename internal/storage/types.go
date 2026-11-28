@@ -222,6 +222,9 @@ type WorkspaceSnapshot struct {
 	TotalBytes       int64
 	CaptureStartedAt time.Time // Zero for trees captured before migration 016.
 	CreatedAt        time.Time
+
+	// RestoreFinishedAt is set once the rewind that took this safety snapshot has stopped writing.
+	RestoreFinishedAt time.Time
 }
 
 // HistoryCatalogEntry is a lightweight summary of one session history record.

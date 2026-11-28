@@ -43,6 +43,7 @@ func (db *DB) CreateWorkspaceSnapshot(ctx context.Context, rec storage.Workspace
 	if rec.CreatedAt.IsZero() {
 		rec.CreatedAt = db.now()
 	}
+	rec.RestoreFinishedAt = time.Time{} // Completion is recorded separately, after the write.
 	var eventSeq any
 	if rec.EventSeq != nil {
 		eventSeq = *rec.EventSeq
@@ -61,7 +62,7 @@ func (db *DB) CreateWorkspaceSnapshot(ctx context.Context, rec storage.Workspace
 // ListWorkspaceSnapshots returns a workspace's records in chronological order.
 func (db *DB) ListWorkspaceSnapshots(ctx context.Context, workspaceID string) ([]storage.WorkspaceSnapshot, error) {
 	rows, err := db.sql.QueryContext(ctx, `
-		SELECT id, run_id, workspace_id, workspace_path, tree_oid, label, event_seq, file_count, total_bytes, created_at, capture_started_at
+		SELECT id, run_id, workspace_id, workspace_path, tree_oid, label, event_seq, file_count, total_bytes, created_at, capture_started_at, restore_finished_at
 		FROM workspace_snapshots WHERE workspace_id = ? ORDER BY created_at ASC, id ASC`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -81,7 +82,7 @@ func (db *DB) ListWorkspaceSnapshots(ctx context.Context, workspaceID string) ([
 // GetWorkspaceSnapshot retrieves a record by its primary key.
 func (db *DB) GetWorkspaceSnapshot(ctx context.Context, id string) (storage.WorkspaceSnapshot, error) {
 	rec, err := scanWorkspaceSnapshot(db.sql.QueryRowContext(ctx, `
-		SELECT id, run_id, workspace_id, workspace_path, tree_oid, label, event_seq, file_count, total_bytes, created_at, capture_started_at
+		SELECT id, run_id, workspace_id, workspace_path, tree_oid, label, event_seq, file_count, total_bytes, created_at, capture_started_at, restore_finished_at
 		FROM workspace_snapshots WHERE id = ?`, id))
 	if err != nil {
 		return storage.WorkspaceSnapshot{}, mapErr(err, id)
@@ -110,14 +111,21 @@ type snapshotScanner interface {
 	Scan(dest ...any) error
 }
 
+// FinishSnapshotRestore closes the write interval for this operation's safety snapshot.
+func (db *DB) FinishSnapshotRestore(ctx context.Context, id string) error {
+	_, err := db.sql.ExecContext(ctx, `UPDATE workspace_snapshots SET restore_finished_at=?
+		WHERE id=? AND restore_finished_at=''`, formatTime(db.now()), id)
+	return err
+}
+
 // Pruning needs tree identity and can also run against pre-016 databases.
-const pruneSnapshotColumns = `id, run_id, workspace_id, workspace_path, tree_oid, label, event_seq, file_count, total_bytes, created_at, '' AS capture_started_at`
+const pruneSnapshotColumns = `id, run_id, workspace_id, workspace_path, tree_oid, label, event_seq, file_count, total_bytes, created_at, '' AS capture_started_at, '' AS restore_finished_at`
 
 func scanWorkspaceSnapshot(row snapshotScanner) (storage.WorkspaceSnapshot, error) {
 	var rec storage.WorkspaceSnapshot
 	var eventSeq sql.NullInt64
-	var created, started string
-	if err := row.Scan(&rec.ID, &rec.RunID, &rec.WorkspaceID, &rec.WorkspacePath, &rec.TreeOID, &rec.Label, &eventSeq, &rec.FileCount, &rec.TotalBytes, &created, &started); err != nil {
+	var created, started, finished string
+	if err := row.Scan(&rec.ID, &rec.RunID, &rec.WorkspaceID, &rec.WorkspacePath, &rec.TreeOID, &rec.Label, &eventSeq, &rec.FileCount, &rec.TotalBytes, &created, &started, &finished); err != nil {
 		return storage.WorkspaceSnapshot{}, err
 	}
 	if eventSeq.Valid {
@@ -125,6 +133,7 @@ func scanWorkspaceSnapshot(row snapshotScanner) (storage.WorkspaceSnapshot, erro
 	}
 	rec.CreatedAt, _ = parseTime(created)
 	rec.CaptureStartedAt, _ = parseTime(started)
+	rec.RestoreFinishedAt, _ = parseTime(finished)
 	return rec, nil
 }
 

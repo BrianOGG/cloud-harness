@@ -188,6 +188,9 @@ func TestRewindModes(t *testing.T) {
 				if len(records) != 3 || !strings.HasPrefix(records[2].Label, "rewind-safety/"+f.run.ID+"/") {
 					t.Fatalf("missing safety snapshot: %+v", records)
 				}
+				if records[2].RestoreFinishedAt.Before(records[2].CreatedAt) {
+					t.Fatalf("missing rewind completion: %+v", records[2])
+				}
 				if records[2].EventSeq == nil || *records[2].EventSeq != 4 || !strings.Contains(out, "safety_snapshot="+records[2].ID) {
 					t.Fatalf("safety snapshot output/seq: %+v, output=%s", records[2], out)
 				}

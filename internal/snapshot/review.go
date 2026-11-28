@@ -122,6 +122,20 @@ func ReviewPairs(records []storage.WorkspaceSnapshot, runID, workspaceID, path s
 		}
 		previous = rec.CreatedAt
 		rec.WorkspacePath = path
+		if rec.Label == "rewind-safety" || strings.HasPrefix(rec.Label, "rewind-safety/") {
+			start := rec.CaptureStartedAt
+			if start.IsZero() {
+				start = legacyRewindStart(rec, bounds(rec.RunID).start)
+			}
+			// The safety tree precedes the filesystem restore. Only an
+			// explicit completion can bound its last possible write.
+			end := rec.RestoreFinishedAt
+			if end.Before(rec.CreatedAt) {
+				end = time.Time{}
+			}
+			foreign.add(start, end)
+			continue
+		}
 		// Separate processes can finish their captures in a different order
 		// from when they started. Include even a foreign checkpoint's reads.
 		if rec.RunID != runID && !rec.CaptureStartedAt.IsZero() {
@@ -242,6 +256,23 @@ func ReviewPairs(records []storage.WorkspaceSnapshot, runID, workspaceID, path s
 		pairs = append(pairs, w.BatchPair)
 	}
 	return pairs, incomplete
+}
+
+func legacyRewindStart(rec storage.WorkspaceSnapshot, runStart time.Time) time.Time {
+	const layout = "20060102T150405.000000000Z"
+	tail, _ := strings.CutPrefix(rec.Label, "rewind-safety/")
+	owner, stamp, ok := strings.Cut(tail, "/")
+	if !ok || owner == "" || owner != rec.RunID || runStart.After(rec.CreatedAt) {
+		return time.Time{} // No reliable run creation bound.
+	}
+	t, err := time.Parse(layout, stamp)
+	if err != nil || t.Format(layout) != stamp || t.After(rec.CreatedAt) {
+		return runStart
+	}
+	if t.Before(runStart) {
+		return time.Time{} // The two possible start bounds contradict each other.
+	}
+	return t
 }
 
 func reviewPath(path string) bool {

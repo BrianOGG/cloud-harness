@@ -240,6 +240,11 @@ func cmdRewind(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		safetyID = safetySnapshot.ID
+		defer func() {
+			if err := db.FinishSnapshotRestore(ctx, safetyID); err != nil {
+				_, _ = fmt.Fprintf(stderr, "record rewind completion: %v\n", err)
+			}
+		}()
 		_, _ = fmt.Fprintf(stdout, "Safety snapshot: %s\n", safetyID)
 	}
 
