@@ -831,12 +831,14 @@ export default function App() {
         {view === 'observability' && <div className="page-scroll"><Observability onOpenRun={(runId) => void openRun(runId)} /></div>}
         {view === 'settings' && <div className="page-scroll"><Settings onModelsChanged={refreshModels} onBack={() => showPage('chat')} /></div>}
         {inExtensions && <div className="page-scroll"><div className="page-inner settings-page extensions-page">
-          <nav aria-label="扩展类型" className="extension-nav">
-            <button type="button" aria-current={view === 'skills' ? 'page' : undefined} onClick={() => showPage('skills')}>Skills</button>
-            <button type="button" aria-current={view === 'mcp' ? 'page' : undefined} onClick={() => showPage('mcp')}>MCP 服务</button>
-          </nav>
+          <div className="extension-bar">
+            <nav aria-label="扩展类型" className="extension-nav">
+              <button type="button" aria-current={view === 'skills' ? 'page' : undefined} onClick={() => showPage('skills')}>Skills</button>
+              <button type="button" aria-current={view === 'mcp' ? 'page' : undefined} onClick={() => showPage('mcp')}>MCP 服务</button>
+            </nav>
+            <button type="button" className="link-button" onClick={() => showPage('chat')}>返回会话</button>
+          </div>
           {view === 'skills' ? <SkillSettings /> : <MCPSettings />}
-          <button type="button" className="link-button extension-back" onClick={() => showPage('chat')}>返回会话</button>
         </div></div>}
       </main>
 

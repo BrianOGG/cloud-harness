@@ -286,11 +286,11 @@ code, pre, .mono { font-family: var(--mono); }
 /* Pages */
 .page-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .page-inner { width: min(100%, 980px); margin: 0 auto; padding: 36px 24px 56px; }
-.extension-nav { display: flex; gap: 22px; margin-bottom: 24px; border-bottom: 1px solid var(--line); }
+.extension-bar { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 24px; border-bottom: 1px solid var(--line); }
+.extension-nav { display: flex; gap: 22px; }
 .extension-nav button { margin-bottom: -1px; padding: 7px 2px 10px; border: 0; border-bottom: 2px solid transparent; color: var(--text-secondary); background: transparent; font: inherit; cursor: pointer; }
 .extension-nav button[aria-current="page"] { color: var(--accent); border-bottom-color: currentColor; font-weight: 600; }
 .extensions-page .mcp-settings { margin-top: 0; padding-top: 0; border-top: 0; }
-.extension-back { margin-top: 24px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .page-head h2 { margin: 0; font-size: clamp(22px, 2.4vw, 32px); letter-spacing: -.035em; font-weight: 600; }
 .page-head p { margin: 4px 0 0; color: var(--text-secondary); font-size: 13.5px; }
