@@ -18,21 +18,24 @@ enum DesktopSmoke {
             if (match) match.click();
             return Boolean(match);
         }
-        let opened = false, sawMCP = false, sawSkills = false;
         window.__cloudHarnessSmokeStep = () => {
-            if (!opened) {
-                if (!reads.has('/v1/sessions') || !document.querySelector('#root .composer')) return 'chat';
-                opened = navigate(['设置']);
+            const main = document.querySelector('#root main');
+            if (!main || !reads.has('/v1/sessions')) return 'chat';
+            if (main.querySelector('.composer')) {
+                navigate(['设置']);
                 return 'settings';
             }
-            const main = document.querySelector('#root main');
-            if (!main) return 'settings';
-            if (reads.has('/v1/mcp/servers') && main.textContent.includes('MCP')) sawMCP = true;
-            if (reads.has('/v1/skill-definitions') && main.querySelector('input[type=file]')) sawSkills = true;
-            if (sawMCP && sawSkills) return 'done';
-            if (!sawMCP && !main.querySelector('.mcp-settings')) navigate(['MCP', 'MCP 服务', 'MCP 管理']);
-            if (sawMCP && !sawSkills && !main.querySelector('.skill-settings')) navigate(['技能', '技能管理', 'Skills']);
-            return !sawMCP ? 'mcp' : 'skills';
+            if (main.querySelector('nav[aria-label="设置类别"]')) {
+                if (reads.has('/v1/providers')) navigate(['扩展']);
+                return 'settings';
+            }
+            if (main.querySelector('.skill-settings input[type=file]')) {
+                if (reads.has('/v1/skill-definitions')) navigate(['MCP 服务']);
+                return 'skills';
+            }
+            if (main.querySelector('.mcp-settings') && reads.has('/v1/mcp/servers')
+                && reads.has('/v1/mcp/management')) return 'done';
+            return 'mcp';
         };
     }
     """

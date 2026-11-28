@@ -100,7 +100,8 @@ final class Helper {
                 self.verify(origin: origin, token: token) { onReady(origin, token) }
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+        // The Go host allows up to 30 seconds for initial MCP discovery.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in
             guard let self, self.active, !self.verified else { return }
             self.fail("工作区服务启动超时。", retryPort: !self.receivedOrigin)
         }
@@ -192,11 +193,12 @@ final class Helper {
         guard launched, process.isRunning else { completion(); return }
         stopCallbacks.append(completion)
         guard stopCallbacks.count == 1 else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+        // Allow the host to cancel running work and drain its HTTP connections.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             guard let self, self.process.isRunning else { return }
             self.process.terminate()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
             guard let self, self.process.isRunning else { return }
             kill(self.process.processIdentifier, SIGKILL)
         }
