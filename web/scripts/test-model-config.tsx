@@ -365,6 +365,11 @@ try {
     assert.equal(saved.at(-1)?.oauth, undefined);
     await choose('.mcp-form [name="auth"]', 'oauth');
     assert.equal(callback(), oauth.redirect_uri);
+    await click('使用当前 Web 地址');
+    const current = window.location.origin + '/v1/mcp/oauth/callback';
+    assert.equal(callback(), current);
+    await click('保存配置');
+    assert.equal(saved.at(-1)?.oauth?.redirect_uri, current);
   });
   await test('MCP settings refresh status, search the inventory and disconnect a server', async () => {
     await reset();
