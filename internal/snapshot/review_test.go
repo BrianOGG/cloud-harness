@@ -1,17 +1,76 @@
 package snapshot
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
+func TestReviewPairsCaptureDuration(t *testing.T) {
+	at := func(tick int) time.Time {
+		if tick == 0 {
+			return time.Time{} // Unknown in legacy metadata.
+		}
+		return time.Unix(int64(tick), 0).UTC()
+	}
+	rec := func(run, phase string, start, end int) storage.WorkspaceSnapshot {
+		label := run + "/batch-1/exec_write/" + phase
+		return storage.WorkspaceSnapshot{ID: label, Label: label, RunID: run, WorkspaceID: "ws", CaptureStartedAt: at(start), CreatedAt: at(end)}
+	}
+	checkpoint := func(phase string, start, end int) storage.WorkspaceSnapshot {
+		s := rec("b", phase, start, end)
+		s.Label = "b/batch-1/" + phase
+		s.ID = s.Label
+		return s
+	}
+	for _, tc := range []struct {
+		name                             string
+		selectedStart, selectedCreation  int
+		foreign                          []storage.WorkspaceSnapshot
+		foreignCreation, foreignTerminal int
+		visible                          bool
+	}{
+		{"new disjoint despite earlier run creation", 10, 1, []storage.WorkspaceSnapshot{rec("b", "pre", 2, 3)}, 1, 9, true},
+		{"missing post ends during baseline", 10, 1, []storage.WorkspaceSnapshot{rec("b", "pre", 2, 3)}, 1, 11, false},
+		{"checkpoint finishing later cannot close a concurrent dispatch", 10, 1, []storage.WorkspaceSnapshot{rec("b", "pre", 3, 4), checkpoint("post", 2, 5)}, 1, 0, false},
+		{"missing dispatch markers with open batch", 10, 1, []storage.WorkspaceSnapshot{checkpoint("pre", 2, 3)}, 1, 0, false},
+		{"missing dispatch markers but batch terminal before baseline", 10, 1, []storage.WorkspaceSnapshot{checkpoint("pre", 2, 3)}, 1, 9, true},
+		{"legacy baseline could have overlapped", 0, 1, []storage.WorkspaceSnapshot{rec("b", "pre", 2, 3)}, 1, 9, false},
+		{"legacy baseline created after terminal", 0, 10, []storage.WorkspaceSnapshot{rec("b", "pre", 2, 3)}, 1, 9, true},
+		{"legacy baseline without creation", 0, 0, []storage.WorkspaceSnapshot{rec("b", "pre", 2, 3)}, 1, 9, false},
+		{"foreign post ends inside selected pre", 10, 1, []storage.WorkspaceSnapshot{rec("b", "pre", 2, 3), rec("b", "post", 8, 11)}, 1, 12, false},
+		{"foreign pre begins inside selected post", 10, 1, []storage.WorkspaceSnapshot{rec("b", "pre", 19, 21), rec("b", "post", 24, 25)}, 1, 26, false},
+		{"captures touch at same instant", 10, 1, []storage.WorkspaceSnapshot{rec("b", "pre", 20, 21), rec("b", "post", 24, 25)}, 1, 26, false},
+		{"disjoint new captures", 10, 1, []storage.WorkspaceSnapshot{rec("b", "pre", 21, 22), rec("b", "post", 24, 25)}, 1, 26, true},
+		{"missing pre overlaps final capture", 10, 1, []storage.WorkspaceSnapshot{rec("b", "post", 24, 25)}, 19, 26, false},
+		{"missing legacy pre started later", 10, 1, []storage.WorkspaceSnapshot{rec("b", "post", 0, 25)}, 21, 26, true},
+		{"legacy foreign capture could overlap", 10, 1, []storage.WorkspaceSnapshot{rec("b", "pre", 0, 22), rec("b", "post", 0, 25)}, 1, 26, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			history := append([]storage.WorkspaceSnapshot{rec("a", "pre", tc.selectedStart, 13), rec("a", "post", 17, 20)}, tc.foreign...)
+			slices.SortFunc(history, func(a, b storage.WorkspaceSnapshot) int { return a.CreatedAt.Compare(b.CreatedAt) })
+			bounds := func(id string) (time.Time, time.Time) {
+				if id == "a" {
+					return at(tc.selectedCreation), at(30)
+				}
+				return at(tc.foreignCreation), at(tc.foreignTerminal)
+			}
+			pairs, partial := ReviewPairs(history, "a", "ws", "/workspace", bounds)
+			if (len(pairs) == 1) != tc.visible || partial == tc.visible {
+				t.Fatalf("visible=%t: pairs=%v, incomplete=%t", tc.visible, pairs, partial)
+			}
+		})
+	}
+}
+
 func TestReviewPairsPartialForeignOverlap(t *testing.T) {
 	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	var records []storage.WorkspaceSnapshot
 	for i, label := range []string{"b/batch-1/exec_x/pre", "a/batch-1/exec_x/pre", "a/batch-1/exec_x/post", "a/batch-2/exec_y/pre", "a/batch-2/exec_y/post"} {
-		records = append(records, storage.WorkspaceSnapshot{ID: label, Label: label, RunID: label[:1], WorkspaceID: "ws", CreatedAt: start.Add(time.Duration(i) * time.Second)})
+		at := start.Add(time.Duration(i) * time.Second)
+		records = append(records, storage.WorkspaceSnapshot{ID: label, Label: label, RunID: label[:1], WorkspaceID: "ws", CaptureStartedAt: at, CreatedAt: at})
 	}
 	bounds := func(string) (time.Time, time.Time) { return start, records[1].CreatedAt }
 	pairs, partial := ReviewPairs(records, "a", "ws", "/workspace", bounds)
@@ -58,12 +117,17 @@ func TestReviewPairsUsesOnlyCompleteExecutionAttempts(t *testing.T) {
 		{"nested legacy foreign", records{a, snap("run_b", "batch-8/pre"), snap("run_b", "batch-8/post"), b}, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			for i := range tc.history {
+				at := time.Unix(int64(i+1), 0)
+				tc.history[i].CreatedAt = at
+				tc.history[i].CaptureStartedAt = at.Add(-time.Millisecond)
+			}
 			pairs, partial := ReviewPairs(tc.history, "run_a", "ws", "/workspace", nil)
 			if partial != tc.partial || 2*len(pairs) != len(tc.want) {
 				t.Fatalf("pairs=%v incomplete=%v", pairs, partial)
 			}
 			for i, pair := range pairs {
-				if pair.Number != 1 || pair.Before != tc.want[2*i] || pair.After != tc.want[2*i+1] {
+				if pair.Number != 1 || pair.Before.ID != tc.want[2*i].ID || pair.After.ID != tc.want[2*i+1].ID {
 					t.Fatalf("unexpected endpoints: %+v", pair)
 				}
 			}

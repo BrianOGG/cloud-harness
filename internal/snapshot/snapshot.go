@@ -164,6 +164,7 @@ func (s *Snapshotter) snapshotLocked(ctx context.Context, label string) (storage
 	if err := s.ensureGit(ctx); err != nil {
 		return storage.WorkspaceSnapshot{}, err
 	}
+	started := time.Now().UTC()
 	if _, err := s.git(ctx, "add", "-A", "--", "."); err != nil {
 		return storage.WorkspaceSnapshot{}, err
 	}
@@ -187,14 +188,15 @@ func (s *Snapshotter) snapshotLocked(ctx context.Context, label string) (storage
 		totalBytes += entry.size
 	}
 	rec := storage.WorkspaceSnapshot{
-		ID:            domain.NewID("snap_"),
-		WorkspaceID:   s.workspaceID,
-		WorkspacePath: s.workspace,
-		TreeOID:       treeOID,
-		Label:         label,
-		FileCount:     int64(len(entries)),
-		TotalBytes:    totalBytes,
-		CreatedAt:     time.Now().UTC(),
+		ID:               domain.NewID("snap_"),
+		WorkspaceID:      s.workspaceID,
+		WorkspacePath:    s.workspace,
+		TreeOID:          treeOID,
+		Label:            label,
+		FileCount:        int64(len(entries)),
+		TotalBytes:       totalBytes,
+		CaptureStartedAt: started,
+		CreatedAt:        time.Now().UTC(),
 	}
 	rec.RunID = runIDFromLabel(label)
 	if _, err := s.git(ctx, "update-ref", "refs/cloud-harness/snapshots/"+rec.ID, treeOID); err != nil {

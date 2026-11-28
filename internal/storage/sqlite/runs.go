@@ -948,7 +948,7 @@ func (db *DB) PruneRuns(ctx context.Context, before time.Time) (storage.PruneRun
 		return result, err
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, run_id, workspace_id, workspace_path, tree_oid, label, event_seq, file_count, total_bytes, created_at
+		SELECT `+pruneSnapshotColumns+`
 		FROM workspace_snapshots WHERE id IN (SELECT id FROM _prune_snapshot_ids)
 		ORDER BY workspace_id, id`)
 	if err != nil {
@@ -1186,7 +1186,7 @@ func (db *DB) PreviewPruneRuns(ctx context.Context, before time.Time) (storage.P
 		ELSE '' END = ''`).Scan(&result.UnassignedRetained); err != nil {
 		return result, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, run_id, workspace_id, workspace_path, tree_oid, label, event_seq, file_count, total_bytes, created_at FROM workspace_snapshots WHERE id IN (SELECT id FROM _prune_snapshot_ids) ORDER BY workspace_id, id`)
+	rows, err := tx.QueryContext(ctx, `SELECT `+pruneSnapshotColumns+` FROM workspace_snapshots WHERE id IN (SELECT id FROM _prune_snapshot_ids) ORDER BY workspace_id, id`)
 	if err != nil {
 		return result, err
 	}

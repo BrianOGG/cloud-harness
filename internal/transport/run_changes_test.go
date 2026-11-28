@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -342,6 +343,7 @@ func (f changesFixture) interruptedRun(status domain.RunStatus, start, end time.
 	if phase == "post" {
 		marker.CreatedAt = end
 	}
+	marker.CaptureStartedAt = marker.CreatedAt
 	if _, err := f.db.CreateWorkspaceSnapshot(f.t.Context(), marker); err != nil {
 		f.t.Fatal(err)
 	}
@@ -418,6 +420,115 @@ func TestRunChangesCancelledForeignDispatch(t *testing.T) {
 	}
 	f.diff("new", 409)
 	f.restore("new", true, 409)
+}
+
+func TestRunChangesForeignWriteDuringBaselineCapture(t *testing.T) {
+	f := setupChanges(t, false)
+	ctx := t.Context()
+	foreign := f.run
+	foreign.ID, foreign.Status = "run_other", domain.RunRunning
+	foreign.CreatedAt, foreign.UpdatedAt = time.Now().UTC(), time.Now().UTC()
+	if err := f.db.CreateRun(ctx, foreign); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := f.snap.Snapshot(ctx, foreign.ID+"/batch-1/exec_write/pre"); err != nil || rec.RunID != foreign.ID {
+		t.Fatalf("foreign execution baseline: %+v, %v", rec, err)
+	}
+	// Pause Git immediately after it has staged the baseline. The foreign
+	// writer completes here and loses both of its closing snapshots.
+	gate := t.TempDir()
+	t.Setenv("CAPTURE_GATE", gate)
+	hook := filepath.Join(f.path, ".cloud-harness", "snapshots", f.run.WorkspaceID, "hooks", "post-index-change")
+	if err := os.MkdirAll(filepath.Dir(hook), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte(`#!/bin/sh
+: > "$CAPTURE_GATE/staged"
+while test ! -e "$CAPTURE_GATE/continue"; do sleep 0.01; done
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.write("trigger.txt", "force staging")
+	captureCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	type result struct {
+		rec storage.WorkspaceSnapshot
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		rec, err := f.snap.Snapshot(captureCtx, f.run.ID+"/batch-2/exec_edit/pre")
+		done <- result{rec, err}
+	}()
+	defer func() { _ = os.WriteFile(filepath.Join(gate, "continue"), nil, 0600) }()
+	for {
+		if _, err := os.Stat(filepath.Join(gate, "staged")); err == nil {
+			break
+		}
+		select {
+		case <-captureCtx.Done():
+			t.Fatal("Git did not stage the baseline")
+		case got := <-done:
+			t.Fatalf("Git did not pause at the baseline: %v", got.err)
+		case <-time.After(time.Millisecond):
+		}
+	}
+	f.write("foreign.txt", "other run")
+	foreign.Status, foreign.UpdatedAt = domain.RunCompleted, time.Now().UTC()
+	if err := f.db.CompareAndSwapRun(ctx, foreign, foreign.Version); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gate, "continue"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	pre := <-done
+	if pre.err != nil || pre.rec.CaptureStartedAt.IsZero() || pre.rec.CaptureStartedAt.After(foreign.UpdatedAt) || !foreign.UpdatedAt.Before(pre.rec.CreatedAt) {
+		t.Fatalf("expected terminal foreign run before staging was recorded: %+v", pre)
+	}
+	f.before = pre.rec
+	f.write("owned.txt", "reviewed run")
+	var err error
+	f.after, err = f.snap.Snapshot(ctx, f.run.ID+"/batch-2/exec_edit/post")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, legacy := range []bool{false, true} {
+		if legacy {
+			// Reopen the same trees with the metadata available before 016.
+			if err := f.db.DeleteWorkspaceSnapshot(ctx, f.before.ID); err != nil {
+				t.Fatal(err)
+			}
+			f.before.CaptureStartedAt = time.Time{}
+			if _, err := f.db.CreateWorkspaceSnapshot(ctx, f.before); err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw := modelConfigRequest(t, f.h, "GET", f.base(), nil, 200, "").Body
+		var list review
+		if err := json.Unmarshal(raw.Bytes(), &list); err != nil || !list.Incomplete || len(list.Batches) != 1 || list.Batches[0].Number != 1 {
+			t.Fatalf("legacy=%t: expected only the earlier disjoint batch: %s", legacy, raw)
+		}
+		f.restore("foreign.txt", true, 409)
+		f.diff("foreign.txt", 409)
+		if contents := f.read("foreign.txt"); contents != "other run" {
+			t.Fatalf("foreign write after restore: %q", contents)
+		}
+	}
+	// Both runs already existed at the time of the overlap. A later
+	// capture's actual start still proves its pair can safely be restored.
+	f.before, err = f.snap.Snapshot(ctx, f.run.ID+"/batch-3/exec_later/pre")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write("later.txt", "separate write")
+	f.after, err = f.snap.Snapshot(ctx, f.run.ID+"/batch-3/exec_later/post")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.restore("later.txt", true, 200)
+	if contents := f.read("foreign.txt"); contents != "other run" {
+		t.Fatalf("disjoint restore changed foreign file: %q", contents)
+	}
 }
 
 func TestRunChangesFromToolDispatch(t *testing.T) {
