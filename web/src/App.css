@@ -546,6 +546,7 @@ code, pre, .mono { font-family: var(--mono); }
   .composer-controls-right { gap: 6px; }
   .topbar h1 { font-size: 13px; }
   .settings-page .page-head { align-items: center; }
+  .extensions-page .page-head { flex-wrap: wrap; }
   .value-chip { position: relative; }
   .value-chip::before { position: absolute; inset: -7px 0; content: ''; }
 }
