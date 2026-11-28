@@ -31,7 +31,7 @@ export const mcpApi = {
   disconnect: (name: string) => req<void>(endpoint(name) + '/disconnect', { method: 'POST' }),
   authorize: (name: string) => req<{ url: string }>(endpoint(name) + '/authorize', {
     method: 'POST',
-    body: '__cloudHarnessDesktopToken' in window && window.__cloudHarnessDesktopToken
+    body: window.__cloudHarnessDesktopToken
       ? JSON.stringify({ desktop: true })
       : undefined,
   }),

@@ -1109,4 +1109,4 @@ fixture and loopback HTTP servers, with no external requests.
 | `POST /v1/mcp/servers/{name}/disconnect` | Removes the tools and clears the connection and its credentials. Returns 204 on success. |
 | `POST /v1/mcp/servers/{name}/authorize` | Starts an OAuth flow for a configured public client. Sets the state cookie and returns a JSON object with the browser authorization URL in `url`. |
 
-The settings page opens the authorization URL in the same browser. The issuer redirects back to `GET /v1/mcp/oauth/callback`. A successful exchange reconnects the server and displays a link back to the workspace.
+The Web Extensions page opens the authorization URL in the same browser. In the Mac app, an authenticated desktop request returns a one-use local launch URL that expires in 60 seconds. The system browser redeems it to acquire its own state cookie before contacting the issuer. The issuer redirects back to `GET /v1/mcp/oauth/callback`. A successful exchange reconnects the server and displays a link back to the workspace.

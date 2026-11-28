@@ -77,8 +77,7 @@ baseline denials, examples, and run snapshot behavior.
 
 The public Microsoft Learn entry works without credentials. With only that entry configured, `cloud-harness doctor --json` reports the discovered documentation tools. [Microsoft Learn MCP](https://learn.microsoft.com/en-us/training/support/mcp)
 
-Register the exact callback URI with the issuer and open Settings on the same
-origin. Choose **MCP 服务 → 授权**. The client checks RFC 9728 resource metadata,
+Register the exact callback URI with the issuer and open **扩展 → MCP 服务 → 授权** on the same origin. The client checks RFC 9728 resource metadata,
 discovers the pinned issuer using OAuth or OpenID metadata, and requires S256.
 The resource metadata URL must share the resource's origin. The authorization
 and token endpoints must share the configured issuer's origin. HTTP redirects
@@ -87,8 +86,8 @@ are disabled for authenticated and discovery requests.
 Access and refresh tokens stay in the serving process. The client refreshes
 expiring tokens and requests a fresh authorization when the grant expires.
 Disconnect clears both credentials and any pending authorization. After a
-process restart, authorize again in Settings. For separate CLI or unattended
-processes use `token_env`. Settings can reconnect either transport and reload
+process restart, authorize again under **扩展 → MCP 服务**. For separate CLI or unattended
+processes use `token_env`. The Extensions page can reconnect either transport and reload
 its inventory.
 
 In **扩展 → MCP**, choose **添加 MCP 服务**, enter a name and remote URL,

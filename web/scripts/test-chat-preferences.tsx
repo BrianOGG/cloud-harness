@@ -43,7 +43,8 @@ globalThis.fetch = async (input, init) => {
   }
   let result: unknown;
   if (path === '/healthz') result = { status: 'ok', provider: 'fixture' };
-  else if (path === '/v1/mcp/servers' || path.startsWith('/v1/skills')) result = [];
+  else if (path === '/v1/mcp/management') result = { can_edit: true, can_edit_operator: false };
+  else if (path === '/v1/mcp/servers' || path === '/v1/skill-definitions' || path.startsWith('/v1/skills')) result = [];
   else if (path === '/v1/models') result = models;
   else if (path === '/v1/providers') {
     if (method === 'PUT') {

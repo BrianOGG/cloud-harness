@@ -27,6 +27,20 @@ export function MCPSettings() {
       .finally(() => { if (!abort.signal.aborted) setBusy(false); });
     return () => abort.abort();
   }, []);
+  useEffect(() => {
+    if (busy || !window.__cloudHarnessDesktopToken) return;
+    const controller = new AbortController();
+    const refreshAfterLogin = () => {
+      mcpApi.list(controller.signal).then(items => {
+        if (!controller.signal.aborted) setServers(items);
+      }).catch(() => { /* The manual refresh button also displays connection errors. */ });
+    };
+    window.addEventListener('focus', refreshAfterLogin);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', refreshAfterLogin);
+    };
+  }, [busy]);
   async function update(action?: () => Promise<unknown>) {
     setBusy(true); setError(''); setNotice('');
     try { await action?.(); }
