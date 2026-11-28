@@ -1105,6 +1105,11 @@ fixture and loopback HTTP servers, with no external requests.
 | Request | Result |
 | --- | --- |
 | `GET /v1/mcp/servers` | Lists configured servers with transport, authorization method, status, diagnostics and tool names. |
+| `GET /v1/mcp/management` | Returns `can_edit` and `can_edit_operator` for the current client. |
+| `GET /v1/mcp/servers/{name}` | Returns editable fields. Operator-managed records expose only their name and read-only setting. |
+| `POST /v1/mcp/servers` | Creates a disconnected remote service from `name`, `url`, `readonly` and optional `oauth`. Returns 204. |
+| `PUT /v1/mcp/servers/{name}` | Replaces the editable settings, persists them and closes the previous connection. The body must include the existing name. Returns 204. |
+| `DELETE /v1/mcp/servers/{name}` | Closes the connection and removes the saved configuration. Returns 204. |
 | `POST /v1/mcp/servers/{name}/connect` | Opens the configured connection and refreshes its tools. Returns 204 on success. |
 | `POST /v1/mcp/servers/{name}/disconnect` | Removes the tools and clears the connection and its credentials. Returns 204 on success. |
 | `POST /v1/mcp/servers/{name}/authorize` | Starts an OAuth flow for a configured public client. Sets the state cookie and returns a JSON object with the browser authorization URL in `url`. |
