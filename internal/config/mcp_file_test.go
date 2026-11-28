@@ -5,7 +5,25 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/BrianOGG/cloud-harness/internal/domain"
 )
+
+func TestMCPFileCompareCommandArgs(t *testing.T) {
+	file := MCPFile{Path: filepath.Join(t.TempDir(), "config.json")}
+	if err := os.WriteFile(file.Path, []byte(`{"servers":[{"name":"local","command":"approved"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	live := MCPServerConfig{Name: "local", Command: "approved", Args: []string{}}
+	edited := live
+	edited.Args = []string{"--docs"}
+	if err := file.Change(live.Name, &live, &edited); err != nil {
+		t.Fatalf("omitted and empty arguments should match: %v", err)
+	}
+	if err := file.Change(live.Name, &live, nil); !domain.IsCode(err, domain.CodeConflict) {
+		t.Fatalf("stale delete after arguments changed: got %v, want conflict", err)
+	}
+}
 
 func TestMCPFileConcurrentEditsPreserveCLIEntries(t *testing.T) {
 	file := MCPFile{Path: filepath.Join(t.TempDir(), "config.json")}

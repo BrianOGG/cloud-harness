@@ -139,6 +139,24 @@ func TestMCPManageRemoteLifecycle(t *testing.T) {
 	}
 }
 
+func TestMCPManageOAuthWithEmptyScopes(t *testing.T) {
+	const origin = "http://localhost:19421"
+	const form = `{"name":"docs","url":"https://mcp.invalid","readonly":%t,"oauth":{"issuer":"https://issuer.invalid","client_id":"public","redirect_uri":"http://localhost:19421/v1/mcp/oauth/callback","scopes":[]}}`
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		t.Run(method, func(t *testing.T) {
+			file := config.MCPFile{Path: filepath.Join(t.TempDir(), "mcp.json"), Dedicated: true}
+			set := tools.StartMCPConnections(t.Context(), nil, nil, time.Second, NewRemoteMCPServer)
+			defer func() { _ = set.Close() }()
+			h := (&Server{MCP: set, MCPFile: file, LoopbackBind: true}).Handler()
+			connectorRequest(t, h, http.MethodPost, connectors, fmt.Sprintf(form, false), "", origin, http.StatusNoContent)
+			if method == http.MethodPut {
+				connectorRequest(t, h, http.MethodPut, connectors+"/docs", fmt.Sprintf(form, true), "", origin, http.StatusNoContent)
+			}
+			connectorRequest(t, h, http.MethodDelete, connectors+"/docs", "", "", origin, http.StatusNoContent)
+		})
+	}
+}
+
 func TestMCPManageProtectedConfiguration(t *testing.T) {
 	const token, origin = "fixture-admin-bearer", "http://localhost:19421"
 	file := config.MCPFile{Path: filepath.Join(t.TempDir(), "config.json")}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -99,7 +98,7 @@ func (f MCPFile) Change(name string, old, next *MCPServerConfig) error {
 		if c.Name != name {
 			continue
 		}
-		if index >= 0 || old == nil || !reflect.DeepEqual(*old, c) {
+		if index >= 0 || old == nil || !sameMCPConfig(*old, c) {
 			return conflict
 		}
 		index = i
@@ -149,6 +148,18 @@ func (f MCPFile) Change(name string, old, next *MCPServerConfig) error {
 		return closeErr
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+// Compare the persisted fields so an empty omitempty field matches its
+// value after a JSON round trip. Args also accepts null, [] or omission
+// for a command without arguments.
+func sameMCPConfig(live, disk MCPServerConfig) bool {
+	if len(live.Args) == 0 && len(disk.Args) == 0 {
+		disk.Args = live.Args
+	}
+	want, liveErr := json.Marshal(live)
+	got, diskErr := json.Marshal(disk)
+	return liveErr == nil && diskErr == nil && bytes.Equal(want, got)
 }
 
 // Match Config's case-insensitive JSON field decoding, retaining the spelling
