@@ -108,7 +108,10 @@ func (s *Server) manageMCP(w http.ResponseWriter, r *http.Request) {
 			if err := cfg.Validate(); err != nil {
 				return nil, domain.E(domain.CodeInvalidArgument, "请检查服务 URL 和认证设置。地址须为 HTTPS 或回环 HTTP，且不能含凭据、查询参数或片段。")
 			}
-			if cfg.OAuth != nil && !sameOrigin(cfg.OAuth.RedirectURI, r.Host) {
+			// Editing from another host may retain this record's registered
+			// callback. A new or replaced URI must belong to the settings host.
+			if cfg.OAuth != nil && !sameOrigin(cfg.OAuth.RedirectURI, r.Host) &&
+				(old == nil || old.OAuth == nil || old.OAuth.RedirectURI != cfg.OAuth.RedirectURI || old.Validate() != nil) {
 				return nil, domain.E(domain.CodeInvalidArgument, "OAuth 回调地址必须位于当前设置页面的域名及端口。")
 			}
 			next = &cfg

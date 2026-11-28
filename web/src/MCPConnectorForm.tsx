@@ -19,7 +19,7 @@ export function MCPConnectorForm({ initial, editing, operator, busy, onSave, onC
   const [client, setClient] = useState(initial.oauth?.client_id || '');
   const [scopes, setScopes] = useState(initial.oauth?.scopes?.join(' ') || '');
   const [readonly, setReadonly] = useState(initial.readonly);
-  const callback = window.location.origin + '/v1/mcp/oauth/callback';
+  const callback = (editing && initial.oauth?.redirect_uri) || window.location.origin + '/v1/mcp/oauth/callback';
   const instructions = local || auth === 'token_env';
 
   function submit(event: FormEvent) {

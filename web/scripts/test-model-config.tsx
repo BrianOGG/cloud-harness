@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom';
 import React, { act, StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import type { CustomProvider, ModelDetection, ModelOption, SessionPreferences } from '../src/api';
+import type { MCPForm } from '../src/mcpApi';
 
 const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://fixture.invalid/ui/' });
 for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event', 'MouseEvent', 'FocusEvent']) {
@@ -16,6 +17,7 @@ const { createRoot } = await import('react-dom/client');
 const { default: App } = await import('../src/App');
 const { Settings } = await import('../src/Settings');
 const { MCPSettings } = await import('../src/MCPSettings');
+const { MCPConnectorForm } = await import('../src/MCPConnectorForm');
 const { api } = await import('../src/api');
 api.streamEvents = async (_id, _after, _cb, signal) => { if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true })); };
 const container = document.getElementById('root')!;
@@ -337,6 +339,7 @@ try {
       failSave = false; await click('保存配置'); assert.match(container.textContent!, /已断开/);
       await click('编辑配置'); assert.ok(container.querySelector<HTMLInputElement>('.mcp-form [name="name"]')!.disabled);
       await choose('.mcp-form [name="auth"]', 'oauth');
+      assert.equal(container.querySelector<HTMLInputElement>('.mcp-form input[readonly]')?.value, window.location.origin + '/v1/mcp/oauth/callback');
       await type('.mcp-form [name="issuer"]', 'https://id.invalid'); await type('.mcp-form [name="client_id"]', 'public');
       await click('保存配置'); assert.equal(saved?.oauth?.client_id, 'public');
       assert.equal(saved?.oauth?.redirect_uri, window.location.origin + '/v1/mcp/oauth/callback');
@@ -344,6 +347,24 @@ try {
       await click('删除'); await click('确认删除'); assert.equal(saved, undefined);
       assert.match(container.textContent!, /暂无 MCP 服务/);
     } finally { globalThis.fetch = originalFetch; }
+  });
+  await test('editing readonly preserves the registered MCP OAuth callback across form origins', async () => {
+    await reset();
+    const oauth = { issuer: 'https://id.invalid', client_id: 'public', redirect_uri: 'http://127.0.0.1:19420/v1/mcp/oauth/callback', scopes: ['read'] };
+    const initial: MCPForm = { name: 'demo', url: 'https://demo.invalid/mcp', readonly: false, oauth };
+    const saved: MCPForm[] = [];
+    await mount(<MCPConnectorForm initial={initial} editing operator={false} busy={false} onSave={form => saved.push(form)} onCancel={() => {}} />);
+    const callback = () => container.querySelector<HTMLInputElement>('.mcp-form input[readonly]')?.value;
+    assert.equal(callback(), oauth.redirect_uri);
+    await act(async () => container.querySelector<HTMLInputElement>('.mcp-form input[type="checkbox"]')!.click());
+    await click('保存配置');
+    assert.deepEqual(saved.at(-1), { ...initial, readonly: true });
+    await choose('.mcp-form [name="auth"]', 'none');
+    assert.equal(callback(), undefined);
+    await click('保存配置');
+    assert.equal(saved.at(-1)?.oauth, undefined);
+    await choose('.mcp-form [name="auth"]', 'oauth');
+    assert.equal(callback(), oauth.redirect_uri);
   });
   await test('MCP settings refresh status, search the inventory and disconnect a server', async () => {
     await reset();

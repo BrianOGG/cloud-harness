@@ -211,6 +211,48 @@ func TestMCPManageProtectedConfiguration(t *testing.T) {
 	}
 }
 
+func TestMCPManagePreservesExistingOAuthCallback(t *testing.T) {
+	const origin = "http://localhost:19421"
+	const token = "fixture-desktop"
+	const registered = "http://127.0.0.1:19420" + config.MCPOAuthCallbackPath
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
+	defer remote.Close()
+	old := config.MCPServerConfig{Name: "docs", URL: remote.URL, OAuth: &config.MCPOAuthConfig{Issuer: remote.URL, ClientID: "public", RedirectURI: registered}}
+	file := config.MCPFile{Path: filepath.Join(t.TempDir(), "mcp-servers.json"), Dedicated: true}
+	if err := file.Change(old.Name, nil, &old); err != nil {
+		t.Fatal(err)
+	}
+	set := tools.StartMCPConnections(t.Context(), nil, []config.MCPServerConfig{old}, time.Second, NewRemoteMCPServer)
+	defer func() { _ = set.Close() }()
+	handler := (&Server{MCP: set, MCPFile: file, Token: token, LoopbackBind: true}).Handler()
+	save := func(method, name, callback string, status int) {
+		t.Helper()
+		form := mcpForm{Name: name, URL: remote.URL, Readonly: true}
+		if callback != "" {
+			form.OAuth = &config.MCPOAuthConfig{Issuer: remote.URL, ClientID: "public", RedirectURI: callback}
+		}
+		body, err := json.Marshal(form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := connectors
+		if method == "PUT" {
+			path += "/" + name
+		}
+		connectorRequest(t, handler, method, path, string(body), token, origin, status)
+	}
+	save("PUT", "docs", registered, 204)
+	save("PUT", "docs", "http://127.0.0.1:19422"+config.MCPOAuthCallbackPath, 400)
+	save("POST", "other", registered, 400)
+	disk, err := config.Load(file.Path, func(string) string { return "" })
+	if err != nil || len(disk.Servers) != 1 || !disk.Servers[0].Readonly || disk.Servers[0].OAuth == nil || disk.Servers[0].OAuth.RedirectURI != registered {
+		t.Fatal("readonly edit did not preserve the stored callback")
+	}
+	save("PUT", "docs", "", 204)
+	save("PUT", "docs", registered, 400)
+	save("PUT", "docs", origin+config.MCPOAuthCallbackPath, 204)
+}
+
 func TestMCPManagePersistenceFailureKeepsLiveRecord(t *testing.T) {
 	file := config.MCPFile{Path: filepath.Join(t.TempDir(), "config.json")}
 	offline := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
