@@ -12,6 +12,87 @@ import (
 
 const reviewDoc = "---\r\nname: review\r\nx-author: Local\r\ndescription: 'Review: API'\r\n---\r\n# Review\r\n"
 
+func TestSkillManagementExactPathCase(t *testing.T) {
+	t.Setenv("CLOUD_HARNESS_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	for _, variant := range []string{
+		".Agents/skills/review/SKILL.md",
+		".agents/Skills/review/SKILL.md",
+		".agents/skills/Review/SKILL.md",
+		".agents/skills/review/skill.md",
+	} {
+		t.Run(variant, func(t *testing.T) {
+			workspace := t.TempDir()
+			existing := filepath.Join(workspace, filepath.FromSlash(variant))
+			if err := os.MkdirAll(filepath.Dir(existing), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			// Start with an empty pre-existing directory for directory case
+			// collisions. A differently spelled filename must already exist.
+			probe := filepath.Join(workspace, skillDir, "review")
+			const authored = reviewDoc + "authored elsewhere"
+			if filepath.Base(existing) != skillFile {
+				if err := os.WriteFile(existing, []byte(authored), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				probe = filepath.Join(probe, skillFile)
+			}
+			_, lookupErr := os.Stat(probe)
+			if lookupErr != nil && !errors.Is(lookupErr, os.ErrNotExist) {
+				t.Fatal(lookupErr)
+			}
+			created, err := SaveSkillDocument(workspace, "project", "", reviewDoc, "")
+			if lookupErr != nil {
+				// On a case-sensitive volume the canonical path is distinct.
+				if err != nil {
+					t.Fatal(err)
+				}
+				loaded, err := LoadSkill(workspace, created.Name)
+				if err != nil || loaded.Content != reviewDoc {
+					t.Fatalf("canonical skill not loadable: %v", err)
+				}
+				catalog := DiscoverSkills(workspace)
+				if len(catalog.Skills) != 1 || catalog.Skills[0].Name != "review" {
+					t.Fatalf("canonical skill not discoverable: %+v", catalog)
+				}
+				if err := DeleteSkillDocument(workspace, "project", created.Name, created.Revision); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// Case-preserving, case-insensitive volumes (default macOS) must
+				// refuse the alias even when the directory has no SKILL.md yet.
+				conflict := func(err error) {
+					t.Helper()
+					var de *domain.Error
+					if !errors.As(err, &de) || de.Code != domain.CodeConflict {
+						t.Fatalf("expected a casing conflict, got %v", err)
+					}
+				}
+				conflict(err)
+				if filepath.Base(existing) == skillFile {
+					if _, err := os.Stat(existing); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("unexpected file after failed create: %v", err)
+					}
+					if err := os.WriteFile(existing, []byte(authored), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				_, err = OpenSkillDocument(workspace, "project", "review")
+				conflict(err)
+				revision := skillRevision(authored)
+				_, err = SaveSkillDocument(workspace, "project", "review", reviewDoc, revision)
+				conflict(err)
+				conflict(DeleteSkillDocument(workspace, "project", "review", revision))
+			}
+			if lookupErr == nil || filepath.Base(existing) != skillFile {
+				got, err := os.ReadFile(existing)
+				if err != nil || string(got) != authored {
+					t.Fatalf("changed original skill: %q, %v", got, err)
+				}
+			}
+		})
+	}
+}
+
 func TestSkillManagementAliasedScopes(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("CLOUD_HARNESS_CONFIG", filepath.Join(root, "config.json"))

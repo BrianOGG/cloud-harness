@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -126,7 +127,7 @@ func skillSubdir(root *os.Root, part string, create bool) (*os.Root, error) {
 			return nil, err
 		}
 	}
-	info, err := root.Lstat(part)
+	info, err := scopedSkillLstat(root, part)
 	if err != nil {
 		return nil, err
 	}
@@ -145,6 +146,33 @@ func skillSubdir(root *os.Root, part string, create bool) (*os.Root, error) {
 	return dir, nil
 }
 
+// Lstat and OpenRoot can resolve a differently spelled entry on a case-folding
+// volume. Check the names stored in the pinned parent before accepting that
+// lookup. Distinct case variants on a case-sensitive volume are valid.
+func scopedSkillLstat(parent *os.Root, name string) (fs.FileInfo, error) {
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	d, err := parent.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = d.Close() }()
+	for {
+		names, err := d.Readdirnames(128)
+		if slices.Contains(names, name) {
+			return info, nil
+		}
+		if errors.Is(err, io.EOF) {
+			return nil, domain.E(domain.CodeConflict, fmt.Sprintf("磁盘条目与 %q 大小写不符或已改变，请检查技能路径", name))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
 func skillConflict() error {
 	return domain.E(domain.CodeConflict, "技能文件已改变或正在使用，请重新打开后再试")
 }
@@ -154,7 +182,7 @@ func skillRevision(content string) string {
 }
 
 func readSkillDocument(dir *os.Root, scope, name string) (SkillDocument, fs.FileMode, error) {
-	info, err := dir.Lstat(skillFile)
+	info, err := scopedSkillLstat(dir, skillFile)
 	if err != nil {
 		return SkillDocument{}, 0, err
 	}

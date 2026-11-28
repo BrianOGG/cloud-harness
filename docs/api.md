@@ -921,6 +921,10 @@ Deleting a project definition makes a valid same-name global definition effectiv
 
 A workspace and global config that resolve to the same directory are read-only in
 management because a scoped mutation would affect both entries. Writes return 409.
+Scoped document access checks the on-disk spelling of each directory and of
+`SKILL.md`. A case-insensitive volume that resolves a differently spelled entry
+returns 409. For example, creating `review` inside an existing `Review` directory
+requires choosing its exact name or renaming the directory first.
 A duplicate create, stale revision or busy writer also returns 409. Open the latest document
 before retrying an edit. An invalid scope, name, content or missing revision returns 400.
 A missing document returns 404. Mutations serialize across cooperating server processes
