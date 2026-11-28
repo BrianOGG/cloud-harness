@@ -40,6 +40,7 @@ globalThis.fetch = async (input, init) => {
   seen.push({ path, method, body });
   let result: unknown;
   if (path === '/healthz') result = { status: 'ok', provider: 'fixture' };
+  else if (path === '/v1/mcp/servers' || path.startsWith('/v1/skills')) result = [];
   else if (path === '/v1/models') result = models;
   else if (path === '/v1/providers') {
     if (method === 'PUT') {
@@ -120,6 +121,21 @@ function assertApprovalMode(mode: string, label: string) {
   assert.equal(button.title, label + ' · 下一轮生效');
 }
 try {
+  await test('extension navigation preserves the draft and opens the MCP callback destination directly', async () => {
+    await reset();
+    await mount();
+    await type('textarea', 'draft before managing a skill');
+    await clickText('扩展');
+    assert.equal(window.location.hash, '#skills');
+    await clickText('MCP 服务');
+    assert.equal(window.location.hash, '#mcp');
+    await clickText('返回会话');
+    assert.equal(container.querySelector('textarea')?.value, 'draft before managing a skill');
+    await reset('#mcp');
+    await mount();
+    assert.equal(container.querySelector('.extension-nav [aria-current="page"]')?.textContent, 'MCP 服务');
+    assert.ok(seen.some(request => request.path === '/v1/mcp/servers'));
+  });
   await test('session search filters by title or ID while starter tasks stay editable', async () => {
     await reset();
     localStorage.setItem('cloud-harness.web-titles', JSON.stringify({ ses_a: '检查工作区', ses_b: '部署区域' }));

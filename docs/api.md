@@ -329,8 +329,9 @@ should forward `/ui`, `/ui/`, and `/v1/` on the same origin.
 
 Notification links use `/ui?run=<run-id>` to open the run's session and scroll
 to its in-conversation WaitCard. `/ui?session=<session-id>` opens a session.
-Approve/deny remain in that WaitCard; the sidebar offers conversations and
-observability. Work details and uncommitted live drafts are collapsed by
+The Extensions sidebar item opens Skill management at `/ui/#skills` and MCP
+server management at `/ui/#mcp`. Returning to chat preserves the current draft.
+Approve/deny remain in that WaitCard. Work details and uncommitted live drafts are collapsed by
 default, including during active runs. The saved response transcript remains
 visible independently.
 

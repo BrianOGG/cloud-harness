@@ -56,7 +56,7 @@ func (s *Server) mcpCallback(w http.ResponseWriter, r *http.Request) {
 	cookie, err := r.Cookie(mcpCookie)
 	state := r.URL.Query().Get("state")
 	if err != nil || state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(cookie.Value)) != 1 {
-		http.Error(w, "授权状态不匹配，请从设置重新授权。", http.StatusBadRequest)
+		http.Error(w, "授权状态不匹配，请从扩展中的 MCP 服务重新授权。", http.StatusBadRequest)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: mcpCookie, Path: mcpCallbackPath, HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode, MaxAge: -1})
@@ -65,9 +65,9 @@ func (s *Server) mcpCallback(w http.ResponseWriter, r *http.Request) {
 		code = ""
 	}
 	if err := s.MCP.FinishOAuth(r.Context(), state, code, r.URL.Query().Get("iss"), r.Host); err != nil {
-		http.Error(w, "授权或连接失败，请返回设置检查服务状态后重试。", http.StatusBadRequest)
+		http.Error(w, "授权或连接失败，请返回扩展检查 MCP 服务状态后重试。", http.StatusBadRequest)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = strings.NewReader(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>MCP 授权完成</title><p>授权完成，服务已连接。</p><a href="/ui/">返回会话</a></html>`).WriteTo(w)
+	_, _ = strings.NewReader(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>MCP 授权完成</title><p>授权完成，服务已连接。</p><a href="/ui/#mcp">返回 MCP 服务</a></html>`).WriteTo(w)
 }
