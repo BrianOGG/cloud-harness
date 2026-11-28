@@ -16,7 +16,8 @@ mkdir -p "$app/Contents/"{MacOS,Helpers,Resources}
 cp "$root/desktop/macos/Info.plist" "$app/Contents/Info.plist"
 cp "$root/desktop/macos/CloudHarness.icns" "$app/Contents/Resources/"
 
-export MACOSX_DEPLOYMENT_TARGET=13.0
+# The embedded Vite bundle targets Safari 16.4, included in Ventura 13.3.
+export MACOSX_DEPLOYMENT_TARGET=13.3
 (
   cd "$root"
   CGO_ENABLED=0 go build -trimpath -o "$app/Contents/Helpers/cloud-harness" ./cmd/cloud-harness

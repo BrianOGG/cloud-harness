@@ -9,7 +9,7 @@ scripts/build-macos.sh
 open "bin/macos/Cloud Harness.app"
 ```
 
-打包脚本构建当前架构的应用和 ZIP。应用包含 Go 服务和已提交的 Web 生产构建，运行时只需要 macOS 13 或更新系统。修改 Web 源码后，先在 `web/` 运行 `npm ci && npm run build`。CI 在 macOS runner 上通过打包后的原生窗口加载 Web 工作区，并将 ZIP 上传到 **Cloud-Harness-macOS** 构建产物。开发版使用 ad-hoc 签名，公开下载分发还需 Developer ID 和 Apple 公证。
+打包脚本构建当前架构的应用和 ZIP。应用包含 Go 服务和已提交的 Web 生产构建，运行时只需要 macOS 13.3 或更新系统。修改 Web 源码后，先在 `web/` 运行 `npm ci && npm run build`。CI 在 macOS runner 上通过打包后的原生窗口加载 Web 工作区，并将 ZIP 上传到 **Cloud-Harness-macOS** 构建产物。开发版使用 ad-hoc 签名，公开下载分发还需 Developer ID 和 Apple 公证。
 
 ## 窗口与运行时
 
@@ -26,7 +26,7 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 | M2 · 凭据与扩展 | 3–5 天。接入 Keychain，完成系统浏览器 OAuth 回跳、GUI 下的 stdio 可执行文件选择，复用 Web 扩展管理。 | Finder 启动时不依赖终端环境。能添加 Skill 并从聊天调用；远程 MCP 授权、断开、重连成功；本地 MCP 缺少可执行文件时能定位配置并修正。 |
 | M3 · 可分发内测版 | 3–5 天。macOS runner 构建应用和 helper，Developer ID 签名、公证、装订票据并生成 DMG。 | 在未安装开发工具的另一台 Mac 从下载目录安装，通过 Gatekeeper 检查；覆盖升级、备份恢复、休眠唤醒、网络中断、中文输入、深浅主题和窄窗口。 |
 
-从零到可分发内测版的原估计为 **11–18 个工程日**。最低系统版本定为 macOS 13。Apple Silicon 和 Intel 的分发包需分别构建并验收。Apple 开发者账号、签名证书和公证权限在 M3 前准备；M0–M2 可使用本地开发签名推进。首个公开版先做手动升级，后续根据分发范围决定是否加入签名自动更新。
+从零到可分发内测版的原估计为 **11–18 个工程日**。最低系统版本定为 macOS 13.3。Apple Silicon 和 Intel 的分发包需分别构建并验收。Apple 开发者账号、签名证书和公证权限在 M3 前准备；M0–M2 可使用本地开发签名推进。首个公开版先做手动升级，后续根据分发范围决定是否加入签名自动更新。
 
 ## 三个需要先跑通的边界
 
