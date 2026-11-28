@@ -175,6 +175,8 @@ export OPENAI_MODEL=gpt-4.1-mini
 
 ## Release artifacts
 
+On macOS 13 or newer, run `scripts/build-macos.sh` with Go and Xcode Command Line Tools installed, then open `bin/macos/Cloud Harness.app`. The archive alongside it contains the app, the Go host, and the same embedded Web workspace. The macOS CI job builds a development-signed copy and uploads it as **Cloud-Harness-macOS**. Open the app and select your project folder. Sessions use the same database as running the CLI from that project. See [desktop architecture and distribution](docs/macos-desktop-plan.md).
+
 Release builds produce Go binaries for Linux, macOS, and Windows plus a container image. The `release` workflow runs on `v*` tags; see [docs/release.md](docs/release.md) for local builds and `ghcr.io/brianogg/cloud-harness`.
 
 ```bash
