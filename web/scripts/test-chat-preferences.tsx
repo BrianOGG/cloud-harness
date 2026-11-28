@@ -38,6 +38,9 @@ globalThis.fetch = async (input, init) => {
   const path = String(input), method = init?.method || 'GET';
   const body = init?.body ? JSON.parse(String(init.body)) as Record<string, string> : undefined;
   seen.push({ path, method, body });
+  if (path === '/v1/sessions' && new Headers(init?.headers).get('Authorization') === 'Bearer rejected-test-value') {
+    return new Response(null, { status: 401 });
+  }
   let result: unknown;
   if (path === '/healthz') result = { status: 'ok', provider: 'fixture' };
   else if (path === '/v1/mcp/servers' || path.startsWith('/v1/skills')) result = [];
@@ -121,6 +124,19 @@ function assertApprovalMode(mode: string, label: string) {
   assert.equal(button.title, label + ' · 下一轮生效');
 }
 try {
+  await test('host credentials are validated before replacing the saved credential and the chat draft survives', async () => {
+    await reset(); await mount();
+    await type('textarea', '继续当前对话');
+    await clickText('设置'); await clickText('服务连接');
+    await type('#host-token', 'rejected-test-value'); await submitProvider();
+    assert.equal(localStorage.getItem('cloud-harness.http-token'), null);
+    assert.match(container.textContent || '', /凭据无效/);
+    await type('#host-token', 'accepted-test-value'); await submitProvider();
+    assert.equal(localStorage.getItem('cloud-harness.http-token'), 'accepted-test-value');
+    assert.equal(container.querySelector<HTMLInputElement>('#host-token')!.value, '');
+    await clickText('返回会话');
+    assert.equal(container.querySelector('textarea')?.value, '继续当前对话');
+  });
   await test('extension navigation preserves the draft and opens the MCP callback destination directly', async () => {
     await reset();
     await mount();

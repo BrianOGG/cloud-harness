@@ -54,7 +54,7 @@ current session / next run; it contains no API credentials form.
 Connection tests only read the provider's model catalog, not inference.
 Approval notifications open `/ui?run=<id>` at the corresponding conversation's
 WaitCard. Old `/approval` links redirect into `/ui`. For protected servers,
-configure `cloud-harness.http-token` in same-origin browser localStorage; API
+open **设置 → 服务连接** and verify the HTTP token for this browser. API
 calls use that token and never put it in notification URLs.
 
 On Linux, `run_command` processes and their children run under kernel resource

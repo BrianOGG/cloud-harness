@@ -150,6 +150,7 @@ export default function App() {
   const [models, setModels] = useState<ModelOption[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
+  const [connectionRevision, setConnectionRevision] = useState(0);
   const [draftPreferences, setDraftPreferences] = useStored<SessionPreferences>(DRAFT_PREFERENCES_KEY, DEFAULT_PREFERENCES);
   const [loadedPreferences, setLoadedPreferences] = useState<{ sessionId: string; value: SessionPreferences } | null>(null);
   const [savingPreferences, setSavingPreferences] = useState(false);
@@ -199,7 +200,7 @@ export default function App() {
   const sessionRevision = sessionSummary ? `${sessionSummary.updated_at}:${sessionSummary.run_count}:${sessionSummary.latest_run_at}:${sessionSummary.latest_run_status}` : '';
   const latestRun = [...activeRuns].reverse().find((run) => !run.parent_id) || activeRuns[activeRuns.length - 1] || null;
   const followKey = useMemo(() => activeRuns.filter(isActive).map((run) => run.id).join(','), [activeRuns]);
-  const historyRevision = `${sessionRevision}|${activeRuns.map((run) => `${run.id}:${run.version}:${run.status}:${events[run.id]?.at(-1)?.seq || 0}`).join('|')}`;
+  const historyRevision = `${connectionRevision}|${sessionRevision}|${activeRuns.map((run) => `${run.id}:${run.version}:${run.status}:${events[run.id]?.at(-1)?.seq || 0}`).join('|')}`;
   const history = useSessionMessages(activeSession, historyRevision, forgetMissingSession);
   const sending = pending !== null;
   const optimistic = pending && pending.sessionId === activeSession && !history.messages.some((message) => message.kind === 'input' && message.run_id === pending.runId) ? pending : null;
@@ -278,7 +279,7 @@ export default function App() {
       else setError('会话偏好加载失败：' + errorText(reason));
     });
     return () => { cancelled = true; };
-  }, [activeSession, forgetMissingSession]);
+  }, [activeSession, forgetMissingSession, connectionRevision]);
 
   const changePreferences = async (value: SessionPreferences) => {
     const sessionId = activeSession;
@@ -401,7 +402,7 @@ export default function App() {
       else setError(`运行状态加载失败：${errorText(reason)}`);
     });
     return () => { stopped = true; };
-  }, [activeSession, sessionRevision, refreshRuns, forgetMissingSession]);
+  }, [activeSession, sessionRevision, refreshRuns, forgetMissingSession, connectionRevision]);
 
   // Follow every run of the open session that has not finished: one event
   // stream each, plus a poll of the run view once a second.
@@ -829,7 +830,12 @@ export default function App() {
         </>}
 
         {view === 'observability' && <div className="page-scroll"><Observability onOpenRun={(runId) => void openRun(runId)} /></div>}
-        {view === 'settings' && <div className="page-scroll"><Settings onModelsChanged={refreshModels} onBack={() => showPage('chat')} /></div>}
+        {view === 'settings' && <div className="page-scroll"><Settings onModelsChanged={refreshModels} onBack={() => showPage('chat')} onConnected={() => {
+          setError('');
+          setConnectionRevision(value => value + 1);
+          void refreshModels();
+          void refreshSessions().catch(reason => setError(errorText(reason)));
+        }} /></div>}
         {inExtensions && <div className="page-scroll"><div className="page-inner settings-page extensions-page">
           <div className="extension-bar">
             <nav aria-label="扩展类型" className="extension-nav">

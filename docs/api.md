@@ -321,7 +321,7 @@ and contain no run data. Navigation to an
 app route under `/ui/` returns the same `index.html` with `Cache-Control: no-store`.
 
 The browser calls the real `/v1/` API on the same origin. If the server
-requires a token, configure it for that origin in browser storage. The Web UI reads
+requires a token, open **设置 → 服务连接** to verify it and save it for that origin. The Web UI reads
 `cloud-harness.http-token` from `localStorage` and sends `Authorization: Bearer <token>`
 with API requests, including the event stream. Without a token, the page still
 opens and protected API requests return 401. A reverse proxy serving the Web UI
