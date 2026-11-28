@@ -10,10 +10,14 @@ import (
 )
 
 func TestMCPDesktopOAuthSettingsRoundTrip(t *testing.T) {
-	testMCPOAuthSettingsRoundTrip(t, true)
+	testMCPOAuthSettingsRoundTrip(t, true, "")
 }
 
-func testDesktopBrowserLaunch(t *testing.T, handler http.Handler, host string, first *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+func TestMCPDesktopOAuthAfterPortChange(t *testing.T) {
+	testMCPOAuthSettingsRoundTrip(t, true, "127.0.0.1:19420")
+}
+
+func testDesktopBrowserLaunch(t *testing.T, handler http.Handler, host, savedHost string, first *httptest.ResponseRecorder) *httptest.ResponseRecorder {
 	t.Helper()
 	const authorize = "/v1/mcp/servers/svc/authorize"
 	const bearer = "Bearer local-harness-bearer"
@@ -43,6 +47,14 @@ func testDesktopBrowserLaunch(t *testing.T, handler http.Handler, host string, f
 		return result.URL
 	}
 	path := launchPath(first)
+	if host != savedHost {
+		if w := call("POST", origin+authorize, "", bearer); w.Code != 400 {
+			t.Fatal("web authorization accepted a different callback port")
+		}
+		if w := call("POST", "http://"+savedHost+authorize, desktop, bearer); w.Code != 400 {
+			t.Fatal("desktop authorization accepted a Host other than the active listener")
+		}
+	}
 	for _, tc := range []struct {
 		method, target, body, auth string
 		status                     int
@@ -74,11 +86,11 @@ func testDesktopBrowserLaunch(t *testing.T, handler http.Handler, host string, f
 		path, body string
 		status     int
 	}{
-		{authorize, desktop, 200},
-		{authorize, "", 200},
-		{"/v1/mcp/servers/svc/disconnect", "", 204},
+		{origin + authorize, desktop, 200},
+		{"http://" + savedHost + authorize, "", 200},
+		{origin + "/v1/mcp/servers/svc/disconnect", "", 204},
 	} {
-		if w := call("POST", origin+action.path, action.body, bearer); w.Code != action.status {
+		if w := call("POST", action.path, action.body, bearer); w.Code != action.status {
 			t.Fatalf("could not change transaction: %d", w.Code)
 		}
 		if w := call("GET", origin+path, "", ""); w.Code != 400 || len(w.Result().Cookies()) != 0 || w.Header().Get("Location") != "" {

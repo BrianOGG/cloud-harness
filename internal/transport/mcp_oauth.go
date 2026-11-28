@@ -33,9 +33,9 @@ type mcpOAuth struct {
 	pending                     *pendingOAuth
 }
 type pendingOAuth struct {
-	state, verifier, tokenURL string
-	requireIssuer             bool
-	expires                   time.Time
+	state, verifier, tokenURL, redirectURI string
+	requireIssuer                          bool
+	expires                                time.Time
 }
 
 func randomOAuthValue() string {
@@ -150,7 +150,7 @@ func getMetadata(ctx context.Context, locations []string, out any) error {
 	}
 	return errors.New("OAuth metadata unavailable; check configured resource and issuer")
 }
-func (a *mcpOAuth) Begin(ctx context.Context) (location, state string, err error) {
+func (a *mcpOAuth) Begin(ctx context.Context, redirectURI string) (location, state string, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.pending = nil
@@ -197,9 +197,9 @@ func (a *mcpOAuth) Begin(ctx context.Context) (location, state string, err error
 	if !slices.Contains(meta.PKCE, "S256") {
 		return "", "", errors.New("OAuth server must advertise S256 PKCE")
 	}
-	p := &pendingOAuth{state: randomOAuthValue(), verifier: randomOAuthValue(), tokenURL: meta.Token, expires: time.Now().Add(5 * time.Minute), requireIssuer: meta.RequireIssuer}
+	p := &pendingOAuth{state: randomOAuthValue(), verifier: randomOAuthValue(), tokenURL: meta.Token, redirectURI: redirectURI, expires: time.Now().Add(5 * time.Minute), requireIssuer: meta.RequireIssuer}
 	challenge := sha256.Sum256([]byte(p.verifier))
-	form := url.Values{"response_type": {"code"}, "client_id": {a.cfg.ClientID}, "redirect_uri": {a.cfg.RedirectURI}, "resource": {a.resource}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "state": {p.state}}
+	form := url.Values{"response_type": {"code"}, "client_id": {a.cfg.ClientID}, "redirect_uri": {p.redirectURI}, "resource": {a.resource}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "state": {p.state}}
 	scope := a.challengeScope
 	if scope == "" {
 		scope = strings.Join(a.cfg.Scopes, " ")
@@ -222,11 +222,11 @@ func (a *mcpOAuth) Finish(ctx context.Context, state, code, issuer, host string)
 		return false, nil
 	}
 	a.pending = nil // consume even denied/failed attempts
-	redirect, _ := config.ParseMCPEndpoint(a.cfg.RedirectURI)
-	if !time.Now().Before(p.expires) || code == "" || !strings.EqualFold(host, redirect.Host) || ((issuer != "" || p.requireIssuer) && issuer != a.cfg.Issuer) {
+	redirect, err := config.ParseMCPEndpoint(p.redirectURI)
+	if err != nil || !time.Now().Before(p.expires) || code == "" || !strings.EqualFold(host, redirect.Host) || ((issuer != "" || p.requireIssuer) && issuer != a.cfg.Issuer) {
 		return true, errors.New("OAuth authorization expired, denied or mismatched; authorize again")
 	}
-	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {a.cfg.RedirectURI}, "code_verifier": {p.verifier}}
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {p.redirectURI}, "code_verifier": {p.verifier}}
 	return true, a.exchange(ctx, p.tokenURL, form)
 }
 

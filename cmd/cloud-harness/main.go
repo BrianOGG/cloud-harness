@@ -456,8 +456,10 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer func() { _ = listener.Close() }()
+	var desktopAddr string
 	if *desktop {
-		cfg.ListenAddr = listener.Addr().String()
+		desktopAddr = listener.Addr().String()
+		cfg.ListenAddr = desktopAddr
 	}
 	mgr, db, err := openRunManager(ctx, cfg, c.workspace, *useWorktree)
 	if err != nil {
@@ -490,6 +492,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Manager:   mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Doctor: diagnostics.doctor,
 		MCP:          mcpSet,
 		MCPFile:      config.ActiveMCPFile(providerStore.Directory),
+		DesktopAddr:  desktopAddr,
 		LoopbackBind: loopback, AllowedHosts: cfg.HTTPAllowedHosts,
 	}).NewHTTPServer(cfg.ListenAddr)
 	errCh := make(chan error, 1)

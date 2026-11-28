@@ -60,6 +60,8 @@ type Server struct {
 	Doctor            http.HandlerFunc
 	MCP               *tools.MCPSet
 	MCPFile           config.MCPFile
+	// DesktopAddr is the bound native helper socket, supplied after Listen.
+	DesktopAddr string
 	// LoopbackBind is set when the listener is bound to a loopback address.
 	// The Host header must then name a loopback address or an AllowedHosts entry.
 	LoopbackBind bool

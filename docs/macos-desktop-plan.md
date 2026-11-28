@@ -32,7 +32,7 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 
 1. **服务启动和退出。** 桌面启动先绑定 `127.0.0.1:0`，通过父子进程专用管道报告实际端口、协议版本和就绪状态，再访问受保护的 API 验证服务身份。每次启动生成独立凭据，只向本窗口主框架的同源 API 提供内存中的授权。外链交给系统浏览器。关窗、退出、崩溃分别测试；正常退出沿用现有优雅停止语义，重连时按持久事件序号补读。
 2. **项目与凭据。** 以项目规范路径关联数据库和最近会话，优先识别已有 CLI 项目的数据库。桌面配置及日志放在用户的 Application Support 和 Logs 目录；检测共享配置的写入冲突。模型密钥交给 Keychain，Go 配置保存引用。现有文件中的密钥由用户选择迁移，验证新凭据可用后再清理旧值。目录访问被拒或工作区已移动时，让用户重新选择并验证项目身份。[Keychain Services](https://developer.apple.com/documentation/security/keychain_services)
-3. **MCP 登录和本地工具。** 现有 OAuth 流程同时校验 state、浏览器 Cookie 和 PKCE。系统浏览器和 WKWebView 的 Cookie 容器独立。原型要先用一次性启动票据在系统认证浏览器中建立会话，再让 Go 处理已登记的回调，应用随后读取连接状态。对要求固定回调端口的服务使用预注册的专用回调监听，端口冲突时显示可操作的诊断。覆盖用户取消、过期和二次授权。Finder 启动下通过用户选择的可执行文件定位 stdio 服务，沿用工具审批和工作区沙箱。[ASWebAuthenticationSession](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession)
+3. **MCP 登录和本地工具。** 桌面端通过一次性启动票据在系统浏览器设置状态 Cookie。助手使用本次启动的监听端口生成回调，例如 `http://127.0.0.1:49152/v1/mcp/oauth/callback`。授权服务器须支持 RFC 8252 的回环 IP 动态端口；重启后无需编辑 MCP 配置。仅接受预注册固定端口的服务请使用固定地址的 Web 端。助手校验 state、Cookie 和 PKCE，应用随后读取连接状态。Finder 启动下通过用户选择的可执行文件定位 stdio 服务，沿用工具审批和工作区沙箱。[RFC 8252 §7.3](https://www.rfc-editor.org/rfc/rfc8252#section-7.3)
 
 ## 后续分发验收
 

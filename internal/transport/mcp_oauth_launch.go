@@ -35,7 +35,7 @@ func (s *Server) mcpAuthorize(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "桌面授权需要本地助手令牌。"})
 			return
 		}
-		ticket, err := s.MCP.BeginDesktopOAuth(r.Context(), name, r.Host, requestScheme(r))
+		ticket, err := s.MCP.BeginDesktopOAuth(r.Context(), name, r.Host, requestScheme(r), s.DesktopAddr)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return

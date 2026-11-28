@@ -160,13 +160,13 @@ func TestRemoteMCPAuthBoundaries(t *testing.T) {
 	if s.Status()[0].State != tools.MCPStateFailed {
 		t.Fatal("redirect was accepted")
 	}
-	a := mcpOAuth{pending: &pendingOAuth{state: "expired", expires: time.Now().Add(-time.Minute)}, cfg: config.MCPOAuthConfig{RedirectURI: "http://localhost" + mcpCallbackPath}}
+	a := mcpOAuth{pending: &pendingOAuth{state: "expired", expires: time.Now().Add(-time.Minute), redirectURI: "http://localhost" + mcpCallbackPath}}
 	if matched, err := a.Finish(context.Background(), "expired", "code", "", "localhost"); !matched || err == nil || a.pending != nil {
 		t.Fatal("expired state accepted")
 	}
 	a.metadataURL = target.URL
 	a.resource = redirect.URL
-	if _, _, err := a.Begin(context.Background()); err == nil {
+	if _, _, err := a.Begin(context.Background(), "http://localhost"+mcpCallbackPath); err == nil {
 		t.Fatal("accepted unpinned metadata origin")
 	}
 }

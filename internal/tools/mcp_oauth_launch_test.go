@@ -6,7 +6,25 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/BrianOGG/cloud-harness/internal/config"
 )
+
+func TestDesktopOAuthCanOnlyChangeLoopbackPort(t *testing.T) {
+	const active = "127.0.0.1:52000"
+	for _, registered := range []string{
+		"http://localhost:51000" + config.MCPOAuthCallbackPath,
+		"http://127.0.0.2:51000" + config.MCPOAuthCallbackPath,
+		"https://example.invalid" + config.MCPOAuthCallbackPath,
+		"https://127.0.0.1:51000" + config.MCPOAuthCallbackPath,
+		"http://127.0.0.1:51000/other/callback",
+		"http://127.0.0.1:51000" + config.MCPOAuthCallbackPath + "?extra=1",
+	} {
+		if _, _, err := oauthRedirectURI(registered, active, "http", active); err == nil {
+			t.Errorf("accepted a difference beyond the loopback port: %s", registered)
+		}
+	}
+}
 
 func TestOAuthLaunchExpiryAndConcurrentUse(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

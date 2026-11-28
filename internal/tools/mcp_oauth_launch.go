@@ -5,8 +5,11 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"errors"
+	"net/netip"
 	"strings"
 	"time"
+
+	"github.com/BrianOGG/cloud-harness/internal/config"
 )
 
 // A server has at most one pending PKCE transaction and one browser handoff.
@@ -15,12 +18,35 @@ type oauthLaunch struct {
 	expires                               time.Time
 }
 
-func (s *MCPSet) BeginDesktopOAuth(ctx context.Context, name, host, scheme string) (string, error) {
+func (s *MCPSet) BeginDesktopOAuth(ctx context.Context, name, host, scheme, desktopAddr string) (string, error) {
 	if scheme != "http" && scheme != "https" {
 		return "", errors.New("invalid desktop callback scheme")
 	}
-	ticket, _, _, err := s.beginOAuth(ctx, name, host, scheme)
+	ticket, _, _, err := s.beginOAuth(ctx, name, host, scheme, desktopAddr)
 	return ticket, err
+}
+
+func oauthRedirectURI(registered, host, desktopScheme, desktopAddr string) (uri string, secure bool, err error) {
+	mismatch := errors.New("open Settings at the configured OAuth callback origin")
+	u, err := config.ParseMCPEndpoint(registered)
+	if err != nil || (desktopScheme != "" && (u.Scheme != desktopScheme || u.EscapedPath() != config.MCPOAuthCallbackPath)) {
+		return "", false, mismatch
+	}
+	if desktopAddr != "" {
+		// RFC 8252 permits only the port of the registered loopback IP redirect
+		// to vary. Take that port from the helper listener, never from Host.
+		addr, err := netip.ParseAddrPort(desktopAddr)
+		if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 || desktopScheme != "http" ||
+			host != desktopAddr || u.Hostname() != addr.Addr().String() {
+			return "", false, mismatch
+		}
+		u.Host = desktopAddr
+		return u.String(), false, nil
+	}
+	if !strings.EqualFold(u.Host, host) {
+		return "", false, mismatch
+	}
+	return registered, u.Scheme == "https", nil
 }
 
 func (srv *mcpServer) issueLaunch(location, state, scheme, host string) string {

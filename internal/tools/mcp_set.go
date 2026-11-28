@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -50,7 +49,7 @@ type RemoteMCPServer struct {
 	OAuth MCPAuthorization
 }
 type MCPAuthorization interface {
-	Begin(context.Context) (location, state string, err error)
+	Begin(ctx context.Context, redirectURI string) (location, state string, err error)
 	Finish(ctx context.Context, state, code, issuer, host string) (matched bool, err error)
 	Forget()
 }
@@ -372,10 +371,10 @@ func (s *MCPSet) Disconnect(name string) error {
 	return nil
 }
 func (s *MCPSet) BeginOAuth(ctx context.Context, name, host string) (location, state string, secureCookie bool, err error) {
-	return s.beginOAuth(ctx, name, host, "")
+	return s.beginOAuth(ctx, name, host, "", "")
 }
 
-func (s *MCPSet) beginOAuth(ctx context.Context, name, host, desktopScheme string) (location, state string, secureCookie bool, err error) {
+func (s *MCPSet) beginOAuth(ctx context.Context, name, host, desktopScheme, desktopAddr string) (location, state string, secureCookie bool, err error) {
 	srv, err := s.named(name)
 	if err != nil {
 		return "", "", false, err
@@ -385,21 +384,18 @@ func (s *MCPSet) beginOAuth(ctx context.Context, name, host, desktopScheme strin
 	if srv.closed || srv.remote.OAuth == nil {
 		return "", "", false, errors.New("OAuth is unavailable for this server")
 	}
-	redirect, err := config.ParseMCPEndpoint(srv.cfg.OAuth.RedirectURI)
-	if err != nil || !strings.EqualFold(redirect.Host, host) {
-		return "", "", false, errors.New("open Settings at the configured OAuth callback origin")
-	}
-	if desktopScheme != "" && (redirect.Scheme != desktopScheme || redirect.EscapedPath() != config.MCPOAuthCallbackPath) {
-		return "", "", false, errors.New("open Settings at the configured OAuth callback origin")
+	redirectURI, secureCookie, err := oauthRedirectURI(srv.cfg.OAuth.RedirectURI, host, desktopScheme, desktopAddr)
+	if err != nil {
+		return "", "", false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	srv.launch.Store(nil)
-	location, state, err = srv.remote.OAuth.Begin(ctx)
+	location, state, err = srv.remote.OAuth.Begin(ctx, redirectURI)
 	if err == nil && desktopScheme != "" {
-		return srv.issueLaunch(location, state, redirect.Scheme, redirect.Host), "", redirect.Scheme == "https", nil
+		return srv.issueLaunch(location, state, desktopScheme, host), "", secureCookie, nil
 	}
-	return location, state, redirect.Scheme == "https", err
+	return location, state, secureCookie, err
 }
 func (s *MCPSet) FinishOAuth(ctx context.Context, state, code, issuer, host string) error {
 	if s != nil && state != "" {

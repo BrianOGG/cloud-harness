@@ -21,12 +21,16 @@ import (
 // Exercise the browser callback against a loopback resource and public OAuth
 // client, with deterministic token expiry and a rotating refresh credential.
 func TestMCPOAuthSettingsRoundTrip(t *testing.T) {
-	testMCPOAuthSettingsRoundTrip(t, false)
+	testMCPOAuthSettingsRoundTrip(t, false, "")
 }
 
-func testMCPOAuthSettingsRoundTrip(t *testing.T, desktop bool) {
+func testMCPOAuthSettingsRoundTrip(t *testing.T, desktop bool, savedHost string) {
 	const host = "127.0.0.1:19421"
 	const redirect = "http://" + host + mcpCallbackPath
+	if savedHost == "" {
+		savedHost = host
+	}
+	registered := "http://" + savedHost + mcpCallbackPath
 	const access = "fixture-access-one"
 	const renewed = "fixture-access-two"
 	const refresh = "fixture-refresh-one"
@@ -102,10 +106,14 @@ func testMCPOAuthSettingsRoundTrip(t *testing.T, desktop bool) {
 			t.Error("unexpected MCP method")
 		}
 	})
-	cfg := config.MCPServerConfig{Name: "svc", URL: resource, OAuth: &config.MCPOAuthConfig{Issuer: issuer, ClientID: "public", RedirectURI: redirect}}
+	cfg := config.MCPServerConfig{Name: "svc", URL: resource, OAuth: &config.MCPOAuthConfig{Issuer: issuer, ClientID: "public", RedirectURI: registered}}
 	set := tools.StartMCPConnections(context.Background(), nil, []config.MCPServerConfig{cfg}, time.Second, NewRemoteMCPServer)
 	defer func() { _ = set.Close() }()
-	handler := (&Server{MCP: set, Token: "local-harness-bearer", LoopbackBind: true}).Handler()
+	server := &Server{MCP: set, Token: "local-harness-bearer", LoopbackBind: true}
+	if desktop {
+		server.DesktopAddr = host
+	}
+	handler := server.Handler()
 	call := func(method, path string, authorized bool, cookie *http.Cookie) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "http://"+host+path, nil)
 		if desktop && method == "POST" && path == "/v1/mcp/servers/svc/authorize" {
@@ -139,7 +147,7 @@ func testMCPOAuthSettingsRoundTrip(t *testing.T, desktop bool) {
 		t.Fatalf("start status %d", w.Code)
 	}
 	if desktop {
-		w = testDesktopBrowserLaunch(t, handler, host, w)
+		w = testDesktopBrowserLaunch(t, handler, host, savedHost, w)
 		start.URL = w.Header().Get("Location")
 	}
 	u, _ := url.Parse(start.URL)
@@ -161,6 +169,9 @@ func testMCPOAuthSettingsRoundTrip(t *testing.T, desktop bool) {
 	}
 	if call("GET", callback, false, cookie).Code != 200 || exchanges.Load() != 1 || refreshes.Load() != 1 {
 		t.Fatal("OAuth callback or refresh failed")
+	}
+	if cfg, ok := set.Configuration("svc"); !ok || cfg.OAuth.RedirectURI != registered {
+		t.Fatal("authorization changed the configured callback URI")
 	}
 	if call("GET", callback, false, cookie).Code != 400 || exchanges.Load() != 1 {
 		t.Fatal("reused callback")
