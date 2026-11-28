@@ -38,16 +38,7 @@ func (s *Server) mcpRoutes(mux *http.ServeMux) {
 		}
 		w.WriteHeader(204)
 	})
-	mux.HandleFunc("POST /v1/mcp/servers/{name}/authorize", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		location, state, secure, err := s.MCP.BeginOAuth(r.Context(), r.PathValue("name"), r.Host)
-		if err != nil {
-			writeJSON(w, 400, map[string]string{"error": err.Error()})
-			return
-		}
-		http.SetCookie(w, &http.Cookie{Name: mcpCookie, Value: state, Path: mcpCallbackPath, HttpOnly: true, Secure: secure || r.TLS != nil, SameSite: http.SameSiteLaxMode, MaxAge: 300})
-		writeJSON(w, 200, map[string]string{"url": location})
-	})
+	mux.HandleFunc("POST /v1/mcp/servers/{name}/authorize", s.mcpAuthorize)
 }
 
 func (s *Server) mcpCallback(w http.ResponseWriter, r *http.Request) {

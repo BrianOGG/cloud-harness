@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
@@ -80,6 +81,7 @@ func (r *remoteInventory) available() bool {
 
 type mcpServer struct {
 	mu              sync.Mutex
+	launch          atomic.Pointer[oauthLaunch]
 	cfg             config.MCPServerConfig
 	remote          RemoteMCPServer
 	adapter         MCPConnection
@@ -362,6 +364,7 @@ func (s *MCPSet) Disconnect(name string) error {
 	}
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
+	srv.launch.Store(nil)
 	s.disconnect(srv)
 	if srv.remote.OAuth != nil {
 		srv.remote.OAuth.Forget()
@@ -369,6 +372,10 @@ func (s *MCPSet) Disconnect(name string) error {
 	return nil
 }
 func (s *MCPSet) BeginOAuth(ctx context.Context, name, host string) (location, state string, secureCookie bool, err error) {
+	return s.beginOAuth(ctx, name, host, "")
+}
+
+func (s *MCPSet) beginOAuth(ctx context.Context, name, host, desktopScheme string) (location, state string, secureCookie bool, err error) {
 	srv, err := s.named(name)
 	if err != nil {
 		return "", "", false, err
@@ -382,9 +389,16 @@ func (s *MCPSet) BeginOAuth(ctx context.Context, name, host string) (location, s
 	if err != nil || !strings.EqualFold(redirect.Host, host) {
 		return "", "", false, errors.New("open Settings at the configured OAuth callback origin")
 	}
+	if desktopScheme != "" && (redirect.Scheme != desktopScheme || redirect.EscapedPath() != config.MCPOAuthCallbackPath) {
+		return "", "", false, errors.New("open Settings at the configured OAuth callback origin")
+	}
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
+	srv.launch.Store(nil)
 	location, state, err = srv.remote.OAuth.Begin(ctx)
+	if err == nil && desktopScheme != "" {
+		return srv.issueLaunch(location, state, redirect.Scheme, redirect.Host), "", redirect.Scheme == "https", nil
+	}
 	return location, state, redirect.Scheme == "https", err
 }
 func (s *MCPSet) FinishOAuth(ctx context.Context, state, code, issuer, host string) error {
@@ -410,6 +424,9 @@ func (s *MCPSet) finishOAuth(ctx context.Context, srv *mcpServer, state, code, i
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	matched, err := srv.remote.OAuth.Finish(ctx, state, code, issuer, host)
+	if matched {
+		srv.launch.Store(nil)
+	}
 	if matched && err == nil {
 		err = s.connectLocked(ctx, srv)
 	}
@@ -419,6 +436,7 @@ func (s *MCPSet) stopServer(srv *mcpServer) {
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
 	srv.closed = true
+	srv.launch.Store(nil)
 	s.disconnect(srv)
 	if srv.remote.OAuth != nil {
 		srv.remote.OAuth.Forget()

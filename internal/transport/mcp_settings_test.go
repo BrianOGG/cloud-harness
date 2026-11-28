@@ -21,6 +21,10 @@ import (
 // Exercise the browser callback against a loopback resource and public OAuth
 // client, with deterministic token expiry and a rotating refresh credential.
 func TestMCPOAuthSettingsRoundTrip(t *testing.T) {
+	testMCPOAuthSettingsRoundTrip(t, false)
+}
+
+func testMCPOAuthSettingsRoundTrip(t *testing.T, desktop bool) {
 	const host = "127.0.0.1:19421"
 	const redirect = "http://" + host + mcpCallbackPath
 	const access = "fixture-access-one"
@@ -104,6 +108,10 @@ func TestMCPOAuthSettingsRoundTrip(t *testing.T) {
 	handler := (&Server{MCP: set, Token: "local-harness-bearer", LoopbackBind: true}).Handler()
 	call := func(method, path string, authorized bool, cookie *http.Cookie) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "http://"+host+path, nil)
+		if desktop && method == "POST" && path == "/v1/mcp/servers/svc/authorize" {
+			r = httptest.NewRequest(method, "http://"+host+path, strings.NewReader(`{"desktop":true}`))
+			r.Header.Set("Content-Type", "application/json")
+		}
 		if authorized {
 			r.Header.Set("Authorization", "Bearer local-harness-bearer")
 		}
@@ -130,7 +138,14 @@ func TestMCPOAuthSettingsRoundTrip(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &start) != nil {
 		t.Fatalf("start status %d", w.Code)
 	}
+	if desktop {
+		w = testDesktopBrowserLaunch(t, handler, host, w)
+		start.URL = w.Header().Get("Location")
+	}
 	u, _ := url.Parse(start.URL)
+	if u.Scheme+"://"+u.Host+u.Path != remote.URL+"/authorize" || u.Query().Has("ticket") {
+		t.Fatal("incorrect upstream authorization endpoint")
+	}
 	q := u.Query()
 	challenge.Store(q.Get("code_challenge"))
 	if q.Get("state") == "" || q.Get("code_challenge") == "" || q.Get("resource") != resource || q.Get("scope") != "tool.read" || q.Get("code_challenge_method") != "S256" || q.Get("redirect_uri") != redirect || q.Has("code_verifier") {

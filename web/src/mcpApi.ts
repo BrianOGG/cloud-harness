@@ -29,5 +29,10 @@ export const mcpApi = {
   list: (signal?: AbortSignal) => req<MCPServer[]>('/v1/mcp/servers', { signal }),
   connect: (name: string) => req<void>(endpoint(name) + '/connect', { method: 'POST' }),
   disconnect: (name: string) => req<void>(endpoint(name) + '/disconnect', { method: 'POST' }),
-  authorize: (name: string) => req<{ url: string }>(endpoint(name) + '/authorize', { method: 'POST' }),
+  authorize: (name: string) => req<{ url: string }>(endpoint(name) + '/authorize', {
+    method: 'POST',
+    body: '__cloudHarnessDesktopToken' in window && window.__cloudHarnessDesktopToken
+      ? JSON.stringify({ desktop: true })
+      : undefined,
+  }),
 };
