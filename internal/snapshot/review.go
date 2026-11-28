@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,37 @@ type captureWindow struct {
 	run, batch  string
 	first, last int
 	records     int
+}
+
+// Dispatches in one run have an execution order. On older captures use that
+// order only for comparisons within the run, never to separate two writers.
+func dispatchStart(rec storage.WorkspaceSnapshot) time.Time {
+	if rec.CaptureStartedAt.IsZero() {
+		return rec.CreatedAt
+	}
+	return rec.CaptureStartedAt
+}
+
+// Closed intervals. A zero start is unbounded below. Missing ends are
+// excluded from ends, so those intervals never count as already finished.
+type captureIntervals struct{ starts, ends []time.Time }
+
+func (c *captureIntervals) add(start, end time.Time) {
+	c.starts = append(c.starts, start)
+	if !end.IsZero() {
+		c.ends = append(c.ends, end)
+	}
+}
+
+func (c *captureIntervals) sort() {
+	slices.SortFunc(c.starts, time.Time.Compare)
+	slices.SortFunc(c.ends, time.Time.Compare)
+}
+
+func (c *captureIntervals) overlapping(start, end time.Time) int {
+	started := sort.Search(len(c.starts), func(i int) bool { return c.starts[i].After(end) })
+	finished := sort.Search(len(c.ends), func(i int) bool { return !c.ends[i].Before(start) })
+	return started - finished
 }
 
 func captureLabel(rec storage.WorkspaceSnapshot) (batch, attempt, phase string, number int, ok bool) {
@@ -58,20 +90,47 @@ func ReviewPairs(records []storage.WorkspaceSnapshot, runID, workspaceID, path s
 		hasDispatch, dispatchSinceCheckpoint bool
 	}
 	checkpoints := map[string]*checkpointHistory{}
-	depth := make([]int, len(records)+1)
-	for i, rec := range records {
-		if rec.CreatedAt.IsZero() || (i > 0 && rec.CreatedAt.Before(records[i-1].CreatedAt)) {
-			runBounds = nil // Index order alone is safe when capture times are unknown.
+	type lifetime struct{ start, end time.Time }
+	lifetimes := map[string]lifetime{}
+	bounds := func(id string) lifetime {
+		b, ok := lifetimes[id]
+		if !ok && id != "" && runBounds != nil {
+			b.start, b.end = runBounds(id)
+			lifetimes[id] = b
 		}
+		return b
+	}
+	// A legacy timestamp dates the completed tree. Run creation is a safe
+	// lower bound for its capture, even if a foreign write happened during add.
+	startOf := func(rec storage.WorkspaceSnapshot) time.Time {
+		if !rec.CaptureStartedAt.IsZero() {
+			return rec.CaptureStartedAt
+		}
+		if t := bounds(rec.RunID).start; !t.After(rec.CreatedAt) {
+			return t
+		}
+		return time.Time{}
+	}
+	var local, foreign captureIntervals
+	var previous time.Time
+	for i, rec := range records {
 		if rec.WorkspaceID != workspaceID || (rec.WorkspacePath != "" && rec.WorkspacePath != path) {
 			continue
 		}
+		if rec.CreatedAt.IsZero() || rec.CreatedAt.Before(previous) || rec.CaptureStartedAt.After(rec.CreatedAt) {
+			return nil, true
+		}
+		previous = rec.CreatedAt
 		rec.WorkspacePath = path
+		// Separate processes can finish their captures in a different order
+		// from when they started. Include even a foreign checkpoint's reads.
+		if rec.RunID != runID && !rec.CaptureStartedAt.IsZero() {
+			foreign.add(rec.CaptureStartedAt, rec.CreatedAt)
+		}
 		batch, attempt, phase, n, ok := captureLabel(rec)
 		if !ok {
-			if rec.RunID != runID {
-				depth[i]++
-				depth[i+1]--
+			if rec.RunID != runID && rec.CaptureStartedAt.IsZero() {
+				foreign.add(startOf(rec), rec.CreatedAt)
 			}
 			continue
 		}
@@ -92,8 +151,7 @@ func ReviewPairs(records []storage.WorkspaceSnapshot, runID, workspaceID, path s
 					incomplete = true
 				} else {
 					start := max(h.last, h.first)
-					depth[start]++
-					depth[i+1]--
+					foreign.add(startOf(records[start]), rec.CreatedAt)
 				}
 			}
 			h.last, h.dispatchSinceCheckpoint = i, false
@@ -116,6 +174,25 @@ func ReviewPairs(records []storage.WorkspaceSnapshot, runID, workspaceID, path s
 		}
 	}
 
+	addForeign := func(first, last storage.WorkspaceSnapshot, missingPre, missingPost bool) {
+		start, end := startOf(first), last.CreatedAt
+		if missingPre || missingPost {
+			b := bounds(first.RunID)
+			if missingPre {
+				start = b.start
+				if start.After(dispatchStart(first)) {
+					start = time.Time{}
+				}
+			}
+			if missingPost {
+				end = b.end
+				if end.Before(last.CreatedAt) || b.start.After(dispatchStart(first)) {
+					end = time.Time{}
+				}
+			}
+		}
+		foreign.add(start, end)
+	}
 	for _, h := range checkpoints {
 		if h.hasDispatch {
 			continue
@@ -123,58 +200,42 @@ func ReviewPairs(records []storage.WorkspaceSnapshot, runID, workspaceID, path s
 		if h.run == runID {
 			incomplete = true
 		} else {
-			depth[h.first]++
-			depth[h.last+1]--
+			first, last := records[h.first], records[h.last]
+			addForeign(first, last, strings.HasSuffix(first.Label, "/post"), strings.HasSuffix(last.Label, "/pre"))
 		}
 	}
 	for _, w := range ordered {
-		first, last := w.first, w.last
-		if w.run != runID {
-			// Prefer a recorded rewind checkpoint. Without one, use the
-			// foreign run's lifetime if known. Equal times can overlap.
-			h := checkpoints[w.batch]
-			if w.Before.ID == "" {
-				first = 0
-				if h.first >= 0 && h.first < w.first {
-					first = h.first
-				} else if runBounds != nil {
-					start, _ := runBounds(w.run)
-					if !start.IsZero() && !records[w.first].CreatedAt.Before(start) {
-						first = sort.Search(len(records), func(i int) bool { return !records[i].CreatedAt.Before(start) })
-					}
-				}
-			}
-			if w.After.ID == "" {
-				last = len(records) - 1
-				if h.last > w.last {
-					last = h.last
-				} else if runBounds != nil {
-					start, end := runBounds(w.run)
-					if !end.IsZero() && !end.Before(records[w.last].CreatedAt) && !records[w.first].CreatedAt.Before(start) {
-						last = sort.Search(len(records), func(i int) bool { return records[i].CreatedAt.After(end) }) - 1
-					}
-				}
+		first, last := records[w.first], records[w.last]
+		if w.run == runID {
+			local.add(dispatchStart(first), last.CreatedAt)
+			continue
+		}
+		missingPre, missingPost := w.Before.ID == "", w.After.ID == ""
+		h := checkpoints[w.batch]
+		if missingPre && h.first >= 0 && h.first < w.first && records[h.first].Label == w.batch+"/pre" {
+			first, missingPre = records[h.first], false
+		}
+		if missingPost && h.last > w.last {
+			post := records[h.last]
+			// A concurrent checkpoint that merely finished later
+			// cannot establish that this execution had stopped.
+			if post.Label == w.batch+"/post" && post.CaptureStartedAt.After(last.CreatedAt) {
+				last, missingPost = post, false
 			}
 		}
-		depth[first]++
-		depth[last+1]--
+		addForeign(first, last, missingPre, missingPost)
 	}
-	// Prefix counts allow each complete pair to check for an overlapping
-	// execution (including an enclosing interval) in constant time.
-	active, overlaps := 0, 0
-	for i, delta := range depth {
-		active += delta
-		depth[i] = overlaps
-		if active > 1 {
-			overlaps++
-		}
-	}
+	local.sort()
+	foreign.sort()
 	for _, w := range ordered {
 		if w.run != runID {
 			continue
 		}
 		if w.records != 2 || w.Before.ID == "" || w.After.ID == "" ||
-			records[w.first].ID != w.Before.ID || depth[w.first] != depth[w.last+1] {
+			records[w.first].ID != w.Before.ID ||
+			(!w.After.CaptureStartedAt.IsZero() && w.After.CaptureStartedAt.Before(w.Before.CreatedAt)) ||
+			local.overlapping(dispatchStart(w.Before), w.After.CreatedAt) != 1 ||
+			foreign.overlapping(startOf(w.Before), w.After.CreatedAt) != 0 {
 			incomplete = true
 			continue
 		}

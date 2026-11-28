@@ -211,16 +211,17 @@ type TurnSummary struct {
 
 // WorkspaceSnapshot records one Git tree captured for a workspace.
 type WorkspaceSnapshot struct {
-	ID            string
-	RunID         string
-	WorkspaceID   string
-	WorkspacePath string
-	TreeOID       string
-	Label         string
-	EventSeq      *int64
-	FileCount     int64
-	TotalBytes    int64
-	CreatedAt     time.Time
+	ID               string
+	RunID            string
+	WorkspaceID      string
+	WorkspacePath    string
+	TreeOID          string
+	Label            string
+	EventSeq         *int64
+	FileCount        int64
+	TotalBytes       int64
+	CaptureStartedAt time.Time // Zero for trees captured before migration 016.
+	CreatedAt        time.Time
 }
 
 // HistoryCatalogEntry is a lightweight summary of one session history record.

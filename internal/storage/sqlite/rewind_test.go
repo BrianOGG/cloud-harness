@@ -182,6 +182,9 @@ func TestMigration005FromExisting004(t *testing.T) {
 	if err := old.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if rec, err := old.GetWorkspaceSnapshot(ctx, "sa"); err != nil || !rec.CaptureStartedAt.IsZero() || rec.CreatedAt.IsZero() {
+		t.Fatalf("legacy capture timestamps after migration: %+v, %v", rec, err)
+	}
 	for id, want := range map[string]string{"run_a": "ws_a", "run_b": "ws_b", "runXb": "ws_x"} {
 		run, err := old.GetRun(ctx, id)
 		if err != nil || run.WorkspaceID != want {
