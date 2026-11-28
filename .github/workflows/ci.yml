@@ -56,10 +56,21 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: sw_vers
+      - name: Verify real macOS runner and source revision
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test "$(uname -s)" = Darwin
+          sw_vers
+          uname -m
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git log -1 --format=fuller
+          system_profiler SPDisplaysDataType
       - name: Check skill management on the macOS filesystem
         run: go test ./internal/context -count=1 -run Skill
       - name: Build native desktop bundle
@@ -68,10 +79,24 @@ jobs:
         timeout-minutes: 3
         env:
           CLOUD_HARNESS_PROVIDER: mock
+          CLOUD_HARNESS_SMOKE_EVIDENCE: ${{ runner.temp }}/desktop-smoke
         run: |
+          set -o pipefail
+          mkdir -p "$CLOUD_HARNESS_SMOKE_EVIDENCE"
+          app="bin/macos/Cloud Harness.app"
+          codesign --verify --strict --deep --verbose=2 "$app"
+          codesign -d --verbose=4 "$app" 2>&1
+          file "$app/Contents/MacOS/CloudHarness" "$app/Contents/Helpers/cloud-harness"
           workspace="$(mktemp -d)/Workspace with spaces"
           mkdir -p "$workspace"
-          "bin/macos/Cloud Harness.app/Contents/MacOS/CloudHarness" --smoke-test "$workspace"
+          "$app/Contents/MacOS/CloudHarness" --smoke-test "$workspace" 2>&1 | tee "$CLOUD_HARNESS_SMOKE_EVIDENCE/smoke.log"
+      - name: Upload Mac-native desktop evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macOS-desktop-smoke-evidence
+          path: ${{ runner.temp }}/desktop-smoke
+          if-no-files-found: warn
       - name: Upload desktop app
         uses: actions/upload-artifact@v4
         with:

@@ -143,6 +143,17 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate {
             guard let self, self.live else { return }
             let stage = result as? String
             if stage == "done" { self.smokeSuccess?(); return }
+            if let stage, stage.hasPrefix("capture:") {
+                let name = String(stage.dropFirst("capture:".count))
+                DesktopSmoke.capture(name, view: self.view) { [weak self] success in
+                    guard let self, self.live else { return }
+                    guard success else { self.failed("无法截取桌面窗口：" + name); return }
+                    self.view.evaluateJavaScript("window.__cloudHarnessSmokeCaptured = '\(name)'") { [weak self] _, _ in
+                        self?.checkSmoke()
+                    }
+                }
+                return
+            }
             self.smokeStage = ["chat": "会话列表和输入框", "settings": "设置入口",
                                "mcp": "MCP 服务列表", "skills": "技能列表和文件导入"][stage ?? ""] ?? "加载页面"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.checkSmoke() }

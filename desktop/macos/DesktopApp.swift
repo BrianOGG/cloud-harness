@@ -30,7 +30,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if let smokeWorkspace {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in
                 guard let self else { return }
                 self.finishSmoke(false, "等待超时：" + (self.page?.smokeStage ?? "启动工作区服务"))
             }

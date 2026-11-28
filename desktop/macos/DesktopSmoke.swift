@@ -1,5 +1,7 @@
-// Opt-in checks run inside the packaged WebKit page. Exercise existing read-only
-// UI paths and observe their real HTTP responses, without starting a model run.
+import AppKit
+import WebKit
+
+// Opt-in CI automation of the packaged UI; no direct API writes or fake replies.
 enum DesktopSmoke {
     static let bootstrap = """
     {
@@ -18,25 +20,110 @@ enum DesktopSmoke {
             if (match) match.click();
             return Boolean(match);
         }
+        let step = 0;
+        window.__cloudHarnessSmokeCaptured = '';
+        const capture = name => window.__cloudHarnessSmokeCaptured === name;
+        const prompt = '云端 Mac 桌面验收：请确认聊天界面可以发送消息。';
         window.__cloudHarnessSmokeStep = () => {
             const main = document.querySelector('#root main');
             if (!main || !reads.has('/v1/sessions')) return 'chat';
-            if (main.querySelector('.composer')) {
-                navigate(['设置']);
+            if (step === 0 && main.querySelector('.welcome .composer textarea')) {
+                if (!capture('01-new-chat')) return 'capture:01-new-chat';
+                const input = main.querySelector('.composer textarea');
+                input.focus();
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, prompt);
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                step = 1;
+                return 'chat';
+            }
+            if (step === 1) {
+                const input = main.querySelector('.composer textarea');
+                const send = main.querySelector('button[aria-label="发送"]');
+                if (input?.value === prompt && send && !send.disabled) {
+                    send.click();
+                    step = 2;
+                }
+                return 'chat';
+            }
+            if (step === 2) {
+                const reply = main.querySelector('.turn-final');
+                const complete = main.textContent.includes('工作已完成');
+                if (!reply?.textContent.includes('Mock answer: ' + prompt) || !complete) return 'chat';
+                if (!capture('02-chat-completed')) return 'capture:02-chat-completed';
+                console.log('Desktop smoke: editable composer submitted; completed mock reply matched exactly');
+                if (navigate(['设置'])) step = 3;
                 return 'settings';
             }
-            if (main.querySelector('nav[aria-label="设置类别"]')) {
-                if (reads.has('/v1/providers')) navigate(['扩展']);
+            if (step === 3 && main.querySelector('nav[aria-label="设置类别"]')) {
+                if (reads.has('/v1/providers')) {
+                    if (!capture('03-settings')) return 'capture:03-settings';
+                    if (navigate(['扩展'])) step = 4;
+                }
                 return 'settings';
             }
-            if (main.querySelector('.skill-settings input[type=file]')) {
-                if (reads.has('/v1/skill-definitions')) navigate(['MCP 服务']);
+            if (step === 4 && main.querySelector('.skill-settings input[type=file]')) {
+                if (reads.has('/v1/skill-definitions')) {
+                    if (!capture('04-skills')) return 'capture:04-skills';
+                    if (navigate(['MCP 服务'])) step = 5;
+                }
                 return 'skills';
             }
-            if (main.querySelector('.mcp-settings') && reads.has('/v1/mcp/servers')
-                && reads.has('/v1/mcp/management')) return 'done';
+            if (step === 5 && main.querySelector('.mcp-settings') && reads.has('/v1/mcp/servers')
+                && reads.has('/v1/mcp/management')) {
+                if (!capture('05-mcp')) return 'capture:05-mcp';
+                return 'done';
+            }
             return 'mcp';
         };
     }
     """
+
+    // Try WindowServer first. A runner without Screen Recording permission may
+    // require the explicitly labelled AppKit + WKWebView snapshot fallback.
+    @MainActor
+    static func capture(_ name: String, view: WKWebView, completion: @escaping (Bool) -> Void) {
+        guard let directory = ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_EVIDENCE"],
+              let window = view.window else { completion(false); return }
+        let folder = URL(fileURLWithPath: directory, isDirectory: true)
+        do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        catch { completion(false); return }
+        let output = folder.appendingPathComponent(name + ".png")
+        let screen = window.screen
+        print("Desktop smoke capture: \(name); window=\(window.frame); screen=\(String(describing: screen?.frame)); scale=\(window.backingScaleFactor); appearance=\(window.effectiveAppearance.name.rawValue)")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-l", String(window.windowNumber), output.path]
+        do {
+            try process.run()
+            process.waitUntilExit()
+            if process.terminationStatus == 0, let image = NSImage(contentsOf: output), image.size.width > 100 {
+                print("Desktop smoke capture: \(name) source=WindowServer screencapture")
+                completion(true)
+                return
+            }
+        } catch { print("Desktop smoke screencapture unavailable: \(error)") }
+        guard let frame = window.contentView?.superview,
+              let bitmap = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else {
+            completion(false); return
+        }
+        frame.cacheDisplay(in: frame.bounds, to: bitmap)
+        let webRect = view.convert(view.bounds, to: frame)
+        view.takeSnapshot(with: nil) { snapshot, error in
+            guard let snapshot, error == nil else { completion(false); return }
+            let image = NSImage(size: frame.bounds.size)
+            image.lockFocus()
+            NSImage(cgImage: bitmap.cgImage!, size: frame.bounds.size).draw(in: frame.bounds)
+            snapshot.draw(in: webRect)
+            image.unlockFocus()
+            guard let tiff = image.tiffRepresentation, let result = NSBitmapImageRep(data: tiff),
+                  let png = result.representation(using: .png, properties: [:]) else {
+                completion(false); return
+            }
+            do {
+                try png.write(to: output)
+                print("Desktop smoke capture: \(name) source=AppKit frame cache + WKWebView.takeSnapshot; webRect=\(webRect)")
+                completion(true)
+            } catch { completion(false) }
+        }
+    }
 }
