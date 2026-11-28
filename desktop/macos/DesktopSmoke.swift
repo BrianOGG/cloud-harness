@@ -82,8 +82,12 @@ enum DesktopSmoke {
     // require the explicitly labelled AppKit + WKWebView snapshot fallback.
     @MainActor
     static func capture(_ name: String, view: WKWebView, completion: @escaping (Bool) -> Void) {
+        let stages: Set<String> = ["01-new-chat", "02-chat-completed", "03-settings", "04-skills", "05-mcp"]
+        guard stages.contains(name) else { completion(false); return }
+        // Existing command-line smoke callers need no screenshot directory.
         guard let directory = ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_EVIDENCE"],
-              let window = view.window else { completion(false); return }
+              !directory.isEmpty else { completion(true); return }
+        guard let window = view.window else { completion(false); return }
         let folder = URL(fileURLWithPath: directory, isDirectory: true)
         do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         catch { completion(false); return }

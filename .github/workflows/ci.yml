@@ -97,6 +97,14 @@ jobs:
           name: macOS-desktop-smoke-evidence
           path: ${{ runner.temp }}/desktop-smoke
           if-no-files-found: warn
+      - name: Check legacy smoke invocation without optional screenshots
+        timeout-minutes: 3
+        env:
+          CLOUD_HARNESS_PROVIDER: mock
+        run: |
+          workspace="$(mktemp -d)/Workspace without snapshots"
+          mkdir -p "$workspace"
+          env -u CLOUD_HARNESS_SMOKE_EVIDENCE "bin/macos/Cloud Harness.app/Contents/MacOS/CloudHarness" --smoke-test "$workspace"
       - name: Upload desktop app
         uses: actions/upload-artifact@v4
         with:
