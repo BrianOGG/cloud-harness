@@ -1,3 +1,4 @@
+import { Button } from './components/ui/button';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import type { CatalogModel, CustomProvider, ProviderProtocol } from './api';
@@ -5,16 +6,17 @@ import { errorText } from './format';
 import { Icon } from './Icon';
 import { ProjectMemories } from './ProjectMemory';
 import { HostConnection } from './HostConnection';
+import { SegmentedControl } from './components/ui/segmented-control';
 
+const sections = ['模型服务', '项目记忆', '服务连接'].map(value => ({ value, label: value }));
 const protocolNames: Record<ProviderProtocol, string> = { openai: 'OpenAI 兼容', anthropic: 'Anthropic', gemini: 'Gemini' };
 
 export function Settings({ onModelsChanged, onConnected, onBack }: { onModelsChanged: () => Promise<void>; onConnected?: () => void; onBack: () => void }) {
   const [section, setSection] = useState('模型服务');
   return <section className="page-inner settings-page" aria-label="设置">
     <div className="extension-bar">
-      <nav aria-label="设置类别" className="extension-nav">
-        {['模型服务', '项目记忆', '服务连接'].map(item => <button type="button" key={item}
-          aria-current={section === item ? 'page' : undefined} onClick={() => setSection(item)}>{item}</button>)}
+      <nav aria-label="设置类别">
+        <SegmentedControl label="选择设置类别" value={section} options={sections} onChange={setSection} />
       </nav>
       <button type="button" className="link-button" onClick={onBack}>返回会话</button>
     </div>
@@ -83,8 +85,8 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
   };
   const filtered = providers.filter((p) => (p.name + ' ' + p.model).toLowerCase().includes(query.toLowerCase()));
   return <section aria-label="模型服务设置">
-    <div className="page-head"><h2>模型服务</h2><button type="button" className="button primary" onClick={() => { setEditing('new'); setNotice(''); }}><Icon name="plus" size={14} />添加模型服务</button></div>
-    <div className="settings-toolbar"><input type="search" aria-label="搜索模型服务" placeholder="搜索名称或模型" value={query} onChange={(event) => setQuery(event.target.value)} /><button type="button" className="button" disabled={loading} onClick={() => void reload()}><Icon name="refresh" size={14} />刷新</button></div>
+    <div className="page-head"><h2>模型服务</h2><Button type="button" variant="primary" onClick={() => { setEditing('new'); setNotice(''); }}><Icon name="plus" size={14} />添加模型服务</Button></div>
+    <div className="settings-toolbar"><input type="search" aria-label="搜索模型服务" placeholder="搜索名称或模型" value={query} onChange={(event) => setQuery(event.target.value)} /><Button type="button" disabled={loading} onClick={() => void reload()}><Icon name="refresh" size={14} />刷新</Button></div>
     {error && <p className="settings-error" role="alert">{error}</p>}
     {notice && <p role="status" className="settings-notice">{notice}</p>}
     {loading && <p role="status">正在加载模型服务…</p>}
@@ -104,10 +106,10 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
           <div><dt>默认模型</dt><dd>{p.model}</dd></div>
           <div><dt>密钥</dt><dd>{p.has_api_key ? '已配置' : '未配置'}</dd></div>
         </dl>
-        <div className="settings-actions"><button type="button" className="button" onClick={() => { setEditing(p); setNotice(''); }}>编辑</button><button type="button" className="button" disabled={checks[p.id]?.busy || removing} onClick={() => void testConnection(p.id)}>{checks[p.id]?.busy ? '检测中…' : '连接检测'}</button><button type="button" className="button" disabled={checks[p.id]?.busy || removing} onClick={() => void refreshCatalog(p.id)}>{checks[p.id]?.busy ? '刷新中…' : '刷新模型列表'}</button><button type="button" className="button" disabled={removing} onClick={() => setDeleting(p.id)}>删除</button></div>
+        <div className="settings-actions"><Button type="button" onClick={() => { setEditing(p); setNotice(''); }}>编辑</Button><Button type="button" disabled={checks[p.id]?.busy || removing} onClick={() => void testConnection(p.id)}>{checks[p.id]?.busy ? '检测中…' : '连接检测'}</Button><Button type="button" disabled={checks[p.id]?.busy || removing} onClick={() => void refreshCatalog(p.id)}>{checks[p.id]?.busy ? '刷新中…' : '刷新模型列表'}</Button><Button type="button" disabled={removing} onClick={() => setDeleting(p.id)}>删除</Button></div>
         {checks[p.id]?.message && <p role="status">{checks[p.id].message}</p>}
         {checks[p.id]?.error && <p role="alert" className="settings-error">{checks[p.id].error}</p>}
-        {deleting === p.id && <div className="provider-delete" role="group" aria-label="确认删除模型服务"><p>删除「{p.name}」？当前模型可能不可用，请重新选择。</p><div className="settings-actions"><button type="button" className="button" disabled={removing} onClick={() => setDeleting(null)}>取消</button><button type="button" className="button" disabled={removing} onClick={() => void remove(p.id)}>{removing ? '删除中…' : '确认删除'}</button></div></div>}
+        {deleting === p.id && <div className="provider-delete" role="group" aria-label="确认删除模型服务"><p>删除「{p.name}」？当前模型可能不可用，请重新选择。</p><div className="settings-actions"><Button type="button" disabled={removing} onClick={() => setDeleting(null)}>取消</Button><Button type="button" disabled={removing} onClick={() => void remove(p.id)}>{removing ? '删除中…' : '确认删除'}</Button></div></div>}
       </li>)}
     </ul>
   </section>;
@@ -186,9 +188,9 @@ function ProviderForm({ provider, onSave, onCancel }: { provider?: CustomProvide
       <label htmlFor="provider-name">显示名称<input id="provider-name" value={name} maxLength={100} required onChange={(event) => setName(event.target.value)} /></label>
       <label htmlFor="provider-url">Base URL<input id="provider-url" type="url" title="仅支持 HTTPS 或本机回环 HTTP" value={baseURL} required placeholder="https://api.example.com/v1" onChange={(event) => { invalidate(); setBaseURL(event.target.value); setCatalog([]); setFetchedAt(undefined); }} onBlur={() => void detect()} /></label>
       <label htmlFor="provider-key">API key<input id="provider-key" type="password" autoComplete="new-password" value={key} required={!provider} placeholder={provider?.has_api_key ? '已保存；留空保留原值' : '输入 API key'} onChange={(event) => { invalidate(); setKey(event.target.value); }} onBlur={() => void detect()} /></label>
-      <div className="settings-actions provider-protocol"><label htmlFor="provider-protocol">协议<select id="provider-protocol" title={alternatives.length ? `该服务也兼容 ${alternatives.map((item) => protocolNames[item]).join('、')}；可手动更改` : '可手动更改自动识别结果'} value={protocol} onChange={(event) => { invalidate(); setProtocol(event.target.value as ProviderProtocol); setSource('manual'); setCatalog([]); setFetchedAt(undefined); }}>{Object.entries(protocolNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><button type="button" className="button" title="识别协议并读取模型目录" disabled={detecting || saving || !baseURL || (!key && !provider?.has_api_key)} onClick={() => void detect()}>{detecting ? '识别中…' : '识别'}</button>{detected && <span role="status">{source === 'auto' ? '已识别' : '已选择'}：{protocolNames[protocol]}</span>}</div>
+      <div className="settings-actions provider-protocol"><label htmlFor="provider-protocol">协议<select id="provider-protocol" title={alternatives.length ? `该服务也兼容 ${alternatives.map((item) => protocolNames[item]).join('、')}；可手动更改` : '可手动更改自动识别结果'} value={protocol} onChange={(event) => { invalidate(); setProtocol(event.target.value as ProviderProtocol); setSource('manual'); setCatalog([]); setFetchedAt(undefined); }}>{Object.entries(protocolNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><Button type="button" title="识别协议并读取模型目录" disabled={detecting || saving || !baseURL || (!key && !provider?.has_api_key)} onClick={() => void detect()}>{detecting ? '识别中…' : '识别'}</Button>{detected && <span role="status">{source === 'auto' ? '已识别' : '已选择'}：{protocolNames[protocol]}</span>}</div>
       <div className="provider-model-picker" role="group" aria-label="模型列表">
-        <div className="provider-model-search"><label htmlFor="provider-model-search">模型<input id="provider-model-search" type="search" placeholder="搜索名称或输入模型 ID" value={modelQuery} maxLength={200} onChange={(event) => setModelQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addModel(); } }} /></label><button type="button" className="button" disabled={!modelQuery.trim()} onClick={addModel}>添加并勾选</button></div>
+        <div className="provider-model-search"><label htmlFor="provider-model-search">模型<input id="provider-model-search" type="search" placeholder="搜索名称或输入模型 ID" value={modelQuery} maxLength={200} onChange={(event) => setModelQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addModel(); } }} /></label><Button type="button" disabled={!modelQuery.trim()} onClick={addModel}>添加并勾选</Button></div>
         <div className="provider-model-list">
           {visibleChoices.map(renderModel)}
           {otherChoices.length > 0 && <details className="provider-other-models"><summary>其他（{otherChoices.length}）</summary>{otherChoices.map(renderModel)}</details>}
@@ -198,7 +200,7 @@ function ProviderForm({ provider, onSave, onCancel }: { provider?: CustomProvide
     </div>
     {detectError && <p role="status" className="settings-error">{detectError}</p>}
     {error && <p role="alert" className="settings-error">{error}</p>}
-    <div className="settings-actions"><button type="submit" className="button primary" disabled={saving}>{saving ? '保存中…' : '保存模型服务'}</button><button type="button" className="button" disabled={saving} onClick={onCancel}>取消</button></div>
+    <div className="settings-actions"><Button type="submit" variant="primary" disabled={saving}>{saving ? '保存中…' : '保存模型服务'}</Button><Button type="button" disabled={saving} onClick={onCancel}>取消</Button></div>
   </form>;
 }
 

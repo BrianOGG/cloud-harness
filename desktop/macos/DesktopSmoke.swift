@@ -3,8 +3,12 @@ import WebKit
 
 // Opt-in CI automation of the packaged UI; no direct API writes or fake replies.
 enum DesktopSmoke {
+    static let requestedTheme = ["light", "dark"].first {
+        $0 == ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_THEME"]
+    }
     static let bootstrap = """
     {
+        const requestedTheme = '\(requestedTheme ?? "")';
         const reads = new Set();
         const original = window.fetch;
         window.fetch = async function (...args) {
@@ -28,6 +32,8 @@ enum DesktopSmoke {
             const main = document.querySelector('#root main');
             if (!main || !reads.has('/v1/sessions')) return 'chat';
             if (step === 0 && main.querySelector('.welcome .composer textarea')) {
+                const theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+                if (document.documentElement.dataset.theme !== theme || (requestedTheme && theme !== requestedTheme)) return 'appearance';
                 if (!capture('01-new-chat')) return 'capture:01-new-chat';
                 const input = main.querySelector('.composer textarea');
                 input.focus();

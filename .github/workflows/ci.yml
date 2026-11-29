@@ -75,8 +75,8 @@ jobs:
         run: go test ./internal/context -count=1 -run Skill
       - name: Build native desktop bundle
         run: scripts/build-macos.sh
-      - name: Smoke-test the bundled Web workspace and helper
-        timeout-minutes: 3
+      - name: Smoke-test the bundled workspace in Aqua and Dark Aqua
+        timeout-minutes: 5
         env:
           CLOUD_HARNESS_PROVIDER: mock
           CLOUD_HARNESS_SMOKE_EVIDENCE: ${{ runner.temp }}/desktop-smoke
@@ -87,9 +87,13 @@ jobs:
           codesign --verify --strict --deep --verbose=2 "$app"
           codesign -d --verbose=4 "$app" 2>&1
           file "$app/Contents/MacOS/CloudHarness" "$app/Contents/Helpers/cloud-harness"
-          workspace="$(mktemp -d)/Workspace with spaces"
-          mkdir -p "$workspace"
-          "$app/Contents/MacOS/CloudHarness" --smoke-test "$workspace" 2>&1 | tee "$CLOUD_HARNESS_SMOKE_EVIDENCE/smoke.log"
+          for theme in light dark; do
+            workspace="$(mktemp -d)/Workspace with spaces"
+            evidence="$CLOUD_HARNESS_SMOKE_EVIDENCE/$theme"
+            mkdir -p "$workspace" "$evidence"
+            CLOUD_HARNESS_SMOKE_THEME="$theme" CLOUD_HARNESS_SMOKE_EVIDENCE="$evidence" \
+              "$app/Contents/MacOS/CloudHarness" --smoke-test "$workspace" 2>&1 | tee "$evidence/smoke.log"
+          done
       - name: Upload Mac-native desktop evidence
         if: always()
         uses: actions/upload-artifact@v4

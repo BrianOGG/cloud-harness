@@ -1,3 +1,4 @@
+import { Button } from './components/ui/button';
 import { useState, type FormEvent } from 'react';
 import type { MCPForm } from './mcpApi';
 
@@ -77,8 +78,8 @@ export function MCPConnectorForm({ initial, editing, operator, busy, onSave, onC
       </>}
     </fieldset>
     <div className="settings-actions">
-      {!instructions && <button disabled={busy} className="button primary" type="submit">保存配置</button>}
-      <button disabled={busy} className="button" type="button" onClick={onCancel}>{instructions ? '关闭' : '取消'}</button>
+      {!instructions && <Button disabled={busy} variant="primary" type="submit">保存配置</Button>}
+      <Button disabled={busy} type="button" onClick={onCancel}>{instructions ? '关闭' : '取消'}</Button>
     </div>
   </form>;
 }

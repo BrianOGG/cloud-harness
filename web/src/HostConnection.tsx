@@ -1,3 +1,4 @@
+import { Button } from './components/ui/button';
 import { useState } from 'react';
 import { HTTP_TOKEN_KEY } from './api';
 import { errorText } from './format';
@@ -30,11 +31,11 @@ export function HostConnection({ onConnected }: { onConnected: () => void }) {
         <input id="host-token" type="password" autoComplete="off" spellCheck={false} value={token}
           placeholder={saved ? '本浏览器已保存凭据' : '受保护的服务需要凭据'} onChange={event => setToken(event.target.value)} />
         <div className="settings-actions">
-          <button className="button primary" disabled={busy || !token.trim()}>{busy ? '正在验证…' : '验证并保存'}</button>
-          {saved && <button className="button" type="button" disabled={busy} onClick={() => {
+          <Button variant="primary" disabled={busy || !token.trim()}>{busy ? '正在验证…' : '验证并保存'}</Button>
+          {saved && <Button type="button" disabled={busy} onClick={() => {
             localStorage.removeItem(HTTP_TOKEN_KEY);
             window.location.reload();
-          }}>清除本机凭据并重新载入</button>}
+          }}>清除本机凭据并重新载入</Button>}
         </div>
         {error && <p role="alert" className="settings-error">{error}</p>}
         {notice && <p role="status">{notice}</p>}

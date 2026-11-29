@@ -305,7 +305,7 @@ try {
   ]);
   console.log(`run details match real serve: ${traceSteps.length} steps, ${runTrace.run.children.length} child run, tools ${workTools.join(', ')}`);
   await captureScreen(view, 'chat');
-  await driver.findElement(By.css('.inspector [role="tab"]:nth-child(2)')).click();
+  await driver.findElement(By.css('.inspector [role="radiogroup"] [value="events"]')).click();
   await waitFor('.inspector .events li');
   const eventTypes = await driver.executeScript(() => [...document.querySelectorAll('.inspector .events summary strong')].map((node) => node.textContent));
   assert.ok(eventTypes.includes('run.created') && eventTypes.includes('run.completed') && eventTypes.includes('child.finished'), eventTypes.join(','));

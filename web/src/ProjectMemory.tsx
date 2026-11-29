@@ -1,3 +1,4 @@
+import { Button } from './components/ui/button';
 import { useEffect, useState } from 'react';
 import type { MemoryDraft, ProjectMemory } from './projectMemoryApi';
 import { memoryApi } from './projectMemoryApi';
@@ -31,8 +32,8 @@ function MemoryForm({ initial, onSave, onCancel }: {
     {error && <p role="alert" className="settings-error">{error}</p>}
     <div className="memory-actions">
       <span>{length} / 500</span>
-      <button type="button" className="button small" disabled={saving} onClick={onCancel}>取消</button>
-      <button type="submit" className="button small primary" disabled={saving || length === 0 || length > 500}>{saving ? '保存中…' : '确认保存'}</button>
+      <Button type="button" size="small" disabled={saving} onClick={onCancel}>取消</Button>
+      <Button type="submit" variant="primary" size="small" disabled={saving || length === 0 || length > 500}>{saving ? '保存中…' : '确认保存'}</Button>
     </div>
   </form>;
 }
@@ -121,8 +122,8 @@ function MemoryList() {
             <button type="button" className="link-button" disabled={removing} onClick={() => { setEditing(''); setDeleting(row.id); }}>删除</button>
           </>}
           {deleting === row.id && <>
-            <button type="button" className="button small" disabled={removing} onClick={() => setDeleting('')}>取消</button>
-            <button type="button" className="button small" disabled={removing} onClick={() => void remove(row.id)}>确认删除</button>
+            <Button type="button" size="small" disabled={removing} onClick={() => setDeleting('')}>取消</Button>
+            <Button type="button" size="small" disabled={removing} onClick={() => void remove(row.id)}>确认删除</Button>
           </>}
         </div>
       </li>)}

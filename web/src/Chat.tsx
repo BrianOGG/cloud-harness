@@ -1,3 +1,4 @@
+import { Button } from './components/ui/button';
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { api } from './api';
@@ -112,11 +113,11 @@ function WorkBlock({ turn, events, live, acting, actions, approvalMode }: { turn
             <h3>{run.parent_id ? '子任务 ' + (index + 1) : '本轮'} · {statusName(run.status)}</h3>
             {work.items.length > 0 && <ul className="work-list">{work.items.map((item) => <WorkRow key={item.kind + '-' + item.seq + '-' + (item.kind === 'tool' ? item.key : '')} item={item} />)}</ul>}
             {run.status === 'RUNNING' && live[run.id] && <div className="live-draft"><strong>实时草稿（非最终答复）</strong><div className="streaming"><Markdown text={live[run.id]} /></div></div>}
-            {trace?.error && <p className="history-error" role="alert">工具明细加载失败：{trace.error}<button type="button" className="ghost-button" onClick={() => setRetry((value) => value + 1)}>重试工具明细</button></p>}
+            {trace?.error && <p className="history-error" role="alert">工具明细加载失败：{trace.error}<Button type="button" variant="ghost" onClick={() => setRetry((value) => value + 1)}>重试工具明细</Button></p>}
             {!trace && <p className="process-note" role="status">正在加载工具参数与结果…</p>}
             {calls.map((call) => <details className="process-call" key={call.id}><summary><code>{call.name}</code> · {statusName(call.status)}</summary><p className="process-note">调用 {call.id}</p>{call.arguments !== undefined && <><strong>参数</strong><pre>{JSON.stringify(call.arguments, null, 2)}</pre></>}{call.result !== undefined && <><strong>结果</strong><pre>{JSON.stringify(call.result, null, 2)}</pre></>}</details>)}
             {log.length > 0 ? <details className="process-event-log"><summary>事件 · {log.length} 条</summary><ol>{log.map((event) => <li key={event.seq}><code>#{event.seq} {event.type}</code><pre>{event.data}</pre></li>)}</ol></details> : <p className="process-note">暂无事件。</p>}
-            {run.id !== primary?.id && <button type="button" className="ghost-button" onClick={() => actions.inspect(run.id)}><Icon name="panel" size={14} /><span>子任务详情</span></button>}
+            {run.id !== primary?.id && <Button type="button" variant="ghost" onClick={() => actions.inspect(run.id)}><Icon name="panel" size={14} /><span>子任务详情</span></Button>}
           </section>;
         })}
       </div>}
@@ -139,8 +140,8 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
         {(pending?.warnings ?? []).map((warning) => <p key={warning} className="wait-warning" role="alert"><Icon name="alert" size={14} />{warning}</p>)}
         {pending.arguments !== undefined && <details className="wait-details"><summary>详情</summary><pre className="wait-args">{JSON.stringify(pending.arguments, null, 2)}</pre></details>}
         <div className="wait-actions">
-          <button type="button" className="button" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'deny' })}>拒绝</button>
-          <button type="button" className="button primary" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'approve' })}>{acting ? '提交中…' : '批准并继续'}</button>
+          <Button type="button" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'deny' })}>拒绝</Button>
+          <Button type="button" variant="primary" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'approve' })}>{acting ? '提交中…' : '批准并继续'}</Button>
         </div>
       </div>
     );
@@ -151,7 +152,7 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
         {!questionVisible && run.question && <div className="current-question"><Markdown text={run.question} /></div>}
         <p className="question-hint">
           <Icon name="question" size={14} /><span>等待你的回答</span>
-          <button type="button" className="ghost-button" disabled={acting} onClick={() => actions.focusAnswer(run.id)}>回答这个问题</button>
+          <Button type="button" variant="ghost" disabled={acting} onClick={() => actions.focusAnswer(run.id)}>回答这个问题</Button>
         </p>
       </div>
     );
@@ -162,7 +163,7 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
       <div className="wait-card" role="group" aria-label="等待补充预算">
         <div className="wait-head"><Icon name="alert" /><strong>{title}</strong></div>
         <p className="wait-text">运行已暂停，进度不会丢失。补充预算后继续。</p>
-        <div className="wait-actions"><button type="button" className="button primary" disabled={acting} onClick={() => actions.addBudget(run.id, extension)}>{label}</button></div>
+        <div className="wait-actions"><Button type="button" variant="primary" disabled={acting} onClick={() => actions.addBudget(run.id, extension)}>{label}</Button></div>
       </div>
     );
   }
@@ -172,8 +173,8 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
         <div className="wait-head"><Icon name="alert" /><strong>有一次工具调用的结果未知</strong></div>
         <p className="wait-text">请确认实际结果；此调用不会自动重试。</p>
         <div className="wait-actions">
-          <button type="button" className="button" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'reconcile_fail' })}>标记失败</button>
-          <button type="button" className="button primary" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'reconcile_success' })}>标记成功</button>
+          <Button type="button" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'reconcile_fail' })}>标记失败</Button>
+          <Button type="button" variant="primary" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'reconcile_success' })}>标记成功</Button>
         </div>
       </div>
     );

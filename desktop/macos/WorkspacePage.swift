@@ -154,7 +154,7 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 }
                 return
             }
-            self.smokeStage = ["chat": "会话列表和输入框", "settings": "设置入口",
+            self.smokeStage = ["appearance": "系统与 Web 主题匹配", "chat": "会话列表和输入框", "settings": "设置入口",
                                "mcp": "MCP 服务列表", "skills": "技能列表和文件导入"][stage ?? ""] ?? "加载页面"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.checkSmoke() }
         }

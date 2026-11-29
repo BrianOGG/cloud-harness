@@ -1,3 +1,4 @@
+import { Button } from './components/ui/button';
 import { useEffect, useState } from 'react';
 import { errorText } from './format';
 import { MCPConnectorForm } from './MCPConnectorForm';
@@ -62,9 +63,9 @@ export function MCPSettings() {
   }
   return <section className="mcp-settings" aria-label="MCP 服务">
     <div className="page-head"><h2>MCP 服务</h2><div className="settings-actions">
-      <button className="button primary" disabled={busy || !access.can_edit} onClick={() => {
+      <Button variant="primary" disabled={busy || !access.can_edit} onClick={() => {
         setDeleting(''); setNotice(''); setError(''); setEditor({ initial: { name: '', readonly: false }, editing: false, operator: false });
-      }}>添加 MCP 服务</button><button className="button" disabled={busy} onClick={() => void update()}>刷新状态</button></div></div>
+      }}>添加 MCP 服务</Button><Button disabled={busy} onClick={() => void update()}>刷新状态</Button></div></div>
     {error && <p role="alert" className="settings-error">{error}</p>}
     {notice && <p className="muted" role="status">{notice}</p>}
     {!busy && !error && !access.can_edit && <p className="muted">请从本机回环地址打开，或启用 HTTP 令牌后管理服务。</p>}
@@ -86,22 +87,22 @@ export function MCPSettings() {
         {s.warnings?.map((warning, i) => <p className="muted" key={i}>{warning}</p>)}
         {!!s.tools?.length && <details open={query ? true : undefined}><summary>工具列表（{query ? matches.length + '/' : ''}{s.tools.length}）</summary><MCPInventory key={query} names={matches} /></details>}
         <div className="settings-actions">
-          <button className="button" disabled={busy} onClick={() => void update(() => mcpApi.connect(s.name))}>{s.state === 'running' ? '重新连接' : '连接'}</button>
-          {s.state !== 'disconnected' && <button className="button" disabled={busy} onClick={() => void update(() => mcpApi.disconnect(s.name))}>断开</button>}
-          {s.auth === 'oauth' && <button className="button" disabled={busy} onClick={() => void update(async () => {
+          <Button disabled={busy} onClick={() => void update(() => mcpApi.connect(s.name))}>{s.state === 'running' ? '重新连接' : '连接'}</Button>
+          {s.state !== 'disconnected' && <Button disabled={busy} onClick={() => void update(() => mcpApi.disconnect(s.name))}>断开</Button>}
+          {s.auth === 'oauth' && <Button disabled={busy} onClick={() => void update(async () => {
             const { url } = await mcpApi.authorize(s.name); window.location.assign(url);
-          })}>{s.state === 'running' ? '重新授权' : '授权'}</button>}
-          <button className="button" disabled={busy || !editable} onClick={() => void edit(s)}>编辑配置</button>
-          <button className="button" disabled={busy || !editable} onClick={() => { setDeleting(s.name); setEditor(undefined); setNotice(''); }}>删除</button>
+          })}>{s.state === 'running' ? '重新授权' : '授权'}</Button>}
+          <Button disabled={busy || !editable} onClick={() => void edit(s)}>编辑配置</Button>
+          <Button disabled={busy || !editable} onClick={() => { setDeleting(s.name); setEditor(undefined); setNotice(''); }}>删除</Button>
         </div>
         {operator && !editable && <p className="muted">此服务由本地配置管理。启用 HTTP 令牌后可修改只读设置或删除服务。</p>}
         {deleting === s.name && <div className="mcp-delete" role="group" aria-label="确认删除服务">
           <p>删除「{s.name}」将断开连接并移除已保存的配置。</p>
           <div className="settings-actions">
-            <button className="button" disabled={busy} onClick={() => void update(async () => {
+            <Button disabled={busy} onClick={() => void update(async () => {
               await mcpApi.remove(s.name); setDeleting(''); setNotice('已删除服务。');
-            })}>确认删除</button>
-            <button className="button" disabled={busy} onClick={() => setDeleting('')}>取消</button>
+            })}>确认删除</Button>
+            <Button disabled={busy} onClick={() => setDeleting('')}>取消</Button>
           </div>
         </div>}
       </li>;
@@ -112,5 +113,5 @@ export function MCPSettings() {
 function MCPInventory({ names }: { names: string[] }) {
   const [count, setCount] = useState(50);
   return <><ul className="mcp-inventory">{names.slice(0, count).map((name) => <li key={name}>{name}</li>)}</ul>
-    {count < names.length && <button className="button" onClick={() => setCount(count + 50)}>显示更多</button>}</>;
+    {count < names.length && <Button onClick={() => setCount(count + 50)}>显示更多</Button>}</>;
 }

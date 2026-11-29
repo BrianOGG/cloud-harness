@@ -144,13 +144,22 @@ try {
     await type('textarea', 'draft before managing a skill');
     await clickText('扩展');
     assert.equal(window.location.hash, '#skills');
-    await clickText('MCP 服务');
+    const radio = container.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]')!;
+    assert.equal(radio.textContent, 'Skills');
+    await act(async () => {
+      radio.focus();
+      radio.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      // Radix defers roving focus until after keydown has propagated.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      document.activeElement?.dispatchEvent(new dom.window.KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }));
+    });
     assert.equal(window.location.hash, '#mcp');
+    assert.equal(document.activeElement?.getAttribute('aria-checked'), 'true');
     await clickText('返回会话');
     assert.equal(container.querySelector('textarea')?.value, 'draft before managing a skill');
     await reset('#mcp');
     await mount();
-    assert.equal(container.querySelector('.extension-nav [aria-current="page"]')?.textContent, 'MCP 服务');
+    assert.equal(container.querySelector('nav[aria-label="扩展类型"] [aria-checked="true"]')?.textContent, 'MCP 服务');
     assert.ok(seen.some(request => request.path === '/v1/mcp/servers'));
   });
   await test('session search filters by title or ID while starter tasks stay editable', async () => {

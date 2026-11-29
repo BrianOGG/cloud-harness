@@ -1,3 +1,4 @@
+import { Button } from './components/ui/button';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorText } from './format';
@@ -78,13 +79,13 @@ function SkillEditor({ editor, onDone, onCancel }: {
       {confirm && doc ? <div role="group" aria-label="确认删除">
         <p>删除{scopeLabel[doc.scope]}技能 {doc.name} 的 SKILL.md？目录中的其他文件会保留。</p>
         <div className="skill-settings-actions">
-          <button type="button" className="button" onClick={() => setConfirm(false)}>取消删除</button>
-          <button type="button" className="button danger" onClick={() => void remove()}>确认删除</button>
+          <Button type="button" onClick={() => setConfirm(false)}>取消删除</Button>
+          <Button type="button" className="danger" onClick={() => void remove()}>确认删除</Button>
         </div>
       </div> : <div className="skill-settings-actions">
-        {!doc?.truncated && <button type="submit" className="button primary">{busy ? '正在保存…' : '保存'}</button>}
-        <button type="button" className="button" onClick={onCancel}>返回列表</button>
-        {doc && !doc.truncated && <button type="button" className="button danger" onClick={() => setConfirm(true)}>删除</button>}
+        {!doc?.truncated && <Button type="submit" variant="primary">{busy ? '正在保存…' : '保存'}</Button>}
+        <Button type="button" onClick={onCancel}>返回列表</Button>
+        {doc && !doc.truncated && <Button type="button" className="danger" onClick={() => setConfirm(true)}>删除</Button>}
       </div>}
     </fieldset>
   </form>;
@@ -153,14 +154,14 @@ export function SkillSettings() {
     <p>在对话中输入 / 选择技能。项目技能优先于同名全局技能。</p>
     {editor ? <SkillEditor editor={editor} onDone={done} onCancel={() => { setEditor(null); reload(); }} /> : <>
       <div className="skill-settings-actions">
-        <button type="button" className="button primary" disabled={busy} onClick={() => { begin(); setEditor({ kind: 'new' }); }}>新建技能</button>
-        <button type="button" className="button" disabled={busy} onClick={() => fileInput.current?.click()}>导入 SKILL.md</button>
+        <Button type="button" variant="primary" disabled={busy} onClick={() => { begin(); setEditor({ kind: 'new' }); }}>新建技能</Button>
+        <Button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>导入 SKILL.md</Button>
         <input type="file" accept=".md,text/markdown" ref={fileInput} hidden onChange={e => {
           const file = e.target.files?.[0];
           e.target.value = '';
           if (file) void importFile(file);
         }} />
-        <button type="button" className="button" disabled={busy || loading} onClick={reload}>刷新</button>
+        <Button type="button" disabled={busy || loading} onClick={reload}>刷新</Button>
       </div>
       {error && <p className="settings-error" role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}

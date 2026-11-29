@@ -15,6 +15,7 @@ import { SessionHistory } from './SessionHistory';
 import { Settings } from './Settings';
 import { SkillSettings } from './SkillSettings';
 import { MCPSettings } from './MCPSettings';
+import { SegmentedControl } from './components/ui/segmented-control';
 import { approvalModeLabel } from './approval';
 import { liveText, mergeEvents } from './timeline';
 
@@ -838,9 +839,9 @@ export default function App() {
         }} /></div>}
         {inExtensions && <div className="page-scroll"><div className="page-inner settings-page extensions-page">
           <div className="extension-bar">
-            <nav aria-label="扩展类型" className="extension-nav">
-              <button type="button" aria-current={view === 'skills' ? 'page' : undefined} onClick={() => showPage('skills')}>Skills</button>
-              <button type="button" aria-current={view === 'mcp' ? 'page' : undefined} onClick={() => showPage('mcp')}>MCP 服务</button>
+            <nav aria-label="扩展类型">
+              <SegmentedControl label="选择扩展类型" value={view} onChange={showPage}
+                options={[{ value: 'skills', label: 'Skills' }, { value: 'mcp', label: 'MCP 服务' }]} />
             </nav>
             <button type="button" className="link-button" onClick={() => showPage('chat')}>返回会话</button>
           </div>
@@ -866,9 +867,9 @@ export default function App() {
             <RunChanges key={`${inspectedRun.id}:${inspectedRun.status}`} runId={inspectedRun.id} />
             <RunBudget budget={inspectedRun.budget} />
             <RuleSources events={events[inspectedRun.id] || []} />
-            <div className="tabs" role="tablist">
-              <button type="button" role="tab" aria-selected={panel === 'trace'} onClick={() => setPanel('trace')}>执行步骤</button>
-              <button type="button" role="tab" aria-selected={panel === 'events'} onClick={() => setPanel('events')}>事件 <span>{(events[inspectedRun.id] || []).length}</span></button>
+            <div className="my-3 grid">
+              <SegmentedControl<'trace' | 'events'> label="运行详情视图" value={panel} onChange={setPanel}
+                options={[{ value: 'trace', label: '执行步骤' }, { value: 'events', label: <>事件 <span className="mono tabular-nums">{(events[inspectedRun.id] || []).length}</span></> }]} />
             </div>
             {panel === 'trace'
               ? <TracePanel trace={trace?.runId === inspectedRun.id ? trace.data : null} />
