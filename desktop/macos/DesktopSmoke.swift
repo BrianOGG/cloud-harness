@@ -170,7 +170,7 @@ enum DesktopSmoke {
                 if (preview && preview.value.length) {
                     if (!capture('11-skill-preview')) return 'capture:11-skill-preview';
                     if (navigate(['导入技能'])) step = 'imported';
-                } else if (main.querySelector('.catalog details, .catalog [role=alert]') && navigate(['返回结果'])) step = 'back-from-skills';
+                } else if (!main.querySelector('.catalog [role=status]') && navigate(['返回结果'])) step = 'back-from-skills';
                 return step;
             }
             if (step === 'imported' && main.querySelector('.skill-settings [role=status]')?.textContent.includes('已保存项目技能')) {

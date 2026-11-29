@@ -91,7 +91,9 @@ export function ExtensionDiscovery(props: Props) {
     <header className="catalog-detail"><h2>{title(item)}</h2>
       <div className="catalog-meta"><span>{identity(item)}</span><span>{item.version}</span><SourceLink url={item.source_url} /></div>
       {item.description && <p>{item.description}</p>}</header>
-    {props.kind === 'skills' && 'owner' in item && <SkillPreview item={item} renderImport={props.renderImport} />}
+    {props.kind === 'skills' && 'owner' in item && (item.version
+      ? <SkillPreview item={item} renderImport={props.renderImport} />
+      : <p>目录未提供可导入的版本，请查看来源。</p>)}
     {props.kind === 'mcp' && 'remotes' in item && <div className="catalog-methods">
       {item.remotes.map(url => <div className="catalog-endpoint" key={url}><code>{url}</code>
         <Button variant="primary" disabled={!props.canEdit} onClick={() => props.configure(item.name, url)}>配置连接</Button></div>)}
@@ -117,7 +119,7 @@ export function ExtensionDiscovery(props: Props) {
       {!page.items.length && <p role="status">没有找到与「{search.q}」匹配的条目。</p>}
       {page.items.map(entry => <button type="button" className="catalog-result" key={identity(entry)} data-key={identity(entry)}
         onClick={() => { selectedRow.current = identity(entry); setItem(entry); }}>
-        <span className="catalog-row-text"><strong>{title(entry)}</strong><small>{identity(entry)} · {entry.version}</small>
+        <span className="catalog-row-text"><strong>{title(entry)}</strong><small>{identity(entry)}{entry.version && ' · ' + entry.version}</small>
           {entry.description && <span>{entry.description}</span>}</span><Icon name="right" /></button>)}
       {(!!search.cursors.length || page.next_cursor) && <div className="catalog-pages">
         {!!search.cursors.length && <Button onClick={() => run(search.q, search.cursors.slice(0, -1))}>上一页</Button>}
