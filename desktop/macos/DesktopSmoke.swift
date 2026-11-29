@@ -3,9 +3,11 @@ import WebKit
 
 // Opt-in CI automation of the packaged UI; no direct API writes or fake replies.
 enum DesktopSmoke {
-    static let requestedTheme = ["light", "dark"].first {
-        $0 == ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_THEME"]
-    }
+    static let requestedTheme: String? = {
+        guard let theme = ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_THEME"],
+              ["light", "dark"].contains(theme) else { return nil }
+        return theme
+    }()
     static let bootstrap = """
     {
         const requestedTheme = '\(requestedTheme ?? "")';
