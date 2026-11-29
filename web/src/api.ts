@@ -50,6 +50,8 @@ export interface PendingInvocation {
 }
 
 export interface RunView {
+  plan_mode?: boolean;
+  plan_source_run_id?: string;
   id: string;
   session_id: string;
   turn_id?: string;
@@ -88,7 +90,7 @@ export type ProviderProtocol = 'openai' | 'anthropic' | 'gemini';
 export interface CatalogModel { id: string; display_name?: string; thinking?: 'supported' | 'unsupported' | 'unknown'; reasoning_type?: 'toggle' | 'effort'; reasoning_values?: string[]; category?: 'chat' | 'other'; }
 export interface ModelDetection { protocol: ProviderProtocol; models: CatalogModel[]; fetched_at: string; alternatives?: ProviderProtocol[]; }
 export interface SessionPreferences { approval_mode: string; model_id: string; reasoning_effort?: ReasoningEffort; }
-export interface ModelOption { id: string; name: string; model: string; fallback_model?: string; provider: string; provider_id?: string; provider_name?: string; legacy_id?: string; thinking?: CatalogModel['thinking']; reasoning_type?: CatalogModel['reasoning_type']; reasoning_values?: string[]; category?: CatalogModel['category']; display_name?: string; }
+export interface ModelOption { supports_images?: boolean; id: string; name: string; model: string; fallback_model?: string; provider: string; provider_id?: string; provider_name?: string; legacy_id?: string; thinking?: CatalogModel['thinking']; reasoning_type?: CatalogModel['reasoning_type']; reasoning_values?: string[]; category?: CatalogModel['category']; display_name?: string; }
 export interface CustomProvider { id: string; name: string; base_url: string; model: string; has_api_key: boolean; protocol?: ProviderProtocol; protocol_source?: 'auto' | 'manual'; models?: string[]; catalog?: CatalogModel[]; catalog_fetched_at?: string; }
 
 export interface SessionMessage {
@@ -149,6 +151,8 @@ export interface TraceStep {
 export interface TraceView {
   session_id: string;
   run: {
+    plan_mode?: boolean;
+    plan_source_run_id?: string;
     id: string;
     status: string;
     wait_reason?: string;
@@ -270,7 +274,7 @@ export const api = {
   syncMessages: (sessionId: string, cursor: string, signal: AbortSignal) =>
     req<MessageSyncPage | SessionMessagesPage>(`/v1/sessions/${encodeURIComponent(sessionId)}/messages?sync=${encodeURIComponent(cursor)}&limit=200`, { signal }),
   listRuns: (sessionId: string) => req<RunView[]>(`/v1/sessions/${encodeURIComponent(sessionId)}/runs`),
-  createRun: (sessionId: string, message: string, options?: { model_id?: string; approval_mode?: string; reasoning_effort?: ReasoningEffort; skill?: string; mcp_context?: MCPInput[] }) =>
+  createRun: (sessionId: string, message: string, options?: { model_id?: string; approval_mode?: string; reasoning_effort?: ReasoningEffort; skill?: string; mcp_context?: MCPInput[]; plan?: boolean; plan_run_id?: string; files?: string[]; image_ids?: string[] }) =>
     req<RunView>(`/v1/sessions/${encodeURIComponent(sessionId)}/runs?wait=0`, {
       method: 'POST',
       body: JSON.stringify({ message, ...options }),

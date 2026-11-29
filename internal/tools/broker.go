@@ -71,6 +71,7 @@ type Result struct {
 
 // Request is one invocation.
 type Request struct {
+	ProjectFile bool // Trusted composer reference; bound the read_file input to a regular UTF-8 file.
 	// ApprovalMode comes only from the agent loop/checkpoint snapshot.
 	ApprovalMode     string
 	RunID            string

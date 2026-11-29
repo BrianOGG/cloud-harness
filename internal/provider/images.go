@@ -8,6 +8,15 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 )
 
+// SupportsModelImages uses the selected model override when the provider has
+// per-model capability information.
+func SupportsModelImages(p Provider, model string) bool {
+	if capable, ok := p.(interface{ SupportsModelImages(string) bool }); ok {
+		return capable.SupportsModelImages(model)
+	}
+	return SupportsImages(p)
+}
+
 // ValidateImages checks in-memory image payloads before a provider request.
 func ValidateImages(images []Image) error {
 	var total int

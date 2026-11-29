@@ -29,6 +29,7 @@ type Message struct {
 // Image is an image attached to one user message. Data is transient: checkpoints
 // retain the path and metadata but never serialize the image bytes.
 type Image struct {
+	Uploaded  bool   `json:"uploaded,omitempty"`
 	Path      string `json:"path,omitempty"`
 	MediaType string `json:"media_type"`
 	SizeBytes int    `json:"size_bytes"`

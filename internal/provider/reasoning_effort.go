@@ -172,6 +172,8 @@ func SetModelCatalog(p Provider, catalog *ModelsDev) {
 	switch p := p.(type) {
 	case *OpenAICompatible:
 		p.ModelsDev = catalog
+	case *OpenAIResponses:
+		p.ModelsDev = catalog
 	case *Anthropic:
 		p.ModelsDev = catalog
 	}
@@ -179,6 +181,8 @@ func SetModelCatalog(p Provider, catalog *ModelsDev) {
 func ModelCatalog(p Provider) *ModelsDev {
 	switch p := p.(type) {
 	case *OpenAICompatible:
+		return p.ModelsDev
+	case *OpenAIResponses:
 		return p.ModelsDev
 	case *Anthropic:
 		return p.ModelsDev

@@ -5,6 +5,7 @@ import { api } from './api';
 import { skillCatalogChanged, skillQuery, type SkillSummary } from './skills';
 
 interface Props {
+  completion?: { listId: string; activeId?: string };
   inputRef: RefObject<HTMLTextAreaElement | null>;
   value: string;
   placeholder: string;
@@ -13,7 +14,7 @@ interface Props {
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 
-export function SkillInput({ inputRef, value, placeholder, enabled = true, onChange, onKeyDown }: Props) {
+export function SkillInput({ inputRef, value, placeholder, enabled = true, onChange, onKeyDown, completion }: Props) {
   const listId = useId();
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -100,8 +101,8 @@ export function SkillInput({ inputRef, value, placeholder, enabled = true, onCha
 
   return <>
     <textarea ref={inputRef} rows={1} value={value} placeholder={placeholder} aria-label={placeholder}
-      aria-autocomplete={enabled ? 'list' : undefined} aria-controls={open ? listId : undefined}
-      aria-activedescendant={current ? `${listId}-${active}` : undefined}
+      aria-autocomplete={enabled ? 'list' : undefined} aria-controls={completion?.listId ?? (open ? listId : undefined)}
+      aria-activedescendant={completion?.activeId ?? (current ? `${listId}-${active}` : undefined)}
       onFocus={() => {
         setFocused(true);
         setDismissed(false);

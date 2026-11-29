@@ -247,7 +247,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 	// A consultation can switch the planner and executor's shared profile.
 	ctx = m.withOracle(ctx, run.ID, leaseVersion, func() { reloadExecutor = true })
 	if hasImages(messages) {
-		if !provider.SupportsImages(providerFromContext(ctx, m.Provider)) {
+		if !provider.SupportsModelImages(providerFromContext(ctx, m.Provider), st.model) {
 			return m.finish(ctx, run, domain.EventFatal, "", domain.E(domain.CodeProviderConfig, "configured provider/model does not support image input"))
 		}
 		for i := range messages {
@@ -255,7 +255,20 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 				if len(messages[i].Images[j].Data) > 0 {
 					continue
 				}
-				images, err := imageinput.Reload([]provider.Image{messages[i].Images[j]})
+				ref := messages[i].Images[j]
+				if ref.Uploaded {
+					data, err := m.Store.RunImage(ctx, run.ID, ref.SHA256)
+					if err != nil {
+						return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
+					}
+					image, err := imageinput.Upload(data)
+					if err != nil || image.SHA256 != ref.SHA256 {
+						return m.finish(ctx, run, domain.EventFatal, "", domain.E(domain.CodeInvalidArgument, "stored image is invalid"))
+					}
+					messages[i].Images[j] = image
+					continue
+				}
+				images, err := imageinput.Reload([]provider.Image{ref})
 				if err != nil {
 					return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
 				}

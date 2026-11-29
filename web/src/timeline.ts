@@ -32,6 +32,8 @@ const text = (value: unknown) => (typeof value === 'string' ? value : '');
 const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
 
 const notes: Record<string, string> = {
+  'plan.mode': '进入只读计划模式',
+  'plan.implementation': '开始实施已确认的计划',
   'planner.selected': '规划器选定了上下文',
   'planner.completed': '规划完成',
   'planner.failed': '规划失败',

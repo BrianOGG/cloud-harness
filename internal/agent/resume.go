@@ -250,7 +250,7 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 		if run.WaitReason != domain.WaitUser {
 			return run, domain.E(domain.CodeInvalidArgument, "images may only accompany an ask_user answer")
 		}
-		if !provider.SupportsImages(providerFromContext(ctx, m.Provider)) {
+		if !provider.SupportsModelImages(providerFromContext(ctx, m.Provider), checkpoint.Model) {
 			return run, domain.E(domain.CodeProviderConfig, "configured provider/model does not support image input")
 		}
 		if err := provider.ValidateImages(in.Images); err != nil {

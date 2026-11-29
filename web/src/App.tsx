@@ -3,6 +3,7 @@ import { useMCPDraft, mcpTrigger } from './mcpDraft';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, isNotFound } from './api';
 import type { ModelOption, SessionPreferences, BudgetExtension, HarnessEvent, RunView, SessionMessage, SessionView, TraceView } from './api';
+import { emptyContext, hasReferences, withUploadedImages, type DraftContext } from './composerAttachments';
 import { Composer, PendingTurn } from './Chat';
 import { skillInvocation } from './skills';
 import type { TurnActions } from './Chat';
@@ -189,6 +190,10 @@ export default function App() {
   const [online, setOnline] = useState<boolean | null>(null);
   const [error, setError] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [draftContexts, setDraftContexts] = useState<Record<string, DraftContext>>({});
+  const draftContext = draftContexts[draftKey] ?? emptyContext;
+  const setSessionContext = (key: string, context: DraftContext) =>
+    setDraftContexts(previous => ({ ...previous, [key]: context }));
   const [submitErrors, setSubmitErrors] = useState<Record<string, string>>({});
   const submitError = view === 'chat' ? submitErrors[draftKey] : '';
   const setSubmitError = (key: string, message: string) => setSubmitErrors(previous => ({ ...previous, [key]: message }));
@@ -666,11 +671,12 @@ export default function App() {
     return () => window.removeEventListener('workspace-command', onCommand);
   }, [openSession, showPage, sidebarOpen, toggleSidebar]);
 
-  const send = async (text: string) => {
+  const send = async (text: string, planRunId?: string) => {
     setError('');
     setSubmitError(draftKey, '');
-    setDraft('');
-    const mcpInputs = mcpDraft.take();
+    const context = planRunId ? emptyContext : draftContext;
+    if (!planRunId) { setDraft(''); setSessionContext(draftKey, emptyContext); }
+    const mcpInputs = planRunId ? [] : mcpDraft.take();
     const selectedPreferences = { ...preferences };
     const originVersion = selectionVersion.current;
     setPendingBySession(previous => ({ ...previous, [draftKey]: { text } }));
@@ -694,7 +700,7 @@ export default function App() {
     } catch (reason) {
       clearPending(draftKey);
       mcpDraft.restore(draftKey, mcpInputs);
-      setSessionDraft(draftKey, text, true);
+      if (!planRunId) { setSessionDraft(draftKey, text, true); setSessionContext(draftKey, context); }
       setSubmitError(draftKey, `新建对话失败：${errorText(reason)}`);
       return;
     }
@@ -722,14 +728,17 @@ export default function App() {
     }, 500);
     try {
       const skill = skillInvocation(text);
-      adopt(await api.createRun(target, skill?.task ?? text, { ...selectedPreferences, skill: skill?.name, mcp_context: mcpInputs.length ? mcpInputs : undefined }));
+      adopt(await withUploadedImages(target, context.images, ids => api.createRun(target, skill?.task ?? text, {
+        ...selectedPreferences, mcp_context: mcpInputs.length ? mcpInputs : undefined, skill: skill?.name, plan: context.plan || undefined, plan_run_id: planRunId,
+        files: context.files.length ? context.files : undefined, image_ids: ids.length ? ids : undefined,
+      })));
       setLastSubmitted(previous => ({ ...previous, [target]: text }));
     } catch (reason) {
       if (adopted) {
         refreshRuns(target).catch(() => undefined);
       } else {
         mcpDraft.restore(target, mcpInputs);
-        setSessionDraft(target, text, true);
+        if (!planRunId) { setSessionDraft(target, text, true); setSessionContext(target, context); }
         setSubmitError(target, `发送失败：${errorText(reason)}`);
       }
     } finally {
@@ -849,7 +858,14 @@ export default function App() {
     return () => { cancelled = true; };
   }, [linkedRun, connectionRevision, linkRetry, selectSession, upsertRun, writeLocation]);
 
+  const selectedModel = models.find((model) => model.id === preferences.model_id || model.legacy_id === preferences.model_id);
+  const modelAvailable = Boolean(selectedModel);
+  const modelBlocked = modelsLoading || Boolean(modelsError) || !modelAvailable;
+
   const actions: TurnActions = {
+    implementPlan: busy || modelBlocked || answering ? undefined : run => {
+      if (run.session_id === activeSession && run.plan_mode && run.status === 'COMPLETED') void send('开始实施', run.id);
+    },
     respond: (runId, body) => void respond(runId, body),
     addBudget: (runId, extension) => void addBudget(runId, extension),
     cancel: (runId) => void cancel(runId),
@@ -888,9 +904,6 @@ export default function App() {
     if (activeSession) void refreshRuns(activeSession).catch(() => undefined);
   };
   const empty = view === 'chat' && !activeSession && !optimistic;
-  const selectedModel = models.find((model) => model.id === preferences.model_id || model.legacy_id === preferences.model_id);
-  const modelAvailable = Boolean(selectedModel);
-  const modelBlocked = modelsLoading || Boolean(modelsError) || !modelAvailable;
   const followUpTargets = sending || linkedRun || (answerRun && !answering) || preferencesBusy ? [] :
     activeRuns.filter(run => !run.parent_id && isActive(run) && !acting[run.id]
       && (!answering || answering.id === run.id || answering.parent_id === run.id))
@@ -909,6 +922,9 @@ export default function App() {
         onDispatched: id => { if (!activeRuns.some(run => run.id === id)) void refreshRun(id).catch(() => undefined); },
         clearSentDraft: text => setDrafts(previous => previous[activeSession] === text ? { ...previous, [activeSession]: '' } : previous),
       } : undefined}
+      key={draftKey}
+      context={draftContext}
+      onContext={value => setSessionContext(draftKey, value)}
       inputRef={composerInput}
       hasMCPInput={!answering && mcpDraft.items.length > 0}
       mcpPicker={!answering && <MCPContextPicker key={draftKey} draft={draft} changeDraft={setDraft} items={mcpDraft.items}
@@ -918,7 +934,7 @@ export default function App() {
       onChange={setDraft}
       onSubmit={() => {
         const text = draft.trim() || (!answering && mcpDraft.items.length ? '请参考附加的 MCP 内容。' : '');
-        if (!text || busy || (!answering && (modelBlocked || mcpTrigger(draft)))) return;
+        if ((!text && (answering || !hasReferences(draftContext))) || busy || (!answering && (modelBlocked || mcpTrigger(draft)))) return;
         if (answering) void answer(answering, text);
         else void send(text);
       }}
@@ -1072,6 +1088,7 @@ export default function App() {
           <div className="page-scroll" hidden={view !== 'observability'}><Observability onOpenRun={(runId) => void openRun(runId)} /></div>}
         {view === 'settings' && <div className="page-scroll"><Settings onModelsChanged={refreshModels} onBack={() => showPage('chat')} onConnected={() => {
           setError('');
+          setDraftContexts({});
           setConnectionRevision(value => value + 1);
           void refreshModels();
           void refreshSessions();
@@ -1160,9 +1177,12 @@ function TracePanel({ runId, version }: { runId: string; version: number }) {
   if (!trace) return failure || <p className="panel-empty" role="status">正在加载执行步骤…</p>;
   const steps = trace.run.steps || [];
   const children = trace.run.children || [];
-  if (!steps.length && !children.length) return failure || <p className="panel-empty">还没有执行步骤。</p>;
+  if (!steps.length && !children.length && !trace.run.plan_mode && !trace.run.plan_source_run_id) return failure || <p className="panel-empty">还没有执行步骤。</p>;
   return (
-    <>{failure}<ol className="trace">
+    <>{failure}
+      {trace.run.plan_mode && <p className="process-note">只读计划</p>}
+      {trace.run.plan_source_run_id && <p className="process-note">实施已确认的计划 · <code>{shortId(trace.run.plan_source_run_id)}</code></p>}
+      <ol className="trace">
       {steps.map((step, index) => {
         const action = step.action?.trim() || (step.batches || []).find((batch) => batch.action?.trim())?.action || '';
         return (

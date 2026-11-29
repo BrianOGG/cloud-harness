@@ -13,6 +13,7 @@ import (
 )
 
 type ModelOption struct {
+	SupportsImages  bool     `json:"supports_images"`
 	ProviderName    string   `json:"provider_name,omitempty"`
 	LegacyID        string   `json:"legacy_id,omitempty"`
 	Thinking        string   `json:"thinking,omitempty"`
@@ -118,6 +119,19 @@ func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 				items = append(items, customModelOption(p, model))
 			}
 		}
+	}
+	if s.Manager == nil {
+		writeJSON(w, http.StatusOK, items)
+		return
+	}
+	resolved := map[string]provider.Provider{"": s.Manager.Provider}
+	for i, item := range items {
+		p, ok := resolved[item.ProviderID]
+		if !ok && s.Manager.ProviderResolver != nil {
+			p, _ = s.Manager.ProviderResolver(item.ProviderID)
+			resolved[item.ProviderID] = p
+		}
+		items[i].SupportsImages = provider.SupportsModelImages(p, item.Model)
 	}
 	writeJSON(w, http.StatusOK, items)
 }

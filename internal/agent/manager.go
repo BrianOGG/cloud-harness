@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -197,6 +198,9 @@ func (m *Manager) RunMessageWithImages(ctx context.Context, sessionID, message s
 type RunOptions struct {
 	MCPContext        []tools.MCPInput
 	queued            *storage.FollowUpClaim
+	PlanSourceRunID   string
+	approvedPlan      approvedPlan
+	Files             []string
 	ExplicitSkill     *contextpkg.LoadedSkill
 	PreferencesUpdate *storage.SessionPreferencesUpdate
 	Images            []provider.Image
@@ -242,7 +246,7 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 	ctx = context.WithValue(ctx, runModelKey{}, opts.Model)
 	ctx = context.WithValue(ctx, runFallbackModelKey{}, opts.FallbackModel)
 	if len(images) > 0 {
-		if !provider.SupportsImages(selectedProvider) {
+		if !provider.SupportsModelImages(selectedProvider, opts.Model) {
 			return storage.Run{}, domain.E(domain.CodeProviderConfig, "configured provider/model does not support image input")
 		}
 		if err := provider.ValidateImages(images); err != nil {
@@ -253,10 +257,23 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 	if err != nil {
 		return storage.Run{}, err
 	}
+	if opts.PlanSourceRunID != "" {
+		if opts.Plan {
+			return storage.Run{}, domain.E(domain.CodeInvalidArgument, "只读计划与实施不能同时启用")
+		}
+		approved, err := m.approvedPlan(ctx, sessionID, opts.PlanSourceRunID)
+		if err != nil {
+			return storage.Run{}, err
+		}
+		opts.approvedPlan = approved
+		if strings.TrimSpace(message) == "" {
+			message = "开始实施"
+		}
+	}
 	now := m.now()
-	turn := storage.Turn{ID: domain.NewID("trn_"), SessionID: sessionID, UserInput: message, Status: "completed", CreatedAt: now}
+	turn := storage.Turn{ID: domain.NewID("trn_"), SessionID: sessionID, UserInput: opts.visibleInput(message), Status: "completed", CreatedAt: now}
 	run := storage.Run{
-		ID: domain.NewID("run_"), SessionID: sessionID, TurnID: turn.ID,
+		PlanMode: opts.Plan, PlanSourceRunID: opts.PlanSourceRunID, ID: domain.NewID("run_"), SessionID: sessionID, TurnID: turn.ID,
 		Status: domain.RunRunning, Budget: m.budget(), Version: 1,
 		CreatedAt: now, UpdatedAt: now,
 	}
@@ -268,6 +285,11 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 	executor, err := m.prepareRootWorkspace(ctx, &run, session, opts.queued)
 	if err != nil {
 		return storage.Run{}, err
+	}
+	if len(opts.Files) > 0 {
+		if err := checkProjectFiles(executor.Workspace, opts.Files); err != nil {
+			return storage.Run{}, err
+		}
 	}
 	if executor.Workspace != "" {
 		workspaceID, err := workspacesnapshot.WorkspaceIDForPath(executor.Workspace)
@@ -282,7 +304,13 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 	if opts.queued != nil {
 		err = m.Store.CreateQueuedRun(ctx, *opts.queued, turn, run)
 	} else if err = m.Store.CreateTurn(ctx, turn); err == nil {
-		err = m.Store.CreateRunWithPreferences(ctx, run, opts.PreferencesUpdate)
+		blobs := make(map[string][]byte)
+		for _, image := range images {
+			if image.Uploaded {
+				blobs[image.SHA256] = image.Data
+			}
+		}
+		err = m.Store.CreateRunWithImages(ctx, run, opts.PreferencesUpdate, blobs)
 	}
 	if err != nil {
 		return storage.Run{}, err
@@ -292,6 +320,11 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 	}
 	if opts.Plan {
 		if err := m.event(ctx, run.ID, "plan.mode", map[string]bool{"enabled": true}); err != nil {
+			return storage.Run{}, err
+		}
+	}
+	if opts.PlanSourceRunID != "" {
+		if err := m.event(ctx, run.ID, "plan.implementation", map[string]string{"plan_run_id": opts.PlanSourceRunID}); err != nil {
 			return storage.Run{}, err
 		}
 	}
@@ -494,6 +527,17 @@ func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, m
 	if refErr != nil {
 		referenceContent += "\n\n[reference error: " + refErr.Error() + "]"
 	}
+	if len(opts.Files) > 0 {
+		selected, refs, err := m.projectFileContext(ctx, run, policy, opts.Files, references)
+		if err != nil {
+			return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
+		}
+		referenceContent += selected
+		references = append(references, refs...)
+		for _, file := range opts.Files {
+			ruleTargets = append(ruleTargets, filepath.Join(m.Workspace, file))
+		}
+	}
 	for _, ref := range references {
 		_ = m.event(ctx, run.ID, "context.reference", ref)
 	}
@@ -513,6 +557,9 @@ func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, m
 		if task = strings.TrimPrefix(task, " "); task != "" {
 			userMessage += "\n\nUser task:\n" + task
 		}
+	}
+	if opts.approvedPlan.text != "" {
+		userMessage += "\n\nImplement this plan approved by the user in this conversation, following the current tool permissions:\n" + opts.approvedPlan.text
 	}
 	asm := contextpkg.Assemble(system, digest, mem.Prompt(), recent, userMessage)
 	prefixN := len(asm.StaticPrefix)
@@ -538,7 +585,7 @@ func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, m
 		Force: m.ForcePlanner, Skip: m.SkipPlanner || m.Depth > 0,
 	})
 	st := &loopState{prefixN: prefixN, userAt: userAt, policy: policy, hooks: engine, modelID: opts.ModelID, model: opts.Model, fallbackModel: opts.FallbackModel, providerID: opts.ProviderID, approvalMode: opts.ApprovalMode, reasoningEffort: opts.ReasoningEffort}
-	st.sensitive = slices.ContainsFunc(ruleTargets, tools.SensitivePath)
+	st.sensitive = opts.approvedPlan.sensitive || slices.ContainsFunc(ruleTargets, tools.SensitivePath)
 	for _, ref := range references {
 		if ref.Type != "file" {
 			continue

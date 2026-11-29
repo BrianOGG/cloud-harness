@@ -73,6 +73,7 @@ type Server struct {
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration
 
+	uploads    imageUploads
 	streamOnce sync.Once
 	hub        *trace.Hub
 }
@@ -167,6 +168,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /v1/models", s.models)
+	mux.HandleFunc("GET /v1/project-files", s.projectFiles)
 	mux.HandleFunc("GET /v1/skills", s.skills)
 	mux.HandleFunc("GET /v1/skill-definitions", s.skillDefinitions)
 	mux.HandleFunc("POST /v1/skill-definitions/{scope}", s.skillDefinitions)
@@ -192,6 +194,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sessions/{id}/preferences", s.sessionSettings)
 	mux.HandleFunc("PUT /v1/sessions/{id}/preferences", s.sessionSettings)
 	mux.HandleFunc("GET /v1/sessions/{id}/messages", s.listSessionMessages)
+	mux.HandleFunc("POST /v1/sessions/{id}/images", s.imageChunk)
+	mux.HandleFunc("DELETE /v1/sessions/{id}/images/{image}", s.discardImage)
 	mux.HandleFunc("POST /v1/sessions/{id}/runs", s.createRun)
 	mux.HandleFunc("GET /v1/approvals", s.approvals)
 	if s.Stats != nil {
@@ -351,19 +355,22 @@ func (s *Server) listSessionRuns(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Skill           string `json:"skill"`
-		Message         string `json:"message"`
-		ModelID         string `json:"model_id"`
-		ReasoningEffort string `json:"reasoning_effort"`
-		ApprovalMode    string `json:"approval_mode"`
-
-		MCPContext []tools.MCPInput `json:"mcp_context"`
+		Plan            bool             `json:"plan"`
+		PlanRunID       string           `json:"plan_run_id"`
+		Files           []string         `json:"files"`
+		ImageIDs        []string         `json:"image_ids"`
+		Skill           string           `json:"skill"`
+		Message         string           `json:"message"`
+		ModelID         string           `json:"model_id"`
+		ReasoningEffort string           `json:"reasoning_effort"`
+		ApprovalMode    string           `json:"approval_mode"`
+		MCPContext      []tools.MCPInput `json:"mcp_context"`
 	}
 	if err := decode(r, &body); err != nil {
 		writeErr(w, err)
 		return
 	}
-	if stringsTrim(body.Message) == "" && body.Skill == "" {
+	if stringsTrim(body.Message) == "" && body.Skill == "" && len(body.ImageIDs) == 0 && len(body.Files) == 0 && body.PlanRunID == "" {
 		writeErr(w, domain.E(domain.CodeInvalidArgument, "message is required"))
 		return
 	}
@@ -408,7 +415,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 	}
 	opts := agent.RunOptions{
 		MCPContext: body.MCPContext,
-		ModelID:    body.ModelID, Model: selected.Model, FallbackModel: selected.FallbackModel,
+		Plan:       body.Plan, PlanSourceRunID: body.PlanRunID, Files: body.Files, ModelID: body.ModelID, Model: selected.Model, FallbackModel: selected.FallbackModel,
 		ProviderID: selected.ProviderID, ApprovalMode: body.ApprovalMode, ReasoningEffort: body.ReasoningEffort,
 	}
 	if body.Skill != "" {
@@ -424,7 +431,17 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		opts.PreferencesUpdate = &storage.SessionPreferencesUpdate{Previous: prefs, Next: next}
 	}
 	s.execute(w, r, http.StatusCreated, func(ctx context.Context) (*agent.Execution, error) {
-		return s.Manager.StartMessage(ctx, sessionID, body.Message, opts)
+		if len(body.ImageIDs) == 0 {
+			return s.Manager.StartMessage(ctx, sessionID, body.Message, opts)
+		}
+		images, release, err := s.uploads.reserve(sessionID, body.ImageIDs)
+		if err != nil {
+			return nil, err
+		}
+		opts.Images = images
+		execution, err := s.Manager.StartMessage(ctx, sessionID, body.Message, opts)
+		release(err == nil)
+		return execution, err
 	})
 }
 
@@ -868,6 +885,8 @@ func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
 }
 
 type view struct {
+	PlanMode           bool                      `json:"plan_mode,omitempty"`
+	PlanSourceRunID    string                    `json:"plan_source_run_id,omitempty"`
 	ID                 string                    `json:"id"`
 	SessionID          string                    `json:"session_id"`
 	TurnID             string                    `json:"turn_id,omitempty"`
@@ -888,7 +907,7 @@ type view struct {
 }
 
 func (s *Server) runView(ctx context.Context, run storage.Run) view {
-	v := view{
+	v := view{PlanMode: run.PlanMode, PlanSourceRunID: run.PlanSourceRunID,
 		ID: run.ID, SessionID: run.SessionID, TurnID: run.TurnID, ParentID: run.ParentRunID, Status: run.Status, WaitReason: run.WaitReason,
 		WaitKind: run.WaitReason, Budget: run.Budget, FinalAnswer: run.FinalAnswer,
 		Error: run.Error, Version: run.Version,

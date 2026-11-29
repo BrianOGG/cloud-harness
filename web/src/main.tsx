@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import './App.css';
 import './BrowserPreview.css';
+import './ComposerContext.css';
 import './ProjectMemory.css';
 import './SkillInput.css';
 import './SkillSettings.css';

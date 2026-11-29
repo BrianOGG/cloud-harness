@@ -95,6 +95,8 @@ type MessageSyncPage struct {
 
 // Run is the persisted execution record.
 type Run struct {
+	PlanMode        bool
+	PlanSourceRunID string
 	ID              string
 	ParentRunID     string
 	SessionID       string
@@ -266,6 +268,8 @@ type Store interface {
 	ListMessages(ctx context.Context, sessionID string, after *MessageCursor, limit int) (MessagePage, error)
 	SyncMessages(ctx context.Context, sessionID string, generation, revision int64, limit int) (MessageSyncPage, error)
 	CreateRun(ctx context.Context, r Run) error
+	CreateRunWithImages(context.Context, Run, *SessionPreferencesUpdate, map[string][]byte) error
+	RunImage(ctx context.Context, runID, sha256 string) ([]byte, error)
 	CreateRunWithPreferences(ctx context.Context, r Run, change *SessionPreferencesUpdate) error
 	GetRun(ctx context.Context, id string) (Run, error)
 	ListRuns(ctx context.Context, sessionID string) ([]Run, error)

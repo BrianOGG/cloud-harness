@@ -145,3 +145,15 @@ func testProviderImage() Image {
 	}
 	return Image{MediaType: "image/png", Width: 1, Height: 1, Data: data}
 }
+
+func TestSelectedModelInputModalitiesApplyToEveryVisionAdapter(t *testing.T) {
+	catalog := fixtureModelsDev(t, nil)
+	catalog.Refresh(t.Context())
+	const base = "https://api.stepfun.com/v1"
+	for _, p := range []Provider{&OpenAICompatible{BaseURL: base}, &OpenAIResponses{BaseURL: base}, &Anthropic{BaseURL: base}} {
+		SetModelCatalog(p, catalog)
+		if SupportsModelImages(p, "step-3.5-flash") || !SupportsModelImages(p, "step-5-preview") {
+			t.Errorf("%s ignored selected model input modalities", p.Name())
+		}
+	}
+}

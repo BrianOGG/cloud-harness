@@ -296,3 +296,19 @@ func (c *ModelsDev) Enrich(base, protocol string, models []modelconfig.Model) []
 	}
 	return out
 }
+
+// imageInput reads known input modalities from the local model catalog.
+// Compatible APIs with unknown capabilities still receive actual image blocks.
+func (c *ModelsDev) imageInput(base, model string) (enabled, known bool) {
+	if c == nil {
+		return false, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.load()
+	record, ok := c.match(base, model)
+	if !ok || len(record.Modalities.Input) == 0 {
+		return false, false
+	}
+	return has(record.Modalities.Input, "image"), true
+}
