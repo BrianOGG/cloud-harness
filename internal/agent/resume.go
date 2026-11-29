@@ -5,14 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/hooks"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
+	workspacesnapshot "github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
+	"github.com/BrianOGG/cloud-harness/internal/worktree"
 )
 
 // PendingInvocation summarizes a tool call waiting for approval.
@@ -702,20 +705,25 @@ func (m *Manager) Recover(ctx context.Context, runID string) (storage.Run, error
 	if err != nil {
 		return storage.Run{}, err
 	}
+	return m.recoverBoundRun(ctx, run, run)
+}
+
+func (m *Manager) recoverBoundRun(ctx context.Context, run, binding storage.Run) (storage.Run, error) {
 	if m.cancelOwner == nil {
-		unlock, err := m.resumeWorkspace(ctx, run)
+		unlock, err := m.resumeWorkspace(ctx, binding)
 		if err != nil {
 			return run, err
 		}
 		defer unlock()
 	}
-	executor, err := m.worktreeManager(run)
+	executor, err := m.worktreeManager(binding)
 	if err != nil {
 		return run, err
 	}
-	if executor != m {
-		return executor.Recover(ctx, runID)
-	}
+	return executor.recoverBatches(ctx, run)
+}
+
+func (m *Manager) recoverBatches(ctx context.Context, run storage.Run) (storage.Run, error) {
 	now := m.now()
 	if _, err := m.Store.AcquireLease(ctx, run.ID, m.owner(), now, now.Add(m.leaseFor())); err != nil {
 		return run, err
@@ -765,7 +773,7 @@ type expiredRunFinder interface {
 	ListExpiredRunningRuns(ctx context.Context, now time.Time) ([]storage.Run, error)
 }
 
-// RecoverExpired scans for lease-expired RUNNING runs and recovers each one.
+// RecoverExpired only probes expired runs owned by the configured checkout.
 func (m *Manager) RecoverExpired(ctx context.Context) ([]storage.Run, error) {
 	if m.Store == nil {
 		return nil, nil
@@ -789,9 +797,27 @@ func (m *Manager) RecoverExpired(ctx context.Context) ([]storage.Run, error) {
 	if err != nil {
 		return nil, err
 	}
+	root, scope := "", ""
+	if m.Workspace != "" {
+		root, err = filepath.Abs(m.Workspace)
+		if err != nil {
+			return nil, err
+		}
+		scope, err = workspacesnapshot.WorkspaceIDForPath(root)
+		if err != nil {
+			return nil, err
+		}
+	}
 	recovered := make([]storage.Run, 0, len(runs))
 	for _, r := range runs {
-		got, err := m.Recover(ctx, r.ID)
+		binding, owned, err := m.expiredRunBinding(ctx, r, root, scope)
+		if err != nil {
+			return recovered, err
+		}
+		if !owned {
+			continue
+		}
+		got, err := m.recoverBoundRun(ctx, r, binding)
 		if err != nil {
 			if domain.IsCode(err, domain.CodeLease) {
 				continue
@@ -801,6 +827,45 @@ func (m *Manager) RecoverExpired(ctx context.Context) ([]storage.Run, error) {
 		recovered = append(recovered, got)
 	}
 	return recovered, nil
+}
+
+// A delegated run inherits its parent's checkout without duplicating its
+// worktree metadata. Bind its probes to that same checkout after a restart.
+func (m *Manager) expiredRunBinding(ctx context.Context, run storage.Run, root, scope string) (storage.Run, bool, error) {
+	binding := run
+	if run.ParentRunID != "" {
+		parent, err := m.Store.GetRun(ctx, run.ParentRunID)
+		if domain.IsCode(err, domain.CodeNotFound) {
+			return binding, false, nil
+		}
+		if err != nil {
+			return binding, false, err
+		}
+		if parent.SessionID != run.SessionID || parent.WorkspaceID != run.WorkspaceID {
+			return binding, false, nil
+		}
+		binding = parent
+	}
+	if binding.WorktreePath == "" {
+		return binding, binding.WorkspaceID == scope, nil
+	}
+	owner := binding.WorktreeOwner()
+	if root == "" || filepath.Join(root, ".cloud-harness", "worktrees", owner) != binding.WorktreePath {
+		return binding, false, nil
+	}
+	id, err := workspacesnapshot.WorkspaceIDForPath(binding.WorktreePath)
+	if err != nil || binding.WorkspaceID != id {
+		return binding, false, err
+	}
+	// SessionRunBinding and CheckRetained are applied under the session lock
+	// by resumeWorkspace. Verify the physical checkout for legacy runs too.
+	if owner != binding.SessionID {
+		info := worktree.Info{RunID: owner, Path: binding.WorktreePath, BaseSHA: binding.WorktreeBaseSHA, Branch: binding.WorktreeBranch}
+		if err := worktree.CheckRetained(ctx, root, info); err != nil {
+			return binding, false, err
+		}
+	}
+	return binding, true, nil
 }
 
 // WaitForChild records WAITING(CHILD) on this run. It does not start a sub-agent.
