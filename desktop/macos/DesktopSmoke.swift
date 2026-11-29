@@ -166,11 +166,12 @@ enum DesktopSmoke {
                 return step;
             }
             if (step === 'skill-preview') {
-                const preview = main.querySelector('.catalog textarea[readonly]');
-                if (preview && preview.value.length) {
+                const review = main.querySelector('.catalog [aria-label="审核版本"]');
+                const install = controls().find(el => el.textContent.trim() === '导入技能');
+                if (review && install && review.querySelector('details pre')?.textContent.includes('SKILL.md')) {
                     if (!capture('11-skill-preview')) return 'capture:11-skill-preview';
-                    if (navigate(['导入技能'])) step = 'imported';
-                } else if (!main.querySelector('.catalog [role=status]') && navigate(['返回结果'])) step = 'back-from-skills';
+                    install.click(); step = 'imported';
+                } else if (review?.querySelector('[role=alert], details') && navigate(['返回结果'])) step = 'back-from-skills';
                 return step;
             }
             if (step === 'imported' && main.querySelector('.skill-settings [role=status]')?.textContent.includes('已保存项目技能')) {
