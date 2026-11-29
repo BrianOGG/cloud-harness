@@ -49,7 +49,6 @@
 .count-pill, .badge:not(.rail-btn *), .trace-index, .strip-title > span, .approval-wait,
 .composer-hint, .inspector-context dd, .budget-details, .work-meta { font-family: var(--mono); }
 .spinner { animation: spin .8s linear infinite; }
-.shimmer { color: var(--text-secondary); }
 
 /* Sidebar */
 .sidebar[hidden] { display: none; }
@@ -651,7 +650,6 @@ dialog:not(.sidebar, .inspector)::backdrop { background: rgb(0 0 0 / 28%); }
 /* Thread turn, after the reference: worked line, step list, answer, changes card, action row. */
 .work-toggle { gap: 4px; }
 .work-toggle .work-caret .icon { width: 16px; height: 16px; }
-.work-summary.shimmer { color: transparent; }
 .turn-process { margin: 0 0 4px; padding: 2px 0 2px 14px; border-inline-start: 1px solid var(--line-2); color: var(--text-3); font-size: 13.5px; animation: stepIn 300ms var(--ease-out); }
 .process-run { margin-top: 0; }
 .process-run + .process-run { margin-top: 12px; }
