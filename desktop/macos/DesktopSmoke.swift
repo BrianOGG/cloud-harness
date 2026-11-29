@@ -27,6 +27,18 @@ enum DesktopSmoke {
             if (match) match.click();
             return Boolean(match);
         }
+        // Normalize the browser's color serialization before comparing design tokens.
+        function srgb(value) {
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.fillStyle = value;
+            ctx.fillRect(0, 0, 1, 1);
+            return [...ctx.getImageData(0, 0, 1, 1).data].join(',');
+        }
+        function assertStyle(el, property, expected) {
+            const value = getComputedStyle(el).getPropertyValue(property);
+            const actual = property.endsWith('color') ? srgb(value) : value;
+            if (actual !== expected) throw new Error(el.tagName + ' ' + property + ': ' + actual + ' != ' + expected);
+        }
         let step = 'start';
         let appearanceAttempts = 0;
         window.__cloudHarnessSmokeCaptured = '';
@@ -39,14 +51,7 @@ enum DesktopSmoke {
                 const theme = document.documentElement.dataset.theme;
                 if (requestedTheme) {
                     const dark = requestedTheme === 'dark';
-                    const background = selector => {
-                        const value = getComputedStyle(document.querySelector(selector)).backgroundColor;
-                        // Read sRGB bytes. WebKit may serialize a color as color(srgb …).
-                        const ctx = document.createElement('canvas').getContext('2d');
-                        ctx.fillStyle = value;
-                        ctx.fillRect(0, 0, 1, 1);
-                        return [...ctx.getImageData(0, 0, 1, 1).data].join(',');
-                    };
+                    const background = selector => srgb(getComputedStyle(document.querySelector(selector)).backgroundColor);
                     const sidebar = background('.sidebar'), canvas = background('.app');
                     if (requestedTheme !== theme || sidebar !== (dark ? '23,23,23,255' : '249,249,249,255') ||
                         canvas !== (dark ? '33,33,33,255' : '255,255,255,255')) {
@@ -57,6 +62,13 @@ enum DesktopSmoke {
                         if (theme && requestedTheme !== theme) navigate([dark ? '切换到深色' : '切换到浅色']);
                         return 'appearance';
                     }
+                    const send = main.querySelector('.welcome .send:disabled');
+                    if (!send) throw new Error('Empty composer should have a disabled send button');
+                    assertStyle(send, 'background-color', dark ? '54,54,54,255' : '234,234,234,255');
+                    assertStyle(send, 'opacity', '1');
+                    const icon = send.querySelector('svg');
+                    if (Number.parseFloat(getComputedStyle(icon).strokeWidth) !== 1.75 ||
+                        icon.getBoundingClientRect().width !== 14) throw new Error('Unexpected send icon metrics');
                 }
                 if (!capture('01-new-chat')) return 'capture:01-new-chat';
                 const input = main.querySelector('.composer textarea');
@@ -86,6 +98,11 @@ enum DesktopSmoke {
             }
             if (step === 'settings' && main.querySelector('nav[aria-label="设置类别"]')) {
                 if (reads.has('/v1/providers')) {
+                    const selected = main.querySelector('nav[aria-label="设置类别"] [role="radio"][aria-checked="true"]');
+                    assertStyle(selected, 'font-size', '13px');
+                    assertStyle(selected, 'font-weight', '500');
+                    assertStyle(selected, 'color', '23,23,23,255');
+                    assertStyle(selected.querySelector('.segment-thumb'), 'background-color', '255,255,255,255');
                     if (!capture('03-settings')) return 'capture:03-settings';
                     if (navigate(['扩展'])) step = 'skills';
                 }
