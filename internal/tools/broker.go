@@ -18,6 +18,16 @@ import (
 
 // Spec describes one local tool. Execute is stored by the registry and is not
 // a second public entry point; Broker is what runs it.
+// ImageAttachment is transient binary output produced by a tool. It is carried
+// outside the JSON tool text so the agent loop can attach it as provider image
+// input without serializing bytes into the model-visible JSON.
+type ImageAttachment struct {
+	MediaType string
+	Data      []byte
+	Width     int
+	Height    int
+}
+
 type Spec struct {
 	Name               string
 	Description        string
@@ -36,7 +46,10 @@ type Spec struct {
 	// Known is false when the probe cannot prove the call landed.
 	StatusProbe func(ctx context.Context, args json.RawMessage) (Probe, error)
 	Execute     func(ctx context.Context, args json.RawMessage) (json.RawMessage, error)
-	Parameters  json.RawMessage
+	// ExecuteWithAttachments is an optional execution form for tools whose
+	// primary JSON result is accompanied by transient binary artifacts.
+	ExecuteWithAttachments func(ctx context.Context, args json.RawMessage) (json.RawMessage, []ImageAttachment, error)
+	Parameters             json.RawMessage
 }
 
 // Charger is the budget ledger. The production implementation is the SQLite store.
@@ -64,6 +77,7 @@ type Result struct {
 	Error         *domain.Error
 	Dispatched    bool
 	NeedsApproval bool
+	Attachments   []ImageAttachment
 	// UncertainOutcome is true when Execute may have run but returned no
 	// confirmed result. The agent must reconcile instead of recording failure.
 	UncertainOutcome bool
@@ -448,10 +462,10 @@ func (b *Broker) Invoke(ctx context.Context, req Request) (Result, error) {
 	if err := b.charge.Charge(ctx, req.RunID, domain.ChargeTool, 1); err != nil {
 		return Result{Error: asDomain(err)}, nil
 	}
-	if spec.Execute == nil {
+	if spec.Execute == nil && spec.ExecuteWithAttachments == nil {
 		return Result{Error: domain.E(domain.CodeToolError, "tool has no executor")}, nil
 	}
-	data, err := executeTool(context.WithValue(ctx, requestKey, req), spec, req)
+	data, attachments, err := executeTool(context.WithValue(ctx, requestKey, req), spec, req)
 	if err != nil {
 		return Result{Dispatched: true, Data: data, Error: asDomain(err), UncertainOutcome: errors.Is(err, domain.ErrUncertainOutcome)}, nil
 	}
@@ -464,16 +478,20 @@ func (b *Broker) Invoke(ctx context.Context, req Request) (Result, error) {
 			_ = store.SaveIdempotency(ctx, req.RunID, req.Tool, req.IdempotencyKey, data, when)
 		}
 	}
-	return Result{OK: true, Data: data, Dispatched: true}, nil
+	return Result{OK: true, Data: data, Dispatched: true, Attachments: attachments}, nil
 }
 
-func executeTool(ctx context.Context, spec Spec, req Request) (json.RawMessage, error) {
+func executeTool(ctx context.Context, spec Spec, req Request) (json.RawMessage, []ImageAttachment, error) {
 	if begin, ok := ctx.Value(dispatchObserverKey{}).(func(context.Context, Request) func()); ok {
 		if end := begin(ctx, req); end != nil {
 			defer end()
 		}
 	}
-	return spec.Execute(ctx, req.Args)
+	if spec.ExecuteWithAttachments != nil {
+		return spec.ExecuteWithAttachments(ctx, req.Args)
+	}
+	data, err := spec.Execute(ctx, req.Args)
+	return data, nil, err
 }
 
 type idempotencyStore interface {

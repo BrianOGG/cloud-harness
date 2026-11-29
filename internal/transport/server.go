@@ -200,6 +200,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/sessions/{id}/images", s.imageChunk)
 	mux.HandleFunc("DELETE /v1/sessions/{id}/images/{image}", s.discardImage)
 	mux.HandleFunc("POST /v1/sessions/{id}/runs", s.createRun)
+	mux.HandleFunc("GET /v1/sessions/{id}/browser", s.browserStatus)
+	mux.HandleFunc("POST /v1/sessions/{id}/browser/navigate", s.browserNavigate)
+	mux.HandleFunc("GET /v1/sessions/{id}/browser/frames", s.browserFrames)
 	mux.HandleFunc("GET /v1/approvals", s.approvals)
 	if s.Stats != nil {
 		mux.HandleFunc("GET /v1/stats", s.Stats)

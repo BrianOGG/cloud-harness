@@ -20,7 +20,7 @@ type policyContext struct {
 	st  *loopState
 }
 
-func (m *Manager) policyRequest(inv domain.Invocation) security.PolicyRequest {
+func (m *Manager) policyRequest(inv domain.Invocation, sessionID string) security.PolicyRequest {
 	req := security.PolicyRequest{Tool: inv.Name}
 	switch inv.Name {
 	case "run_command", "shell", "bash", "exec_command":
@@ -44,8 +44,14 @@ func (m *Manager) policyRequest(inv domain.Invocation) security.PolicyRequest {
 		}
 	}
 	if m.Broker != nil {
-		if resources, err := m.Broker.ExtractResources(inv.Name, inv.Arguments); err == nil {
-			req.Paths = append(req.Paths, resources...)
+		if resources, err := m.Broker.ExtractRequestResources(tools.Request{Tool: inv.Name, Args: inv.Arguments, SessionID: sessionID, ApprovalMode: ""}); err == nil {
+			if tools.IsBrowserTool(inv.Name) {
+				if len(resources) > 0 {
+					req.Origin = resources[0]
+				}
+			} else {
+				req.Paths = append(req.Paths, resources...)
+			}
 		}
 		if fact, ok := m.Broker.Lookup(inv.Name); ok && len(req.Paths) > 0 {
 			req.FileRead = fact.Readonly
@@ -59,7 +65,7 @@ func (m *Manager) decidePolicy(ctx context.Context, run storage.Run, st *loopSta
 	if st.policy == nil {
 		return security.PolicyDecision{Effect: security.EffectAsk}, nil
 	}
-	req := m.policyRequest(inv)
+	req := m.policyRequest(inv, run.SessionID)
 	d := security.ApplyApprovalMode(st.approvalMode, st.policy, req, st.policy.Evaluate(req))
 	if st.policyRecorded == nil {
 		st.policyRecorded = make(map[string]bool)
@@ -117,7 +123,7 @@ func (m *Manager) allowPolicyInvocation(ctx context.Context, run storage.Run, st
 	if !ok {
 		return false, domain.E(domain.CodeToolError, "unknown tool "+inv.Name)
 	}
-	resources, resourceErr := m.Broker.ExtractRequestResources(tools.Request{Tool: inv.Name, Args: inv.Arguments, ApprovalMode: st.approvalMode})
+	resources, resourceErr := m.Broker.ExtractRequestResources(tools.Request{Tool: inv.Name, Args: inv.Arguments, SessionID: run.SessionID, ApprovalMode: st.approvalMode})
 	grants, err := m.Store.ListGrants(ctx, run.ID, run.SessionID, m.now())
 	if err != nil {
 		return false, err
@@ -197,5 +203,5 @@ func (m *Manager) checkNestedPolicy(ctx context.Context, name string, args json.
 }
 
 func policyApprovalPossible(name string) bool {
-	return name == "write_file" || name == "edit_file" || name == "run_command" || strings.HasPrefix(name, "mcp.")
+	return name == "write_file" || name == "edit_file" || name == "run_command" || tools.IsBrowserTool(name) || strings.HasPrefix(name, "mcp.")
 }

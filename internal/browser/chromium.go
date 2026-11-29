@@ -1,0 +1,653 @@
+package browser
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	_ "image/jpeg"
+	"io/fs"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	browserViewportWidth  = 1280
+	browserViewportHeight = 800
+	maxScreenshotBytes    = 10 << 20
+	navigationTimeout     = 25 * time.Second
+)
+
+var chromiumCandidates = []string{
+	"chromium",
+	"chromium-browser",
+	"google-chrome",
+	"google-chrome-stable",
+	"chrome",
+	"/usr/bin/chromium",
+	"/usr/bin/chromium-browser",
+	"/usr/bin/google-chrome",
+	"/opt/google/chrome/chrome",
+}
+
+// FindBinary locates a system Chromium/Chrome executable. CLOUD_HARNESS_CHROMIUM
+// or configuration may name an explicit binary; discovery otherwise stays on
+// PATH and common Linux installation paths.
+func FindBinary(configured string) (string, error) {
+	if configured == "" {
+		configured = os.Getenv("CLOUD_HARNESS_CHROMIUM")
+	}
+	if configured != "" {
+		if strings.ContainsRune(configured, os.PathSeparator) {
+			if executableFile(configured) {
+				return filepath.Abs(configured)
+			}
+			return "", fmt.Errorf("configured Chromium executable %q does not exist or is not executable", configured)
+		}
+		if path, err := exec.LookPath(configured); err == nil {
+			return path, nil
+		}
+		return "", fmt.Errorf("configured Chromium executable %q was not found on PATH", configured)
+	}
+	for _, candidate := range chromiumCandidates {
+		if strings.ContainsRune(candidate, os.PathSeparator) {
+			if executableFile(candidate) {
+				return candidate, nil
+			}
+			continue
+		}
+		if path, err := exec.LookPath(candidate); err == nil {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("Chromium or Chrome is not installed on the host; install chromium/google-chrome or set CLOUD_HARNESS_CHROMIUM")
+}
+
+func executableFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+}
+
+type tailBuffer struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	t.b = append(t.b, p...)
+	if len(t.b) > 8192 {
+		copy(t.b, t.b[len(t.b)-8192:])
+		t.b = t.b[:8192]
+	}
+	t.mu.Unlock()
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.TrimSpace(string(t.b))
+}
+
+type chromiumRuntime struct {
+	cmd        *exec.Cmd
+	conn       *cdpConn
+	cdpSession string
+	targetID   string
+	dir        string
+	stderr     *tailBuffer
+	waitCh     <-chan error
+
+	opMu sync.Mutex
+
+	statusMu    sync.Mutex
+	fatalErr    error
+	intentional bool
+
+	processDone chan struct{}
+	done        chan struct{}
+	closeOnce   sync.Once
+
+	eventsMu sync.Mutex
+	waiters  map[string][]chan struct{}
+
+	frameMu    sync.Mutex
+	listeners  map[chan Frame]struct{}
+	screencast bool
+}
+
+// StartChromium launches one non-persistent, headless Chromium session with a
+// loopback-only DevTools port. The caller owns Close; the user-data directory
+// is removed when that runtime closes.
+func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (Runtime, error) {
+	if !validSessionID(sessionID) {
+		return nil, fmt.Errorf("invalid browser session id")
+	}
+	if opts.BaseDir == "" {
+		return nil, fmt.Errorf("browser runtime directory is empty")
+	}
+	binary, err := FindBinary(opts.BinaryPath)
+	if err != nil {
+		return nil, err
+	}
+	sessionDir := filepath.Join(opts.BaseDir, sessionID)
+	if filepath.Clean(sessionDir) != filepath.Join(filepath.Clean(opts.BaseDir), sessionID) {
+		return nil, fmt.Errorf("invalid browser session directory")
+	}
+	// The default profile is non-persistent: cookies and login state die with
+	// the process/session instead of being reused from an earlier runtime.
+	if err := os.RemoveAll(sessionDir); err != nil {
+		return nil, fmt.Errorf("clear browser session state: %w", err)
+	}
+	for _, dir := range []string{
+		filepath.Join(sessionDir, "profile"),
+		filepath.Join(sessionDir, "crash-dumps"),
+		filepath.Join(sessionDir, "downloads"),
+		filepath.Join(sessionDir, "xdg-config"),
+		filepath.Join(sessionDir, "xdg-cache"),
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("create browser runtime directory: %w", err)
+		}
+	}
+	profile := filepath.Join(sessionDir, "profile")
+	args := []string{
+		"--headless=new",
+		"--remote-debugging-address=127.0.0.1",
+		"--remote-debugging-port=0",
+		"--user-data-dir=" + profile,
+		"--crash-dumps-dir=" + filepath.Join(sessionDir, "crash-dumps"),
+		"--no-first-run",
+		"--no-default-browser-check",
+		"--disable-background-networking",
+		"--disable-component-update",
+		"--disable-default-apps",
+		"--disable-extensions",
+		"--disable-session-crashed-bubble",
+		"--disable-sync",
+		"--hide-crash-restore-bubble",
+		"--metrics-recording-only",
+		"--mute-audio",
+		"--password-store=basic",
+		"--use-mock-keychain",
+		"--force-device-scale-factor=1",
+		"--window-size=" + strconv.Itoa(browserViewportWidth) + "," + strconv.Itoa(browserViewportHeight),
+		"about:blank",
+	}
+	cmd := exec.Command(binary, args...)
+	cmd.SysProcAttr = chromiumSysProcAttr()
+	cmd.Env = replaceEnv(os.Environ(), map[string]string{
+		"XDG_CONFIG_HOME": filepath.Join(sessionDir, "xdg-config"),
+		"XDG_CACHE_HOME":  filepath.Join(sessionDir, "xdg-cache"),
+	})
+	stderr := &tailBuffer{}
+	cmd.Stdout = stderr
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		_ = os.RemoveAll(sessionDir)
+		return nil, fmt.Errorf("start Chromium: %w", err)
+	}
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
+
+	portFile := filepath.Join(profile, "DevToolsActivePort")
+	port, wsPath, err := waitForDevToolsPort(ctx, portFile, waitCh, stderr)
+	if err != nil {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			<-waitCh
+		}
+		_ = os.RemoveAll(sessionDir)
+		return nil, err
+	}
+	rt := &chromiumRuntime{
+		cmd: cmd, targetID: "", dir: sessionDir, stderr: stderr, waitCh: waitCh,
+		processDone: make(chan struct{}), done: make(chan struct{}), waiters: map[string][]chan struct{}{}, listeners: map[chan Frame]struct{}{},
+	}
+	wsURL := "ws://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) + wsPath
+	conn, err := connectCDP(ctx, wsURL, rt.handleEvent)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		<-waitCh
+		_ = os.RemoveAll(sessionDir)
+		return nil, fmt.Errorf("connect Chromium DevTools: %w", err)
+	}
+	rt.conn = conn
+	cleanup := func(err error) (Runtime, error) {
+		rt.setIntentional()
+		conn.Close()
+		_ = cmd.Process.Kill()
+		<-waitCh
+		_ = os.RemoveAll(sessionDir)
+		return nil, err
+	}
+	var target struct {
+		TargetID string `json:"targetId"`
+	}
+	if err := conn.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank"}, &target); err != nil {
+		return cleanup(fmt.Errorf("create browser page: %w", err))
+	}
+	rt.targetID = target.TargetID
+	var attached struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := conn.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": rt.targetID, "flatten": true}, &attached); err != nil {
+		return cleanup(fmt.Errorf("attach browser page: %w", err))
+	}
+	rt.cdpSession = attached.SessionID
+	if err := conn.call(ctx, rt.cdpSession, "Page.enable", nil, nil); err != nil {
+		return cleanup(fmt.Errorf("enable browser page events: %w", err))
+	}
+	if err := conn.call(ctx, rt.cdpSession, "Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": browserViewportWidth, "height": browserViewportHeight, "deviceScaleFactor": 1, "mobile": false,
+	}, nil); err != nil {
+		return cleanup(fmt.Errorf("configure browser viewport: %w", err))
+	}
+	if err := conn.call(ctx, "", "Browser.setDownloadBehavior", map[string]any{
+		"behavior": "allow", "downloadPath": filepath.Join(sessionDir, "downloads"),
+	}, nil); err != nil {
+		return cleanup(fmt.Errorf("isolate browser downloads: %w", err))
+	}
+	go rt.monitor()
+	return rt, nil
+}
+
+func replaceEnv(env []string, values map[string]string) []string {
+	out := make([]string, 0, len(env)+len(values))
+	seen := map[string]bool{}
+	for _, row := range env {
+		name, _, _ := strings.Cut(row, "=")
+		if replacement, ok := values[name]; ok {
+			out = append(out, name+"="+replacement)
+			seen[name] = true
+			continue
+		}
+		out = append(out, row)
+	}
+	for name, value := range values {
+		if !seen[name] {
+			out = append(out, name+"="+value)
+		}
+	}
+	return out
+}
+
+func waitForDevToolsPort(ctx context.Context, file string, waitCh <-chan error, stderr *tailBuffer) (int, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case err := <-waitCh:
+			return 0, "", chromiumStartError(err, stderr)
+		case <-ctx.Done():
+			return 0, "", fmt.Errorf("Chromium did not open its loopback DevTools port: %w", ctx.Err())
+		case <-ticker.C:
+			raw, err := os.ReadFile(file)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return 0, "", fmt.Errorf("read DevTools port file: %w", err)
+			}
+			lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+			if len(lines) < 2 {
+				continue
+			}
+			port, err := strconv.Atoi(strings.TrimSpace(lines[0]))
+			if err != nil || port <= 0 || port > 65535 {
+				return 0, "", fmt.Errorf("Chromium wrote an invalid DevTools port")
+			}
+			path := strings.TrimSpace(lines[1])
+			if path == "" || !strings.HasPrefix(path, "/") {
+				return 0, "", fmt.Errorf("Chromium wrote an invalid DevTools websocket path")
+			}
+			return port, path, nil
+		}
+	}
+}
+
+func chromiumStartError(err error, stderr *tailBuffer) error {
+	message := "Chromium exited during startup"
+	if err != nil {
+		message += ": " + err.Error()
+	}
+	if tail := stderr.String(); tail != "" {
+		message += ": " + tail
+	}
+	return errors.New(message)
+}
+
+func (r *chromiumRuntime) monitor() {
+	err := <-r.waitCh
+	r.statusMu.Lock()
+	intentional := r.intentional
+	if !intentional {
+		message := "Chromium exited unexpectedly"
+		if err != nil {
+			message += ": " + err.Error()
+		}
+		if tail := r.stderr.String(); tail != "" {
+			message += ": " + tail
+		}
+		r.fatalErr = errors.New(message)
+	}
+	r.statusMu.Unlock()
+	if r.conn != nil {
+		r.conn.closeWithError(fmt.Errorf("Chromium process exited"))
+	}
+	r.closeFrames()
+	r.closeDone()
+	close(r.processDone)
+}
+
+func (r *chromiumRuntime) setIntentional() {
+	r.statusMu.Lock()
+	r.intentional = true
+	r.statusMu.Unlock()
+}
+
+func (r *chromiumRuntime) failure() error {
+	r.statusMu.Lock()
+	defer r.statusMu.Unlock()
+	if r.fatalErr != nil {
+		return r.fatalErr
+	}
+	return nil
+}
+
+func (r *chromiumRuntime) closeDone() {
+	select {
+	case <-r.done:
+	default:
+		close(r.done)
+	}
+}
+
+func (r *chromiumRuntime) Close(ctx context.Context) error {
+	r.closeOnce.Do(func() {
+		r.setIntentional()
+		if r.conn != nil {
+			callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 700*time.Millisecond)
+			_ = r.conn.call(callCtx, "", "Browser.close", nil, nil)
+			cancel()
+			r.conn.Close()
+		}
+		select {
+		case <-r.processDone:
+		case <-time.After(1200 * time.Millisecond):
+			if r.cmd.Process != nil {
+				_ = r.cmd.Process.Kill()
+			}
+			<-r.processDone
+		case <-ctx.Done():
+			if r.cmd.Process != nil {
+				_ = r.cmd.Process.Kill()
+			}
+			<-r.processDone
+		}
+		r.closeFrames()
+		r.closeDone()
+		// Login state, cache, crash dumps and downloads are session runtime
+		// artifacts. Removing the directory is what makes the default profile
+		// non-persistent after the supervised process exits.
+		_ = os.RemoveAll(r.dir)
+	})
+	return nil
+}
+
+func (r *chromiumRuntime) handleEvent(event cdpEvent) {
+	if event.Method == "Page.loadEventFired" {
+		r.notifyEvent(event.Method)
+		return
+	}
+	if event.Method != "Page.screencastFrame" || event.SessionID != r.cdpSession {
+		return
+	}
+	var payload struct {
+		SessionID int    `json:"sessionId"`
+		Data      string `json:"data"`
+		Metadata  struct {
+			DeviceWidth  int `json:"deviceWidth"`
+			DeviceHeight int `json:"deviceHeight"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(event.Params, &payload) != nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = r.conn.call(ctx, r.cdpSession, "Page.screencastFrameAck", map[string]any{"sessionId": payload.SessionID}, nil)
+		cancel()
+	}()
+	data, err := base64.StdEncoding.DecodeString(payload.Data)
+	if err != nil || len(data) == 0 {
+		return
+	}
+	frame := Frame{Data: data, MediaType: "image/jpeg", Width: payload.Metadata.DeviceWidth, Height: payload.Metadata.DeviceHeight, At: time.Now()}
+	r.frameMu.Lock()
+	for ch := range r.listeners {
+		select {
+		case ch <- frame:
+		default:
+		}
+	}
+	r.frameMu.Unlock()
+}
+
+func (r *chromiumRuntime) notifyEvent(method string) {
+	r.eventsMu.Lock()
+	for _, ch := range r.waiters[method] {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	r.eventsMu.Unlock()
+}
+
+func (r *chromiumRuntime) waitForEvent(method string) (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	r.eventsMu.Lock()
+	r.waiters[method] = append(r.waiters[method], ch)
+	r.eventsMu.Unlock()
+	return ch, func() {
+		r.eventsMu.Lock()
+		waiters := r.waiters[method]
+		for i, waiter := range waiters {
+			if waiter == ch {
+				waiters = append(waiters[:i], waiters[i+1:]...)
+				break
+			}
+		}
+		if len(waiters) == 0 {
+			delete(r.waiters, method)
+		} else {
+			r.waiters[method] = waiters
+		}
+		r.eventsMu.Unlock()
+	}
+}
+
+func (r *chromiumRuntime) info(ctx context.Context) (Page, error) {
+	var response struct {
+		TargetInfo struct {
+			URL   string `json:"url"`
+			Title string `json:"title"`
+		} `json:"targetInfo"`
+	}
+	if err := r.conn.call(ctx, "", "Target.getTargetInfo", map[string]any{"targetId": r.targetID}, &response); err != nil {
+		return Page{}, err
+	}
+	return Page{URL: response.TargetInfo.URL, Title: response.TargetInfo.Title, OK: true}, nil
+}
+
+func (r *chromiumRuntime) Status(ctx context.Context) (Status, error) {
+	if err := r.failure(); err != nil {
+		return Status{Error: err.Error()}, nil
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	page, err := r.info(callCtx)
+	cancel()
+	if err != nil {
+		return Status{Error: err.Error()}, nil
+	}
+	return Status{Ready: true, URL: page.URL, Title: page.Title}, nil
+}
+
+func (r *chromiumRuntime) Navigate(ctx context.Context, url string) (Page, error) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	if err := r.failure(); err != nil {
+		return Page{}, err
+	}
+	navCtx, cancel := context.WithTimeout(ctx, navigationTimeout)
+	defer cancel()
+	loaded, unwait := r.waitForEvent("Page.loadEventFired")
+	defer unwait()
+	var navigation struct {
+		ErrorText string `json:"errorText"`
+	}
+	if err := r.conn.call(navCtx, r.cdpSession, "Page.navigate", map[string]any{"url": url}, &navigation); err != nil {
+		return Page{}, fmt.Errorf("navigate browser page: %w", err)
+	}
+	if navigation.ErrorText != "" {
+		return Page{}, fmt.Errorf("navigation failed: %s", navigation.ErrorText)
+	}
+	select {
+	case <-loaded:
+	case <-navCtx.Done():
+		return Page{}, fmt.Errorf("navigation did not finish loading: %w", navCtx.Err())
+	}
+	page, err := r.info(navCtx)
+	if err != nil {
+		return Page{}, err
+	}
+	// Target title updates are asynchronous on some pages. Poll briefly, but do
+	// not treat an empty title as a navigation failure.
+	deadline := time.Now().Add(700 * time.Millisecond)
+	for page.Title == "" && time.Now().Before(deadline) {
+		select {
+		case <-time.After(50 * time.Millisecond):
+		case <-navCtx.Done():
+			return page, nil
+		}
+		if next, err := r.info(navCtx); err == nil {
+			page = next
+		}
+	}
+	page.OK = true
+	return page, nil
+}
+
+func (r *chromiumRuntime) Screenshot(ctx context.Context, fullPage bool) (Screenshot, error) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	if err := r.failure(); err != nil {
+		return Screenshot{}, err
+	}
+	page, err := r.info(ctx)
+	if err != nil {
+		return Screenshot{}, err
+	}
+	var data []byte
+	var width, height int
+	for _, scale := range []float64{1, 0.75, 0.5} {
+		var capture struct {
+			Data string `json:"data"`
+		}
+		params := map[string]any{
+			"format": "jpeg", "quality": 82, "fromSurface": true, "captureBeyondViewport": fullPage, "scale": scale,
+		}
+		if err := r.conn.call(ctx, r.cdpSession, "Page.captureScreenshot", params, &capture); err != nil {
+			return Screenshot{}, fmt.Errorf("capture browser screenshot: %w", err)
+		}
+		decoded, err := base64.StdEncoding.DecodeString(capture.Data)
+		if err != nil || len(decoded) == 0 {
+			return Screenshot{}, fmt.Errorf("Chromium returned an invalid screenshot")
+		}
+		if len(decoded) > maxScreenshotBytes {
+			continue
+		}
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(decoded))
+		if err != nil {
+			return Screenshot{}, fmt.Errorf("Chromium returned an unreadable screenshot: %w", err)
+		}
+		data, width, height = decoded, cfg.Width, cfg.Height
+		break
+	}
+	if len(data) == 0 {
+		return Screenshot{}, fmt.Errorf("screenshot exceeds the 10 MiB image limit")
+	}
+	return Screenshot{URL: page.URL, Title: page.Title, OK: true, Data: data, MediaType: "image/jpeg", Width: width, Height: height}, nil
+}
+
+func (r *chromiumRuntime) SubscribeFrames(ctx context.Context) (<-chan Frame, error) {
+	if err := r.failure(); err != nil {
+		return nil, err
+	}
+	ch := make(chan Frame, 4)
+	r.frameMu.Lock()
+	if len(r.listeners) == 0 && !r.screencast {
+		if err := r.conn.call(ctx, r.cdpSession, "Page.startScreencast", map[string]any{
+			"format": "jpeg", "quality": 60, "maxWidth": 960, "maxHeight": 600, "everyNthFrame": 1,
+		}, nil); err != nil {
+			r.frameMu.Unlock()
+			return nil, fmt.Errorf("start browser screencast: %w", err)
+		}
+		r.screencast = true
+	}
+	r.listeners[ch] = struct{}{}
+	r.frameMu.Unlock()
+	go func() {
+		select {
+		case <-ctx.Done():
+			r.unsubscribeFrames(ch)
+		case <-r.done:
+		}
+	}()
+	return ch, nil
+}
+
+func (r *chromiumRuntime) unsubscribeFrames(ch chan Frame) {
+	r.frameMu.Lock()
+	if _, ok := r.listeners[ch]; !ok {
+		r.frameMu.Unlock()
+		return
+	}
+	delete(r.listeners, ch)
+	close(ch)
+	stop := len(r.listeners) == 0 && r.screencast
+	if stop {
+		r.screencast = false
+	}
+	r.frameMu.Unlock()
+	if stop && r.conn != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = r.conn.call(ctx, r.cdpSession, "Page.stopScreencast", nil, nil)
+			cancel()
+		}()
+	}
+}
+
+func (r *chromiumRuntime) closeFrames() {
+	r.frameMu.Lock()
+	for ch := range r.listeners {
+		delete(r.listeners, ch)
+		close(ch)
+	}
+	r.screencast = false
+	r.frameMu.Unlock()
+}

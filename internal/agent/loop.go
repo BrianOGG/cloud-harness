@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -54,6 +56,9 @@ func (m *Manager) ensureTools() {
 		_ = tools.EnsureLocal(m.Broker, m.Workspace)
 	} else if !m.Broker.Has("edit_file") || !m.Broker.Has("list_dir") || !m.Broker.Has("list_files") || !m.Broker.Has("grep") || !m.Broker.Has("git_status") || !m.Broker.Has("git_diff") || !m.Broker.Has("git_log") {
 		_ = tools.EnsureLocal(m.Broker, ".")
+	}
+	if m.Browser != nil {
+		tools.EnsureBrowser(m.Broker, m.Browser)
 	}
 	if !m.Broker.Has(searchMCPName) {
 		m.Broker.Register(searchMCPSpec())
@@ -196,6 +201,7 @@ type loopState struct {
 	planTools      planToolRegistry
 	mcpSelected    []string
 	policyErr      error
+	toolImages     map[string][]provider.Image
 	hooks          *hooks.Engine
 	hookPre        map[string]bool
 	hookDenials    map[string]*domain.Error
@@ -514,7 +520,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 			return m.finish(ctx, run, domain.EventNeedsReconcile, "", domain.E(domain.CodeConflict, "a tool result is unknown and was not replayed"))
 		}
 		messages = append(messages, assistantMessage(resp))
-		messages = append(messages, toolResultMessages(batch)...)
+		messages = append(messages, toolResultMessages(batch, st, provider.SupportsModelImages(model, st.model))...)
 		if m.failOnToolBudget {
 			for _, inv := range batch.Invocations {
 				if inv.Result != nil && inv.Result.Error != nil && inv.Result.Error.Code == domain.CodeBudget {
@@ -716,6 +722,24 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 				return nil, m.oracleFailure(ctx, run.ID, res.Error)
 			}
 			return nil, res.Error
+		}
+		if len(res.Attachments) > 0 {
+			images := make([]provider.Image, 0, len(res.Attachments))
+			for _, attachment := range res.Attachments {
+				if len(attachment.Data) == 0 {
+					continue
+				}
+				images = append(images, provider.Image{
+					MediaType: attachment.MediaType, SizeBytes: len(attachment.Data), Width: attachment.Width, Height: attachment.Height,
+					SHA256: fmt.Sprintf("%x", sha256.Sum256(attachment.Data)), Data: attachment.Data,
+				})
+			}
+			if len(images) > 0 {
+				if st.toolImages == nil {
+					st.toolImages = map[string][]provider.Image{}
+				}
+				st.toolImages[inv.ID] = images
+			}
 		}
 		data := res.Data
 		if inv.Name == searchMCPName {
@@ -958,7 +982,7 @@ func assistantMessage(resp domain.ModelResponse) provider.Message {
 	return msg
 }
 
-func toolResultMessages(batch domain.Batch) []provider.Message {
+func toolResultMessages(batch domain.Batch, st *loopState, vision bool) []provider.Message {
 	var out []provider.Message
 	for _, inv := range batch.Invocations {
 		body := map[string]any{"untrusted": true, "source": "tool", "provider_call_id": inv.ProviderCallID}
@@ -973,7 +997,11 @@ func toolResultMessages(batch domain.Batch) []provider.Message {
 		if err != nil {
 			raw = []byte(`{"untrusted":true}`)
 		}
-		out = append(out, provider.Message{Role: "tool", ToolCallID: inv.ProviderCallID, Ref: inv.ID, Content: string(raw)})
+		message := provider.Message{Role: "tool", ToolCallID: inv.ProviderCallID, Ref: inv.ID, Content: string(raw)}
+		if vision && st != nil && len(st.toolImages[inv.ID]) > 0 {
+			message.Images = append(message.Images, st.toolImages[inv.ID]...)
+		}
+		out = append(out, message)
 	}
 	return out
 }
@@ -1034,7 +1062,7 @@ func jsonField(raw json.RawMessage, key string) json.RawMessage {
 }
 
 func isEgressTool(b *tools.Broker, name string) bool {
-	if name == "run_command" || name == "http_fetch" || name == tools.ToolAskOracle {
+	if name == "run_command" || name == "http_fetch" || name == tools.ToolAskOracle || tools.IsBrowserTool(name) {
 		return true
 	}
 	if strings.HasPrefix(name, "mcp.") && b != nil {

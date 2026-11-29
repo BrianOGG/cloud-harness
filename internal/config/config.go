@@ -118,6 +118,8 @@ type Config struct {
 	CommandLimits CommandLimits `json:"command_limits"`
 	// DisableSnapshots opts out of automatic pre/post workspace snapshots.
 	DisableSnapshots bool `json:"disable_snapshots"`
+	// Browser configures the session-scoped agent browser runtime.
+	Browser BrowserConfig `json:"browser,omitempty"`
 	// Servers declares local stdio MCP servers.
 	Servers []MCPServerConfig `json:"servers,omitempty"`
 	// MCPServers is an alias for Servers in config files.
@@ -140,6 +142,16 @@ type Config struct {
 // CommandLimits configures the Linux resource limits of run_command
 // subprocesses. An omitted field keeps the built-in default and 0 leaves that
 // resource unlimited. The defaults live in internal/tools.
+// BrowserConfig configures the host-installed Chromium runtime. Enabled
+// defaults to true in serve/run processes; false is an explicit host opt-out.
+type BrowserConfig struct {
+	Enabled       *bool  `json:"enabled,omitempty"`
+	Binary        string `json:"binary,omitempty"`
+	IdleTimeoutMS int    `json:"idle_timeout_ms,omitempty"`
+}
+
+func (c BrowserConfig) EnabledValue() bool { return c.Enabled == nil || *c.Enabled }
+
 type CommandLimits struct {
 	// Disabled runs commands without any of these limits.
 	Disabled bool `json:"disabled,omitempty"`
@@ -332,6 +344,17 @@ func Load(path string, env func(string) string) (Config, error) {
 			}
 		}
 		cfg.CommandEnvAllow = allow
+	}
+	if v := env("CLOUD_HARNESS_CHROMIUM"); v != "" {
+		cfg.Browser.Binary = v
+	}
+	if v := env("CLOUD_HARNESS_BROWSER_DISABLED"); v != "" {
+		disabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, domain.E(domain.CodeInvalidArgument, "CLOUD_HARNESS_BROWSER_DISABLED must be a boolean")
+		}
+		enabled := !disabled
+		cfg.Browser.Enabled = &enabled
 	}
 	if v := env("CLOUD_HARNESS_COMMAND_LIMITS"); v != "" {
 		if err := cfg.CommandLimits.applyEnv(v); err != nil {

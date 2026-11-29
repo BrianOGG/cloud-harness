@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
+	"github.com/BrianOGG/cloud-harness/internal/browser"
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/eval"
@@ -297,7 +298,15 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 		provider.SetModelCatalog(p, catalog)
 		return p, nil
 	}
-	return &agent.Manager{Store: db, Provider: prov, ProviderResolver: providerResolver, Notifier: notifier, ApprovalBaseURL: cfg.Notify.ApprovalBaseURL, OwnerID: cfg.OwnerID, Broker: broker, Workspace: abs, DisableSnapshots: cfg.DisableSnapshots,
+	var browserManager *browser.Manager
+	baseDir, baseErr := browser.DefaultBaseDir()
+	if baseErr == nil {
+		browserManager = browser.NewManager(browser.Options{
+			BinaryPath: cfg.Browser.Binary, BaseDir: baseDir, Disabled: !cfg.Browser.EnabledValue(),
+			IdleTimeout: time.Duration(cfg.Browser.IdleTimeoutMS) * time.Millisecond,
+		})
+	}
+	return &agent.Manager{Store: db, Provider: prov, ProviderResolver: providerResolver, Notifier: notifier, ApprovalBaseURL: cfg.Notify.ApprovalBaseURL, OwnerID: cfg.OwnerID, Broker: broker, Browser: browserManager, Workspace: abs, DisableSnapshots: cfg.DisableSnapshots,
 		MaxRunTokens: cfg.MaxRunTokens, MaxRunCostUSD: cfg.MaxRunCostUSD, ModelPrices: prices}, db, nil
 }
 

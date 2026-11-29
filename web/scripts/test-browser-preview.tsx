@@ -7,8 +7,7 @@ const dom = new JSDOM('<div id="root"></div>', { url: 'http://127.0.0.1:8080/ui/
 for (const key of ['window', 'document', 'HTMLElement', 'Event'] as const) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
 }
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-// jsdom does not implement dialog top-layer operations.
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, localStorage: dom.window.localStorage });
 Object.assign(dom.window.HTMLDialogElement.prototype, {
   showModal(this: HTMLDialogElement) { this.open = true; },
   close(this: HTMLDialogElement) { this.open = false; },
@@ -17,6 +16,7 @@ const { createRoot } = await import('react-dom/client');
 const { BrowserEntry } = await import('../src/BrowserEntry');
 const root = createRoot(document.getElementById('root')!);
 const frame = () => document.querySelector('iframe');
+const image = () => document.querySelector<HTMLImageElement>('.browser-frame img');
 async function click(label: string) {
   const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
   assert.ok(button && !button.disabled, label);
@@ -29,11 +29,27 @@ async function enter(address: string) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await act(async () => { input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+}
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+function frames() {
+  const event = 'event: browser.frame\ndata: {"data":"/9j/4AAQSkZJRg==","media_type":"image/jpeg","width":2,"height":1}\n\n';
+  let sent = false;
+  return new Response(new ReadableStream({
+    start(controller) {
+      if (!sent) {
+        sent = true;
+        controller.enqueue(new TextEncoder().encode(event));
+      }
+    },
+  }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
 }
 
 try {
-  await test('opening focuses the address without contacting a site, credentials and non-HTTP URLs are rejected', async () => {
-    await act(async () => root.render(<StrictMode><BrowserEntry /></StrictMode>));
+  await test('opening does not create an iframe and illegal addresses are still rejected', async () => {
+    await act(async () => root.render(<StrictMode><BrowserEntry sessionId="ses_fixture" /></StrictMode>));
     await click('内置浏览器');
     assert.equal(document.activeElement, document.querySelector('input'));
     assert.equal(frame(), null);
@@ -41,46 +57,55 @@ try {
       await enter(value);
       assert.ok(document.querySelector('[role="alert"]'));
       assert.equal(frame(), null);
-      assert.equal(document.querySelector('a'), null);
     }
     await click('关闭预览');
   });
-  await test('local preview keeps origin opaque, drops referrer and preserves an external fallback after iframe load', async () => {
+
+  await test('server frames render in an image and user navigation posts to the session runtime', async () => {
+    const posts: string[] = [];
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/browser')) return json({ enabled: true, available: true, active: false, ready: false });
+        if (url.endsWith('/browser/frames')) return frames();
+        if (url.endsWith('/browser/navigate')) {
+          posts.push(JSON.parse(String(init?.body)).url);
+          return json({ ok: true, url: posts.at(-1), title: 'fixture' });
+        }
+        return json({ error: 'unexpected' }, 404);
+      },
+    });
     await click('内置浏览器');
+    await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+    assert.equal(frame(), null);
+    assert.match(image()?.src || '', /^data:image\/jpeg;base64,/);
     await enter('localhost:4310/start?tab=1');
-    assert.equal(frame()?.src, 'http://localhost:4310/start?tab=1');
-    assert.equal(frame()?.getAttribute('sandbox'), 'allow-scripts allow-forms');
-    assert.equal(frame()?.getAttribute('referrerpolicy'), 'no-referrer');
-    assert.ok(frame()?.hasAttribute('credentialless'));
+    assert.deepEqual(posts, ['http://localhost:4310/start?tab=1']);
     assert.equal(document.querySelector('bdi')?.textContent, 'http://localhost:4310');
     const link = document.querySelector('a')!;
-    assert.equal(link.href, frame()?.src);
+    assert.equal(link.href, 'http://localhost:4310/start?tab=1');
     assert.equal(link.target, '_blank');
     assert.equal(link.rel, 'noopener noreferrer');
-    await act(async () => { frame()!.dispatchEvent(new Event('load')); });
-    assert.match(document.querySelector('[role=status]')!.textContent!, /X-Frame-Options 或 CSP/);
-    assert.doesNotMatch(document.querySelector('[role=status]')!.textContent!, /正在|成功/);
     await click('关闭预览');
   });
-  await test('submitted address history truncates on a new branch and reload recreates the sandbox', async () => {
+
+  await test('address history drives the same runtime and truncates on a new branch', async () => {
     await click('内置浏览器');
-    await enter('localhost:4310/start?tab=1');
-    await enter('https://fixture.invalid/page');
+    await enter('localhost:4310/one');
+    await enter('https://fixture.invalid/two');
     await click('上一个预览地址');
-    assert.equal(frame()?.src, 'http://localhost:4310/start?tab=1');
+    assert.equal((document.querySelector('input') as HTMLInputElement).value, 'http://localhost:4310/one');
     await click('下一个预览地址');
-    assert.equal(frame()?.src, 'https://fixture.invalid/page');
-    const old = frame();
-    await click('重新加载预览');
-    assert.notEqual(frame(), old);
+    assert.equal((document.querySelector('input') as HTMLInputElement).value, 'https://fixture.invalid/two');
     await click('上一个预览地址');
     await enter('http://[::1]:3141/');
     assert.ok(document.querySelector<HTMLButtonElement>('[aria-label="下一个预览地址"]')!.disabled);
     await act(async () => { document.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })); });
-    assert.equal(frame(), null);
     assert.equal(document.querySelector('dialog'), null);
     assert.equal(document.activeElement?.getAttribute('aria-label'), '内置浏览器');
   });
+
   await test('desktop launch sends only the open command and never embeds a preview in the workspace web view', async () => {
     const messages: unknown[] = [];
     Object.defineProperty(window, 'webkit', { value: { messageHandlers: { workspaceBrowser: { postMessage: (body: unknown) => messages.push(body) } } } });
