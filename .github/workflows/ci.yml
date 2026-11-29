@@ -93,7 +93,9 @@ jobs:
             evidence="$CLOUD_HARNESS_SMOKE_EVIDENCE/$theme"
             mkdir -p "$workspace" "$evidence"
             git -C "$workspace" init --quiet
-            git -C "$workspace" -c user.name=Fixture -c user.email=fixture@example.invalid commit --quiet --allow-empty -m baseline
+            echo "Desktop acceptance fixture" > "$workspace/notes.txt"
+            git -C "$workspace" add notes.txt
+            git -C "$workspace" -c user.name=Fixture -c user.email=fixture@example.invalid commit --quiet -m baseline
             CLOUD_HARNESS_SMOKE_THEME="$theme" CLOUD_HARNESS_SMOKE_EVIDENCE="$evidence" \
               "$app/Contents/MacOS/CloudHarness" --smoke-test "$workspace" 2>&1 | tee "$evidence/smoke.log"
           done

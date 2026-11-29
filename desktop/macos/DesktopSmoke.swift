@@ -247,10 +247,31 @@ enum DesktopSmoke {
             }
             if (step === 'read-resources' && main.querySelector('[aria-label="选择 MCP 资源"] [role=status]')?.textContent.includes('没有提供')) {
                 if (!capture('15-mcp-resources')) return 'capture:15-mcp-resources';
-                if (navigate(['关闭'])) step = 'describe-plan';
+                if (navigate(['关闭'])) step = 'mention-file';
                 return step;
             }
-            if (step === 'describe-plan' && !main.querySelector('[aria-label="选择 MCP 资源"]')) {
+            if (step === 'mention-file' && !main.querySelector('[aria-label="选择 MCP 资源"]')) {
+                inputText('@notes');
+                step = 'choose-file';
+                return step;
+            }
+            if (step === 'choose-file' && navigate(['notes.txt'])) {
+                step = 'attach-image';
+                return step;
+            }
+            if (step === 'attach-image' && main.querySelector('[aria-label="移除文件 notes.txt"]')) {
+                const picker = main.querySelector('input[type=file][aria-label="上传截图或照片"]');
+                const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
+                const bytes = Uint8Array.from(atob(png), letter => letter.charCodeAt(0));
+                const transfer = new DataTransfer();
+                transfer.items.add(new File([bytes], 'preview.png', {type:'image/png'}));
+                picker.files = transfer.files;
+                picker.dispatchEvent(new Event('change', {bubbles:true}));
+                step = 'describe-plan';
+                return step;
+            }
+            if (step === 'describe-plan' && main.querySelector('[aria-label="移除图片 preview.png"]')) {
+                if (!capture('18-plan-context')) return 'capture:18-plan-context';
                 inputText('请规划这个工作区的下一步');
                 step = 'send-plan';
                 return step;
@@ -284,7 +305,7 @@ enum DesktopSmoke {
                                    "06-skill-draft", "07-run-details", "08-observability", "appearance-mismatch",
                                    "09-skill-catalog", "10-mcp-catalog", "09-skill-catalog-unavailable", "10-mcp-catalog-unavailable",
                                    "09-skill-catalog-empty", "10-mcp-catalog-empty", "11-skill-preview", "12-imported-skill", "13-mcp-configuration",
-                                   "14-local-browser", "15-mcp-resources", "16-isolated-plan", "17-implementation"]
+                                   "14-local-browser", "15-mcp-resources", "16-isolated-plan", "17-implementation", "18-plan-context"]
         guard stages.contains(name) else { completion(false); return }
         // Existing command-line smoke callers need no screenshot directory.
         guard let directory = ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_EVIDENCE"],
