@@ -6,6 +6,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const bundleInstall = true
+const bundleSwap = true
+
 func publishBundle(parent *os.File, stage, name string, update bool) error {
 	flag := uint(unix.RENAME_NOREPLACE)
 	if update {

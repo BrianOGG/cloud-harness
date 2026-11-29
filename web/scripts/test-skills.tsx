@@ -288,3 +288,26 @@ test('MCP template requires explicit arguments, preview and attach, and a failed
   assert.equal(input().value, '总结');
   assert.ok(document.querySelector('button[aria-label="移除 review"]'));
 });
+
+test('MCP resources open only through the explicit @mcp token or menu entry', async () => {
+  let lists = 0;
+  const { posts } = await mount({ existing: true, mcp(path) {
+    assert.equal(path, '/v1/mcp/servers');
+    lists++;
+    return Response.json([]);
+  } });
+  await type('选择 @');
+  assert.equal(document.querySelector('.mcp-context-picker'), null);
+  assert.equal(lists, 0);
+  await type('选择 @mcp');
+  assert.ok(document.querySelector('[aria-label="选择 MCP 资源"]'));
+  await key('Escape');
+  assert.equal(input().value, '选择 ');
+  await type('/');
+  const entry = Array.from(document.querySelectorAll('button')).find(el => el.textContent === '选择 MCP 资源')!;
+  await act(async () => entry.click());
+  assert.equal(input().value, '@mcp');
+  assert.ok(document.querySelector('.mcp-context-picker'));
+  assert.equal(lists, 2);
+  assert.deepEqual(posts, []);
+});

@@ -4,7 +4,7 @@ import { req } from './api';
 import { Button } from './components/ui/button';
 import { errorText } from './format';
 import { mcpApi, type MCPServer } from './mcpApi';
-import { mcpTrigger, type MCPContextKind, type MCPInput } from './mcpDraft';
+import { dismissMCPTrigger, mcpTrigger, type MCPContextKind, type MCPInput } from './mcpDraft';
 
 type Entry = { id: string; name: string; description?: string; arguments?: { name: string; required?: boolean; description?: string }[] };
 type PickerProps = { kind: MCPContextKind; attach: (input: MCPInput) => void; close: () => void; items: MCPInput[] };
@@ -85,7 +85,7 @@ export function MCPContextPicker({ draft, changeDraft, items, changeItems, focus
 }) {
   const kind = mcpTrigger(draft);
   function close() {
-    changeDraft(draft.slice(0, kind === 'resources' ? -1 : -5));
+    changeDraft(dismissMCPTrigger(draft));
     focus();
   }
   return <>

@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react';
 import { req } from './api';
 import { Button } from './components/ui/button';
 import { errorText } from './format';
-import type { SkillOrigin, SkillScope } from './skillSettingsApi';
+import { skillSettingsApi, type SkillOrigin, type SkillScope } from './skillSettingsApi';
 
 type Change = { path: string; kind: 'added' | 'modified' | 'removed'; before?: string; after?: string; old_sha256?: string; sha256?: string };
 type Preview = {
   files: string[]; content?: string; reason?: string;
-  plan?: { name: string; digest: string; revision?: string; installed?: SkillOrigin; changes: Change[]; reason?: string };
+  plan?: { name: string; digest: string; revision?: string; manual_import?: boolean; installed?: SkillOrigin; changes: Change[]; reason?: string };
 };
 const action = { added: '新增', modified: '修改', removed: '移除' };
 
@@ -24,11 +24,16 @@ function Review({ query, scope, installedName, onDone }: { query: string; instal
     return () => controller.abort();
   }, [query, attempt]);
   const plan = preview?.plan;
-  async function apply() {
+  async function apply(manual = false) {
     if (!plan || busy) return;
     setBusy(true);
     try {
-      await req('/v1/catalog/skills/install?' + query, { method: 'POST', body: JSON.stringify({ digest: plan.digest, revision: plan.revision }) });
+      if (manual) {
+        if (!preview?.content || !plan.manual_import) return;
+        await skillSettingsApi.create(scope, preview.content);
+      } else {
+        await req('/v1/catalog/skills/install?' + query, { method: 'POST', body: JSON.stringify({ digest: plan.digest, revision: plan.revision }) });
+      }
       onDone(`已保存${scope === 'project' ? '项目' : '全局'}技能 ${plan.name}`);
     } catch (e) { setError(errorText(e)); }
     finally { setBusy(false); }
@@ -47,6 +52,8 @@ function Review({ query, scope, installedName, onDone }: { query: string; instal
       {change.old_sha256 && <><small>当前 · {change.old_sha256}</small><pre>{change.before}</pre></>}
       {change.sha256 && <><small>发布 · {change.sha256}</small><pre>{change.after}</pre></>}
     </details>)}
+    {plan?.manual_import && !installedName && !plan.installed && preview.content && preview.files.length === 1 && preview.files[0] === 'SKILL.md' &&
+      <div><Button disabled={busy} onClick={() => void apply(true)}>作为手动技能导入</Button><small>仅保存 SKILL.md，不跟踪版本。</small></div>}
     {plan && !reason && (plan.digest === plan.revision ? <p>已安装此版本。</p> :
       <Button variant="primary" disabled={busy} onClick={() => void apply()}>{busy ? '正在保存…' : plan.installed ? '确认更新' : '导入技能'}</Button>)}
   </>;

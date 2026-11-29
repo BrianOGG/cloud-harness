@@ -3,9 +3,13 @@ import { useState } from 'react';
 export type MCPContextKind = 'resources' | 'prompts';
 export type MCPInput = { server: string; kind: MCPContextKind; id: string; text: string };
 export function mcpTrigger(draft: string): MCPContextKind | null {
-  if (/(?:^|\s)@$/.test(draft)) return 'resources';
+  if (/(?:^|\s)@mcp ?$/.test(draft)) return 'resources';
   if (/(?:^|\s)\/mcp $/.test(draft)) return 'prompts';
   return null;
+}
+
+export function dismissMCPTrigger(draft: string) {
+  return draft.replace(/(?:@mcp ?|\/mcp )$/, '');
 }
 
 export function useMCPDraft(key: string) {

@@ -147,3 +147,33 @@ test('installed skill reviews the latest release diff before updating the pinned
     assert.equal(saved, true);
   } finally { await act(async () => root.unmount()); }
 });
+
+test('limited platforms offer explicit manual import only for a new single-file skill', async () => {
+  const { ClawHubReview } = await import('../src/ClawHubReview');
+  const root = createRoot(main);
+  const content = '---\nname: example\ndescription: test\n---\n说明';
+  const origin = { owner: 'team', slug: 'example', version: '1.0' };
+  let updating = false, writes = 0;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input), dom.window.location.href);
+    if (url.pathname === '/v1/catalog/skills/preview') return Response.json({
+      files: ['SKILL.md'], content, plan: { name: 'example', digest: 'hash', changes: [],
+        manual_import: !updating, installed: updating ? origin : undefined,
+        reason: updating ? '此平台不支持原子更新已有技能包。' : '此平台不支持技能包的原子安装。' },
+    });
+    assert.equal(url.pathname, '/v1/skill-definitions/project');
+    assert.deepEqual(JSON.parse(String(init?.body)), { content });
+    writes++;
+    return Response.json({});
+  };
+  try {
+    await act(async () => root.render(<ClawHubReview origin={origin} onDone={() => {}} />));
+    assert.equal(writes, 0);
+    await click('作为手动技能导入');
+    assert.equal(writes, 1);
+    updating = true;
+    await act(async () => root.render(<ClawHubReview key="update" origin={origin} installedName="example" lockedScope="project" onDone={() => {}} />));
+    assert.match(main.textContent!, /不支持原子更新/);
+    assert.ok(!buttons().some(b => ['作为手动技能导入', '确认更新', '导入技能'].includes(b.textContent || '')));
+  } finally { await act(async () => root.unmount()); }
+});

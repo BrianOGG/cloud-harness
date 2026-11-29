@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
@@ -48,12 +49,13 @@ type BundleChange struct {
 	NewHash string `json:"sha256,omitempty"`
 }
 type BundlePlan struct {
-	Name      string         `json:"name"`
-	Digest    string         `json:"digest"`
-	Revision  string         `json:"revision,omitempty"`
-	Installed *SkillOrigin   `json:"installed,omitempty"`
-	Changes   []BundleChange `json:"changes"`
-	Reason    string         `json:"reason,omitempty"`
+	Name         string         `json:"name"`
+	ManualImport bool           `json:"manual_import,omitempty"`
+	Digest       string         `json:"digest"`
+	Revision     string         `json:"revision,omitempty"`
+	Installed    *SkillOrigin   `json:"installed,omitempty"`
+	Changes      []BundleChange `json:"changes"`
+	Reason       string         `json:"reason,omitempty"`
 }
 
 var portablePart = regexp.MustCompile("^[A-Za-z0-9_][A-Za-z0-9._ -]{0,95}$")
@@ -124,7 +126,12 @@ func bundleRead(dir *os.Root, name string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !st.Mode().IsRegular() || st.Mode().Perm() != 0o600 || st.Size() > limit {
+	// Windows exposes the DOS read-only bit through Go permissions.
+	expectedMode := fs.FileMode(0o600)
+	if runtime.GOOS == "windows" {
+		expectedMode = 0o666
+	}
+	if !st.Mode().IsRegular() || st.Mode().Perm() != expectedMode || st.Size() > limit {
 		return nil, skillConflict()
 	}
 	f, err := dir.Open(name)
@@ -304,6 +311,14 @@ func (b SkillBundle) plan(local *os.Root, name, digest string) (BundlePlan, erro
 		}
 		p.Changes = append(p.Changes, c)
 	}
+	if local == nil {
+		p.ManualImport = !bundleSwap && len(b.Files) == 1
+		if !bundleInstall {
+			p.Reason = "此平台不支持技能包的原子安装。"
+		}
+	} else if !bundleSwap && digest != p.Revision {
+		p.Reason = "此平台不支持原子更新已有技能包。已安装的文件将保留。"
+	}
 	return p, nil
 }
 
@@ -337,29 +352,43 @@ func ReviewSkillBundle(workspace, scope string, b SkillBundle, expectedDigest, e
 	if local != nil {
 		defer func() { _ = local.Close() }()
 	}
-	// Stage all bytes privately before taking the revision lock.
-	if apply {
-		stage := ".import-" + rand.Text()
-		if err := parent.Mkdir(stage, 0o700); err != nil {
-			return BundlePlan{}, err
+	if !apply || !bundleInstall || local != nil && !bundleSwap {
+		plan, err := b.plan(local, name, digest)
+		if err == nil && apply {
+			err = plan.checkRevision(expectedRevision)
 		}
-		staged, err := parent.Lstat(stage)
-		if err != nil {
-			return BundlePlan{}, err
-		}
-		// Only remove our own staged tree here. After an exchange the old
-		// directory is reclaimed separately, once its identity is verified.
-		defer func() {
-			if sameEntry(parent, stage, staged) {
-				_ = parent.RemoveAll(stage)
-			}
-		}()
-		if err := stageBundle(parent, stage, b.Files, raw); err != nil {
-			return BundlePlan{}, err
-		}
-		return b.publish(workspace, scope, name, digest, expectedRevision, parent, local, stage)
+		return plan, err
 	}
-	return b.plan(local, name, digest)
+	// Stage all bytes privately before taking the revision lock.
+	stage := ".import-" + rand.Text()
+	if err := parent.Mkdir(stage, 0o700); err != nil {
+		return BundlePlan{}, err
+	}
+	staged, err := parent.Lstat(stage)
+	if err != nil {
+		return BundlePlan{}, err
+	}
+	// Only remove our own staged tree here. After an exchange the old
+	// directory is reclaimed separately, once its identity is verified.
+	defer func() {
+		if sameEntry(parent, stage, staged) {
+			_ = parent.RemoveAll(stage)
+		}
+	}()
+	if err := stageBundle(parent, stage, b.Files, raw); err != nil {
+		return BundlePlan{}, err
+	}
+	return b.publish(workspace, scope, name, digest, expectedRevision, parent, local, stage)
+}
+
+func (plan BundlePlan) checkRevision(expected string) error {
+	if plan.Reason != "" {
+		return domain.E(domain.CodeConflict, plan.Reason)
+	}
+	if plan.Revision != expected {
+		return skillConflict()
+	}
+	return nil
 }
 
 func (b SkillBundle) publish(workspace, scope, name, digest, expectedRevision string, parent, local *os.Root, stage string) (BundlePlan, error) {
@@ -377,11 +406,8 @@ func (b SkillBundle) publish(workspace, scope, name, digest, expectedRevision st
 	if err != nil {
 		return plan, err
 	}
-	if plan.Reason != "" {
-		return plan, domain.E(domain.CodeConflict, plan.Reason)
-	}
-	if plan.Revision != expectedRevision {
-		return plan, skillConflict()
+	if err := plan.checkRevision(expectedRevision); err != nil {
+		return plan, err
 	}
 	if plan.Revision == digest {
 		return plan, nil
@@ -391,6 +417,15 @@ func (b SkillBundle) publish(workspace, scope, name, digest, expectedRevision st
 		return plan, err
 	}
 	defer func() { _ = fd.Close() }()
+	// There is no old generation to protect on first install. The OS must
+	// atomically refuse an existing destination, including an empty directory.
+	if local == nil {
+		err := publishBundle(fd, stage, name, false)
+		if errors.Is(err, fs.ErrExist) {
+			return plan, skillConflict()
+		}
+		return plan, err
+	}
 	// Keep the new inode locked too. A waiting editor must re-open or
 	// revalidate its target if an external filesystem edit forces rollback.
 	stagedDir, err := skillSubdir(parent, stage, false, false)
@@ -407,28 +442,25 @@ func (b SkillBundle) publish(workspace, scope, name, digest, expectedRevision st
 	if err != nil {
 		return plan, err
 	}
-	if err := publishBundle(fd, stage, name, local != nil); err != nil {
+	if err := publishBundle(fd, stage, name, true); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return plan, skillConflict()
 		}
 		return plan, fmt.Errorf("发布技能目录失败: %w", err)
 	}
-	if local != nil {
-		// A filesystem editor may ignore our advisory lock. Verify the
-		// retired directory before deleting it; preserve it on ambiguity.
-		old, statErr := local.Stat(".")
-		record, rev, readErr := readBundleRecord(local)
-		if statErr == nil && readErr == nil && rev == expectedRevision && sameEntry(parent, stage, old) {
-			if _, err := inspectBundle(local, record); err == nil {
-				return plan, parent.RemoveAll(stage)
-			}
+	// A filesystem editor may ignore our advisory lock. Verify the
+	// retired directory before deleting it; preserve it on ambiguity.
+	old, statErr := local.Stat(".")
+	record, rev, readErr := readBundleRecord(local)
+	if statErr == nil && readErr == nil && rev == expectedRevision && sameEntry(parent, stage, old) {
+		if _, err := inspectBundle(local, record); err == nil {
+			return plan, parent.RemoveAll(stage)
 		}
-		if sameEntry(parent, name, staged) && publishBundle(fd, stage, name, true) == nil {
-			return plan, skillConflict()
-		}
-		return plan, domain.E(domain.CodeConflict, "目录在发布时被更改，已保留旧目录 "+stage+"，请检查本地文件。")
 	}
-	return plan, nil
+	if sameEntry(parent, name, staged) && publishBundle(fd, stage, name, true) == nil {
+		return plan, skillConflict()
+	}
+	return plan, domain.E(domain.CodeConflict, "目录在发布时被更改，已保留旧目录 "+stage+"，请检查本地文件。")
 }
 
 func sameEntry(parent *os.Root, name string, expected fs.FileInfo) bool {
