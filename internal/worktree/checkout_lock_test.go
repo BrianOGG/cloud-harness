@@ -44,6 +44,24 @@ func TestSessionCheckoutLockedAcrossProcesses(t *testing.T) {
 	}
 }
 
+func TestSharedLinkedCheckoutWithGitUnavailable(t *testing.T) {
+	root := testRepo(t)
+	linked := filepath.Join(t.TempDir(), "linked")
+	testGit(t, root, "worktree", "add", "--detach", linked)
+	t.Setenv("PATH", t.TempDir())
+	shared, err := LockCheckout(linked, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shared()
+	if unlock, err := LockCheckout(linked, true); err == nil {
+		unlock()
+		t.Fatal("exclusive lock ignored shared checkout")
+	} else if !domain.IsCode(err, domain.CodeConflict) {
+		t.Fatal(err)
+	}
+}
+
 func TestSeparateGitDirCheckoutLocksAndRegistration(t *testing.T) {
 	root := testRepo(t)
 	common := filepath.Join(t.TempDir(), "separate git dir")

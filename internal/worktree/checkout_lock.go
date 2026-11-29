@@ -1,8 +1,8 @@
 package worktree
 
 import (
-	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,7 +35,10 @@ func LockCheckout(path string, exclusive bool) (func(), error) {
 		return nil, err
 	}
 	if !st.IsDir() {
-		dir, err = canonicalGitDir(context.Background(), path, "--git-dir")
+		if !st.Mode().IsRegular() {
+			return nil, errors.New("invalid Git directory pointer")
+		}
+		dir, err = lockGitDir(dir)
 		if err != nil {
 			return nil, err
 		}
@@ -52,6 +55,36 @@ func LockCheckout(path string, exclusive bool) (func(), error) {
 		return nil, err
 	}
 	return func() { _ = file.Close() }, nil
+}
+
+// Git uses this one-line pointer for linked checkouts, submodules and
+// separate Git directories. Lock the same metadata even without a Git binary.
+func lockGitDir(marker string) (string, error) {
+	f, err := os.Open(marker)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	const maxSize = 64 << 10
+	raw, err := io.ReadAll(io.LimitReader(f, maxSize+1))
+	if err != nil {
+		return "", err
+	}
+	target, ok := strings.CutPrefix(strings.TrimRight(string(raw), "\r\n"), "gitdir: ")
+	if !ok || target == "" || len(raw) > maxSize || strings.ContainsAny(target, "\x00\r\n") {
+		return "", errors.New("invalid Git directory pointer")
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(marker), target)
+	}
+	head, err := os.Stat(filepath.Join(target, "HEAD"))
+	if err != nil {
+		return "", err
+	}
+	if !head.Mode().IsRegular() {
+		return "", errors.New("invalid Git directory HEAD")
+	}
+	return target, nil
 }
 
 func sessionCheckout(path string) (string, string, bool) {
