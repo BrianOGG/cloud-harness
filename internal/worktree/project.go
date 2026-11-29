@@ -59,7 +59,11 @@ func linkedProject(ctx context.Context, dir string) string {
 		return ""
 	}
 	for _, field := range strings.Split(string(registered), "\x00") {
-		if path, ok := strings.CutPrefix(field, "worktree "); ok && path == dir {
+		if path, ok := strings.CutPrefix(field, "worktree "); ok {
+			registeredPath, err := filepath.EvalSymlinks(path)
+			if err != nil || registeredPath != dir {
+				continue
+			}
 			if filepath.Base(common) == ".git" {
 				return filepath.Dir(common)
 			}

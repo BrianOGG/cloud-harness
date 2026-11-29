@@ -247,10 +247,17 @@ enum DesktopSmoke {
             }
             if (step === 'read-resources' && main.querySelector('[aria-label="选择 MCP 资源"] [role=status]')?.textContent.includes('没有提供')) {
                 if (!capture('15-mcp-resources')) return 'capture:15-mcp-resources';
-                if (navigate(['关闭'])) {
-                    inputText('请规划这个工作区的下一步');
-                    step = 'send-plan';
-                }
+                if (navigate(['关闭'])) step = 'describe-plan';
+                return step;
+            }
+            if (step === 'describe-plan' && !main.querySelector('[aria-label="选择 MCP 资源"]')) {
+                inputText('请规划这个工作区的下一步');
+                step = 'send-plan';
+                return step;
+            }
+            if (step === 'plan-complete') {
+                const problem = main.querySelector('.flash[role=alert], .run-error, .submit-error');
+                if (problem) throw new Error(problem.textContent.slice(0, 350));
             }
             if (step === 'send-plan' && navigate(['发送'])) step = 'plan-complete';
             if (step === 'plan-complete' && main.querySelector('.run-turn[data-status=COMPLETED] .wait-actions') &&
@@ -263,6 +270,7 @@ enum DesktopSmoke {
                 if (!capture('17-implementation')) return 'capture:17-implementation';
                 return 'done';
             }
+            if (step === 'plan-complete') return step + ' ' + (main.querySelector('.run-turn')?.dataset.status || 'pending') + ' ' + (main.querySelector('.session-workspace summary, .workspace-current')?.textContent || '') + ' ' + (main.querySelector('[role=alert]')?.textContent || '').slice(0, 250);
             return step;
         };
     }

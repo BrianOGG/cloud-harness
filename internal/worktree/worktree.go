@@ -62,7 +62,15 @@ func Validate(ctx context.Context, workspace string) error {
 	if !filepath.IsAbs(common) {
 		common = filepath.Join(root, common)
 	}
-	if filepath.Clean(common) != filepath.Clean(strings.TrimSpace(string(gitDir))) {
+	mainDir, err := os.Stat(strings.TrimSpace(string(gitDir)))
+	if err != nil {
+		return err
+	}
+	sharedDir, err := os.Stat(common)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(mainDir, sharedDir) {
 		return errors.New("--worktree cannot create a nested worktree: workspace is already a linked Git worktree")
 	}
 	_, err = git(ctx, root, nil, "rev-parse", "--verify", "HEAD^{commit}")
