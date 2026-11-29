@@ -239,3 +239,36 @@ func TestFollowUpUnavailablePinnedModelFailsOnce(t *testing.T) {
 		t.Fatalf("failure not visible: %+v %v", rows, err)
 	}
 }
+
+func TestQueuedTurnRetainsSessionOwnedWorkspace(t *testing.T) {
+	ctx := t.Context()
+	p := &followUpProvider{entered: make(chan struct{}), release: make(chan struct{})}
+	m, db, root := isolationManager(t, p)
+	m.Worktree = false
+	session := testIsolatedSession(t, m)
+	source, err := m.StartMessage(ctx, session.ID, "first", RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-p.entered
+	item := storage.FollowUp{ID: "second", RunID: source.Run.ID, SessionID: session.ID, Mode: "next", Content: "continue here"}
+	_, err = m.SubmitFollowUp(ctx, item)
+	close(p.release)
+	waitDone(t, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := &Manager{Store: db, Workspace: root, Provider: p, Broker: m.Broker, SkipPlanner: true}
+	next, err := restarted.dispatchNext(ctx, nil)
+	if err != nil || next == nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	waitDone(t, next)
+	if next.Run.WorktreePath != session.Worktree.Path || next.Run.WorktreeOwner() != session.ID {
+		t.Fatalf("queue binding changed: %+v", next.Run)
+	}
+	repeat, err := restarted.dispatchNext(ctx, nil)
+	if repeat != nil || err != nil {
+		t.Fatalf("replayed: %+v %v", repeat, err)
+	}
+}

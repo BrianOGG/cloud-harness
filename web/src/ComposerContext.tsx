@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ClipboardEvent, type ComponentProps } from 'react';
+import { mcpTrigger } from './mcpDraft';
 import { Icon } from './Icon';
 import { SkillInput } from './SkillInput';
 import { checkImages, findProjectFiles, imageAccept, type DraftContext } from './composerAttachments';
@@ -11,7 +12,7 @@ type Props = {
   disabled: boolean;
 };
 
-export function ContextInput({ context, onContext, imagesAllowed, disabled, ...input }: Props & ComponentProps<typeof SkillInput>) {
+export function ContextInput({ session, context, onContext, imagesAllowed, disabled, ...input }: Props & { session?: string } & ComponentProps<typeof SkillInput>) {
   const [cursor, setCursor] = useState(input.value.length);
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -20,7 +21,7 @@ export function ContextInput({ context, onContext, imagesAllowed, disabled, ...i
   const listId = useId();
   const row = useRef<HTMLButtonElement>(null);
   const match = /(?:^|\s)@([^@\s:]*)$/.exec(input.value.slice(0, cursor));
-  const query = !disabled && focused && !dismissed && match && match[1] !== 'diff' ? match[1] : null;
+  const query = !disabled && !mcpTrigger(input.value) && focused && !dismissed && match && match[1] !== 'diff' ? match[1] : null;
   const [result, setResult] = useState<{ query: string; files: string[]; truncated?: boolean; error?: string } | null>(null);
   const visible = result?.query === query ? result : null;
   const files = visible?.files.filter(path => !context.files.includes(path)) ?? [];
@@ -29,14 +30,14 @@ export function ContextInput({ context, onContext, imagesAllowed, disabled, ...i
     if (query === null) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      findProjectFiles(query, controller.signal).then(data => {
+      findProjectFiles(query, controller.signal, session).then(data => {
         if (!controller.signal.aborted) setResult({ query, ...data });
       }).catch(reason => {
         if (!controller.signal.aborted) setResult({ query, files: [], error: errorText(reason) });
       });
     }, 100);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [query]);
+  }, [query, session]);
   useEffect(() => { row.current?.scrollIntoView?.({ block: 'nearest' }); }, [selected]);
 
   const select = (path: string) => {

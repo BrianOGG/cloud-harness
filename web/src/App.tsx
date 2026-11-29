@@ -687,7 +687,7 @@ export default function App() {
         const saved = await api.savePreferences(sessionId, selectedPreferences);
         const now = new Date().toISOString();
         const created = { id: sessionId, created_at: now, updated_at: now, run_count: 0 };
-        setSessions((previous) => [created, ...previous]);
+        setSessions((previous) => [created, ...previous.filter(item => item.id !== created.id)]);
         setRuns((previous) => ({ ...previous, [created.id]: [] }));
         if (selectionVersion.current === originVersion) {
           setDrafts(previous => ({ ...previous, [created.id]: previous[''] ?? '', '': '' }));
@@ -923,6 +923,7 @@ export default function App() {
         clearSentDraft: text => setDrafts(previous => previous[activeSession] === text ? { ...previous, [activeSession]: '' } : previous),
       } : undefined}
       key={draftKey}
+      session={activeSession || undefined}
       context={draftContext}
       onContext={value => setSessionContext(draftKey, value)}
       inputRef={composerInput}

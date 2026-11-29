@@ -66,6 +66,19 @@ func TestSessionWorktreeReviewedBindingAndDiscard(t *testing.T) {
 	f.before = f.capture("pre")
 	f.write("review.txt", "change\n")
 	f.after = f.capture("post")
+	files := modelConfigRequest(t, h, "GET", "/v1/project-files?q=review.txt&session_id="+id, nil, 200, "")
+	if !strings.Contains(files.Body.String(), "review.txt") {
+		t.Fatal("session file omitted:", files.Body.String())
+	}
+	sharedFiles := modelConfigRequest(t, h, "GET", "/v1/project-files?q=review.txt", nil, 200, "")
+	if strings.Contains(sharedFiles.Body.String(), "review.txt") {
+		t.Fatal("isolated file exposed in shared listing")
+	}
+	var changes review
+	reply := modelConfigRequest(t, h, "GET", f.base(), nil, 200, "")
+	if err := json.Unmarshal(reply.Body.Bytes(), &changes); err != nil || changes.RevisionUnavailable != "" {
+		t.Fatal("persistent checkout rejected revision", changes.RevisionUnavailable, err)
+	}
 	modelConfigRequest(t, h, "GET", base+"/diff", nil, 200, "")
 	if !strings.Contains(f.diff("review.txt", 200), "change") {
 		t.Fatal("missing reviewed diff")

@@ -257,10 +257,11 @@ export function PendingTurn({ text }: { text: string }) {
   );
 }
 
-export function Composer({ context, onContext, followUp, mcpPicker, hasMCPInput, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+export function Composer({ session, context, onContext, followUp, mcpPicker, hasMCPInput, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
   mcpPicker?: ReactNode;
   hasMCPInput?: boolean;
   followUp?: FollowUpContext;
+  session?: string;
   context?: DraftContext;
   onContext?: (context: DraftContext) => void;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
@@ -324,10 +325,10 @@ export function Composer({ context, onContext, followUp, mcpPicker, hasMCPInput,
   };
   return (
     <div className="composer">
-      {followUp && <FollowUpPanel key={followUp.session} context={followUp} draft={value} handle={followUpHandle} />}
+      {followUp && <FollowUpPanel key={'follow-up-' + followUp.session} context={followUp} draft={value} handle={followUpHandle} />}
       {contextProps ? <>
         <ReferenceChips {...contextProps}/>
-        <ContextInput {...contextProps} inputRef={ref} value={value} placeholder={placeholder} onChange={onChange} onKeyDown={onKeyDown}/>
+        <ContextInput session={session} {...contextProps} inputRef={ref} value={value} placeholder={placeholder} onChange={onChange} onKeyDown={onKeyDown}/>
         {imageMismatch && <p className="context-notice" role="alert">当前模型不支持图片，请切换模型或移除图片。</p>}
       </> : <SkillInput inputRef={ref} value={value} placeholder={placeholder} enabled={skillsEnabled && !followUp?.targets.length} onChange={onChange} onKeyDown={onKeyDown} />}
       {!followUp?.targets.length && mcpPicker}

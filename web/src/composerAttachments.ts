@@ -8,8 +8,10 @@ export interface DraftContext {
 export const emptyContext: DraftContext = { files: [], images: [], plan: false };
 export const hasReferences = (context: DraftContext) => context.files.length > 0 || context.images.length > 0;
 
-export async function findProjectFiles(query: string, signal: AbortSignal) {
-  return req<{ files: string[]; truncated: boolean }>(`/v1/project-files?q=${encodeURIComponent(query)}`, { signal });
+export async function findProjectFiles(query: string, signal: AbortSignal, session?: string) {
+  const params = new URLSearchParams({ q: query });
+  if (session) params.set('session_id', session);
+  return req<{ files: string[]; truncated: boolean }>(`/v1/project-files?${params}`, { signal });
 }
 
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];

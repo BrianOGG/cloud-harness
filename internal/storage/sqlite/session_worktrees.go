@@ -44,6 +44,9 @@ func (db *DB) SetSessionWorktreeState(ctx context.Context, id, state string) err
 		return domain.E(domain.CodeConflict, "会话工作树状态已改变")
 	}
 	if state == "discarded" || state == "merged" {
+		if _, err := tx.ExecContext(ctx, "UPDATE follow_ups SET status='failed',detail='此工作树已结束',claim='',claim_until='',revision=revision+1 WHERE session_id=? AND mode='next' AND status IN ('pending','starting')", id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "UPDATE runs SET worktree_state = ?, version = version + 1 WHERE session_id = ? AND worktree_path = (SELECT path FROM session_worktrees WHERE session_id = ?)", state, id, id); err != nil {
 			return err
 		}

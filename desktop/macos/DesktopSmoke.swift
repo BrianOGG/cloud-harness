@@ -40,6 +40,12 @@ enum DesktopSmoke {
             const actual = property.endsWith('color') ? srgb(value) : value;
             if (actual !== expected) throw new Error(el.tagName + ' ' + property + ': ' + actual + ' != ' + expected);
         }
+        function inputText(value) {
+            const input = document.querySelector('.composer textarea');
+            input.focus();
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, value);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
         let step = 'start';
         let appearanceAttempts = 0;
         window.__cloudHarnessSmokeCaptured = '';
@@ -224,6 +230,37 @@ enum DesktopSmoke {
             if (step === 'stats' && main.querySelector('.stat-grid') &&
                 reads.has('/v1/stats') && reads.has('/v1/doctor')) {
                 if (!capture('08-observability')) return 'capture:08-observability';
+                if (!requestedTheme) return 'done';
+                if (navigate(['新对话'])) step = 'isolated-plan';
+                return step;
+            }
+            if (step === 'isolated-plan') {
+                const mode = main.querySelector('.workspace-choice select');
+                if (!mode || !navigate(['添加上下文或设置计划'])) return step;
+                mode.value = 'isolated';
+                mode.dispatchEvent(new Event('change', { bubbles: true }));
+                step = 'choose-plan';
+            }
+            if (step === 'choose-plan' && navigate(['只读计划'])) {
+                inputText('@mcp');
+                step = 'read-resources';
+            }
+            if (step === 'read-resources' && main.querySelector('[aria-label="选择 MCP 资源"] [role=status]')?.textContent.includes('没有提供')) {
+                if (!capture('15-mcp-resources')) return 'capture:15-mcp-resources';
+                if (navigate(['关闭'])) {
+                    inputText('请规划这个工作区的下一步');
+                    step = 'send-plan';
+                }
+            }
+            if (step === 'send-plan' && navigate(['发送'])) step = 'plan-complete';
+            if (step === 'plan-complete' && main.querySelector('.run-turn[data-status=COMPLETED] .wait-actions') &&
+                main.querySelector('.session-workspace')) {
+                main.querySelector('.session-workspace').open = true;
+                if (!capture('16-isolated-plan')) return 'capture:16-isolated-plan';
+                if (navigate(['开始实施'])) step = 'verify-implementation';
+            }
+            if (step === 'verify-implementation' && main.querySelectorAll('.run-turn[data-status=COMPLETED]').length === 2) {
+                if (!capture('17-implementation')) return 'capture:17-implementation';
                 return 'done';
             }
             return step;
@@ -239,7 +276,7 @@ enum DesktopSmoke {
                                    "06-skill-draft", "07-run-details", "08-observability", "appearance-mismatch",
                                    "09-skill-catalog", "10-mcp-catalog", "09-skill-catalog-unavailable", "10-mcp-catalog-unavailable",
                                    "09-skill-catalog-empty", "10-mcp-catalog-empty", "11-skill-preview", "12-imported-skill", "13-mcp-configuration",
-                                   "14-local-browser"]
+                                   "14-local-browser", "15-mcp-resources", "16-isolated-plan", "17-implementation"]
         guard stages.contains(name) else { completion(false); return }
         // Existing command-line smoke callers need no screenshot directory.
         guard let directory = ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_EVIDENCE"],
