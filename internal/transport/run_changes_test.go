@@ -308,6 +308,24 @@ func TestRunChangesRetainedWorktree(t *testing.T) {
 	modelConfigRequest(t, f.h, "GET", f.base(), nil, 409, "")
 }
 
+func TestReviewFileReplacedByDirectory(t *testing.T) {
+	f := setupChanges(t, false)
+	name := "review [a].txt"
+	before := f.after
+	if err := os.Remove(filepath.Join(f.path, name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(f.path, name), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.write(name+"/child.txt", "different file")
+	after := f.capture("replacement")
+	patch, _, err := f.snap.FileDiff(t.Context(), snapshot.BatchPair{Before: before, After: after}, name)
+	if err != nil || !strings.Contains(patch, "-after") || strings.Contains(patch, "child.txt") {
+		t.Fatalf("expected only the selected deletion, got %q, %v", patch, err)
+	}
+}
+
 func TestRunChangesDelegatedWorktree(t *testing.T) {
 	parent := setupChanges(t, true)
 	child := parent

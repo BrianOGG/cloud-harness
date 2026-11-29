@@ -320,7 +320,10 @@ func (s *Snapshotter) FileDiff(ctx context.Context, pair BatchPair, path string)
 	if err := s.checkPair(pair, path); err != nil {
 		return "", false, err
 	}
-	cmd := exec.CommandContext(ctx, s.gitBin, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--patch", pair.Before.TreeOID, pair.After.TreeOID, "--", path)
+	// When a file becomes a directory Git also matches its descendants.
+	// The trailing slash excludes only those descendants in either tree.
+	cmd := exec.CommandContext(ctx, s.gitBin, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--patch",
+		pair.Before.TreeOID, pair.After.TreeOID, "--", ":(literal)"+path, ":(exclude,literal)"+path+"/")
 	cmd.Dir, cmd.Env = s.workspace, gitEnvironment(s.shadowDir, s.workspace)
 	var out patchBuffer
 	cmd.Stdout = &out
