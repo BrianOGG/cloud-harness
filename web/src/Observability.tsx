@@ -1,5 +1,5 @@
-import { ArrowRightOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
+import { Icon } from './Icon';
 import { api } from './api';
 import type { DoctorCheck, StatsView } from './api';
 
@@ -94,7 +94,7 @@ function DoctorRow({ check, onOpenRun }: { check: DoctorCheck; onOpenRun: (runId
         <strong>{checkLabels[check.name] || check.name.replaceAll('_', ' ').trim() || '检查项'}</strong>
         <span>{check.detail.trim() || '无详细信息'}</span>
       </div>
-      {runId && <button className="link-button" type="button" onClick={() => onOpenRun(runId)}>查看运行 <ArrowRightOutlined aria-hidden="true" /></button>}
+      {runId && <button className="link-button" type="button" onClick={() => onOpenRun(runId)}>查看运行 <Icon name="arrow-right" /></button>}
     </div>
   );
 }
@@ -138,7 +138,7 @@ export function Observability({ onOpenRun }: { onOpenRun: (runId: string) => voi
       <div className="page-heading observability-heading">
         <h2>运行状况</h2>
         <button type="button" className="button secondary" onClick={refresh} disabled={loading}>
-          <ReloadOutlined spin={loading} aria-hidden="true" /> {loading ? '正在刷新…' : '刷新数据'}
+          <Icon name={loading ? 'loading' : 'refresh'} /> {loading ? '正在刷新…' : '刷新数据'}
         </button>
       </div>
 
@@ -190,13 +190,13 @@ export function Observability({ onOpenRun }: { onOpenRun: (runId: string) => voi
                     <p>{failure.message.trim() || '暂无错误详情'}</p>
                     {failure.run_id?.trim() && <>
                       <code title={failure.run_id}>{failure.run_id}</code>
-                      <button className="link-button" type="button" onClick={() => onOpenRun(failure.run_id)}>打开运行 <ArrowRightOutlined aria-hidden="true" /></button>
+                      <button className="link-button" type="button" onClick={() => onOpenRun(failure.run_id)}>打开运行 <Icon name="arrow-right" /></button>
                     </>}
                   </div>
                 </li>
               ))}
             </ul>
-          ) : <div className="panel-message clean-message"><span aria-hidden="true">✓</span><strong>暂无运行错误</strong></div>}
+          ) : <div className="panel-message clean-message"><Icon name="check" /><strong>暂无运行错误</strong></div>}
         </section>
       </div>
     </div>

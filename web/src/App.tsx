@@ -39,7 +39,7 @@ const suggestions = [
   { label: '创建工作区文件', icon: 'folder-edit', prompt: '在工作区写一个 hello.txt，然后列出文件' },
   { label: '规划一次部署', icon: 'question', prompt: '部署前先问我要用哪个区域' },
   { label: '委派文件检查', icon: 'branch', prompt: '派一个子任务检查工作区里的文件' },
-];
+] as const;
 
 function readStored<T>(key: string, fallback: T): T {
   try {
@@ -738,8 +738,8 @@ export default function App() {
       {sidebarOpen && <button type="button" className="scrim" aria-label="关闭侧栏" onClick={() => toggleSidebar(false)} />}
       <aside className="sidebar" aria-label="对话列表" hidden={!sidebarOpen}>
         <div className="sidebar-top">
-          <button type="button" className="brand" onClick={() => openSession(null)}><span className="brand-mark" />Cloud Harness</button>
-          <button type="button" className="icon-button" aria-label="收起侧栏" title="收起侧栏" onClick={() => toggleSidebar(false)}><Icon name="sidebar" size={18} /></button>
+          <button type="button" className="brand" onClick={() => openSession(null)}><Icon name="terminal" />Cloud Harness</button>
+          <button type="button" className="icon-button" aria-label="收起侧栏" title="收起侧栏" onClick={() => toggleSidebar(false)}><Icon name="sidebar" /></button>
         </div>
         <nav className="sidebar-nav" aria-label="工作区">
           <button type="button" className={`nav-item new-chat ${view === 'chat' && !activeSession ? 'current' : ''}`} onClick={() => openSession(null)}><Icon name="compose" />新对话</button>
@@ -747,7 +747,7 @@ export default function App() {
           <button type="button" className={`nav-item ${view === 'observability' ? 'current' : ''}`} aria-current={view === 'observability' ? 'page' : undefined} onClick={() => showPage('observability')}><Icon name="activity" />观测</button>
         </nav>
         <label className="session-search">
-          <Icon name="search" size={15} />
+          <Icon name="search" />
           <input type="search" aria-label="搜索对话" placeholder="搜索对话" value={sessionQuery} onChange={event => setSessionQuery(event.target.value)} />
         </label>
         <div className="session-list">
@@ -758,7 +758,7 @@ export default function App() {
               {group.items.map((session) => (
                 <button type="button" key={session.id} data-session-id={session.id} className={`session-item ${view === 'chat' && session.id === activeSession ? 'current' : ''}`} onClick={() => openSession(session.id)} title={titleOf(session.id)}>
                   <span className="session-title">{titleOf(session.id)}</span>
-                  {session.latest_run_status === 'RUNNING' && <span className="spinner" aria-label="运行中" />}
+                  {session.latest_run_status === 'RUNNING' && <Icon name="loading" label="运行中" />}
                   {session.latest_run_status === 'WAITING' && <span className="dot tone-wait" aria-label="等待处理" />}
                   {session.latest_run_status === 'FAILED' && <span className="dot tone-fail" aria-label="失败" />}
                 </button>
@@ -772,18 +772,18 @@ export default function App() {
             <span className={`dot ${online === false ? 'tone-fail' : online ? 'tone-ok' : 'tone-idle'}`} />
             {online === false ? '未连接' : online ? '已连接' : '连接中…'}
           </span>
-          <button type="button" className="icon-button theme-toggle" aria-label={theme === 'dark' ? '切换到浅色' : '切换到深色'} title={theme === 'dark' ? '切换到浅色' : '切换到深色'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} /></button>
+          <button type="button" className="icon-button theme-toggle" aria-label={theme === 'dark' ? '切换到浅色' : '切换到深色'} title={theme === 'dark' ? '切换到浅色' : '切换到深色'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
         </div>
       </aside>
 
       <main className="main">
         <header className="topbar">
           {!sidebarOpen && <>
-            <button type="button" className="icon-button" aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar" size={18} /></button>
-            <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" size={18} /></button>
+            <button type="button" className="icon-button" aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar" /></button>
+            <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" /></button>
           </>}
           <h1>{inExtensions ? '扩展' : view === 'settings' ? '设置' : view === 'observability' ? '观测' : activeSession ? titleOf(activeSession) : '新对话'}</h1>
-          {view === 'chat' && activeSession && <button type="button" className="icon-button" disabled={history.loading} onClick={refreshHistory} aria-label="刷新会话历史" title="刷新会话历史"><Icon name="refresh" size={15} /></button>}
+          {view === 'chat' && activeSession && <button type="button" className="icon-button" disabled={history.loading} onClick={refreshHistory} aria-label="刷新会话历史" title="刷新会话历史"><Icon name="refresh" /></button>}
         </header>
 
         {error && <div className="flash" role="alert"><Icon name="alert" /><span>{error}</span><button type="button" className="icon-button" aria-label="关闭提示" onClick={() => setError('')}><Icon name="close" size={14} /></button></div>}
@@ -801,7 +801,7 @@ export default function App() {
                     const details = event.currentTarget.closest('details');
                     if (details) details.open = false;
                     event.currentTarget.closest('.welcome')?.querySelector('textarea')?.focus();
-                  }}><Icon name={icon} size={15} /><span>{label}</span></button>)}
+                  }}><Icon name={icon} /><span>{label}</span></button>)}
                 </div>
               </details>
             </div>
@@ -853,7 +853,7 @@ export default function App() {
         <aside className="inspector" aria-label="运行详情">
           <div className="inspector-head">
             <div><h2>运行详情</h2><code>{inspectedRun.id}</code></div>
-            <button type="button" className="icon-button" aria-label="关闭运行详情" onClick={() => setInspected(null)}><Icon name="close" size={18} /></button>
+            <button type="button" className="icon-button" aria-label="关闭运行详情" onClick={() => setInspected(null)}><Icon name="close" /></button>
           </div>
           <div className="inspector-body">
             <div className="inspector-status">
@@ -901,7 +901,7 @@ function TracePanel({ trace }: { trace: TraceView | null }) {
       })}
       {children.map((child) => (
         <li key={child.id}>
-          <div className="trace-title"><span className="trace-index"><Icon name="branch" size={12} /></span><strong>子任务</strong><code>{shortId(child.id)}</code><span className={`chip tone-${statusTone(child.status)}`}>{statusName(child.status)}</span></div>
+          <div className="trace-title"><span className="trace-index"><Icon name="branch" /></span><strong>子任务</strong><code>{shortId(child.id)}</code><span className={`chip tone-${statusTone(child.status)}`}>{statusName(child.status)}</span></div>
         </li>
       ))}
     </ol>

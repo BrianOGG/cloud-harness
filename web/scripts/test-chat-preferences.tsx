@@ -232,8 +232,13 @@ try {
   await test('composer shows the current approval mode on the left and keeps model and effort controls together', async () => {
     await reset(); await mount();
     assert.equal(container.querySelector('button.brand')?.textContent, 'Cloud Harness');
-    assert.ok(container.querySelector('button.brand > span.brand-mark'));
-    assert.equal(container.querySelector('svg.brand-mark'), null);
+    assert.ok(container.querySelector('button.brand > svg.lucide-terminal[aria-hidden="true"]'));
+    for (const icon of container.querySelectorAll('button svg')) {
+      assert.ok(icon.classList.contains('lucide'));
+      assert.equal(icon.getAttribute('width'), '14');
+      assert.equal(icon.getAttribute('height'), '14');
+      assert.equal(icon.getAttribute('stroke-width'), '1.75');
+    }
     assert.equal(container.querySelector('.welcome h2')?.textContent, '今天想构建什么？');
     assert.equal(container.querySelector('header [aria-label="会话模型"], header .header-model, header [aria-label="思考强度"], header [role="slider"]'), null);
     const composer = container.querySelector('.composer')!;
@@ -270,8 +275,7 @@ try {
     const topbar = container.querySelector('.topbar')!;
     assert.deepEqual([...topbar.children].map((child) => child.tagName.toLowerCase()), ['button', 'button', 'h1']);
     assert.deepEqual([...topbar.querySelectorAll('button')].map((button) => button.getAttribute('aria-label')), ['展开侧栏', '新对话']);
-    assert.equal(topbar.querySelector('.brand-mark'), null);
-    assert.equal(container.querySelector('svg.brand-mark'), null);
+    assert.equal(topbar.querySelector('.lucide-terminal'), null);
   });
   await test('settings CRUD, blank key edits and connection checks never auto-select models or lose the draft', async () => {
     await reset(); localStorage.setItem('cloud-harness.web-session', 'ses_a'); await mount();

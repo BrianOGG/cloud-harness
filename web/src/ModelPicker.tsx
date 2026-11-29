@@ -29,7 +29,7 @@ export function ModelPicker({ models, selectedModel, loading, disabled, onChange
   return <div className="composer-model" ref={ref} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false); }}>
     <button ref={button} type="button" className="value-chip composer-model-button" aria-label="会话模型" aria-haspopup="listbox" aria-expanded={expanded} aria-controls={expanded ? listId : undefined} aria-busy={loading} title="下一轮模型" disabled={disabled} data-model-id={selectedModel?.id} onClick={() => setOpen(!expanded)} onKeyDown={(event) => {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); }
-    }}><span>{selectedModel?.name || (loading ? '加载中…' : models.length === 0 ? '未配置模型' : '模型不可用')}</span><Icon name="down" size={12} /></button>
+    }}><span>{selectedModel?.name || (loading ? '加载中…' : models.length === 0 ? '未配置模型' : '模型不可用')}</span><Icon name="down" /></button>
     {expanded && <div className="composer-model-popover"><ModelPickerList models={models} selectedModel={selectedModel} onChange={(id) => {
       setOpen(false);
       if (id !== selectedModel?.id) onChange(id);
@@ -75,7 +75,7 @@ export function ModelPickerList({ models, selectedModel, onChange, listId, disab
     <div id={id} ref={list} className="composer-model-list" role="listbox" aria-label={ariaLabel} aria-busy={disabled}>
       {groups.map((group, index) => <div key={group} role="group" aria-labelledby={id + '-' + index}>
         <div className="model-group-label" id={id + '-' + index}>{models.find((model) => (model.provider_id || '') === group)?.provider_name || (group === '' ? '默认服务' : group)}</div>
-        {filtered.filter((model) => (model.provider_id || '') === group).map((model) => <button key={model.id} type="button" role="option" tabIndex={-1} className="composer-model-option" data-model-id={model.id} aria-selected={model.id === selectedModel?.id} title={model.name} disabled={disabled} onClick={() => onChange(model.id)}><span>{model.name}</span>{model.id === selectedModel?.id && <Icon name="check" size={12} />}</button>)}
+        {filtered.filter((model) => (model.provider_id || '') === group).map((model) => <button key={model.id} type="button" role="option" tabIndex={-1} className="composer-model-option" data-model-id={model.id} aria-selected={model.id === selectedModel?.id} title={model.name} disabled={disabled} onClick={() => onChange(model.id)}><span>{model.name}</span>{model.id === selectedModel?.id && <Icon name="check" />}</button>)}
       </div>)}
       {filtered.length === 0 && <p className="model-search-empty" role="status">没有匹配的模型</p>}
     </div>

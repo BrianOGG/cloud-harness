@@ -86,19 +86,19 @@ function WorkBlock({ turn, events, live, acting, actions, approvalMode }: { turn
           setOpen(!open);
         }}>
           <span className={'work-state tone-' + statusTone(status)}>
-            {status === 'RUNNING' ? <span className="spinner" /> : <Icon name={status === 'COMPLETED' ? 'check' : status === 'WAITING' ? 'question' : 'alert'} size={13} />}
+            {status === 'RUNNING' ? <Icon name="loading" /> : <Icon name={status === 'COMPLETED' ? 'check' : status === 'WAITING' ? 'question' : 'alert'} />}
           </span>
-          <span className="work-summary">{turnSummary(turn)}</span><span className="work-caret"><Icon name="right" size={13} /></span>
+          <span className="work-summary">{turnSummary(turn)}</span><span className="work-caret"><Icon name="right" /></span>
         </button>
         {active.filter((run) => approvalMode && run.approval_mode && run.approval_mode !== approvalMode).map((run) => {
           const description = (run.parent_id ? '子任务' : '本轮') + '使用「' + approvalModeLabel(run.approval_mode) + '」，下一轮为「' + approvalModeLabel(approvalMode) + '」。当前选择不会改变本轮。';
-          return <span key={run.id} className="mode-difference" role="img" tabIndex={0} title={description} aria-label={description}><Icon name="shield" size={13} /><span className="mode-tooltip" aria-hidden="true">{description}</span></span>;
+          return <span key={run.id} className="mode-difference" role="img" tabIndex={0} title={description} aria-label={description}><Icon name="shield" /><span className="mode-tooltip" aria-hidden="true">{description}</span></span>;
         })}
         <div className="turn-actions">
           {primary && <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(primary.id)}><Icon name="panel" size={14} /></button>}
           {active.map((run, index) => {
             const label = run.parent_id ? '取消子任务 ' + (index + 1) : '取消运行';
-            return <button key={run.id} type="button" className="icon-button" aria-label={label} title={label} disabled={acting[run.id]} onClick={() => actions.cancel(run.id)}><Icon name="stop" size={12} /></button>;
+            return <button key={run.id} type="button" className="icon-button" aria-label={label} title={label} disabled={acting[run.id]} onClick={() => actions.cancel(run.id)}><Icon name="stop" /></button>;
           })}
         </div>
       </div>
@@ -212,7 +212,7 @@ export function PendingTurn({ text }: { text: string }) {
     <article className="turn" data-status="SENDING">
       <div className="user-row"><div className="user-bubble">{text}</div></div>
       <div className="assistant">
-        <div className="work" role="status"><div className="work-toggle static"><span className="work-state tone-run"><span className="spinner" /></span><span className="shimmer">正在发送…</span></div></div>
+        <div className="work" role="status"><div className="work-toggle static"><span className="work-state tone-run"><Icon name="loading" /></span><span className="shimmer">正在发送…</span></div></div>
       </div>
     </article>
   );

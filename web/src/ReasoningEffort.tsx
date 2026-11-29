@@ -202,14 +202,14 @@ export function ReasoningEffortPicker({ models, selectedModel, modelsLoading, mo
     <button ref={trigger} type="button" className="reasoning-trigger" data-model-id={selectedModel?.id} data-model-name={selectedModel?.name} aria-label="选择思考强度" aria-haspopup="dialog" aria-expanded={open} disabled={triggerDisabled} onClick={() => {
       if (open) setOpen(false);
       else { setView('slider'); setOpen(true); }
-    }} title={label}><span>{label}</span><Icon name="down" size={12} /></button>
+    }} title={label}><span>{label}</span><Icon name="down" /></button>
     {open && createPortal(<div ref={popover} className="reasoning-popover" role="dialog" aria-label={view === 'slider' ? '思考强度' : '选择模型'} style={{ top: position.top, left: position.left }}>
       {view === 'slider' ? <>
-        <button type="button" className="reasoning-reset" aria-label="重置思考强度" title="重置为默认" onClick={() => onChange('default')}><Icon name="refresh" size={15} /></button>
+        <button type="button" className="reasoning-reset" aria-label="重置思考强度" title="重置为默认" onClick={() => onChange('default')}><Icon name="refresh" /></button>
         <ReasoningEffortSlider model={selectedModel} value={value} disabled={disabled} onChange={onChange} />
-        <button ref={modelLink} type="button" className="reasoning-model-link" disabled={modelSelectionDisabled || models.length === 0} onClick={() => setView('models')}><span>{selectedModel?.name || (modelsLoading ? '加载中…' : '未配置模型')}</span><Icon name="right" size={13} /></button>
+        <button ref={modelLink} type="button" className="reasoning-model-link" disabled={modelSelectionDisabled || models.length === 0} onClick={() => setView('models')}><span>{selectedModel?.name || (modelsLoading ? '加载中…' : '未配置模型')}</span><Icon name="right" /></button>
       </> : <div className="reasoning-model-view">
-        <div className="reasoning-model-heading"><button type="button" onClick={() => { returnFocus.current = true; setView('slider'); }}>‹ 返回</button><strong>选择模型</strong></div>
+        <div className="reasoning-model-heading"><button type="button" onClick={() => { returnFocus.current = true; setView('slider'); }}><Icon name="left" /> 返回</button><strong>选择模型</strong></div>
         {modelsLoading && models.length === 0 ? <p className="reasoning-model-status" role="status">加载中…</p> : models.length === 0 ? <p className="reasoning-model-status" role="status">没有已启用的模型</p> : <ModelPickerList models={models} selectedModel={selectedModel} ariaLabel="选择模型" disabled={modelSelectionDisabled} onChange={(id) => {
           if (id !== selectedModel?.id) onModelChange(id);
           returnFocus.current = true;
