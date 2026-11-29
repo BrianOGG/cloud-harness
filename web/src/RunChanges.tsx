@@ -95,7 +95,7 @@ export function RunChanges({ runId, onReview, reviewBlocked }: {
           {selected && <div className="changes-detail">
             {!patch && !error && <p>正在读取差异…</p>}
             {patch && <>
-              <ReviewPatch diff={patch.diff} file={file} runId={runId} submit={onReview} blocked={reviewBlocked} />
+              <ReviewPatch diff={patch.diff} file={file} runId={runId} submit={onReview} blocked={list.revision_unavailable || reviewBlocked} />
               {patch.truncated && <p>差异仅展示前 64 KiB</p>}
               {list.terminal && (confirm ? <div className="changes-confirm">
                 <p>保存安全快照，并{restoreAction(item.status)} <code>{item.path}</code>{item.status === 'A' ? '' : ' 至本次工具执行前的状态'}？</p>

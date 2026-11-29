@@ -23,9 +23,10 @@ type reviewedBatch struct {
 	Files  []reviewedFile `json:"files"`
 }
 type review struct {
-	Batches    []reviewedBatch `json:"batches"`
-	Incomplete bool            `json:"incomplete"`
-	Terminal   bool            `json:"terminal"`
+	Batches             []reviewedBatch `json:"batches"`
+	Incomplete          bool            `json:"incomplete"`
+	Terminal            bool            `json:"terminal"`
+	RevisionUnavailable string          `json:"revision_unavailable,omitempty"`
 }
 
 func retainedBinding(ctx context.Context, workspace string, run storage.Run) error {
@@ -123,6 +124,9 @@ func (s *Server) runChanges(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply := review{Batches: []reviewedBatch{}, Incomplete: reviewed.incomplete, Terminal: domain.TerminalRun(reviewed.run.Status)}
+	if reviewed.binding.WorktreePath != "" || s.Manager.Worktree {
+		reply.RevisionUnavailable = "每轮独立工作区会创建新的分支。请在原工作区处理这条意见。"
+	}
 	for _, pair := range reviewed.pairs {
 		files, err := reviewed.snapper.ChangedPaths(ctx, pair.Before, pair.After)
 		if err != nil {

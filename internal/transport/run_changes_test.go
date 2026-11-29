@@ -277,6 +277,9 @@ func TestRunChangesRefusesActiveWorkspaceAndLease(t *testing.T) {
 
 func TestRunChangesRetainedWorktree(t *testing.T) {
 	f := setupChanges(t, true)
+	if !strings.Contains(modelConfigRequest(t, f.h, "GET", f.base(), nil, 200, "").Body.String(), "revision_unavailable") {
+		t.Fatal("a new turn cannot revise a retained per-run worktree")
+	}
 	if err := os.WriteFile(filepath.Join(f.m.Workspace, "new"), []byte("parent"), 0644); err != nil {
 		t.Fatal(err)
 	}
