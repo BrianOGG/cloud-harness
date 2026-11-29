@@ -634,7 +634,7 @@
   border: 0; border-radius: 11px; background: none; box-shadow: inset 0 0 0 1px var(--line-2); transition: box-shadow 150ms ease;
 }
 :is(.settings-page, .page-inner, .tasks-page, .inspector, dialog) :where(input:not([type='checkbox'], [type='radio'], [type='file'], [type='search']), select, textarea):focus { outline: 0; box-shadow: inset 0 0 0 2px var(--text); }
-:is([class$='-popover'], [class*='-popover '], .mcp-context-picker) { border: 0; border-radius: 16px; background: var(--bg-pop); box-shadow: var(--shadow-pop); }
+.app :is([class$='-popover'], [class*='-popover '], .mcp-context-picker, .context-options) { border: 0; border-radius: 16px; background: var(--bg-pop); box-shadow: var(--shadow-pop); }
 dialog:not(.sidebar, .inspector) { border: 0; border-radius: 20px; background: var(--bg-pop); box-shadow: var(--shadow-pop); }
 dialog:not(.sidebar, .inspector)::backdrop { background: rgb(0 0 0 / 28%); }
 .flash { border-radius: 12px; }

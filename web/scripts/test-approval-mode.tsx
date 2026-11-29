@@ -172,23 +172,22 @@ try {
     assert.equal(container.querySelector('.approval-mode-popover'), null);
     assert.deepEqual(changed, []);
   });
+  await test('arrow keys move focus between approval options and wrap', async () => {
+    await mount('ask');
+    await open();
+    const options = [...container.querySelectorAll<HTMLButtonElement>('.mode-option')];
+    const press = (key: string) => act(async () => {
+      document.activeElement!.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    });
+    options[0].focus();
+    await press('ArrowDown');
+    assert.equal(document.activeElement, options[1]);
+    await press('ArrowUp');
+    await press('ArrowUp');
+    assert.equal(document.activeElement, options[3]);
+    assert.equal(trigger().dataset.mode, 'ask');
+  });
 } finally {
   if (root) await act(async () => { root!.unmount(); });
   dom.window.close();
 }
-
-test('arrow keys move focus between approval options and wrap', async () => {
-  await mount('ask');
-  await open();
-  const options = [...container.querySelectorAll<HTMLButtonElement>('.mode-option')];
-  const press = (key: string) => act(async () => {
-    document.activeElement!.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-  });
-  options[0].focus();
-  await press('ArrowDown');
-  assert.equal(document.activeElement, options[1]);
-  await press('ArrowUp');
-  await press('ArrowUp');
-  assert.equal(document.activeElement, options[3]);
-  assert.equal(trigger().dataset.mode, 'ask');
-});
