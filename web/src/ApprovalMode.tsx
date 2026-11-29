@@ -44,7 +44,13 @@ export function ApprovalModeMenu({ value, onChange, disabled }: { value: string;
     }}>
       <Icon name={modeIcons[value] || 'question'} /><span>{approvalModeLabel(value)}</span><Icon name="down" />
     </button>
-    {open && <div className="approval-mode-popover" data-opened-by={openedBy} role="group" aria-label="选择下一轮审批模式">
+    {open && <div className="approval-mode-popover" data-opened-by={openedBy} role="group" aria-label="选择下一轮审批模式" onKeyDown={event => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      event.preventDefault();
+      const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('.mode-option:not(:disabled)')];
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      items[(at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+    }}>
       {approvalModes.map((mode) => <button type="button" key={mode.id} className="mode-option" data-mode={mode.id} aria-pressed={value === mode.id} disabled={disabled} onClick={() => {
         setOpenedBy(null);
         if (mode.id === value) { button.current?.focus(); return; }
