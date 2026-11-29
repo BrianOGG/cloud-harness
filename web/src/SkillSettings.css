@@ -1,7 +1,6 @@
-.skill-settings { min-width: 0; }
+.skill-settings { min-width: 0; container-type: inline-size; }
 .skill-settings h2 { margin: 0; font-size: clamp(21px, 2.4vw, 26px); font-weight: 600; letter-spacing: -.035em; }
-.skill-settings h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.skill-settings p { margin: 8px 0 12px; color: var(--text-secondary); font-size: 13px; }
+.skill-settings > p, .skill-settings-form p { margin: 8px 0 12px; color: var(--text-secondary); font-size: 13px; }
 .skill-settings-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .skill-settings ul { margin: 14px 0 0; padding: 0; list-style: none; }
 .skill-settings li { border-bottom: 1px solid var(--line); }
@@ -16,7 +15,11 @@
 .skill-settings li strong { font: 550 13px/1.45 var(--mono); }
 .skill-settings li span { width: 100%; color: var(--text-secondary); font-weight: 400; }
 .skill-settings li small { color: var(--text-tertiary); font-size: 12px; }
-.skill-settings-form { display: grid; gap: 12px; min-width: 0; padding-block: 14px; border-top: 1px solid var(--line); }
+.skill-settings-form { display: grid; gap: 16px; min-width: 0; }
+.skill-identity { display: grid; gap: 12px; }
+@container (min-width: 420px) {
+  .skill-identity:has(> label + label) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+}
 .skill-settings-form fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .skill-settings-form label { display: grid; gap: 5px; min-width: 0; color: var(--text-secondary); font-size: 13px; }
 .skill-settings-form :is(input, select, textarea) {

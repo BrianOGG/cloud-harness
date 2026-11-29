@@ -5,6 +5,8 @@ import { errorText } from './format';
 import { editDocument, newDocument, splitDocument } from './skillDocument';
 import { skillSettingsApi, type ScopedSkill, type SkillDocument, type SkillScope } from './skillSettingsApi';
 import { skillCatalogChanged } from './skills';
+import { SettingsEmpty } from './SettingsEmpty';
+import { Icon } from './Icon';
 
 const scopeLabel = { project: '项目', global: '全局' };
 type Editor = { kind: 'new' } | { kind: 'import'; content: string } | { kind: 'edit'; doc: SkillDocument };
@@ -60,19 +62,22 @@ function SkillEditor({ editor, onDone, onCancel }: {
   }
 
   return <form className="skill-settings-form" onSubmit={save}>
-    <h3>{doc ? doc.name : editor.kind === 'import' ? '导入 SKILL.md' : '新建技能'}</h3>
+    <h2>{doc ? doc.name : editor.kind === 'import' ? '导入 SKILL.md' : '新建技能'}</h2>
     <fieldset disabled={busy}>
-      <label>作用域<select value={scope} disabled={!!doc} onChange={e => setScope(e.target.value as SkillScope)}>
-        <option value="project">项目 · 当前工作区</option><option value="global">全局 · 所有项目</option>
-      </select></label>
+      <div className="skill-identity">
+        {editor.kind !== 'import' && !doc?.truncated &&
+          <label>名称<input value={name} readOnly={!!doc} required pattern="[A-Za-z0-9_\-]+" placeholder="review-code"
+            onChange={e => setName(e.target.value)} /></label>}
+        <label>作用域<select value={scope} disabled={!!doc} onChange={e => setScope(e.target.value as SkillScope)}>
+          <option value="project">项目 · 当前工作区</option><option value="global">全局 · 所有项目</option>
+        </select></label>
+      </div>
       {doc?.truncated ? <>
         <p>文件超过 64 KiB，以下为只读预览。请在磁盘上编辑或删除。</p>
         <pre>{doc.content}</pre>
       </> : editor.kind === 'import' ? <label>文件内容<textarea readOnly rows={10} value={editor.content} /></label> : <>
-        <label>名称<input value={name} readOnly={!!doc} required pattern="[A-Za-z0-9_\-]+" placeholder="review-code"
-          onChange={e => setName(e.target.value)} /></label>
         <label>简介<input value={description} required onChange={e => setDescription(e.target.value)} /></label>
-        <label>Markdown 指令<textarea rows={8} value={body} required={!doc} onChange={e => setBody(e.target.value)} /></label>
+        <label>Markdown 指令<textarea rows={6} value={body} required={!doc} onChange={e => setBody(e.target.value)} /></label>
         {doc && <details><summary>原始元数据</summary><pre>{splitDocument(doc.content).header}</pre></details>}
       </>}
       {error && <p className="settings-error" role="alert">{error}</p>}
@@ -149,24 +154,27 @@ export function SkillSettings() {
     reload();
   }
 
+  const empty = !loading && !listError && !rows.length;
+  const actions = <>
+    <Button type="button" variant="primary" disabled={busy} onClick={() => { begin(); setEditor({ kind: 'new' }); }}><Icon name="plus" />新建技能</Button>
+    <Button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>导入 SKILL.md</Button>
+  </>;
   return <section className="skill-settings" aria-label="技能管理">
-    <h2>技能</h2>
-    <p>在对话中输入 / 选择技能。项目技能优先于同名全局技能。</p>
     {editor ? <SkillEditor editor={editor} onDone={done} onCancel={() => { setEditor(null); reload(); }} /> : <>
-      <div className="skill-settings-actions">
-        <Button type="button" variant="primary" disabled={busy} onClick={() => { begin(); setEditor({ kind: 'new' }); }}>新建技能</Button>
-        <Button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>导入 SKILL.md</Button>
-        <input type="file" accept=".md,text/markdown" ref={fileInput} hidden onChange={e => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (file) void importFile(file);
-        }} />
-        <Button type="button" disabled={busy || loading} onClick={reload}>刷新</Button>
-      </div>
+      <div className="page-head"><h2>技能</h2><Button type="button" variant="ghost" disabled={busy || loading} onClick={reload}><Icon name="refresh" />刷新</Button></div>
+      {!empty && <>
+        <p>在对话中输入 / 选择技能。项目技能优先于同名全局技能。</p>
+        <div className="skill-settings-actions">{actions}</div>
+      </>}
+      <input type="file" accept=".md,text/markdown" ref={fileInput} hidden onChange={e => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (file) void importFile(file);
+      }} />
       {error && <p className="settings-error" role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       {loading ? <p role="status">正在读取技能…</p> : listError ? <p className="settings-error" role="alert">{listError}</p> :
-        !rows.length ? <p>暂无技能</p> : <ul>{rows.map(row => <li key={row.scope + '/' + row.name}>
+        !rows.length ? <SettingsEmpty icon="skill" title="暂无技能" description="把常用指令保存为技能，在对话中输入 / 即可调用。">{actions}</SettingsEmpty> : <ul>{rows.map(row => <li key={row.scope + '/' + row.name}>
           <button type="button" disabled={busy} onClick={() => void open(row)} aria-label={`打开${scopeLabel[row.scope]}技能 ${row.name}`}>
             <strong>{row.name}</strong><small>{scopeLabel[row.scope]}{!row.effective && ' · 被项目覆盖'}</small>
             <span>{row.description}</span>

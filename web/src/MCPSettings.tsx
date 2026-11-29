@@ -2,6 +2,8 @@ import { Button } from './components/ui/button';
 import { useEffect, useState } from 'react';
 import { errorText } from './format';
 import { MCPConnectorForm } from './MCPConnectorForm';
+import { SettingsEmpty } from './SettingsEmpty';
+import { Icon } from './Icon';
 import { mcpApi, type MCPForm, type MCPManagement, type MCPServer } from './mcpApi';
 
 const states: Record<string, string> = { running: '已连接', failed: '连接失败', auth_required: '需要授权', disconnected: '已断开' };
@@ -62,11 +64,14 @@ export function MCPSettings() {
     } catch (reason) { setError(errorText(reason)); }
     finally { setWorking(false); }
   }
+  const empty = !servers.length && !editor && !error && !listError && !busy;
+  const add = <Button variant="primary" disabled={busy || !access.can_edit} onClick={() => {
+    setDeleting(''); setNotice(''); setError(''); setEditor({ initial: { name: '', readonly: false }, editing: false, operator: false });
+  }}><Icon name="plus" />添加 MCP 服务</Button>;
   return <section className="mcp-settings" aria-label="MCP 服务">
     <div className="page-head"><h2>MCP 服务</h2><div className="settings-actions">
-      <Button variant="primary" disabled={busy || !access.can_edit} onClick={() => {
-        setDeleting(''); setNotice(''); setError(''); setEditor({ initial: { name: '', readonly: false }, editing: false, operator: false });
-      }}>添加 MCP 服务</Button><Button disabled={busy} onClick={() => void update()}>刷新状态</Button></div></div>
+      <Button variant="ghost" disabled={busy} onClick={() => void update()}><Icon name="refresh" />刷新状态</Button>
+      {!empty && add}</div></div>
     {error && <p role="alert" className="settings-error">{error}</p>}
     {listError && <p role="alert" className="settings-error">{listError}</p>}
     {notice && <p className="muted" role="status">{notice}</p>}
@@ -76,7 +81,8 @@ export function MCPSettings() {
         await (editor.editing ? mcpApi.edit(value) : mcpApi.create(value));
         setEditor(undefined); setNotice('已保存配置。点击连接以读取工具列表。');
       })} />}
-    {!servers.length && !editor && !error && !listError && <p className="muted" role="status">{busy ? '正在读取服务…' : '暂无 MCP 服务。'}</p>}
+    {!servers.length && !editor && !error && !listError && busy && <p className="muted" role="status">正在读取服务…</p>}
+    {empty && <SettingsEmpty icon="plug" title="暂无 MCP 服务" description="连接 MCP 服务，让对话可以调用它提供的工具。">{add}</SettingsEmpty>}
     {servers.some((s) => s.tools?.length) && <div className="settings-toolbar"><input aria-label="搜索 MCP 工具" placeholder="搜索工具名称" type="search" value={query} onChange={(e) => setQuery(e.target.value)} /></div>}
     <ul className="provider-list">{servers.map((s, index) => {
       const matches = s.tools?.filter((name) => name.toLowerCase().includes(query.trim().toLowerCase())) || [];

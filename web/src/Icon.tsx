@@ -1,11 +1,14 @@
 import {
   Activity, ArrowRight, ArrowUp, Blocks, Check, ChevronDown, ChevronLeft, ChevronRight,
-  CircleHelp, Copy, DollarSign, Eye, FolderPen, GitBranch, LoaderCircle, Moon, PanelLeft,
+  CircleHelp, Copy, Cpu, DollarSign, Eye, FileText, FolderPen, GitBranch, LoaderCircle, Moon, PanelLeft, Plug,
   PanelRight, Plus, RefreshCw, Search, Settings, ShieldCheck, Sigma, Sparkles, Square,
   SquarePen, Sun, Terminal, TriangleAlert, Wrench, X, Zap,
 } from 'lucide-react';
 
 const icons = {
+  provider: Cpu,
+  skill: FileText,
+  plug: Plug,
   extensions: Blocks,
   search: Search,
   plus: Plus,

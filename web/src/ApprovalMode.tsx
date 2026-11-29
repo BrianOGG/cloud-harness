@@ -11,7 +11,8 @@ const modeIcons: Record<string, IconName> = {
 };
 
 export function ApprovalModeMenu({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled?: boolean }) {
-  const [open, setOpen] = useState(false);
+  const [openedBy, setOpenedBy] = useState<'pointer' | 'keyboard' | null>(null);
+  const open = openedBy !== null;
   const [confirming, setConfirming] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -28,19 +29,21 @@ export function ApprovalModeMenu({ value, onChange, disabled }: { value: string;
   }, [confirming]);
   useEffect(() => {
     if (!open) return;
-    const outside = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) setOpen(false); };
-    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); button.current?.focus(); } };
+    const outside = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) setOpenedBy(null); };
+    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') { setOpenedBy(null); button.current?.focus(); } };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
   }, [open]);
   return <div className="approval-mode" ref={ref}>
-    <button ref={button} type="button" className="approval-mode-trigger" data-mode={value} aria-label="审批模式" aria-expanded={open} disabled={disabled} title={`${approvalModeLabel(value)} · 下一轮生效`} onClick={() => setOpen(!open)}>
+    <button ref={button} type="button" className="approval-mode-trigger" data-mode={value} aria-label="审批模式" aria-expanded={open} disabled={disabled} title={`${approvalModeLabel(value)} · 下一轮生效`} onClick={event => {
+      setOpenedBy(open ? null : event.detail > 0 ? 'pointer' : 'keyboard');
+    }}>
       <Icon name={modeIcons[value] || 'question'} /><span>{approvalModeLabel(value)}</span><Icon name="down" />
     </button>
-    {open && <div className="approval-mode-popover" role="group" aria-label="选择下一轮审批模式">
+    {open && <div className="approval-mode-popover" data-opened-by={openedBy} role="group" aria-label="选择下一轮审批模式">
       {approvalModes.map((mode) => <button type="button" key={mode.id} className="mode-option" data-mode={mode.id} aria-pressed={value === mode.id} disabled={disabled} onClick={() => {
-        setOpen(false);
+        setOpenedBy(null);
         if (mode.id === value) { button.current?.focus(); return; }
         if (mode.id === 'full-auto') { setAcknowledged(false); setConfirming(true); return; }
         onChange(mode.id); button.current?.focus();

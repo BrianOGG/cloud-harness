@@ -7,6 +7,7 @@ import { Icon } from './Icon';
 import { ProjectMemories } from './ProjectMemory';
 import { HostConnection } from './HostConnection';
 import { SettingsPanel } from './SettingsPanel';
+import { SettingsEmpty } from './SettingsEmpty';
 import { SegmentedControl } from './components/ui/segmented-control';
 
 const sections = ['模型服务', '项目记忆', '服务连接'].map(value => ({ value, label: value }));
@@ -96,14 +97,21 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
     finally { setRemoving(false); }
   };
   const filtered = providers.filter((p) => (p.name + ' ' + p.model).toLowerCase().includes(query.toLowerCase()));
+  const empty = !loading && !error && !listError && !providers.length && !editing;
+  const add = <Button type="button" variant="primary" disabled={mutating} onClick={() => { setEditing('new'); setNotice(''); }}>
+    <Icon name="plus" />添加模型服务
+  </Button>;
   return <section aria-label="模型服务设置">
-    <div className="page-head"><h2>模型服务</h2><Button type="button" variant="primary" disabled={mutating} onClick={() => { setEditing('new'); setNotice(''); }}><Icon name="plus" size={14} />添加模型服务</Button></div>
-    <div className="settings-toolbar"><input type="search" aria-label="搜索模型服务" placeholder="搜索名称或模型" value={query} onChange={(event) => setQuery(event.target.value)} /><Button type="button" disabled={loading || mutating} onClick={() => void reload()}><Icon name="refresh" size={14} />刷新</Button></div>
+    <div className="page-head"><h2>模型服务</h2><div className="settings-actions">
+      <Button type="button" variant="ghost" disabled={loading || mutating} onClick={() => void reload()}><Icon name="refresh" />刷新</Button>
+      {!empty && add}
+    </div></div>
+    {providers.length > 0 && <div className="settings-toolbar"><input type="search" aria-label="搜索模型服务" placeholder="搜索名称或模型" value={query} onChange={(event) => setQuery(event.target.value)} /></div>}
     {error && <p className="settings-error" role="alert">{error}</p>}
     {listError && <p className="settings-error" role="alert">{listError}</p>}
     {notice && <p role="status" className="settings-notice">{notice}</p>}
     {loading && <p role="status">正在加载模型服务…</p>}
-    {!loading && !error && !listError && providers.length === 0 && !editing && <div className="page-empty"><Icon name="panel" size={22} /><strong>还没有自定义模型服务</strong></div>}
+    {empty && <SettingsEmpty icon="provider" title="还没有自定义模型服务" description="接入服务并启用模型后，就能在对话中切换模型。">{add}</SettingsEmpty>}
     {!loading && providers.length > 0 && filtered.length === 0 && <p>没有匹配的模型服务。</p>}
     {editing && <ProviderForm key={editing === 'new' ? 'new' : editing.id} provider={editing === 'new' ? undefined : editing} saving={mutating} onCancel={() => setEditing(null)} onSave={async (value) => {
       setSaving(true);

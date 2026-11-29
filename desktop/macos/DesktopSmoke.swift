@@ -101,7 +101,7 @@ enum DesktopSmoke {
                 return 'settings';
             }
             if (step === 'settings' && main.querySelector('nav[aria-label="设置类别"]')) {
-                if (reads.has('/v1/providers')) {
+                if (reads.has('/v1/providers') && main.querySelector('.page-empty .primary')) {
                     const selected = main.querySelector('nav[aria-label="设置类别"] [role="radio"][aria-checked="true"]');
                     assertStyle(selected, 'font-size', '13px');
                     assertStyle(selected, 'font-weight', '500');
@@ -113,13 +113,13 @@ enum DesktopSmoke {
                 return 'settings';
             }
             if (step === 'skills' && main.querySelector('.skill-settings input[type=file]')) {
-                if (reads.has('/v1/skill-definitions')) {
+                if (reads.has('/v1/skill-definitions') && main.querySelector('.skill-settings .page-empty .primary')) {
                     if (!capture('04-skills')) return 'capture:04-skills';
                     if (navigate(['MCP 服务'])) step = 'mcp';
                 }
                 return 'skills';
             }
-            if (step === 'mcp' && main.querySelector('.mcp-settings') && reads.has('/v1/mcp/servers')
+            if (step === 'mcp' && main.querySelector('.mcp-settings .page-empty .primary') && reads.has('/v1/mcp/servers')
                 && reads.has('/v1/mcp/management')) {
                 if (!capture('05-mcp')) return 'capture:05-mcp';
                 if (navigate(['Skills'])) step = 'new-skill';
@@ -129,6 +129,8 @@ enum DesktopSmoke {
             if (step === 'skill-editor') {
                 const input = main.querySelector('.skill-settings-form textarea');
                 if (!input) return step;
+                const save = input.form.querySelector('button[type="submit"]').getBoundingClientRect();
+                if (save.bottom > window.innerHeight || save.top < 0) throw new Error('New skill Save button is outside the initial viewport');
                 input.focus();
                 Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, prompt);
                 input.dispatchEvent(new Event('input', { bubbles: true }));

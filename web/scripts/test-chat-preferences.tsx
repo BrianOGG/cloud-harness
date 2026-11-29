@@ -395,12 +395,14 @@ try {
     await clickText('设置');
     assert.ok(container.querySelector('[aria-label="模型服务设置"]'));
     assert.equal(container.querySelector('textarea'), null);
-    assert.ok(container.querySelector<HTMLInputElement>('[aria-label="搜索模型服务"]'));
+    assert.equal(container.querySelector('[aria-label="搜索模型服务"]'), null);
+    assert.ok(container.querySelector('.page-empty .primary'));
     await clickText('添加模型服务');
     await type('#provider-name', 'Fixture'); await type('#provider-url', 'http://127.0.0.1:1234/v1'); await type('#provider-model-search', 'custom'); await clickText('添加并勾选'); await type('#provider-key', 'test-only-form-key');
     assert.equal(container.querySelector<HTMLInputElement>('#provider-key')!.type, 'password');
     await submitProvider();
     assert.equal(providers.length, 1);
+    assert.ok(container.querySelector('[aria-label="搜索模型服务"]'));
     const id = providers[0].id;
     assert.equal(container.querySelector('input[type="password"]'), null);
     assert.ok(container.textContent?.includes('密钥已配置'));
