@@ -7,7 +7,10 @@ const storageKey = 'cloud-harness.web-theme';
 declare global {
   interface Window {
     readonly __cloudHarnessTheme?: Appearance;
-    readonly webkit?: { messageHandlers?: { workspaceTheme?: { postMessage: (value: Appearance) => void } } };
+    readonly webkit?: { messageHandlers?: {
+      workspaceTheme?: { postMessage: (value: Appearance) => void };
+      workspaceBrowser?: { postMessage: (value: 'open') => void };
+    } };
   }
 }
 

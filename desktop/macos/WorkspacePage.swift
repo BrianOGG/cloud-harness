@@ -8,16 +8,19 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     private let failed: (String) -> Void
     private let running: () -> Bool
     private let onTheme: (String) -> Void
+    private let openBrowser: () -> Void
     private let smokeSuccess: (() -> Void)?
     private(set) var smokeStage = "加载页面"
     private var live = true
     private var initialThemeScript: WKUserScript?
 
-    init(origin: HelperOrigin, token: String, theme: String?, onTheme: @escaping (String) -> Void, running: @escaping () -> Bool,
+    init(origin: HelperOrigin, token: String, theme: String?, onTheme: @escaping (String) -> Void,
+         openBrowser: @escaping () -> Void, running: @escaping () -> Bool,
          smokeSuccess: (() -> Void)?, failed: @escaping (String) -> Void) {
         self.origin = origin
         self.running = running
         self.onTheme = onTheme
+        self.openBrowser = openBrowser
         self.failed = failed
         self.smokeSuccess = smokeSuccess
         let config = WKWebViewConfiguration()
@@ -46,6 +49,7 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         view = WKWebView(frame: .zero, configuration: config)
         super.init()
         scripts.add(self, name: "workspaceTheme")
+        scripts.add(self, name: "workspaceBrowser")
         view.navigationDelegate = self
         view.uiDelegate = self
         view.allowsLinkPreview = false
@@ -56,6 +60,7 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     func detach() {
         live = false
         view.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceTheme")
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceBrowser")
         view.configuration.userContentController.removeAllUserScripts()
         view.stopLoading()
         view.navigationDelegate = nil
@@ -84,8 +89,12 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard live, running(), trusted(message.frameInfo), isWorkspaceUI(message.frameInfo.request.url),
-              message.name == "workspaceTheme", let value = message.body as? String,
-              ["system", "light", "dark"].contains(value) else { return }
+              let value = message.body as? String else { return }
+        if message.name == "workspaceBrowser" {
+            if value == "open" { openBrowser() }
+            return
+        }
+        guard message.name == "workspaceTheme", ["system", "light", "dark"].contains(value) else { return }
         // The page has persisted the initial app-wide choice in this origin.
         // A reload now reads the user's latest change, not the launch value.
         if let initialThemeScript {
