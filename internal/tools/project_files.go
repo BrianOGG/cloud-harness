@@ -142,12 +142,12 @@ type ProjectFiles struct {
 
 // FindProjectFiles returns names only. Bound both traversal and result size,
 // skip control folders, and use the current project policy for discovery.
-func FindProjectFiles(ctx context.Context, workspace, query string) (ProjectFiles, error) {
+func FindProjectFiles(ctx context.Context, project, checkout, query string) (ProjectFiles, error) {
 	out := ProjectFiles{Files: []string{}}
-	if workspace == "" {
+	if project == "" || checkout == "" {
 		return out, domain.E(domain.CodeInvalidArgument, "尚未绑定工作区")
 	}
-	policy, err := security.LoadPolicy(workspace)
+	policy, err := security.LoadCheckoutPolicy(project, checkout)
 	if err != nil {
 		return out, err
 	}
@@ -157,7 +157,7 @@ func FindProjectFiles(ctx context.Context, workspace, query string) (ProjectFile
 	if !canList(policy.Workspace) {
 		return out, domain.E(domain.CodeAuthDenied, "策略不允许列出项目文件")
 	}
-	root, err := os.OpenRoot(workspace)
+	root, err := os.OpenRoot(policy.Workspace)
 	if err != nil {
 		return out, err
 	}

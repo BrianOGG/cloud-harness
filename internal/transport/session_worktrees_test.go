@@ -7,14 +7,17 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
+	"github.com/BrianOGG/cloud-harness/internal/tools"
 	"github.com/BrianOGG/cloud-harness/internal/worktree"
 )
 
@@ -43,6 +46,51 @@ func getSessionTree(t *testing.T, h http.Handler, id string) sessionWorkspaceVie
 		t.Fatal(err)
 	}
 	return view
+}
+
+func TestIsolatedProjectFilesHonorParentPolicy(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("CLOUD_HARNESS_CONFIG", filepath.Join(config, "config.json"))
+	m, h, id := sessionAPI(t, nil)
+	checkout := getSessionTree(t, h, id).Path
+	write := func(root, path, content string) {
+		t.Helper()
+		path = filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parentPolicy := `{"rules":[
+		{"tool":"read_file","path_glob":"private.txt","effect":"deny"},
+		{"tool":"read_file","path_glob":"ask.txt","effect":"ask"},
+		{"tool":"list_files","path_glob":"restricted","effect":"deny"}
+	]}`
+	write(m.Workspace, ".cloud-harness/policy.json", parentPolicy)
+	if err := security.TrustContent(m.Workspace, config, map[string][]byte{security.TrustPolicyFile: []byte(parentPolicy)}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	write(m.Workspace, "parent-only.txt", "shared")
+	write(checkout, ".cloud-harness/policy.json", `{"rules":[{"tool":"read_file","path_glob":"visible.txt","effect":"deny"}]}`)
+	for _, name := range []string{"private.txt", "ask.txt", "restricted/note.txt", "visible.txt"} {
+		write(checkout, name, "checkout")
+	}
+	rec := modelConfigRequest(t, h, "GET", "/v1/project-files?session_id="+id+"&q=.txt", nil, 200, "")
+	files := readComposerResponse[tools.ProjectFiles](t, rec)
+	if !slices.Equal(files.Files, []string{"visible.txt"}) {
+		t.Fatalf("unexpected files under parent policy: %v", files.Files)
+	}
+	// Directly submitting a reference must use the same parent read rules.
+	for _, name := range []string{"private.txt", "ask.txt"} {
+		modelConfigRequest(t, h, "POST", "/v1/sessions/"+id+"/runs", map[string]any{"files": []string{name}}, 403, "")
+	}
+	m.Broker = tools.NewBroker(m.Store, m.Store)
+	rec = modelConfigRequest(t, h, "POST", "/v1/sessions/"+id+"/runs?wait=1", map[string]any{"files": []string{"visible.txt"}}, 201, "")
+	if run := readComposerResponse[view](t, rec); run.Status != domain.RunCompleted || run.Budget.UsedToolCalls != 1 {
+		t.Fatalf("allowed checkout reference did not complete: %+v", run)
+	}
 }
 
 func TestSessionWorktreeReviewedBindingAndDiscard(t *testing.T) {

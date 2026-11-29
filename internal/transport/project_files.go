@@ -35,7 +35,7 @@ func (s *Server) projectFiles(w http.ResponseWriter, r *http.Request) {
 			root = info.Path
 		}
 	}
-	files, err := tools.FindProjectFiles(r.Context(), root, q)
+	files, err := tools.FindProjectFiles(r.Context(), s.Manager.Workspace, root, q)
 	if err != nil {
 		writeErr(w, err)
 		return

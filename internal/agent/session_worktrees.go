@@ -183,11 +183,7 @@ func (m *Manager) loadPolicy() (*security.Policy, error) {
 	if m.controlWorkspace == "" {
 		return security.LoadPolicy(m.Workspace)
 	}
-	p, err := security.LoadPolicy(m.controlWorkspace)
-	if err == nil {
-		p.Workspace = m.Workspace
-	}
-	return p, err
+	return security.LoadCheckoutPolicy(m.controlWorkspace, m.Workspace)
 }
 func (m *Manager) loadHooks() (*hooks.Config, error) {
 	if m.controlWorkspace == "" {

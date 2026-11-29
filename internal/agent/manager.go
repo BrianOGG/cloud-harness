@@ -292,7 +292,7 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 		return storage.Run{}, err
 	}
 	if len(opts.Files) > 0 {
-		if err := checkProjectFiles(executor.Workspace, opts.Files); err != nil {
+		if err := executor.checkProjectFiles(opts.Files); err != nil {
 			return storage.Run{}, err
 		}
 	}

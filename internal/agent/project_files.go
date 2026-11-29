@@ -13,11 +13,11 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
 
-func checkProjectFiles(workspace string, files []string) error {
-	if workspace == "" || len(files) > contextpkg.MaxFileReferences {
+func (m *Manager) checkProjectFiles(files []string) error {
+	if m.Workspace == "" || len(files) > contextpkg.MaxFileReferences {
 		return domain.E(domain.CodeInvalidArgument, "请在已绑定的工作区内选择最多 10 个文件")
 	}
-	policy, err := security.LoadPolicy(workspace)
+	policy, err := m.loadPolicy()
 	if err != nil {
 		return err
 	}
