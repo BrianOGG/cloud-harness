@@ -131,6 +131,7 @@ export interface ApprovalView {
 
 export interface TraceCall {
   id: string;
+  provider_call_id?: string;
   name: string;
   status: string;
   ordinal: number;

@@ -87,3 +87,17 @@ export function turnSummary(turn: TranscriptTurn): string {
   const tools = turn.toolCalls ? (root ? '' : '已载入运行 ') + turn.toolCalls + ' 次工具调用' : '';
   return [state, tools, pendingApprovals ? pendingApprovals + ' 项待批准' : ''].filter(Boolean).join(' · ');
 }
+
+const duration = (ms: number) => {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  return seconds >= 60 ? Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's' : seconds + 's';
+};
+
+// The collapsed line above an answer: elapsed time once a turn finished with
+// an answer, the full status summary in every other state.
+export function workedLabel(turn: TranscriptTurn): string {
+  if (turn.root?.status !== 'COMPLETED' || !turn.finalAnswer) return turnSummary(turn);
+  const times = turn.messages.map((message) => Date.parse(message.created_at)).filter(Number.isFinite);
+  if (times.length < 2) return '工作已完成';
+  return '已工作 ' + duration(Math.max(...times) - Math.min(...times));
+}

@@ -1,3 +1,4 @@
+import { Icon } from './Icon';
 import { Button } from './components/ui/button';
 import { useEffect, useRef, useState } from 'react';
 import type { MemoryDraft, ProjectMemory } from './projectMemoryApi';
@@ -54,13 +55,13 @@ export function ConfirmMemory({ sessionId, runId }: { sessionId: string; runId: 
     setSaved(true);
   }} />;
   return <div className="memory-promotion">
-    <button type="button" className="link-button" onMouseDown={event => {
+    <button type="button" className="icon-button" title="存为项目记忆" onMouseDown={event => {
       // Keep the selected passage when this button would take pointer focus.
       if (selectedReplyText(event.currentTarget)) event.preventDefault();
     }} onClick={event => {
       setDraft({ kind: 'fact', content: selectedReplyText(event.currentTarget) });
       setSaved(false);
-    }}>存为项目记忆</button>
+    }}><Icon name="bookmark" size={17} /><span className="sr-only">存为项目记忆</span></button>
     {saved && <span role="status">已保存，可在设置中查看</span>}
   </div>;
 }

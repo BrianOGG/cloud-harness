@@ -132,7 +132,7 @@ try {
     });
     await mount();
     assert.match(container.querySelector('.flash')!.textContent!, /401/);
-    await click('.sidebar-foot .nav-item');
+    await click('.rail [aria-label="设置"]');
     const connectionTab = [...container.querySelectorAll<HTMLButtonElement>('[role=radio]')].find(el => el.textContent === '服务连接')!;
     await act(async () => { connectionTab.click(); });
     await enter('#host-token', 'fixture');

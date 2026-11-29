@@ -59,9 +59,9 @@ enum DesktopSmoke {
                 if (requestedTheme) {
                     const dark = requestedTheme === 'dark';
                     const background = selector => srgb(getComputedStyle(document.querySelector(selector)).backgroundColor);
-                    const sidebar = background('.sidebar'), canvas = background('.app');
-                    if (requestedTheme !== theme || sidebar !== (dark ? '23,23,23,255' : '249,249,249,255') ||
-                        canvas !== (dark ? '33,33,33,255' : '255,255,255,255')) {
+                    const sidebar = background('.app'), canvas = background('.main');
+                    if (requestedTheme !== theme || sidebar !== (dark ? '18,18,18,255' : '249,249,249,255') ||
+                        canvas !== (dark ? '24,24,24,255' : '255,255,255,255')) {
                         if (++appearanceAttempts > 12) {
                             if (!capture('appearance-mismatch')) return 'capture:appearance-mismatch';
                             return 'mismatch:' + [requestedTheme, theme, sidebar, canvas].join(' / ');
@@ -75,11 +75,11 @@ enum DesktopSmoke {
                     }
                     const send = main.querySelector('.welcome .send:disabled');
                     if (!send) throw new Error('Empty composer should have a disabled send button');
-                    assertStyle(send, 'background-color', dark ? '54,54,54,255' : '234,234,234,255');
+                    assertStyle(send, 'background-color', dark ? '36,36,36,255' : '240,240,240,255');
                     assertStyle(send, 'opacity', '1');
                     const icon = send.querySelector('svg');
                     if (Number.parseFloat(getComputedStyle(icon).strokeWidth) !== 1.75 ||
-                        icon.getBoundingClientRect().width !== 14) throw new Error('Unexpected send icon metrics');
+                        icon.getBoundingClientRect().width !== 20) throw new Error('Unexpected send icon metrics');
                 }
                 if (!capture('01-new-chat')) return 'capture:01-new-chat';
                 const input = main.querySelector('.composer textarea');
@@ -100,7 +100,7 @@ enum DesktopSmoke {
             }
             if (step === 'reply') {
                 const reply = main.querySelector('.turn-final');
-                const complete = main.textContent.includes('工作已完成');
+                const complete = /已工作|工作已完成/.test(main.textContent);
                 if (!reply?.textContent.includes('Mock answer: ' + prompt) || !complete) return 'chat';
                 if (!capture('02-chat-completed')) return 'capture:02-chat-completed';
                 console.log('Desktop smoke: editable composer submitted; completed mock reply matched exactly');

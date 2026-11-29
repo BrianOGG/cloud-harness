@@ -17,10 +17,6 @@
   border-radius: 8px; background: var(--surface-muted); font: 12px/1.55 var(--mono); tab-size: 4;
 }
 .changes-confirm { padding: 6px 10px; border-inline-start: 2px solid var(--line-strong); }
-.changes-detail .diff-add { color: #23643b; background: #e3f2e6; }
-.changes-detail .diff-remove { color: #8c3838; background: #f9e8e8; }
-:root[data-theme='dark'] .diff-add { color: #b5e5be; background: #253a2b; }
-:root[data-theme='dark'] .diff-remove { color: #efb5b2; background: #442c2e; }
 .changes-confirm p { margin: 0 0 6px; }
 .run-changes [role='alert'] { color: var(--text); font-weight: 550; }
 .line-review { margin-block: 8px; }
@@ -34,3 +30,9 @@
 .line-review-actions { display: flex; gap: 6px; margin-top: 6px; }
 .line-review-actions button[type=submit]:enabled { color: var(--surface); background: var(--text); }
 .changes-detail [data-reviewed=true] { text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
+
+/* Diff colours and file blocks follow the reference changes panel. */
+.changes-detail .diff-add { color: inherit; background: var(--add-bg); box-shadow: inset 3px 0 0 var(--add-gutter); }
+.changes-detail .diff-remove { color: inherit; background: var(--del-bg); box-shadow: inset 3px 0 0 var(--del-gutter); }
+.run-changes .changes-file { border-radius: 12px; }
+.run-changes pre { border-radius: 12px; background: var(--bg-rail); }

@@ -102,7 +102,7 @@ function ReplyCodeBlock({ children }: { children?: ReactNode }) {
 }
 
 // Model output is rendered as Markdown. Raw HTML in it stays text.
-export function Markdown({ text, copyReply = false }: { text: string; copyReply?: boolean }) {
+export function Markdown({ text, copyReply = false, beforeActions, actions }: { text: string; copyReply?: boolean; beforeActions?: ReactNode; actions?: ReactNode }) {
   const body = useRef<HTMLDivElement>(null);
   // Read exactly the blocks rendered by the Markdown parser, including indented code.
   const choices = () => {
@@ -128,6 +128,6 @@ export function Markdown({ text, copyReply = false }: { text: string; copyReply?
       >
         {text}
       </ReactMarkdown>
-    </div>{copyReply && <CopyAction label="复制回复" choices={choices} />}</>
+    </div>{beforeActions}{copyReply && <div className="actions"><CopyAction label="复制回复" choices={choices} />{actions}</div>}</>
   );
 }

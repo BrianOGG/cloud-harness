@@ -4,7 +4,7 @@ import type { HarnessEvent } from './api';
 
 export type WorkItem =
   | { kind: 'model'; seq: number; action: string; inputTokens: number; outputTokens: number; latencyMs: number }
-  | { kind: 'tool'; seq: number; key: string; name: string; status: string }
+  | { kind: 'tool'; seq: number; key: string; callId: string; name: string; status: string }
   | { kind: 'child'; seq: number; runId: string; agent: string; status: string }
   | { kind: 'note'; seq: number; label: string };
 
@@ -55,7 +55,7 @@ export function buildWork(events: HarnessEvent[]): Work {
       if (name && !known.name) known.name = name;
       return;
     }
-    const item = { kind: 'tool' as const, seq, key, name, status };
+    const item = { kind: 'tool' as const, seq, key, callId, name, status };
     tools.set(key, item);
     work.items.push(item);
     work.toolCalls += 1;

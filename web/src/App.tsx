@@ -8,7 +8,7 @@ import { Composer, PendingTurn } from './Chat';
 import { skillInvocation } from './skills';
 import type { TurnActions } from './Chat';
 import { actionLabels, dayGroup, errorText, isActive, shortId, statusName, statusTone, waitLabels } from './format';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import { BrowserEntry } from './BrowserEntry';
 import { useWorkspaceAppearance } from './WorkspaceAppearance';
 import { RuleSources } from './RuleSources';
@@ -961,9 +961,25 @@ export default function App() {
     </>
   );
 
+  const sections: { label: string; title?: string; icon: IconName; current: boolean; open: () => void }[] = [
+    { label: '对话', icon: 'terminal', current: view === 'chat', open: () => showPage('chat') },
+    { label: '任务', icon: 'refresh', current: view === 'tasks', open: () => showPage('tasks') },
+    { label: '扩展', title: '管理 Skills 和 MCP 服务', icon: 'extensions', current: inExtensions, open: () => showPage(view === 'mcp' ? 'mcp' : 'skills') },
+    { label: '观测', icon: 'activity', current: view === 'observability', open: () => showPage('observability') },
+  ];
   const Sidebar = narrow ? 'dialog' : 'aside';
   return (
-    <EventReads.Provider value={eventReads}><div className={`app ${sidebarOpen ? 'with-sidebar' : ''} ${inspectedRun && view === 'chat' ? 'with-inspector' : ''}`}>
+    <EventReads.Provider value={eventReads}><div className={`app ${sidebarOpen ? 'with-sidebar' : 'collapsed'} ${inspectedRun && view === 'chat' ? 'with-inspector' : ''}`}>
+      {!narrow && <nav className="rail" aria-label="工作区">
+        {sections.map(item => <button type="button" key={item.label} className="rail-btn" aria-label={item.label} title={item.title || item.label}
+          aria-current={item.current ? 'true' : undefined} onClick={item.open}><Icon name={item.icon} size={20} /></button>)}
+        <span className="rail-space" />
+        {appearanceControl}
+        <button type="button" className="rail-btn" aria-label="设置" title={online === false ? '设置 · 未连接' : online ? '设置 · 已连接' : '设置 · 连接中…'}
+          aria-current={view === 'settings' ? 'true' : undefined} onClick={() => showPage('settings')}>
+          <Icon name="settings" size={20} /><span className={`badge ${online === false ? 'tone-fail' : online ? 'tone-ok' : 'tone-idle'}`} />
+        </button>
+      </nav>}
       <Sidebar id="workspace-sidebar" className="sidebar" aria-label="对话列表" hidden={!sidebarOpen}
         ref={node => { drawer.current = narrow ? node as HTMLDialogElement : null; }}
         onCancel={event => { event.preventDefault(); toggleSidebar(false); }}
@@ -972,18 +988,20 @@ export default function App() {
           const bounds = event.currentTarget.getBoundingClientRect();
           if (event.clientX < bounds.left || event.clientX >= bounds.right || event.clientY < bounds.top || event.clientY >= bounds.bottom) toggleSidebar(false);
         }}>
-        <div className="sidebar-top">
-          <button type="button" className="brand" onClick={() => openSession(null)}><Icon name="terminal" />Cloud Harness</button>
-          <button type="button" className="icon-button" aria-label="收起侧栏" title="收起侧栏" onClick={() => toggleSidebar(false)}><Icon name="sidebar" /></button>
+        <div className="side-inner">
+        <div className="side-head sidebar-top">
+          <button type="button" className="brand" onClick={() => openSession(null)}><Icon name="terminal" size={16} />Cloud Harness</button>
+          <span className="grow" />
+          <button type="button" className="icon-btn" aria-label="收起侧栏" title="收起侧栏" onClick={() => toggleSidebar(false)}><Icon name="sidebar" size={18} /></button>
         </div>
-        <nav className="sidebar-nav" aria-label="工作区">
-          <button type="button" aria-current={view === 'chat' && !activeSession ? 'page' : undefined} className={`nav-item new-chat ${view === 'chat' && !activeSession ? 'current' : ''}`} onClick={() => openSession(null)}><Icon name="compose" />新对话</button>
-          <button type="button" className={`nav-item ${inExtensions ? 'current' : ''}`} aria-current={inExtensions ? 'page' : undefined} title="管理 Skills 和 MCP 服务" onClick={() => showPage(view === 'mcp' ? 'mcp' : 'skills')}><Icon name="extensions" />扩展</button>
-          <button type="button" className={`nav-item ${view === 'tasks' ? 'current' : ''}`} aria-current={view === 'tasks' ? 'page' : undefined} onClick={() => showPage('tasks')}><Icon name="refresh" />任务</button>
-          <button type="button" className={`nav-item ${view === 'observability' ? 'current' : ''}`} aria-current={view === 'observability' ? 'page' : undefined} onClick={() => showPage('observability')}><Icon name="activity" />观测</button>
+        <div className="side-scroll">
+        <nav className="sidebar-nav" aria-label={narrow ? '工作区' : '新建'}>
+          <button type="button" aria-current={view === 'chat' && !activeSession ? 'page' : undefined} className={`row new nav-item new-chat ${view === 'chat' && !activeSession ? 'current' : ''}`} onClick={() => openSession(null)}><Icon name="compose" size={18} /><span className="label">新对话</span></button>
+          {narrow && sections.slice(1).map(item => <button type="button" key={item.label} className={`row nav-item ${item.current ? 'current' : ''}`}
+            aria-current={item.current ? 'page' : undefined} title={item.title} onClick={item.open}><Icon name={item.icon} size={18} /><span className="label">{item.label}</span></button>)}
         </nav>
         <label className="session-search">
-          <Icon name="search" />
+          <Icon name="search" size={16} />
           <input type="search" aria-label="搜索对话" placeholder="搜索对话" value={sessionQuery} onChange={event => setSessionQuery(event.target.value)} />
         </label>
         <div className="session-list">
@@ -994,10 +1012,10 @@ export default function App() {
           {listState === 'ready' && groups.length === 0 && <p className="sidebar-empty" role="status">{sessionQuery ? '没有匹配的对话' : '历史对话会显示在这里'}</p>}
           {groups.map((group) => (
             <section key={group.label}>
-              <h2>{group.label}</h2>
+              <h2 className="sect">{group.label}</h2>
               {group.items.map((session) => (
-                <button type="button" key={session.id} data-session-id={session.id} aria-current={view === 'chat' && session.id === activeSession ? 'page' : undefined} className={`session-item ${view === 'chat' && session.id === activeSession ? 'current' : ''}`} onClick={() => openSession(session.id)} title={sessionTitle(session, titles[session.id])}>
-                  <span className="session-title">{sessionTitle(session, titles[session.id])}</span>
+                <button type="button" key={session.id} data-session-id={session.id} aria-current={view === 'chat' && session.id === activeSession ? 'page' : undefined} className={`row task session-item ${view === 'chat' && session.id === activeSession ? 'current' : ''}`} onClick={() => openSession(session.id)} title={sessionTitle(session, titles[session.id])}>
+                  <span className="label session-title">{sessionTitle(session, titles[session.id])}</span>
                   {session.latest_run_status === 'RUNNING' && <Icon name="loading" label="运行中" />}
                   {session.latest_run_status === 'WAITING' && <span className="dot tone-wait" aria-label="等待处理" />}
                   {session.latest_run_status === 'FAILED' && <span className="dot tone-fail" aria-label="失败" />}
@@ -1006,13 +1024,15 @@ export default function App() {
             </section>
           ))}
         </div>
-        <div className="sidebar-foot">
-          <button type="button" className={`nav-item ${view === 'settings' ? 'current' : ''}`} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => showPage('settings')}><Icon name="settings" />设置</button>
+        </div>
+        {narrow && <div className="sidebar-foot">
+          <button type="button" className={`row nav-item ${view === 'settings' ? 'current' : ''}`} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => showPage('settings')}><Icon name="settings" size={18} /><span className="label">设置</span></button>
           <span className="connection" title={online === false ? '无法连接' : '连接状态'}>
             <span className={`dot ${online === false ? 'tone-fail' : online ? 'tone-ok' : 'tone-idle'}`} />
             {online === false ? '未连接' : online ? '已连接' : '连接中…'}
           </span>
           {appearanceControl}
+        </div>}
         </div>
       </Sidebar>
 
@@ -1021,7 +1041,7 @@ export default function App() {
       }}>
         <header className="topbar">
           {!sidebarOpen && <>
-            <button type="button" ref={openSidebarButton} className="icon-button" aria-controls="workspace-sidebar" aria-expanded={false} aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar" /></button>
+            <button type="button" ref={openSidebarButton} className="icon-btn" aria-controls="workspace-sidebar" aria-expanded={false} aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar" /></button>
             <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" /></button>
           </>}
           <h1>{view === 'tasks' ? '任务' : inExtensions ? '扩展' : view === 'settings' ? '设置' : view === 'observability' ? '观测' : activeSession ? sessionTitle(sessionSummary, titles[activeSession]) : '新对话'}</h1>
@@ -1045,22 +1065,22 @@ export default function App() {
         {view === 'chat' && activeSession && <SessionWorkspace key={activeSession + connectionRevision} sessionId={activeSession} busy={sending || activeRuns.some(isActive)} onBlocked={onWorkspaceBlocked} />}
 
         {view === 'chat' && empty && (
-          <div className="welcome">
-            <div className="welcome-inner">
+          <div className="home welcome">
+            <div className="hero">
+              <Icon name="terminal" size={58} />
               <h2>今天想构建什么？</h2>
-              {composer}
-              {!activeSession && <WorkspaceChoice perRunDefault={perRunDefault} mode={workspaceMode} onChange={setWorkspaceMode} disabled={sending} />}
-              <details className="starters">
-                <summary><Icon name="plus" size={14} />示例任务</summary>
-                <div className="suggestions" role="group" aria-label="示例任务">
-                  {suggestions.map(({ label, icon, prompt }) => <button type="button" key={label} title={prompt} onClick={event => {
-                    setDraft(prompt);
-                    const details = event.currentTarget.closest('details');
-                    if (details) details.open = false;
-                    event.currentTarget.closest('.welcome')?.querySelector('textarea')?.focus();
-                  }}><Icon name={icon} /><span>{label}</span></button>)}
-                </div>
-              </details>
+            </div>
+            <div className="composer-wrap">
+              <div className="suggs" role="group" aria-label="示例任务">
+                {suggestions.map(({ label, icon, prompt }) => <button type="button" className="sugg" key={label} title={prompt} onClick={event => {
+                  setDraft(prompt);
+                  event.currentTarget.closest('.welcome')?.querySelector('textarea')?.focus();
+                }}><span className="app-ic"><Icon name={icon} size={15} /></span><span>{label}</span></button>)}
+              </div>
+              <div className="tray">
+                {!activeSession && <div className="tray-top"><WorkspaceChoice perRunDefault={perRunDefault} mode={workspaceMode} onChange={setWorkspaceMode} disabled={sending} /></div>}
+                {composer}
+              </div>
             </div>
           </div>
         )}
@@ -1083,7 +1103,7 @@ export default function App() {
               stickToBottom.current = true;
               setAwayFromBottom(false);
             }}><Icon name="down" size={14} />回到最新消息</button>}
-            <div className="dock-inner">{composer}</div>
+            <div className="composer-wrap dock-inner">{composer}</div>
           </div>
         </>}
 
