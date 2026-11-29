@@ -77,7 +77,20 @@ function WorkRow({ item, call }: { item: WorkItem; call?: ToolCall }) {
   return <li className="work-row"><b>{item.label}</b></li>;
 }
 
-const changeCache = new Map<string, Promise<{ files: number; add: number; del: number } | null>>();
+type ChangeSummary = { files: number; lines?: { add: number; del: number } };
+const changeCache = new Map<string, Promise<ChangeSummary | null>>();
+
+function countPatchLines(diff: string) {
+  let add = 0, del = 0, inHunk = false;
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('@@ ')) { inHunk = true; continue; }
+    if (line.startsWith('diff --git ')) { inHunk = false; continue; }
+    if (!inHunk) continue;
+    if (line.startsWith('+')) add += 1;
+    else if (line.startsWith('-')) del += 1;
+  }
+  return { add, del };
+}
 
 function changeStats(id: string) {
   let known = changeCache.get(id);
@@ -86,15 +99,16 @@ function changeStats(id: string) {
     known = runChanges.list(id, signal).then(async (list) => {
       const files = list.batches.flatMap((batch) => batch.files.map((file) => ({ before: batch.before, after: batch.after, path: file.path })));
       if (!files.length) return null;
+      const count = new Set(files.map((file) => file.path)).size;
+      if (list.incomplete || files.length > 20) return { files: count };
       let add = 0, del = 0;
-      for (const file of files.slice(0, 20)) {
+      for (const file of files) {
         const patch = await runChanges.diff(id, file, signal).catch(() => null);
-        for (const line of patch?.diff.split('\n') || []) {
-          if (line.startsWith('+') && !line.startsWith('+++')) add += 1;
-          else if (line.startsWith('-') && !line.startsWith('---')) del += 1;
-        }
+        if (!patch || patch.truncated) return { files: count };
+        const totals = countPatchLines(patch.diff);
+        add += totals.add; del += totals.del;
       }
-      return { files: new Set(files.map((file) => file.path)).size, add, del };
+      return { files: count, lines: { add, del } };
     }).catch(() => { changeCache.delete(id); return null; });
     changeCache.set(id, known);
   }
@@ -103,7 +117,7 @@ function changeStats(id: string) {
 
 // The reference "N files changed +a -d · Review" card; opens the run's changes.
 function ChangesCard({ runId, onOpen }: { runId: string; onOpen: () => void }) {
-  const [stats, setStats] = useState<{ files: number; add: number; del: number } | null>(null);
+  const [stats, setStats] = useState<ChangeSummary | null>(null);
   useEffect(() => {
     let current = true;
     void changeStats(runId).then((value) => { if (current) setStats(value); });
@@ -112,7 +126,8 @@ function ChangesCard({ runId, onOpen }: { runId: string; onOpen: () => void }) {
   if (!stats) return null;
   return <button type="button" className="changes" onClick={onOpen}>
     <Icon name="file" size={18} /><span>{stats.files} 个文件已更改</span>
-    <span className="plus-n">+{stats.add}</span><span className="minus-n">-{stats.del}</span><span className="pill">审查</span>
+    {stats.lines && <><span className="plus-n">+{stats.lines.add}</span><span className="minus-n">-{stats.lines.del}</span></>}
+    <span className="pill">审查</span>
   </button>;
 }
 
