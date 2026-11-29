@@ -75,7 +75,7 @@ enum DesktopSmoke {
                     }
                     const send = main.querySelector('.welcome .send:disabled');
                     if (!send) throw new Error('Empty composer should have a disabled send button');
-                    assertStyle(send, 'background-color', dark ? '54,54,54,255' : '234,234,234,255');
+                    assertStyle(send, 'background-color', dark ? '36,36,36,255' : '240,240,240,255');
                     assertStyle(send, 'opacity', '1');
                     const icon = send.querySelector('svg');
                     if (Number.parseFloat(getComputedStyle(icon).strokeWidth) !== 1.75 ||
