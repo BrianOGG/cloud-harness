@@ -52,6 +52,7 @@ export function ReviewPatch({ diff, file, runId, submit, blocked }: {
     .filter(({ row }) => row.old != null || row.next != null), [rows]);
   const pre = useRef<HTMLPreElement>(null);
   const [range, setRange] = useState<[number, number]>();
+  const [invalidSelection, setInvalidSelection] = useState(false);
   const [editing, setEditing] = useState(false);
   const [comment, setComment] = useState('');
   const [saving, setSaving] = useState(false);
@@ -70,11 +71,17 @@ export function ReviewPatch({ diff, file, runId, submit, blocked }: {
     };
     const start = line(range.startContainer);
     const end = line(range.endContainer);
-    if (start != null && end != null && rows[start].hunk === rows[end].hunk) setRange([start, end]);
+    if (start == null || end == null || rows[start].hunk !== rows[end].hunk) {
+      setRange(undefined);
+      setInvalidSelection(true);
+    } else {
+      setRange([start, end]);
+      setInvalidSelection(false);
+    }
   }
 
   async function send() {
-    if (!submit || blocked || !comment.trim() || saving) return;
+    if (!submit || blocked || invalidSelection || !comment.trim() || saving) return;
     setSaving(true);
     setError('');
     try {
@@ -105,17 +112,22 @@ export function ReviewPatch({ diff, file, runId, submit, blocked }: {
           <div className="line-review-range">
             <label>起始行<select value={selection[0]} onChange={event => {
               const start = Number(event.target.value);
+              setInvalidSelection(false);
               setRange([start, rows[start].hunk === rows[selection[1]].hunk ? Math.max(start, selection[1]) : start]);
             }}>{numbered.map(({ row, index }) => <option key={index} value={index}>{lineLabel(row)}</option>)}</select></label>
-            <label>结束行<select value={selection[1]} onChange={event => setRange([selection[0], Number(event.target.value)])}>
+            <label>结束行<select value={selection[1]} onChange={event => {
+              setInvalidSelection(false);
+              setRange([selection[0], Number(event.target.value)]);
+            }}>
               {numbered.filter(({ row, index }) => index >= selection[0] && row.hunk === rows[selection[0]].hunk)
                 .map(({ row, index }) => <option key={index} value={index}>{lineLabel(row)}</option>)}
             </select></label>
           </div>
           <label>修改意见<textarea autoFocus rows={3} required maxLength={4000} value={comment} onChange={event => setComment(event.target.value)} /></label>
           {blocked && <p>{blocked}</p>}
+          {invalidSelection && <p role="alert">请选择同一段差异内的代码行，或在上方指定行号。</p>}
           {error && <p role="alert">{error}</p>}
-          <div className="line-review-actions"><button type="submit" disabled={!!blocked || !comment.trim()}>{saving ? '正在发送…' : '请 Agent 修改'}</button>
+          <div className="line-review-actions"><button type="submit" disabled={!!blocked || invalidSelection || !comment.trim()}>{saving ? '正在发送…' : '请 Agent 修改'}</button>
             <button type="button" onClick={() => setEditing(false)}>收起</button></div>
         </fieldset>
       </form>
