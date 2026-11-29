@@ -865,8 +865,11 @@ func (m *Manager) expiredRunBinding(ctx context.Context, run storage.Run, root, 
 		binding = parent
 	}
 	if binding.WorktreePath == "" {
-		legacy := binding.WorkspaceID == "" && binding.ProjectID == ""
-		return binding, (scope != "" && binding.WorkspaceID == scope) || (includeLegacy && legacy), nil
+		if binding.WorkspaceID == "" {
+			// A workspace-less manager can recover its own unbound runs.
+			return binding, binding.ProjectID == "" && (scope == "" || includeLegacy), nil
+		}
+		return binding, binding.WorkspaceID == scope, nil
 	}
 	owner := binding.WorktreeOwner()
 	if root == "" || filepath.Join(root, ".cloud-harness", "worktrees", owner) != binding.WorktreePath {
