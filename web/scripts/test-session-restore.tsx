@@ -124,9 +124,10 @@ try {
     t.mock.method(api, 'streamEvents', async (_id: string, _seq: number, _cb: unknown, signal: AbortSignal) => {
       if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
     });
-    const respond = t.mock.method(api, 'respond', async () => {
-      question.status = 'COMPLETED';
-      return { ...question, version: 2 };
+    const respond = t.mock.method(api, 'respond', async (runId: string) => {
+      const target = runId === later.id ? later : question;
+      if (target === question) target.status = 'COMPLETED';
+      return { ...target, version: 2 };
     });
     await mount();
     assert.match(container.querySelector('.flash')!.textContent!, /401/);
@@ -140,9 +141,22 @@ try {
     assert.equal(window.location.hash, '');
     assert.equal(localStorage.getItem(key), id);
     assert.equal(container.querySelector('textarea')?.placeholder, '回答问题…');
+    Object.assign(dom.window.HTMLDialogElement.prototype, {
+      show() { this.open = true; }, close() { this.open = false; },
+    });
+    await click('.current-run[data-run-id="question_b"] .question-hint button');
+    await enter('textarea', '给第二条问题的回答');
+    await click('.turn[data-run-id="question_b"] [aria-label="运行详情"]');
+    await act(async () => {
+      const popped = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+      container.querySelector<HTMLButtonElement>('[aria-label="关闭运行详情"]')!.click();
+      await popped;
+    });
+    await click('.composer button[aria-label="发送"]');
+    assert.deepEqual(respond.mock.calls[0].arguments, [later.id, { answer: '给第二条问题的回答' }]);
     await enter('textarea', '给第一条问题的回答');
     await click('.composer button[aria-label="发送"]');
-    assert.deepEqual(respond.mock.calls.map(call => call.arguments), [[question.id, { answer: '给第一条问题的回答' }]]);
+    assert.deepEqual(respond.mock.calls[1].arguments, [question.id, { answer: '给第一条问题的回答' }]);
     // The remaining question belongs to another run. Even after the target
     // finishes and only B is waiting, this notification must not answer B.
     assert.notEqual(container.querySelector('textarea')?.placeholder, '回答问题…');

@@ -29,18 +29,6 @@ function currentView(): View {
   const value = window.location.hash.slice(1);
   return value === 'skills' || value === 'mcp' || value === 'settings' || value === 'observability' ? value : 'chat';
 }
-function writeLocation(session: string | null, page: View, run: string | null, replace = false) {
-  const url = new URL(window.location.href);
-  for (const [key, value] of [['session', session], ['run', run]] as const) {
-    if (value) url.searchParams.set(key, value);
-    else url.searchParams.delete(key);
-  }
-  url.hash = page === 'chat' ? '' : page;
-  if (url.href !== window.location.href) {
-    if (replace) window.history.replaceState(null, '', url);
-    else window.history.pushState(null, '', url);
-  }
-}
 const TITLES_KEY = 'cloud-harness.web-titles';
 const SESSION_KEY = 'cloud-harness.web-session';
 const SIDEBAR_KEY = 'cloud-harness.web-sidebar';
@@ -201,6 +189,20 @@ export default function App() {
   const setDraft = (text: string) => setSessionDraft(draftKey, text);
   const [answerRun, setAnswerRun] = useState<string | null>(null);
 
+  const routeURL = useRef(window.location.href);
+  const writeLocation = useCallback((session: string | null, page: View, run: string | null, replace = false) => {
+    const url = new URL(window.location.href);
+    for (const [key, value] of [['session', session], ['run', run]] as const) {
+      if (value) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
+    url.hash = page === 'chat' ? '' : page;
+    if (url.href !== window.location.href) {
+      if (replace) window.history.replaceState(null, '', url);
+      else window.history.pushState(null, '', url);
+    }
+    routeURL.current = url.href;
+  }, []);
   const activeSessionRef = useRef(activeSession);
   const selectionVersion = useRef(0);
   const navRevision = useRef(0);
@@ -222,13 +224,13 @@ export default function App() {
       writeLocation(sessionId, 'chat', null);
       setLinkedRun(null);
     }
-  }, []);
+  }, [writeLocation]);
   const forgetMissingSession = useCallback((sessionId: string) => {
     if (activeSessionRef.current !== sessionId) return;
     selectSession(null, false);
     writeLocation(null, currentView(), new URLSearchParams(window.location.search).get('run'), true);
     setError('');
-  }, [selectSession]);
+  }, [selectSession, writeLocation]);
 
   const lastSeq = useRef<Record<string, number>>({});
   const streamedAt = useRef<Record<string, number>>({});
@@ -243,11 +245,14 @@ export default function App() {
   const focusRun = useRef<string | null>(null);
   useEffect(() => {
     const sync = () => {
+      setInspected(window.history.state?.inspectorRun || null);
+      // Inspector-only entries share the URL and preserve the current answer target.
+      if (window.location.href === routeURL.current) return;
+      routeURL.current = window.location.href;
       navRevision.current++;
       const params = new URLSearchParams(window.location.search);
       setView(currentView());
       setError('');
-      setInspected(window.history.state?.inspectorRun || null);
       setAnswerRun(null);
       focusRun.current = null;
       setLinkedRun(params.get('run'));
@@ -265,7 +270,7 @@ export default function App() {
       window.removeEventListener('popstate', sync);
       window.removeEventListener('hashchange', sync);
     };
-  }, [selectSession]);
+  }, [selectSession, writeLocation]);
   const runsRef = useRef(runs);
   const runRequests = useRef<Record<string, number>>({});
 
@@ -634,7 +639,7 @@ export default function App() {
     setInspected(null);
     setView(page);
     if (window.matchMedia(NARROW).matches) setSidebarOpen(false);
-  }, [linkedRun]);
+  }, [linkedRun, writeLocation]);
 
   useEffect(() => {
     const onCommand = (event: Event) => {
@@ -827,7 +832,7 @@ export default function App() {
       if (!cancelled) setLinkFailure({ id: linkedRun, message: '无法打开运行：' + errorText(reason) });
     });
     return () => { cancelled = true; };
-  }, [linkedRun, connectionRevision, linkRetry, selectSession, upsertRun]);
+  }, [linkedRun, connectionRevision, linkRetry, selectSession, upsertRun, writeLocation]);
 
   const actions: TurnActions = {
     respond: (runId, body) => void respond(runId, body),
