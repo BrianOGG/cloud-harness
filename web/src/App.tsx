@@ -13,6 +13,7 @@ import { RunBudget } from './RunBudget';
 import { syncSessionMessages, type TranscriptSnapshot } from './history';
 import { SessionHistory } from './SessionHistory';
 import { Settings } from './Settings';
+import { SettingsPanel } from './SettingsPanel';
 import { SkillSettings } from './SkillSettings';
 import { MCPSettings } from './MCPSettings';
 import { SegmentedControl } from './components/ui/segmented-control';
@@ -893,7 +894,8 @@ export default function App() {
             </nav>
             <button type="button" className="link-button" onClick={() => showPage('chat')}>返回会话</button>
           </div>
-          {view === 'skills' ? <SkillSettings /> : <MCPSettings />}
+          <SettingsPanel active={view === 'skills'}><SkillSettings /></SettingsPanel>
+          <SettingsPanel active={view === 'mcp'}><MCPSettings /></SettingsPanel>
         </div></div>}
       </main>
 

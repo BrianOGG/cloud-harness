@@ -1,5 +1,5 @@
 import { Button } from './components/ui/button';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MemoryDraft, ProjectMemory } from './projectMemoryApi';
 import { memoryApi } from './projectMemoryApi';
 import { errorText, shortId } from './format';
@@ -31,7 +31,7 @@ function MemoryForm({ initial, onSave, onCancel }: {
       disabled={saving} onChange={event => setContent(event.target.value)} autoFocus />
     {error && <p role="alert" className="settings-error">{error}</p>}
     <div className="memory-actions">
-      <span>{length} / 500</span>
+      <span className="memory-length">{length} / 500</span>
       <Button type="button" size="small" disabled={saving} onClick={onCancel}>取消</Button>
       <Button type="submit" variant="primary" size="small" disabled={saving || length === 0 || length > 500}>{saving ? '保存中…' : '确认保存'}</Button>
     </div>
@@ -72,11 +72,14 @@ function MemoryList() {
   const [editing, setEditing] = useState('');
   const [deleting, setDeleting] = useState('');
   const [removing, setRemoving] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [error, setError] = useState('');
+  const lastWrite = useRef(0);
   useEffect(() => {
     const controller = new AbortController();
+    const version = lastWrite.current;
     memoryApi.list(controller.signal).then(rows => {
-      if (!controller.signal.aborted) setItems(rows);
+      if (!controller.signal.aborted && version === lastWrite.current) { setItems(rows); setError(''); }
     }).catch(reason => {
       if (!controller.signal.aborted) setError(errorText(reason));
     }).finally(() => {
@@ -91,25 +94,28 @@ function MemoryList() {
   };
   const remove = async (id: string) => {
     setRemoving(true);
-    setError('');
+    setDeleteError('');
     try {
       await memoryApi.remove(id);
+      lastWrite.current++;
       setItems(previous => previous.filter(row => row.id !== id));
       setDeleting('');
-    } catch (reason) { setError(errorText(reason)); }
+    } catch (reason) { setDeleteError(errorText(reason)); }
     finally { setRemoving(false); }
   };
 
   return <>
     {loading && <p role="status">正在加载记忆…</p>}
-    {error && <p className="settings-error" role="alert">{error} <button type="button" className="link-button" onClick={reload}>重试</button></p>}
+    {error && <p className="settings-error" role="alert">{error} <button type="button" className="link-button" onClick={reload}>重新加载记忆</button></p>}
     {!loading && !error && items.length === 0 && <p>还没有项目记忆。在历史答复下选择「存为项目记忆」。</p>}
     <ul className="memory-list">
       {items.map(row => <li key={row.id}>
         <span className="chip">{kindLabel[row.kind]}</span>
         {editing === row.id ? <MemoryForm initial={row} onCancel={() => setEditing('')} onSave={async draft => {
           await memoryApi.correct(row.id, draft);
-          setItems(previous => [{ ...row, ...draft }, ...previous.filter(item => item.id !== row.id)]);
+          lastWrite.current++;
+          setItems(previous => previous.some(item => item.id === row.id)
+            ? [{ ...row, ...draft }, ...previous.filter(item => item.id !== row.id)] : previous);
           setEditing(current => current === row.id ? '' : current);
         }} /> : <p className="memory-text">{row.content}</p>}
         <div className="memory-actions">
@@ -119,11 +125,12 @@ function MemoryList() {
             : <span title={row.source_session_id + ' / ' + row.source_run_id}>来源运行已清理 · {shortId(row.source_run_id)}</span>}
           {editing !== row.id && deleting !== row.id && <>
             <button type="button" className="link-button" disabled={removing} onClick={() => { setDeleting(''); setEditing(row.id); }}>修改</button>
-            <button type="button" className="link-button" disabled={removing} onClick={() => { setEditing(''); setDeleting(row.id); }}>删除</button>
+            <button type="button" className="link-button" disabled={removing} onClick={() => { setEditing(''); setDeleteError(''); setDeleting(row.id); }}>删除</button>
           </>}
           {deleting === row.id && <>
+            {deleteError && <p className="settings-error" role="alert">{deleteError}</p>}
             <Button type="button" size="small" disabled={removing} onClick={() => setDeleting('')}>取消</Button>
-            <Button type="button" size="small" disabled={removing} onClick={() => void remove(row.id)}>确认删除</Button>
+            <Button type="button" size="small" disabled={removing} onClick={() => void remove(row.id)}>{deleteError ? '重试删除' : '确认删除'}</Button>
           </>}
         </div>
       </li>)}
@@ -132,5 +139,5 @@ function MemoryList() {
 }
 
 export function ProjectMemories() {
-  return <section aria-label="项目记忆"><h2>项目记忆</h2><MemoryList /></section>;
+  return <section aria-label="项目记忆"><div className="page-head"><h2>项目记忆</h2></div><MemoryList /></section>;
 }

@@ -10,7 +10,7 @@ export function HostConnection({ onConnected }: { onConnected: () => void }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   return <section aria-label="服务连接">
-    <h2>服务连接</h2>
+    <div className="page-head"><h2>服务连接</h2></div>
     <p className="muted">{window.location.origin}</p>
     {window.__cloudHarnessDesktopToken
       ? <p role="status">桌面端已自动连接本地服务。</p>
@@ -28,7 +28,7 @@ export function HostConnection({ onConnected }: { onConnected: () => void }) {
         finally { setBusy(false); }
       }}>
         <label htmlFor="host-token">HTTP token</label>
-        <input id="host-token" type="password" autoComplete="off" spellCheck={false} value={token}
+        <input id="host-token" type="password" autoComplete="off" spellCheck={false} value={token} disabled={busy}
           placeholder={saved ? '本浏览器已保存凭据' : '受保护的服务需要凭据'} onChange={event => setToken(event.target.value)} />
         <div className="settings-actions">
           <Button variant="primary" disabled={busy || !token.trim()}>{busy ? '正在验证…' : '验证并保存'}</Button>

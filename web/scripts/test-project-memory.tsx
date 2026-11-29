@@ -28,6 +28,7 @@ await test('saving a conversation memory is explicit and its source survives a c
     });
   };
   let saved: ProjectMemory | undefined;
+  let failDelete = true;
   const calls: string[] = [];
   globalThis.fetch = async (input, init) => {
     const method = init?.method || 'GET';
@@ -43,8 +44,10 @@ await test('saving a conversation memory is explicit and its source survives a c
     if (method === 'PUT') {
       assert.deepEqual(body, { kind: 'fact', content: 'corrected fact' });
       saved = { ...saved, ...body };
-    } else if (method === 'DELETE') saved = undefined;
-    else assert.fail(method);
+    } else if (method === 'DELETE') {
+      if (failDelete) return Response.json({ error: '删除失败' }, { status: 503 });
+      saved = undefined;
+    } else assert.fail(method);
     return new Response(null, { status: 204 });
   };
   try {
@@ -76,7 +79,10 @@ await test('saving a conversation memory is explicit and its source survives a c
     assert.equal(link().searchParams.get('run'), 'run');
     await click('删除');
     await click('确认删除');
-    assert.deepEqual(calls, ['POST', 'GET', 'PUT', 'DELETE']);
+    assert.match(container.querySelector('.memory-actions [role="alert"]')!.textContent!, /删除失败/);
+    failDelete = false;
+    await click('重试删除');
+    assert.deepEqual(calls, ['POST', 'GET', 'PUT', 'DELETE', 'DELETE']);
     assert.ok(container.textContent?.includes('还没有项目记忆'));
   } finally {
     await act(async () => root.unmount());

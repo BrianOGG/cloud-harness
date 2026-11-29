@@ -13,7 +13,11 @@ function loadMCPSettings(signal?: AbortSignal) {
 export function MCPSettings() {
   const [servers, setServers] = useState<MCPServer[]>([]);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(true);
+  const [listError, setListError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [working, setWorking] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const busy = loading || working;
   const [query, setQuery] = useState('');
   const [access, setAccess] = useState<MCPManagement>({ can_edit: false, can_edit_operator: false });
   const [editor, setEditor] = useState<{ initial: MCPForm; editing: boolean; operator: boolean }>();
@@ -22,12 +26,12 @@ export function MCPSettings() {
   useEffect(() => {
     const abort = new AbortController();
     loadMCPSettings(abort.signal).then(([items, permissions]) => {
-      if (!abort.signal.aborted) { setServers(items); setAccess(permissions); }
+      if (!abort.signal.aborted) { setServers(items); setAccess(permissions); setListError(''); }
     })
-      .catch((reason: unknown) => { if (!abort.signal.aborted) setError(errorText(reason)); })
-      .finally(() => { if (!abort.signal.aborted) setBusy(false); });
+      .catch((reason: unknown) => { if (!abort.signal.aborted) setListError(errorText(reason)); })
+      .finally(() => { if (!abort.signal.aborted) setLoading(false); });
     return () => abort.abort();
-  }, []);
+  }, [revision]);
   useEffect(() => {
     if (busy || !window.__cloudHarnessDesktopToken) return;
     const controller = new AbortController();
@@ -43,23 +47,20 @@ export function MCPSettings() {
     };
   }, [busy]);
   async function update(action?: () => Promise<unknown>) {
-    setBusy(true); setError(''); setNotice('');
+    setWorking(true); setError(''); setNotice('');
     try { await action?.(); }
     catch (reason) { setError(errorText(reason)); }
-    try {
-      const [items, permissions] = await loadMCPSettings();
-      setServers(items); setAccess(permissions);
-    }
-    catch (reason) { setError(errorText(reason)); }
-    finally { setBusy(false); }
+    setLoading(true);
+    setRevision(value => value + 1);
+    setWorking(false);
   }
   async function edit(s: MCPServer) {
-    setBusy(true); setError(''); setNotice(''); setDeleting('');
+    setWorking(true); setError(''); setNotice(''); setDeleting('');
     try {
       const initial = await mcpApi.configuration(s.name);
       setEditor({ initial, editing: true, operator: s.transport === 'stdio' || s.auth === 'token_env' });
     } catch (reason) { setError(errorText(reason)); }
-    finally { setBusy(false); }
+    finally { setWorking(false); }
   }
   return <section className="mcp-settings" aria-label="MCP 服务">
     <div className="page-head"><h2>MCP 服务</h2><div className="settings-actions">
@@ -67,14 +68,15 @@ export function MCPSettings() {
         setDeleting(''); setNotice(''); setError(''); setEditor({ initial: { name: '', readonly: false }, editing: false, operator: false });
       }}>添加 MCP 服务</Button><Button disabled={busy} onClick={() => void update()}>刷新状态</Button></div></div>
     {error && <p role="alert" className="settings-error">{error}</p>}
+    {listError && <p role="alert" className="settings-error">{listError}</p>}
     {notice && <p className="muted" role="status">{notice}</p>}
-    {!busy && !error && !access.can_edit && <p className="muted">请从本机回环地址打开，或启用 HTTP 令牌后管理服务。</p>}
+    {!busy && !error && !listError && !access.can_edit && <p className="muted">请从本机回环地址打开，或启用 HTTP 令牌后管理服务。</p>}
     {editor && <MCPConnectorForm key={editor.editing ? 'edit:' + editor.initial.name : 'create'} {...editor} busy={busy} onCancel={() => setEditor(undefined)}
       onSave={(value) => void update(async () => {
         await (editor.editing ? mcpApi.edit(value) : mcpApi.create(value));
         setEditor(undefined); setNotice('已保存配置。点击连接以读取工具列表。');
       })} />}
-    {!servers.length && !editor && !error && <p className="muted" role="status">{busy ? '正在读取服务…' : '暂无 MCP 服务。'}</p>}
+    {!servers.length && !editor && !error && !listError && <p className="muted" role="status">{busy ? '正在读取服务…' : '暂无 MCP 服务。'}</p>}
     {servers.some((s) => s.tools?.length) && <div className="settings-toolbar"><input aria-label="搜索 MCP 工具" placeholder="搜索工具名称" type="search" value={query} onChange={(e) => setQuery(e.target.value)} /></div>}
     <ul className="provider-list">{servers.map((s, index) => {
       const matches = s.tools?.filter((name) => name.toLowerCase().includes(query.trim().toLowerCase())) || [];
@@ -83,9 +85,10 @@ export function MCPSettings() {
       return <li className="provider-card" key={s.name + index}>
         <div className="provider-heading"><strong>{s.name}</strong><span className="chip">{states[s.state] || s.state}</span></div>
         <p className="muted">{s.transport === 'stdio' ? '本地 stdio' : 'Streamable HTTP'} · {s.readonly ? '只读' : '可写'}{s.auth === 'oauth' ? ' · OAuth' : s.auth === 'token_env' ? ' · 环境令牌' : ''}</p>
-        {s.error && <p className="settings-error">{s.error}</p>}
-        {s.warnings?.map((warning, i) => <p className="muted" key={i}>{warning}</p>)}
-        {!!s.tools?.length && <details open={query ? true : undefined}><summary>工具列表（{query ? matches.length + '/' : ''}{s.tools.length}）</summary><MCPInventory key={query} names={matches} /></details>}
+        {s.error && <p className="settings-error mcp-diagnostic">{s.error}</p>}
+        {s.warnings?.map((warning, i) => <p className="muted mcp-diagnostic" key={i}>{warning}</p>)}
+        {s.state === 'running' && !s.tools?.length && <p className="muted">此服务没有提供工具。</p>}
+        {!!s.tools?.length && <details open={query ? true : undefined}><summary>工具列表（<span className="font-mono tabular-nums">{query ? matches.length + '/' : ''}{s.tools.length}</span>）</summary><MCPInventory key={query} names={matches} /></details>}
         <div className="settings-actions">
           <Button disabled={busy} onClick={() => void update(() => mcpApi.connect(s.name))}>{s.state === 'running' ? '重新连接' : '连接'}</Button>
           {s.state !== 'disconnected' && <Button disabled={busy} onClick={() => void update(() => mcpApi.disconnect(s.name))}>断开</Button>}
@@ -112,6 +115,7 @@ export function MCPSettings() {
 
 function MCPInventory({ names }: { names: string[] }) {
   const [count, setCount] = useState(50);
+  if (!names.length) return <p className="muted" role="status">没有匹配的工具。</p>;
   return <><ul className="mcp-inventory">{names.slice(0, count).map((name) => <li key={name}>{name}</li>)}</ul>
     {count < names.length && <Button onClick={() => setCount(count + 50)}>显示更多</Button>}</>;
 }

@@ -1,5 +1,6 @@
 .memory-promotion, .memory-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .memory-promotion > span, .memory-actions > span { color: var(--text-tertiary); font-size: 12px; }
+.memory-length { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .memory-form {
   display: grid; gap: 10px; min-width: 0; margin: 8px 0; padding-block: 12px;
   border-block: 1px solid var(--line);

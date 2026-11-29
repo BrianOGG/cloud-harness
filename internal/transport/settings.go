@@ -233,7 +233,11 @@ func (s *Server) detectCustomProvider(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		input.APIKey = p.APIKey
+		input.APIKey, err = p.SavedKeyForBase(base)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
 	}
 	result, err := provider.FetchModelCatalog(r.Context(), base, input.APIKey, input.Protocol)
 	if err != nil {

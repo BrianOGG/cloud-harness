@@ -183,6 +183,50 @@ try {
     assert.equal(container.querySelector<HTMLSelectElement>('#provider-protocol')!.value, 'openai');
     assert.equal(container.querySelectorAll('.provider-model-row').length, 0);
   });
+  await test('an edited provider draft survives switching sections and stays locked during save', async () => {
+    await reset();
+    providers = [{ id: 'saved', name: 'Saved', base_url: 'https://example.invalid/v1', model: 'chat', has_api_key: true }];
+    await mount(<Settings onModelsChanged={async () => {}} onBack={() => {}} />);
+    await click('编辑');
+    await type('#provider-name', 'Draft');
+    await click('服务连接');
+    await click('模型服务');
+    assert.equal(container.querySelector<HTMLInputElement>('#provider-name')!.value, 'Draft');
+
+    const baseFetch = globalThis.fetch;
+    let releaseSave!: () => void;
+    const gate = new Promise<void>(resolve => { releaseSave = resolve; });
+    globalThis.fetch = async (input, init) => {
+      if (input === '/v1/providers' && init?.method === 'PUT') await gate;
+      return baseFetch(input, init);
+    };
+    try {
+      await submit();
+      assert.ok(container.querySelector('#provider-name')!.matches(':disabled'));
+      for (const label of ['添加模型服务', '编辑', '删除']) {
+        assert.equal([...container.querySelectorAll('button')].find(b => b.textContent === label)?.disabled, true);
+      }
+      await click('服务连接');
+      await act(async () => releaseSave());
+      await click('模型服务');
+      assert.equal(container.querySelector('#provider-name'), null);
+      assert.equal(container.querySelector('.provider-heading strong')!.textContent, 'Draft');
+    } finally { releaseSave(); globalThis.fetch = baseFetch; }
+  });
+  await test('key requirements follow the saved origin and the presence of a stored key', async () => {
+    for (const keyed of [true, false]) {
+      await reset();
+      providers = [{ id: 'local', name: 'Local', base_url: 'https://example.invalid', model: 'chat', has_api_key: keyed }];
+      await mount(<Settings onModelsChanged={async () => {}} onBack={() => {}} />);
+      await click('编辑');
+      const key = container.querySelector<HTMLInputElement>('#provider-key')!;
+      await type('#provider-url', 'https://EXAMPLE.invalid:443/models');
+      assert.equal(key.required, false);
+      await type('#provider-url', 'https://example.invalid:8443/models');
+      assert.equal(key.required, keyed);
+      assert.equal(container.querySelector<HTMLButtonElement>('[title="识别协议并读取模型目录"]')!.disabled, keyed);
+    }
+  });
   await test('single list filters names and IDs, adds manual IDs, and protects the selected default', async () => {
     await reset(); await add(); await click('识别');
     const defaultCheckbox = () => container.querySelector<HTMLInputElement>('[aria-label="启用 sonnet"]')!;
@@ -411,6 +455,8 @@ try {
       assert.equal(container.querySelectorAll('.mcp-inventory li').length, 50);
       await click('显示更多');
       assert.equal(container.querySelectorAll('.mcp-inventory li').length, 80);
+      await type('[aria-label="搜索 MCP 工具"]', 'absent');
+      assert.match(container.querySelector('details [role="status"]')!.textContent!, /没有匹配的工具/);
       await type('[aria-label="搜索 MCP 工具"]', 'tool_79');
       assert.equal(container.querySelector('.mcp-inventory')?.textContent, tools[79]);
       await click('断开');

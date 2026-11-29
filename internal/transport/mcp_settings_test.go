@@ -167,8 +167,13 @@ func testMCPOAuthSettingsRoundTrip(t *testing.T, desktop bool, savedHost string)
 	if call("GET", callback, false, nil).Code != 400 || exchanges.Load() != 0 {
 		t.Fatal("accepted callback without browser cookie")
 	}
-	if call("GET", callback, false, cookie).Code != 200 || exchanges.Load() != 1 || refreshes.Load() != 1 {
+	completion := call("GET", callback, false, cookie)
+	if completion.Code != 200 || exchanges.Load() != 1 || refreshes.Load() != 1 {
 		t.Fatal("OAuth callback or refresh failed")
+	}
+	if strings.Contains(completion.Body.String(), "切回 Cloud Harness 桌面窗口") != desktop ||
+		strings.Contains(completion.Body.String(), `href="/ui/#mcp"`) == desktop {
+		t.Fatal("callback instructions did not match the initiating client")
 	}
 	if cfg, ok := set.Configuration("svc"); !ok || cfg.OAuth.RedirectURI != registered {
 		t.Fatal("authorization changed the configured callback URI")

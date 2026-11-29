@@ -244,6 +244,10 @@ try {
     await type('textarea', 'draft before managing a skill');
     await clickText('扩展');
     assert.equal(window.location.hash, '#skills');
+    await clickText('新建技能');
+    await type('.skill-settings-form textarea', '未提交的技能指令');
+    const scope = container.querySelector<HTMLSelectElement>('.skill-settings-form select')!;
+    await act(async () => { scope.value = 'global'; scope.dispatchEvent(new Event('change', { bubbles: true })); });
     const radio = container.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]')!;
     assert.equal(radio.textContent, 'Skills');
     await act(async () => {
@@ -255,6 +259,14 @@ try {
     });
     assert.equal(window.location.hash, '#mcp');
     assert.equal(document.activeElement?.getAttribute('aria-checked'), 'true');
+    await clickText('添加 MCP 服务');
+    await type('.mcp-form [name="name"]', 'draft');
+    await clickText('Skills');
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.skill-settings-form textarea')?.value, '未提交的技能指令');
+    assert.equal(container.querySelector<HTMLSelectElement>('.skill-settings-form select')?.value, 'global');
+    await clickText('MCP 服务');
+    assert.equal(container.querySelector<HTMLInputElement>('.mcp-form [name="name"]')?.value, 'draft');
+    assert.equal(seen.some(request => request.method === 'POST'), false);
     await clickText('返回会话');
     assert.equal(container.querySelector('textarea')?.value, 'draft before managing a skill');
     await reset('#mcp');

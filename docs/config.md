@@ -618,7 +618,9 @@ it to source control, logs or shared backups. Use one settings writer process
 per shared configuration directory.
 
 The authenticated `/v1/providers` API returns only `has_api_key`, never the key.
-An empty key during edit retains the saved value. HTTPS is required except
+An empty key during edit retains the saved value for the same origin. Changing
+the scheme, host or effective port of a keyed service requires a replacement
+key. HTTPS is required except
 for loopback HTTP endpoints. Tests use temporary directories, fixture keys and
 `httptest` endpoints without acceptance provider credentials.
 
