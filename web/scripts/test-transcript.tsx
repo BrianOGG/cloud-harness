@@ -404,6 +404,11 @@ try {
       Object.assign(media, { matches: false });
       await act(async () => { media.dispatchEvent(new Event('change')); });
       assert.equal(modal, false);
+      const sidebar = container.querySelector<HTMLElement>('#workspace-sidebar')!;
+      const previouslyHidden = sidebar.hidden;
+      await act(async () => window.dispatchEvent(new dom.window.CustomEvent('workspace-command', { detail: 'sidebar' })));
+      assert.equal(sidebar.hidden, !previouslyHidden, 'a modeless inspector permits native commands');
+      await act(async () => window.dispatchEvent(new dom.window.CustomEvent('workspace-command', { detail: 'sidebar' })));
       await back(() => close.dispatchEvent(new dom.window.KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
       await click(trigger);
       await back(() => window.history.back());

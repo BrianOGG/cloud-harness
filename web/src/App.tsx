@@ -643,7 +643,7 @@ export default function App() {
 
   useEffect(() => {
     const onCommand = (event: Event) => {
-      if (document.querySelector('dialog[open]:not(.sidebar)')) return;
+      if (document.querySelector('dialog:modal:not(.sidebar)')) return;
       switch ((event as CustomEvent<string>).detail) {
         case 'new-chat': openSession(null); break;
         case 'settings': showPage('settings'); break;
