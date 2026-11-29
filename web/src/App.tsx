@@ -11,6 +11,9 @@ import { RuleSources } from './RuleSources';
 import { Observability } from './Observability';
 import { RunChanges } from './RunChanges';
 import { RunBudget } from './RunBudget';
+import { RunEventStatus } from './RunEventStatus';
+import { EventReads, type EventRead } from './eventReads';
+import { RunInspector } from './RunInspector';
 import { syncSessionMessages, type TranscriptSnapshot } from './history';
 import { SessionHistory } from './SessionHistory';
 import { Settings } from './Settings';
@@ -139,6 +142,7 @@ function useSessionMessages(sessionId: string | null, revision: string, onMissin
 export default function App() {
   const appearanceControl = useWorkspaceAppearance();
   const [view, setView] = useState<View>(currentView);
+  const [inspected, setInspected] = useState<string | null>(() => window.history.state?.inspectorRun || null);
   const inExtensions = view === 'skills' || view === 'mcp';
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
   const drawer = useRef<HTMLDialogElement>(null);
@@ -165,6 +169,8 @@ export default function App() {
     return next;
   });
   const [events, setEvents] = useState<Record<string, HarnessEvent[]>>({});
+  const [eventReads, setEventReads] = useState<Record<string, EventRead>>({});
+  const replayRequests = useRef(new Map<string, AbortController>());
   const [live, setLive] = useState<Record<string, string>>({});
   const [acting, setActing] = useState<Record<string, boolean>>({});
   const [models, setModels] = useState<ModelOption[]>([]);
@@ -179,8 +185,7 @@ export default function App() {
   const [preferenceRetry, setPreferenceRetry] = useState(0);
   const preferences = activeSession ? (loadedPreferences?.sessionId === activeSession ? loadedPreferences.value : DEFAULT_PREFERENCES) : draftPreferences;
   const preferencesBusy = savingPreferences || Boolean(activeSession && loadedPreferences?.sessionId !== activeSession);
-  const [inspected, setInspected] = useState<string | null>(null);
-  const [trace, setTrace] = useState<{ runId: string; data: TraceView } | null>(null);
+  const inspectorTrigger = useRef<HTMLElement | null>(null);
   const [panel, setPanel] = useState<'trace' | 'events'>('trace');
   const [online, setOnline] = useState<boolean | null>(null);
   const [error, setError] = useState('');
@@ -242,7 +247,7 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       setView(currentView());
       setError('');
-      setInspected(null);
+      setInspected(window.history.state?.inspectorRun || null);
       setAnswerRun(null);
       focusRun.current = null;
       setLinkedRun(params.get('run'));
@@ -433,15 +438,38 @@ export default function App() {
     for (const event of fresh) if (event.seq > 0) onEvent(runId, event);
   }, [onEvent]);
 
+  const setEventRead = useCallback((id: string, read: EventRead) => {
+    setEventReads(previous => ({ ...previous, [id]: read }));
+  }, []);
+
+  useEffect(() => {
+    const requests = replayRequests.current;
+    return () => {
+      for (const ctl of requests.values()) ctl.abort();
+      requests.clear();
+    };
+  }, []);
+
   // Loads the whole event log of a finished run. serve closes that stream itself.
-  const loadEvents = useCallback((run: RunView) => {
-    if (isActive(run)) return;
+  const loadEvents = useCallback((run: Pick<RunView, 'id' | 'status'>) => {
+    if (isActive(run) || replayRequests.current.has(run.id)) return;
     const controller = new AbortController();
+    replayRequests.current.set(run.id, controller);
+    setEventRead(run.id, { phase: 'loading' });
     const timeout = window.setTimeout(() => controller.abort(), 8000);
-    api.streamEvents(run.id, lastSeq.current[run.id] || 0, (event) => onEvent(run.id, event), controller.signal)
-      .catch(() => undefined)
-      .finally(() => window.clearTimeout(timeout));
-  }, [onEvent]);
+    const isCurrent = () => replayRequests.current.get(run.id) === controller;
+    api.streamEvents(run.id, lastSeq.current[run.id] || 0, event => {
+      if (isCurrent()) onEvent(run.id, event);
+    }, controller.signal, { requireComplete: true }).then(() => {
+      if (controller.signal.aborted) throw new Error('读取超时');
+      if (isCurrent()) setEventRead(run.id, { phase: 'complete' });
+    }).catch(reason => {
+      if (isCurrent()) setEventRead(run.id, { phase: 'failed', error: controller.signal.aborted ? '读取超时' : errorText(reason) });
+    }).finally(() => {
+      window.clearTimeout(timeout);
+      if (isCurrent()) replayRequests.current.delete(run.id);
+    });
+  }, [onEvent, setEventRead]);
 
   useEffect(() => {
     runsRef.current = runs;
@@ -524,9 +552,11 @@ export default function App() {
         // progress, so what an earlier connection showed is dropped first.
         setLiveText(runId, '');
         try {
-          await api.streamEvents(runId, lastSeq.current[runId] || 0, (event) => onEvent(runId, event), controller.signal);
-        } catch {
-          // Reconnect below with Last-Event-ID.
+          await api.streamEvents(runId, lastSeq.current[runId] || 0, (event) => onEvent(runId, event), controller.signal, {
+            onOpen: () => { if (!controller.signal.aborted) setEventRead(runId, { phase: 'live' }); },
+          });
+        } catch (reason) {
+          if (!controller.signal.aborted) setEventRead(runId, { phase: 'failed', error: errorText(reason) });
         }
         if (controller.signal.aborted) return;
         const run = await refreshRun(runId).catch(() => null);
@@ -550,7 +580,7 @@ export default function App() {
       window.clearInterval(timer);
       void refreshSessions();
     };
-  }, [followKey, onEvent, pullEvents, refreshRun, refreshSessions, setLiveText]);
+  }, [followKey, onEvent, pullEvents, refreshRun, refreshSessions, setLiveText, setEventRead]);
 
   // Titles are a UI preference; turn output uses the authoritative root run final_answer.
   useEffect(() => {
@@ -559,25 +589,12 @@ export default function App() {
     if (text) setTitles((previous) => ({ ...previous, [activeSession]: text.slice(0, 80) }));
   }, [activeSession, history.messages, setTitles, titles]);
 
-  const inspectedRun = useMemo(() => {
-    if (!inspected) return null;
-    for (const list of Object.values(runs)) {
-      const found = list.find((run) => run.id === inspected);
-      if (found) return found;
-    }
-    return null;
-  }, [inspected, runs]);
-  const inspectedVersion = inspectedRun?.version;
+  const inspectedRun = activeRuns.find(row => row.id === inspected);
+  const inspectedStatus = inspectedRun?.status;
   useEffect(() => {
-    if (!inspected) return;
-    let cancelled = false;
-    api.getTrace(inspected).then((data) => {
-      if (!cancelled) setTrace({ runId: inspected, data });
-    }).catch((reason: unknown) => {
-      if (!cancelled) setError(`轨迹加载失败：${errorText(reason)}`);
-    });
-    return () => { cancelled = true; };
-  }, [inspected, inspectedVersion]);
+    if (!inspected || !inspectedStatus) return;
+    loadEvents({ id: inspected, status: inspectedStatus });
+  }, [inspected, inspectedStatus, loadEvents]);
 
   // Keep the newest content in view unless the reader scrolled up.
   useEffect(() => {
@@ -602,6 +619,7 @@ export default function App() {
     focusRun.current = null;
     setView('chat');
     if (window.matchMedia(NARROW).matches) setSidebarOpen(false);
+    if (window.history.state?.inspectorRun) window.history.replaceState(null, '');
     setInspected(null);
     setAnswerRun(null);
     selectSession(sessionId);
@@ -613,6 +631,7 @@ export default function App() {
     const pendingLink = page === 'settings' ? linkedRun : null;
     writeLocation(activeSessionRef.current, page, pendingLink);
     setLinkedRun(pendingLink);
+    setInspected(null);
     setView(page);
     if (window.matchMedia(NARROW).matches) setSidebarOpen(false);
   }, [linkedRun]);
@@ -760,19 +779,31 @@ export default function App() {
     if (latestRun && isActive(latestRun)) await cancel(latestRun.id);
   };
 
+  const openInspector = (id: string, replace = false) => {
+    const state = { ...window.history.state, inspectorRun: id, fromObservability: view === 'observability' };
+    if (replace || window.history.state?.inspectorRun) window.history.replaceState(state, '');
+    else window.history.pushState(state, '');
+    setInspected(id);
+  };
+
+  const closeInspector = () => {
+    if (window.history.state?.inspectorRun) window.history.back();
+    else setInspected(null);
+  };
+
   const openRun = async (runId: string) => {
     const revision = ++navRevision.current;
     try {
       const run = await api.getRun(runId);
       if (navRevision.current !== revision) return;
+      const changingView = currentView() !== 'chat';
       openSession(run.session_id);
       // Held while the rest of the session loads around the turn.
       focusRun.current = run.id;
       writeLocation(run.session_id, 'chat', run.id, true);
       if (run.status === 'WAITING' && run.wait_reason === 'USER') setAnswerRun(run.id);
       upsertRun(run);
-      setInspected(run.id);
-      loadEvents(run);
+      openInspector(run.id, changingView);
     } catch (reason) {
       if (navRevision.current === revision) setError(`无法打开运行：${errorText(reason)}`);
     }
@@ -805,8 +836,7 @@ export default function App() {
     inspect: (runId) => {
       const run = activeRuns.find((item) => item.id === runId);
       if (run) {
-        setInspected(runId);
-        loadEvents(run);
+        openInspector(runId);
       } else {
         void openRun(runId);
       }
@@ -882,7 +912,7 @@ export default function App() {
 
   const Sidebar = narrow ? 'dialog' : 'aside';
   return (
-    <div className={`app ${sidebarOpen ? 'with-sidebar' : ''} ${inspectedRun && view === 'chat' ? 'with-inspector' : ''}`}>
+    <EventReads.Provider value={eventReads}><div className={`app ${sidebarOpen ? 'with-sidebar' : ''} ${inspectedRun && view === 'chat' ? 'with-inspector' : ''}`}>
       <Sidebar id="workspace-sidebar" className="sidebar" aria-label="对话列表" hidden={!sidebarOpen}
         ref={node => { drawer.current = narrow ? node as HTMLDialogElement : null; }}
         onCancel={event => { event.preventDefault(); toggleSidebar(false); }}
@@ -934,7 +964,9 @@ export default function App() {
         </div>
       </Sidebar>
 
-      <main className="main">
+      <main className="main" onClickCapture={event => {
+        if (event.target instanceof window.Element && !inspectedRun) inspectorTrigger.current = event.target.closest('button');
+      }}>
         <header className="topbar">
           {!sidebarOpen && <>
             <button type="button" ref={openSidebarButton} className="icon-button" aria-controls="workspace-sidebar" aria-expanded={false} aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar" /></button>
@@ -999,7 +1031,8 @@ export default function App() {
           </div>
         </>}
 
-        {view === 'observability' && <div className="page-scroll"><Observability onOpenRun={(runId) => void openRun(runId)} /></div>}
+        {(view === 'observability' || (inspected && window.history.state?.fromObservability)) &&
+          <div className="page-scroll" hidden={view !== 'observability'}><Observability onOpenRun={(runId) => void openRun(runId)} /></div>}
         {view === 'settings' && <div className="page-scroll"><Settings onModelsChanged={refreshModels} onBack={() => showPage('chat')} onConnected={() => {
           setError('');
           setConnectionRevision(value => value + 1);
@@ -1020,10 +1053,10 @@ export default function App() {
       </main>
 
       {inspectedRun && view === 'chat' && (
-        <aside className="inspector" aria-label="运行详情">
+        <RunInspector onClose={closeInspector} trigger={inspectorTrigger}>
           <div className="inspector-head">
             <div><h2>运行详情</h2><code>{inspectedRun.id}</code></div>
-            <button type="button" className="icon-button" aria-label="关闭运行详情" onClick={() => setInspected(null)}><Icon name="close" /></button>
+            <button type="button" className="icon-button" aria-label="关闭运行详情" onClick={closeInspector}><Icon name="close" /></button>
           </div>
           <div className="inspector-body">
             <div className="inspector-status">
@@ -1039,25 +1072,41 @@ export default function App() {
             <RuleSources events={events[inspectedRun.id] || []} />
             <div className="my-3 grid">
               <SegmentedControl<'trace' | 'events'> label="运行详情视图" value={panel} onChange={setPanel}
-                options={[{ value: 'trace', label: '执行步骤' }, { value: 'events', label: <>事件 <span className="mono tabular-nums">{(events[inspectedRun.id] || []).length}</span></> }]} />
+                options={[{ value: 'trace', label: '执行步骤' }, { value: 'events', label: <>事件 <span className="mono tabular-nums">{events[inspectedRun.id]?.length ?? (eventReads[inspectedRun.id]?.phase === 'complete' ? 0 : '…')}</span></> }]} />
             </div>
             {panel === 'trace'
-              ? <TracePanel trace={trace?.runId === inspectedRun.id ? trace.data : null} />
-              : <EventPanel events={events[inspectedRun.id] || []} />}
+              ? <TracePanel key={inspectedRun.id} runId={inspectedRun.id} version={inspectedRun.version} />
+              : <><RunEventStatus run={inspectedRun} count={events[inspectedRun.id]?.length || 0} retry={() => loadEvents(inspectedRun)} />
+                <EventPanel events={events[inspectedRun.id] || []} /></>}
           </div>
-        </aside>
+        </RunInspector>
       )}
-    </div>
+    </div></EventReads.Provider>
   );
 }
 
-function TracePanel({ trace }: { trace: TraceView | null }) {
-  if (!trace?.run) return <p className="panel-empty">正在加载执行步骤…</p>;
+function TracePanel({ runId, version }: { runId: string; version: number }) {
+  const [trace, setTrace] = useState<TraceView>();
+  const [failed, setFailed] = useState<{ version: number; retry: number; message: string }>();
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getTrace(runId, controller.signal).then(data => {
+      if (data?.run?.id !== runId) throw new Error('运行轨迹不匹配');
+      if (!controller.signal.aborted) setTrace(data);
+    }).catch(reason => {
+      if (!controller.signal.aborted) setFailed({ version, retry, message: errorText(reason) });
+    });
+    return () => controller.abort();
+  }, [runId, version, retry]);
+  const failure = failed?.version === version && failed?.retry === retry && <div className="audit-notice" role="alert">轨迹加载失败：{failed.message} {trace && '以下是上次读取的步骤。'}
+    <button type="button" className="ghost-button" onClick={() => setRetry(value => value + 1)}>重试读取步骤</button></div>;
+  if (!trace) return failure || <p className="panel-empty" role="status">正在加载执行步骤…</p>;
   const steps = trace.run.steps || [];
   const children = trace.run.children || [];
-  if (!steps.length && !children.length) return <p className="panel-empty">还没有执行步骤。</p>;
+  if (!steps.length && !children.length) return failure || <p className="panel-empty">还没有执行步骤。</p>;
   return (
-    <ol className="trace">
+    <>{failure}<ol className="trace">
       {steps.map((step, index) => {
         const action = step.action?.trim() || (step.batches || []).find((batch) => batch.action?.trim())?.action || '';
         return (
@@ -1074,7 +1123,7 @@ function TracePanel({ trace }: { trace: TraceView | null }) {
           <div className="trace-title"><span className="trace-index"><Icon name="branch" /></span><strong>子任务</strong><code>{shortId(child.id)}</code><span className={`chip tone-${statusTone(child.status)}`}>{statusName(child.status)}</span></div>
         </li>
       ))}
-    </ol>
+    </ol></>
   );
 }
 
@@ -1087,7 +1136,7 @@ function prettyData(data: string) {
 }
 
 function EventPanel({ events }: { events: HarnessEvent[] }) {
-  if (!events.length) return <p className="panel-empty">还没有事件。</p>;
+  if (!events.length) return null;
   return (
     <ol className="events">
       {events.map((event) => (

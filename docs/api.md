@@ -207,6 +207,11 @@ it. A run records events after its status turns terminal, such as
 before it closes. For a run that another process is executing against the
 same database, the stream ends when it first sees the terminal status; send
 `Last-Event-ID` on a new request to read what that process wrote afterwards.
+
+Servers advertising `X-Harness-Replay-End: comment` finish a successful terminal
+replay with the SSE comment `: replay-complete`. If the connection ends before
+that comment, keep the received events and retry from the last persistent ID.
+The comment has no ID and is never stored.
 For a run that is `WAITING` the stream stays open, and continues when the run
 is resumed.
 A `: ping` comment is sent while nothing else is.

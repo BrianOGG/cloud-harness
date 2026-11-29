@@ -15,6 +15,7 @@ import type { TranscriptTurn } from './transcript';
 import { budgetExtension } from './budget';
 import { actionLabels, errorText, isActive, statusName, statusTone } from './format';
 import { Icon } from './Icon';
+import { RunEventStatus } from './RunEventStatus';
 import { Markdown } from './Markdown';
 import { buildWork } from './timeline';
 import type { WorkItem } from './timeline';
@@ -117,13 +118,51 @@ function WorkBlock({ turn, events, live, acting, actions, approvalMode }: { turn
             {trace?.error && <p className="history-error" role="alert">工具明细加载失败：{trace.error}<Button type="button" variant="ghost" onClick={() => setRetry((value) => value + 1)}>重试工具明细</Button></p>}
             {!trace && <p className="process-note" role="status">正在加载工具参数与结果…</p>}
             {calls.map((call) => <details className="process-call" key={call.id}><summary><code>{call.name}</code> · {statusName(call.status)}</summary><p className="process-note">调用 {call.id}</p>{call.arguments !== undefined && <><strong>参数</strong><pre>{JSON.stringify(call.arguments, null, 2)}</pre></>}{call.result !== undefined && <><strong>结果</strong><pre>{JSON.stringify(call.result, null, 2)}</pre></>}</details>)}
-            {log.length > 0 ? <details className="process-event-log"><summary>事件 · {log.length} 条</summary><ol>{log.map((event) => <li key={event.seq}><code>#{event.seq} {event.type}</code><pre>{event.data}</pre></li>)}</ol></details> : <p className="process-note">暂无事件。</p>}
+            {log.length > 0 && <details className="process-event-log"><summary>事件 · {log.length} 条</summary><ol>{log.map((event) => <li key={event.seq}><code>#{event.seq} {event.type}</code><pre>{event.data}</pre></li>)}</ol></details>}
+            <RunEventStatus run={run} count={log.length} retry={() => actions.loadEvents(run)} />
             {run.id !== primary?.id && <Button type="button" variant="ghost" onClick={() => actions.inspect(run.id)}><Icon name="panel" size={14} /><span>子任务详情</span></Button>}
           </section>;
         })}
       </div>}
     </div>
   );
+}
+
+function ReconciliationCard({ run, acting, actions }: { run: RunView; acting: boolean; actions: TurnActions }) {
+  const [retry, setRetry] = useState(0);
+  const [legacyCalls, setLegacyCalls] = useState<RunView['unknown_invocations']>();
+  const [failure, setFailure] = useState('');
+  const hasContext = Boolean(run.unknown_invocations?.length);
+  useEffect(() => {
+    if (hasContext) return;
+    // Older servers expose calls in the trace only. Use the batch this decision affects.
+    const ctl = new AbortController();
+    api.getTrace(run.id, ctl.signal).then(({ run: trace }) => {
+      if (ctl.signal.aborted) return;
+      const batch = trace.steps?.flatMap(step => step.batches || []).at(-1);
+      const unknown = batch?.calls?.filter(call => call.status === 'UNKNOWN');
+      if (trace.id !== run.id || !unknown?.length) throw new Error('未找到等待核对的工具调用');
+      setLegacyCalls(unknown.map(call => ({ invocation_id: call.id, tool: call.name, arguments: call.arguments })));
+    }).catch(reason => { if (!ctl.signal.aborted) setFailure(errorText(reason)); });
+    return () => ctl.abort();
+  }, [hasContext, run.id, retry]);
+  const calls = hasContext ? run.unknown_invocations : legacyCalls;
+  const disabled = acting || !calls?.length;
+  return <div className="wait-card" role="group" aria-label="等待确认工具结果">
+    <div className="wait-head"><Icon name="alert" /><strong>工具调用的结果未知</strong></div>
+    {calls?.map(call => <div key={call.invocation_id}>
+      <code className="wait-operation">{approvalOperation(call)}</code>
+      <p className="process-note">工具 <code>{call.tool || call.name || '未记录'}</code> · 调用 <code>{call.invocation_id}</code></p>
+      {call.arguments !== undefined && <details className="wait-details"><summary>参数</summary><pre className="wait-args">{JSON.stringify(call.arguments, null, 2)}</pre></details>}
+    </div>)}
+    {!calls && (failure ? <div role="alert">{failure} <Button type="button" variant="ghost" onClick={() => { setFailure(''); setRetry(value => value + 1); }}>重新读取调用</Button></div>
+      : <p role="status">正在读取待核对的调用…</p>)}
+    <p className="wait-text">请核对实际结果。{(calls?.length || 0) > 1 ? '决定将应用于以上所有调用。' : ''}确认后继续运行，工具不会自动重试。</p>
+    <div className="wait-actions">
+      <Button type="button" disabled={disabled} onClick={() => actions.respond(run.id, { decision: 'reconcile_fail' })}>标记失败</Button>
+      <Button type="button" variant="primary" disabled={disabled} onClick={() => actions.respond(run.id, { decision: 'reconcile_success' })}>标记成功</Button>
+    </div>
+  </div>;
 }
 
 function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunView; acting: boolean; actions: TurnActions; questionVisible?: boolean }) {
@@ -169,16 +208,7 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
     );
   }
   if (run.wait_reason === 'RECONCILIATION') {
-    return (
-      <div className="wait-card" role="group" aria-label="等待确认工具结果">
-        <div className="wait-head"><Icon name="alert" /><strong>有一次工具调用的结果未知</strong></div>
-        <p className="wait-text">请确认实际结果；此调用不会自动重试。</p>
-        <div className="wait-actions">
-          <Button type="button" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'reconcile_fail' })}>标记失败</Button>
-          <Button type="button" variant="primary" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'reconcile_success' })}>标记成功</Button>
-        </div>
-      </div>
-    );
+    return <ReconciliationCard key={`${run.id}:${run.version}`} run={run} acting={acting} actions={actions} />;
   }
   return null;
 }

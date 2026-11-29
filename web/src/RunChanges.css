@@ -17,7 +17,9 @@
   border-radius: 8px; background: var(--surface-muted); font: 12px/1.55 var(--mono); tab-size: 4;
 }
 .changes-confirm { padding: 6px 10px; border-inline-start: 2px solid var(--line-strong); }
-.diff-add { background: color-mix(in srgb, var(--status-ok) 15%, transparent); }
-.diff-remove { background: color-mix(in srgb, var(--status-fail) 15%, transparent); }
+.changes-detail .diff-add { color: #23643b; background: #e3f2e6; }
+.changes-detail .diff-remove { color: #8c3838; background: #f9e8e8; }
+:root[data-theme='dark'] .diff-add { color: #b5e5be; background: #253a2b; }
+:root[data-theme='dark'] .diff-remove { color: #efb5b2; background: #442c2e; }
 .changes-confirm p { margin: 0 0 6px; }
 .run-changes [role='alert'] { color: var(--text); font-weight: 550; }

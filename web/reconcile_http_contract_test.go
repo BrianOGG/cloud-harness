@@ -98,6 +98,16 @@ func TestReconciliationDecisionsOverHTTP(t *testing.T) {
 			if err := db.SaveBatch(ctx, batch); err != nil {
 				t.Fatal(err)
 			}
+			current, err := httpServer.Client().Get(httpServer.URL + "/v1/runs/" + run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var waiting agent.WaitInfo
+			err = json.NewDecoder(current.Body).Decode(&waiting)
+			_ = current.Body.Close()
+			if err != nil || len(waiting.UnknownInvocations) != 1 || waiting.UnknownInvocations[0].InvocationID != invocation.ID || waiting.UnknownInvocations[0].Tool != invocation.Name {
+				t.Fatalf("reconciliation context: %+v, %v", waiting, err)
+			}
 
 			body := `{"decision":"` + test.decision + `"}`
 			response, err := httpServer.Client().Post(httpServer.URL+"/v1/runs/"+run.ID+"/responses?wait=1", "application/json", strings.NewReader(body))

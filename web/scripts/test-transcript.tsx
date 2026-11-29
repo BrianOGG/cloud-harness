@@ -156,7 +156,7 @@ try {
     assert.equal(container.querySelectorAll('.history-fact, .turn-process, .wait-card, .past-runs').length, 0);
     assert.equal(container.textContent?.includes(intermediate.content), false);
     assert.equal(container.textContent?.includes(child.final_answer!), false);
-    assert.equal(container.querySelector('.work-toggle')?.textContent, '工作已完成 · 4 次工具调用');
+    assert.equal(container.querySelector('.work-toggle')?.textContent, '工作已完成 · 2 次工具调用');
     await click('.work-toggle');
     assert.deepEqual([...container.querySelectorAll('.turn-process [data-message-id]')].map((node) => node.getAttribute('data-message-id')), [...audit.slice(1), childRecord].map((row) => row.id));
     assert.match(container.textContent!, /policy.decided/);
@@ -290,11 +290,40 @@ try {
     assert.equal(container.querySelector('.wait-card')?.closest('.work'), null);
     await render(history([{ ...pending, wait_reason: 'BUDGET' }]));
     assert.ok(container.querySelector('[aria-label="等待补充预算"]'));
-    await render(history([{ ...pending, wait_reason: 'RECONCILIATION' }]));
+    await render(history([{ ...pending, wait_reason: 'RECONCILIATION', unknown_invocations: [
+      { invocation_id: 'inv_unknown', tool: 'write_file', arguments: { path: 'target.txt' } },
+    ] }]));
     assert.ok(container.querySelector('[aria-label="等待确认工具结果"]'));
+    assert.match(container.querySelector('.wait-card')!.textContent!, /write_file · target.txt/);
+    assert.match(container.querySelector('.wait-card')!.textContent!, /inv_unknown/);
+    assert.equal(container.querySelector<HTMLButtonElement>('.wait-actions .primary')!.disabled, false);
     await render(history([{ ...pending, wait_reason: 'USER', question: '当前新问题' }], [input]));
     assert.ok(container.querySelector('.current-question')?.textContent?.includes('当前新问题'));
     assert.equal(container.querySelector('.current-question')?.closest('.work'), null);
+  });
+
+  await test('legacy reconciliation retries context and enables one decision for all unknown calls in the last batch', async () => {
+    await reset();
+    const original = api.getTrace;
+    try {
+      api.getTrace = async () => { throw new Error('trace unavailable'); };
+      await render(history([{ ...base, status: 'WAITING', wait_reason: 'RECONCILIATION' }]));
+      assert.match(container.querySelector('.wait-card [role="alert"]')!.textContent!, /trace unavailable/);
+      assert.ok(container.querySelector<HTMLButtonElement>('.wait-actions .primary')!.disabled);
+      const trace = await original(base.id);
+      const batch = trace.run.steps[0].batches[0];
+      const call = batch.calls[0];
+      batch.calls.push(...['unknown-1', 'unknown-2'].map(id => ({ ...call, id, status: 'UNKNOWN' })));
+      api.getTrace = async () => trace;
+      await click('.wait-card [role="alert"] button');
+      const card = container.querySelector('.wait-card')!;
+      assert.match(card.textContent!, /unknown-1/);
+      assert.match(card.textContent!, /unknown-2/);
+      assert.doesNotMatch(card.textContent!, /inv_current/);
+      assert.match(card.textContent!, /所有调用/);
+      await click('.wait-actions .primary');
+      assert.deepEqual(decisions, [base.id + ':reconcile_success']);
+    } finally { api.getTrace = original; }
   });
 
   await test('no answer fallback from intermediate text, orphan response or child; failures stay honest', async () => {
@@ -313,6 +342,97 @@ try {
     assert.equal(container.textContent?.includes('这不是可确认的最终答复'), false);
     await click('.work-toggle');
     assert.ok(container.textContent?.includes('这不是可确认的最终答复'));
+  });
+
+  await test('run inspector retries partial reads, resumes at the cursor and returns focus on Escape or browser Back', async () => {
+    await reset();
+    const original = { ...api };
+    const matchMedia = window.matchMedia;
+    const fetch = globalThis.fetch;
+    const media = new dom.window.EventTarget() as MediaQueryList;
+    Object.assign(media, { matches: true });
+    window.matchMedia = query => query.includes('1180') ? media : matchMedia(query);
+    let modal = false;
+    Object.assign(dom.window.HTMLDialogElement.prototype, {
+      showModal() { this.open = true; modal = true; },
+      show() { this.open = true; modal = false; },
+      close() { this.open = false; },
+    });
+    const cursors: number[] = [];
+    let failTrace = true;
+    api.streamEvents = async (_id, after, receive) => {
+      cursors.push(after);
+      if (!after) { receive(log[0]); throw new Error('fixture disconnect'); }
+      receive(log[1]);
+    };
+    api.getTrace = async id => {
+      if (failTrace) throw new Error('fixture trace unavailable');
+      return original.getTrace(id);
+    };
+    api.listRuns = async () => [base];
+    api.listMessages = async () => ({ messages: audit, next_cursor: '' });
+    api.listSessions = async () => [];
+    globalThis.fetch = async input => Response.json(String(input).endsWith('/changes') ? { terminal: true, incomplete: false, batches: [] } : []);
+    localStorage.setItem('cloud-harness.web-session', base.session_id);
+    const trigger = 'button[aria-label="运行详情"]';
+    async function back(action: () => void) {
+      await act(async () => {
+        const done = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+        action();
+        await done;
+      });
+      assert.equal(container.querySelector('.inspector'), null);
+      assert.equal(document.activeElement, container.querySelector(trigger));
+    }
+    try {
+      await render(<App />);
+      await click(trigger);
+      const close = container.querySelector<HTMLButtonElement>('[aria-label="关闭运行详情"]')!;
+      assert.equal(document.activeElement, close);
+      assert.equal(modal, true);
+      assert.match(container.querySelector('.inspector [role="alert"]')!.textContent!, /fixture trace unavailable/);
+      failTrace = false;
+      await click('.inspector .audit-notice button');
+      assert.match(container.querySelector('.trace')!.textContent!, /run_command/);
+      await click('.inspector [value="events"]');
+      assert.match(container.querySelector('.inspector [role="alert"]')!.textContent!, /已读取 1 条/);
+      assert.equal(container.querySelectorAll('.events li').length, 1);
+      await click('.inspector .audit-notice button');
+      assert.deepEqual(cursors, [0, 1]);
+      assert.equal(container.querySelectorAll('.events li').length, 2);
+      assert.equal(container.querySelector('.inspector .audit-notice'), null);
+      Object.assign(media, { matches: false });
+      await act(async () => { media.dispatchEvent(new Event('change')); });
+      assert.equal(modal, false);
+      await back(() => close.dispatchEvent(new dom.window.KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+      await click(trigger);
+      await back(() => window.history.back());
+      api.getDoctor = async () => [{ name: 'failed_runs', status: 'fail', detail: 'fixture', run_id: base.id }];
+      api.getRun = async () => base;
+      api.getStats = async () => ({
+        sessions: 1, runs: 1, active_runs: 0, failed_runs: 1, events: 2, model_calls: 1,
+        usage: { input_tokens: 10, output_tokens: 2, cached_tokens: 0, cache_hit_rate: 0, cost: null },
+        budget: { model_used: 1, model_max: 10, tool_used: 1, tool_max: 10 }, policy: { allow: 1, ask: 0, deny: 0 },
+        hooks: { total: 0, warnings: 0, blocked: 0 }, recent_errors: [],
+      });
+      await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('.nav-item')).find(b => b.textContent === '观测')!.click(); });
+      assert.match(container.querySelector('.stat-grid')!.textContent!, /费用未知未报告缓存命中率/);
+      const doctorLink = container.querySelector<HTMLButtonElement>('.doctor-row button')!;
+      await act(async () => doctorLink.click());
+      assert.ok(container.querySelector('.inspector[open]'));
+      await act(async () => {
+        const done = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+        container.querySelector<HTMLButtonElement>('[aria-label="关闭运行详情"]')!.click();
+        await done;
+      });
+      assert.equal(document.activeElement, doctorLink);
+    } finally {
+      await reset();
+      window.history.replaceState(null, '', '/ui/');
+      Object.assign(api, original);
+      globalThis.fetch = fetch;
+      window.matchMedia = matchMedia;
+    }
   });
 
   await test('App failed approval preserves pending, prevents duplicate submit, separates next-turn preference and survives restore', async () => {

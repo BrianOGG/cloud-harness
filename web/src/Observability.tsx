@@ -39,7 +39,11 @@ function Summary({ stats }: { stats: StatsView }) {
   const { budget, hooks, policy, usage } = stats;
   const estimate = usage.cost;
   const estimated = typeof estimate === 'number' && Number.isFinite(estimate);
-  const cost = estimated ? currency.format(estimate) : (stats.model_calls ? '未配置价格' : '暂无用量');
+  const cost = !stats.model_calls ? '暂无用量' : estimated ? currency.format(estimate) : '费用未知';
+  const measuredInput = usage.cache_reported_input_tokens ?? 0;
+  const cache = measuredInput > 0
+    ? `${(usage.cached_tokens / measuredInput * 100).toFixed(1)}% 缓存命中${measuredInput < usage.input_tokens ? '（已报告用量）' : ''}`
+    : usage.cache_reported || usage.cached_tokens > 0 ? `已报告缓存命中 ${numbers.format(usage.cached_tokens)} tokens` : '未报告缓存命中率';
   const decisions = [
     { kind: 'allow', label: '允许', count: policy.allow },
     { kind: 'ask', label: '询问', count: policy.ask },
@@ -52,7 +56,7 @@ function Summary({ stats }: { stats: StatsView }) {
         <StatTile label="会话" value={stats.sessions} note={`${numbers.format(stats.runs)} 次运行 · ${numbers.format(stats.events)} 个持久事件`} />
         <StatTile label="活跃运行" value={stats.active_runs} note={`${numbers.format(stats.failed_runs)} 次失败运行`} tone={stats.active_runs ? 'tile-live' : undefined} />
         <StatTile label="模型调用 · 近 30 天" value={stats.model_calls} note={`${numbers.format(usage.input_tokens)} 输入 · ${numbers.format(usage.output_tokens)} 输出 tokens`} />
-        <StatTile label="估算费用 · 近 30 天" value={cost} note={`${(usage.cache_hit_rate * 100).toFixed(1)}% 缓存命中`} tone={estimated ? undefined : 'tile-unavailable'} />
+        <StatTile label="估算费用 · 近 30 天" value={cost} note={cache} tone={estimated && stats.model_calls ? undefined : 'tile-unavailable'} />
       </section>
 
       <section className="observability-strip" aria-label="预算、策略和 Hook">

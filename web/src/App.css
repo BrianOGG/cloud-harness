@@ -262,7 +262,10 @@
 .eyebrow { display: none; }
 
 /* Inspector */
-.inspector { display: flex; flex: none; flex-direction: column; width: 380px; border-left: 1px solid var(--line); background: var(--canvas); }
+.inspector { position: static; flex: none; flex-direction: column; width: 380px; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--line); color: var(--text); background: var(--canvas); }
+.inspector[open] { display: flex; }
+.inspector::backdrop { background: rgb(0 0 0 / 18%); }
+.audit-notice { margin: 8px 0; color: var(--text-secondary); font-size: 13px; }
 .inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 52px; padding: 8px 10px 8px 18px; border-bottom: 1px solid var(--line); }
 .inspector-head h2 { margin: 0; font-size: 14.5px; font-weight: 600; }
 .inspector-head code { color: var(--text-tertiary); font-size: 11px; }
@@ -275,11 +278,14 @@
 .budget-stat { min-width: 0; }
 .budget-stat-top { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 12px; }
 .budget-icon { display: none; }
-.budget-value { margin: 4px 0 6px; color: var(--text-tertiary); font-family: var(--mono); font-size: 12px; }
+.budget-value { margin: 4px 0 6px; color: var(--text-secondary); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .budget-value strong { color: var(--text); font-size: 16px; font-weight: 600; }
+.budget-value, .budget-details, .stat-tile, .strip-values, .policy-count, .strip-title > span {
+  -webkit-user-select: text; user-select: text;
+}
 .budget-track { height: 3px; overflow: hidden; border-radius: 3px; background: var(--line); }
 .budget-track span { display: block; height: 100%; border-radius: 3px; background: var(--text); transition: width var(--speed) ease; }
-.budget-details { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 6px; color: var(--text-secondary); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.budget-details { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 6px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .budget-details span:first-child { flex-basis: 100%; }
 .panel-empty { margin: 24px 0; color: var(--text-tertiary); font-size: 13px; text-align: center; }
 .trace, .events { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
@@ -303,7 +309,7 @@
 .stat-tile { min-width: 0; padding: 17px 18px 15px; background: var(--canvas); }
 .stat-tile > span { display: block; color: var(--text-secondary); font-size: 12px; }
 .stat-tile strong { display: block; min-height: 30px; margin: 9px 0 6px; color: var(--text); font-family: var(--mono); font-size: 26px; font-weight: 550; line-height: 30px; }
-.stat-tile small { display: block; color: var(--text-tertiary); font-size: 11px; line-height: 1.45; }
+.stat-tile small { display: block; color: var(--text-secondary); font-size: 12px; line-height: 1.45; }
 .stat-tile.tile-live strong { color: var(--text-secondary); }
 .stat-tile.tile-unavailable strong { color: var(--text-secondary); font-family: inherit; font-size: 16px; }
 .observability-strip { display: grid; grid-template-columns: 1.05fr 1fr .9fr; gap: 0; margin-bottom: 16px; border-bottom: 1px solid var(--line); overflow: hidden; }
@@ -385,7 +391,7 @@
 }
 
 @media (max-width: 1180px) {
-  .inspector { position: fixed; z-index: 25; top: 0; right: 0; bottom: 0; width: min(100%, 400px); box-shadow: var(--shadow); }
+  .inspector { position: fixed; inset: 0 0 0 auto; width: min(100%, 400px); height: 100dvh; box-shadow: var(--shadow); }
 }
 
 @media (max-width: 860px) {
@@ -573,7 +579,7 @@
 .provider-model-row label:has(input:disabled) { cursor: default; }
 
 .rule-sources { margin: 8px 0; font-size: 12px; color: var(--text); }
-.rule-sources summary { cursor: pointer; }
+.rule-sources summary { min-height: 28px; padding-block: 4px; cursor: pointer; font: 500 13px/20px var(--sans); }
 .rule-sources summary:hover, .wait-details > summary:hover, .live-draft > summary:hover,
 .process-call > summary:hover, .process-event-log > summary:hover { color: var(--text); text-decoration: underline; }
 .rule-sources ul { margin: 6px 0; padding-left: 16px; }

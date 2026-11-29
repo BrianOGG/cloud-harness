@@ -34,6 +34,8 @@ type Budget struct {
 	// Calls to a model without a price add tokens but no cost.
 	MaxCostUSD  float64 `json:"max_cost_usd"`
 	UsedCostUSD float64 `json:"used_cost_usd"`
+	// Compared with UsedModelCalls to distinguish partial pricing and a known zero.
+	PricedModelCalls int `json:"priced_model_calls,omitempty"`
 }
 
 // UsageCharge is what one model call spent.
@@ -46,6 +48,7 @@ type UsageCharge struct {
 	CacheReported            bool
 	ReasoningReported        bool
 	CostUSD                  float64
+	CostKnown                bool
 }
 
 // BudgetExtension raises limits on a run that waits for budget.
@@ -169,6 +172,9 @@ func (b Budget) AddUsage(u UsageCharge) Budget {
 	b.UsedReasoningTokens += int64(max(u.ReasoningTokens, 0))
 	b.CacheReported = b.CacheReported || u.CacheReported
 	b.ReasoningReported = b.ReasoningReported || u.ReasoningReported
+	if u.CostKnown {
+		b.PricedModelCalls++
+	}
 	if u.CostUSD > 0 && !math.IsNaN(u.CostUSD) && !math.IsInf(u.CostUSD, 0) {
 		b.UsedCostUSD += u.CostUSD
 	}

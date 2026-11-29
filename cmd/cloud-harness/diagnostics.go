@@ -444,6 +444,7 @@ type statsRow struct {
 	CacheCreationTokens int64   `json:"cache_creation_input_tokens"`
 	ReasoningTokens     int64   `json:"reasoning_tokens"`
 	CacheReported       bool    `json:"cache_reported"`
+	CacheReportedInput  int64   `json:"cache_reported_input_tokens"`
 	ReasoningReported   bool    `json:"reasoning_reported"`
 	CacheHitRate        float64 `json:"cache_hit_rate"`
 	Cost                any     `json:"cost"`
@@ -675,6 +676,9 @@ func addUsage(bucket *statsAccumulator, record sqlite.UsageRecord) {
 	bucket.row.CacheCreationTokens += int64(record.Usage.CacheCreationInputTokens)
 	bucket.row.ReasoningTokens += int64(record.Usage.ReasoningTokens)
 	bucket.row.CacheReported = bucket.row.CacheReported || record.Usage.CacheReported
+	if record.Usage.CacheReported || record.Usage.CachedInputTokens > 0 {
+		bucket.row.CacheReportedInput += int64(record.Usage.InputTokens)
+	}
 	bucket.row.ReasoningReported = bucket.row.ReasoningReported || record.Usage.ReasoningReported
 	if !record.Usage.CostKnown {
 		bucket.costCovered = false

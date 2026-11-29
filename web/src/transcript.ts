@@ -67,7 +67,9 @@ export function projectTranscript(messages: readonly SessionMessage[], runs: rea
     const visible = new Set(turn.conversation.map((message) => message.id));
     turn.process = turn.messages.filter((message) => !visible.has(message.id));
     if (turn.root?.status === 'COMPLETED' && turn.root.final_answer?.trim()) turn.finalAnswer = turn.root.final_answer;
-    turn.toolCalls = turn.runs.reduce((total, run) => total + run.budget.used_tool_calls, 0);
+    // Charges propagate to ancestors. Sum only the highest available runs.
+    turn.toolCalls = turn.runs.filter(run => !run.parent_id || !byRun.has(run.parent_id))
+      .reduce((total, run) => total + run.budget.used_tool_calls, 0);
     turn.approvals = turn.messages.filter((message) => message.kind === 'approval_requested').length;
     return turn;
   });
@@ -82,5 +84,6 @@ export function turnSummary(turn: TranscriptTurn): string {
   else if (root?.status === 'WAITING') state = root.wait_reason === 'APPROVAL' ? '等待批准' : '等待处理';
   else if (root?.status === 'RUNNING') state = '正在运行';
   const pendingApprovals = turn.runs.filter((run) => run.status === 'WAITING' && run.wait_reason === 'APPROVAL').length;
-  return [state, turn.toolCalls ? turn.toolCalls + ' 次工具调用' : '', pendingApprovals ? pendingApprovals + ' 项待批准' : ''].filter(Boolean).join(' · ');
+  const tools = turn.toolCalls ? (root ? '' : '已载入运行 ') + turn.toolCalls + ' 次工具调用' : '';
+  return [state, tools, pendingApprovals ? pendingApprovals + ' 项待批准' : ''].filter(Boolean).join(' · ');
 }

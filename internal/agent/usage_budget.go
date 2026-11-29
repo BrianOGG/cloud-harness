@@ -75,7 +75,7 @@ func (m *Manager) usageForModel(model string, resp domain.ModelResponse) domain.
 // already paid for, so a failed write does not fail the run: the caller's next
 // model charge still sees every committed call.
 func (m *Manager) chargeUsage(ctx context.Context, runID string, usage domain.Usage) {
-	if m.Store == nil || usage.InputTokens <= 0 && usage.OutputTokens <= 0 && usage.CachedInputTokens <= 0 &&
+	if m.Store == nil || !usage.CostKnown && usage.InputTokens <= 0 && usage.OutputTokens <= 0 && usage.CachedInputTokens <= 0 &&
 		usage.CacheCreationInputTokens <= 0 && usage.ReasoningTokens <= 0 && !usage.CacheReported && !usage.ReasoningReported {
 		return
 	}
@@ -83,7 +83,7 @@ func (m *Manager) chargeUsage(ctx context.Context, runID string, usage domain.Us
 		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
 		CachedInputTokens: usage.CachedInputTokens, CacheCreationInputTokens: usage.CacheCreationInputTokens,
 		ReasoningTokens: usage.ReasoningTokens, CacheReported: usage.CacheReported,
-		ReasoningReported: usage.ReasoningReported, CostUSD: usage.CostUSD,
+		ReasoningReported: usage.ReasoningReported, CostUSD: usage.CostUSD, CostKnown: usage.CostKnown,
 	})
 }
 
