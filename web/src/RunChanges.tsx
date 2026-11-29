@@ -1,20 +1,10 @@
 import { useEffect, useState } from 'react';
 import { runChanges } from './runChangesApi';
+import { ReviewPatch } from './ReviewPatch';
 import type { FilePatch, ReviewedPath, RunChangeList } from './runChangesApi';
 
 const statuses: Record<string, string> = { A: '新增', D: '删除', M: '修改', T: '类型' };
 const errorText = (err: unknown) => err instanceof Error ? err.message : '请求失败，请刷新重试';
-
-function DiffLines({ diff }: { diff: string }) {
-  let inHunk = false;
-  return (diff.match(/[^\n]*\n|[^\n]+$/g) || []).map((line, index) => {
-    if (line.startsWith('diff --git ')) inHunk = false;
-    if (line.startsWith('@@ ')) inHunk = true;
-    if (inHunk && line.startsWith('+')) return <span key={index} className="diff-add">{line}</span>;
-    if (inHunk && line.startsWith('-')) return <span key={index} className="diff-remove">{line}</span>;
-    return line;
-  });
-}
 
 function restoreAction(status: string) {
   if (status === 'A') return '删除新增文件';
@@ -22,7 +12,9 @@ function restoreAction(status: string) {
   return '还原文件';
 }
 
-export function RunChanges({ runId }: { runId: string }) {
+export function RunChanges({ runId, onReview, reviewBlocked }: {
+  runId: string; onReview?: (message: string) => Promise<void>; reviewBlocked?: string;
+}) {
   const [revision, setRevision] = useState(0);
   const [list, setList] = useState<RunChangeList>();
   const [file, setFile] = useState<ReviewedPath>();
@@ -103,7 +95,7 @@ export function RunChanges({ runId }: { runId: string }) {
           {selected && <div className="changes-detail">
             {!patch && !error && <p>正在读取差异…</p>}
             {patch && <>
-              <pre aria-label="文件差异" tabIndex={0}><DiffLines diff={patch.diff} /></pre>
+              <ReviewPatch diff={patch.diff} file={file} runId={runId} submit={onReview} blocked={reviewBlocked} />
               {patch.truncated && <p>差异仅展示前 64 KiB</p>}
               {list.terminal && (confirm ? <div className="changes-confirm">
                 <p>保存安全快照，并{restoreAction(item.status)} <code>{item.path}</code>{item.status === 'A' ? '' : ' 至本次工具执行前的状态'}？</p>

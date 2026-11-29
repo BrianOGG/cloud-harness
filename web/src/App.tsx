@@ -1072,7 +1072,26 @@ export default function App() {
               <dt>审批模式</dt><dd>{approvalModeLabel(inspectedRun.approval_mode)}</dd>
               {inspectedRun.workspace && <><dt>工作区</dt><dd>{inspectedRun.workspace}</dd></>}
             </dl>
-            <RunChanges key={`${inspectedRun.id}:${inspectedRun.status}`} runId={inspectedRun.id} />
+            <RunChanges key={`${inspectedRun.id}:${inspectedRun.status}`} runId={inspectedRun.id}
+              reviewBlocked={activeRuns.some(isActive) ? '当前运行结束后即可发起返修。'
+                : busy || modelBlocked ? '请先确认模型和会话已就绪。' : undefined}
+              onReview={async message => {
+                const target = inspectedRun.session_id;
+                if (target !== activeSessionRef.current || busy || modelBlocked || activeRuns.some(isActive)) {
+                  throw new Error('当前会话尚未就绪，请稍后重试。');
+                }
+                setPendingBySession(previous => ({ ...previous, [target]: { text: message } }));
+                try {
+                  const next = await api.createRun(target, message, preferences);
+                  upsertRun(next);
+                  if (activeSessionRef.current === target && window.history.state?.inspectorRun === inspectedRun.id) {
+                    openInspector(next.id, true);
+                  }
+                  void refreshSessions();
+                } finally {
+                  clearPending(target);
+                }
+              }} />
             <RunBudget budget={inspectedRun.budget} />
             <RuleSources events={events[inspectedRun.id] || []} />
             <div className="my-3 grid">

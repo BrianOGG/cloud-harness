@@ -23,3 +23,14 @@
 :root[data-theme='dark'] .diff-remove { color: #efb5b2; background: #442c2e; }
 .changes-confirm p { margin: 0 0 6px; }
 .run-changes [role='alert'] { color: var(--text); font-weight: 550; }
+.line-review { margin-block: 8px; }
+.line-review fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.line-review legend { font-weight: 600; padding: 0 0 6px; }
+.line-review label { display: grid; gap: 3px; min-width: 0; color: var(--text-secondary); }
+.line-review-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 6px; }
+.line-review :is(select, textarea) { width: 100%; min-width: 0; background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px; padding: 5px 7px; }
+.line-review select { font: 12px/1.4 var(--mono); }
+.line-review textarea { resize: vertical; font: inherit; }
+.line-review-actions { display: flex; gap: 6px; margin-top: 6px; }
+.line-review-actions button[type=submit]:enabled { color: var(--surface); background: var(--text); }
+.changes-detail [data-reviewed=true] { text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
