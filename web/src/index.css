@@ -81,6 +81,7 @@ body {
   user-select: none;
 }
 button, input, textarea, select { color: inherit; font: inherit; }
+button, summary { font-weight: 500; letter-spacing: -.015em; }
 button, select, input[type='checkbox'], input[type='radio'] { accent-color: var(--primary); }
 button, summary { -webkit-tap-highlight-color: transparent; }
 button, a, summary {
