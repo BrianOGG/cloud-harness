@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -87,6 +88,13 @@ func TestRecoverExpiredOnlyUsesOwnedWorkspaces(t *testing.T) {
 		add(m, "legacy")
 		if m != local {
 			continue
+		}
+		for _, mode := range []string{"run", "session"} {
+			missing := add(m, mode)
+			// The user removed this fixture's checkout while a run was stranded.
+			if err := os.Rename(missing.WorktreePath, missing.WorktreePath+".away"); err != nil {
+				t.Fatal(err)
+			}
 		}
 		want := []string{shared.ID, perRun.ID, session.ID, delegate.ID}
 		got, err := local.RecoverExpired(ctx)

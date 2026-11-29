@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"path/filepath"
 	"strings"
 	"time"
@@ -840,6 +841,12 @@ func (m *Manager) recoverExpired(ctx context.Context, includeLegacy bool) ([]sto
 			if domain.IsCode(err, domain.CodeLease) {
 				continue
 			}
+			// Another checkout may be busy or no longer available. Keep the
+			// run pending so it can be recovered after its checkout is repaired.
+			if !includeLegacy && binding.WorktreePath != "" && domain.IsCode(err, domain.CodeConflict) {
+				log.Printf("deferring recovery for unavailable worktree on run %s", r.ID)
+				continue
+			}
 			return recovered, err
 		}
 		recovered = append(recovered, got)
@@ -884,6 +891,13 @@ func (m *Manager) expiredRunBinding(ctx context.Context, run storage.Run, root, 
 	if owner != binding.SessionID {
 		info := worktree.Info{RunID: owner, Path: binding.WorktreePath, BaseSHA: binding.WorktreeBaseSHA, Branch: binding.WorktreeBranch}
 		if err := worktree.CheckRetained(ctx, root, info); err != nil {
+			if ctx.Err() != nil {
+				return binding, false, ctx.Err()
+			}
+			if !includeLegacy {
+				log.Printf("deferring recovery for unavailable worktree on run %s", run.ID)
+				return binding, false, nil
+			}
 			return binding, false, err
 		}
 	}
