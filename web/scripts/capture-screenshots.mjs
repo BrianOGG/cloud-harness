@@ -101,12 +101,15 @@ async function checkObservation() {
     };
   });
   const number = (value) => value.toLocaleString('zh-CN');
-  const cost = stats.usage.cost === null ? (stats.model_calls ? '未配置价格' : '暂无用量') : new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'USD', maximumFractionDigits: 4 }).format(stats.usage.cost);
+  const cost = !stats.model_calls ? '暂无用量' : stats.usage.cost === null ? '费用未知' : new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'USD', maximumFractionDigits: 4 }).format(stats.usage.cost);
+  const measured = stats.usage.cache_reported_input_tokens;
+  const cache = measured > 0 ? `${(stats.usage.cached_tokens / measured * 100).toFixed(1)}% 缓存命中${measured < stats.usage.input_tokens ? '（已报告用量）' : ''}`
+    : stats.usage.cache_reported || stats.usage.cached_tokens > 0 ? `已报告缓存命中 ${number(stats.usage.cached_tokens)} tokens` : '未报告缓存命中率';
   assert.deepEqual(actual.metrics, [number(stats.sessions), number(stats.active_runs), number(stats.model_calls), cost]);
   assert.deepEqual(actual.notes, [
     `${number(stats.runs)} 次运行 · ${number(stats.events)} 个持久事件`, `${number(stats.failed_runs)} 次失败运行`,
     `${number(stats.usage.input_tokens)} 输入 · ${number(stats.usage.output_tokens)} 输出 tokens`,
-    `${(stats.usage.cache_hit_rate * 100).toFixed(1)}% 缓存命中`,
+    cache,
   ]);
   assert.deepEqual(actual.budget, [`模型 ${number(stats.budget.model_used)} / ${number(stats.budget.model_max)}`, `工具 ${number(stats.budget.tool_used)} / ${number(stats.budget.tool_max)}`]);
   assert.deepEqual(actual.policy, [stats.policy.allow, stats.policy.ask, stats.policy.deny].map(number));
@@ -299,13 +302,18 @@ try {
   });
   assert.equal(rendered.steps[rendered.steps.length - 1].title, '子任务');
   const runView = await serveJSON(`/v1/runs/${approvalRun}`);
+  const budget = runView.budget;
+  const usd = value => `$${value.toFixed(value > 0 && value < 0.01 ? 4 : 2)}`;
+  const costUsed = budget.priced_model_calls || budget.used_cost_usd ? usd(budget.used_cost_usd) : budget.used_model_calls ? '费用未知' : '暂无用量';
   assert.deepEqual(rendered.budget, [
     `${runView.budget.used_model_calls} / ${runView.budget.max_model_calls}`, `${runView.budget.used_tool_calls} / ${runView.budget.max_tool_calls}`,
     `${runView.budget.used_script_calls} / ${runView.budget.max_script_calls}`, `${runView.budget.used_child_runs} / ${runView.budget.max_child_runs}`,
+    `${(budget.used_input_tokens + budget.used_output_tokens).toLocaleString('en-US')} / ${budget.max_tokens ? budget.max_tokens.toLocaleString('en-US') : '不限'}`,
+    `${costUsed} / ${budget.max_cost_usd ? usd(budget.max_cost_usd) : '不限'}`,
   ]);
   console.log(`run details match real serve: ${traceSteps.length} steps, ${runTrace.run.children.length} child run, tools ${workTools.join(', ')}`);
   await captureScreen(view, 'chat');
-  await driver.findElement(By.css('.inspector [role="tab"]:nth-child(2)')).click();
+  await driver.findElement(By.css('.inspector [role="radiogroup"] [value="events"]')).click();
   await waitFor('.inspector .events li');
   const eventTypes = await driver.executeScript(() => [...document.querySelectorAll('.inspector .events summary strong')].map((node) => node.textContent));
   assert.ok(eventTypes.includes('run.created') && eventTypes.includes('run.completed') && eventTypes.includes('child.finished'), eventTypes.join(','));

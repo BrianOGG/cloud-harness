@@ -123,6 +123,30 @@ final class Helper {
 
     private var active: Bool { !stopping && !reported && launched && process.isRunning }
 
+    // The caller serializes workspace selections. An idle reply has already
+    // reserved shutdown inside the helper, so no run can start in the gap.
+    enum SwitchState { case idle, busy, unavailable }
+    func prepareSwitch(_ completion: @escaping (SwitchState) -> Void) {
+        guard active, verified else { completion(.unavailable); return }
+        do {
+            try stdinPipe.fileHandleForWriting.write(contentsOf: Data([63])) // "?"
+        } catch {
+            completion(.unavailable)
+            return
+        }
+        let output = stdoutPipe.fileHandleForReading
+        DispatchQueue.global(qos: .userInitiated).async {
+            let reply = Self.firstLine(from: output).flatMap { String(data: $0, encoding: .utf8) }
+            DispatchQueue.main.async {
+                switch reply {
+                case "idle": completion(.idle)
+                case "busy": completion(.busy)
+                default: completion(.unavailable)
+                }
+            }
+        }
+    }
+
     private func verify(origin: HelperOrigin, token: String, ready: @escaping () -> Void) {
         let endpoint = origin.url.appendingPathComponent("v1/sessions")
         let config = URLSessionConfiguration.ephemeral

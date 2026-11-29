@@ -288,6 +288,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 
 type sessionView struct {
 	ID              string           `json:"id"`
+	Title           string           `json:"title,omitempty"`
 	CreatedAt       time.Time        `json:"created_at"`
 	UpdatedAt       time.Time        `json:"updated_at"`
 	RunCount        int              `json:"run_count"`
@@ -304,7 +305,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	out := make([]sessionView, 0, len(sessions))
 	for _, session := range sessions {
 		out = append(out, sessionView{
-			ID: session.ID, CreatedAt: session.CreatedAt, UpdatedAt: session.UpdatedAt,
+			ID: session.ID, Title: session.Title, CreatedAt: session.CreatedAt, UpdatedAt: session.UpdatedAt,
 			RunCount: session.RunCount, LatestRunStatus: session.LatestRunStatus, LatestRunAt: session.LatestRunAt,
 		})
 	}
@@ -499,6 +500,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 	sub.Replayed()
 	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Harness-Replay-End", "comment")
 	w.Header().Set("Cache-Control", "no-cache")
 	for _, ev := range events {
 		if err := trace.WriteSSE(w, ev); err != nil {
@@ -523,9 +525,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	// not may have ended since the replay above, with its last text and
 	// events queued for this subscriber in the meantime.
 	if domain.TerminalRun(run.Status) && !s.Manager.Executing(id) {
-		if err := live.catchUp(r.Context()); err == nil {
-			flushSSE(w)
-		}
+		live.finish(r.Context())
 		return
 	}
 	if r.Context().Done() == nil {
@@ -695,10 +695,17 @@ func (l *liveStream) ended(ctx context.Context) bool {
 	if !domain.TerminalRun(run.Status) || (l.executing != nil && l.executing(l.runID)) {
 		return false
 	}
+	l.finish(ctx)
+	return true
+}
+
+func (l *liveStream) finish(ctx context.Context) {
 	if err := l.catchUp(ctx); err == nil {
+		// A comment lets a reader distinguish clean completion from a proxy
+		// disconnect between complete event frames without adding an audit event.
+		_, _ = io.WriteString(l.w, ": replay-complete\n\n")
 		flushSSE(l.w)
 	}
-	return true
 }
 
 // Notify wakes active SSE subscribers for runID so they check the event store.
@@ -840,22 +847,23 @@ func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
 }
 
 type view struct {
-	ID                string                   `json:"id"`
-	SessionID         string                   `json:"session_id"`
-	TurnID            string                   `json:"turn_id,omitempty"`
-	ParentID          string                   `json:"parent_id,omitempty"`
-	ApprovalMode      string                   `json:"approval_mode,omitempty"`
-	ReasoningEffort   string                   `json:"reasoning_effort,omitempty"`
-	Workspace         string                   `json:"workspace,omitempty"`
-	Status            domain.RunStatus         `json:"status"`
-	WaitReason        domain.WaitReason        `json:"wait_reason,omitempty"`
-	WaitKind          domain.WaitReason        `json:"wait_kind,omitempty"`
-	Question          string                   `json:"question,omitempty"`
-	PendingInvocation *agent.PendingInvocation `json:"pending_invocation,omitempty"`
-	Budget            domain.Budget            `json:"budget"`
-	FinalAnswer       string                   `json:"final_answer,omitempty"`
-	Error             *domain.Error            `json:"error,omitempty"`
-	Version           int64                    `json:"version"`
+	ID                 string                    `json:"id"`
+	SessionID          string                    `json:"session_id"`
+	TurnID             string                    `json:"turn_id,omitempty"`
+	ParentID           string                    `json:"parent_id,omitempty"`
+	ApprovalMode       string                    `json:"approval_mode,omitempty"`
+	ReasoningEffort    string                    `json:"reasoning_effort,omitempty"`
+	Workspace          string                    `json:"workspace,omitempty"`
+	Status             domain.RunStatus          `json:"status"`
+	WaitReason         domain.WaitReason         `json:"wait_reason,omitempty"`
+	WaitKind           domain.WaitReason         `json:"wait_kind,omitempty"`
+	Question           string                    `json:"question,omitempty"`
+	PendingInvocation  *agent.PendingInvocation  `json:"pending_invocation,omitempty"`
+	UnknownInvocations []agent.PendingInvocation `json:"unknown_invocations,omitempty"`
+	Budget             domain.Budget             `json:"budget"`
+	FinalAnswer        string                    `json:"final_answer,omitempty"`
+	Error              *domain.Error             `json:"error,omitempty"`
+	Version            int64                     `json:"version"`
 }
 
 func (s *Server) runView(ctx context.Context, run storage.Run) view {
@@ -890,6 +898,7 @@ func (s *Server) runView(ctx context.Context, run storage.Run) view {
 		if info, err := s.Manager.WaitInfo(ctx, run); err == nil {
 			v.Question = info.Question
 			v.PendingInvocation = info.PendingInvocation
+			v.UnknownInvocations = info.UnknownInvocations
 		}
 	}
 	return v

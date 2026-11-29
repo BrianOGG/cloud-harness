@@ -31,9 +31,10 @@ type PendingInvocation struct {
 
 // WaitInfo describes the pending wait state when a run is in WAITING.
 type WaitInfo struct {
-	Kind              domain.WaitReason  `json:"kind"`
-	Question          string             `json:"question,omitempty"`
-	PendingInvocation *PendingInvocation `json:"pending_invocation,omitempty"`
+	Kind               domain.WaitReason   `json:"kind"`
+	Question           string              `json:"question,omitempty"`
+	PendingInvocation  *PendingInvocation  `json:"pending_invocation,omitempty"`
+	UnknownInvocations []PendingInvocation `json:"unknown_invocations,omitempty"`
 }
 
 // Summary returns the same wait summary used by lifecycle notifications.
@@ -69,6 +70,17 @@ func (m *Manager) WaitInfo(ctx context.Context, run storage.Run) (WaitInfo, erro
 		return info, err
 	}
 	switch run.WaitReason {
+	case domain.WaitReconciliation:
+		// resumeReconcile applies the decision to UNKNOWN calls in the last batch.
+		if len(batches) > 0 {
+			for _, inv := range batches[len(batches)-1].Invocations {
+				if inv.Status == domain.InvUnknown {
+					info.UnknownInvocations = append(info.UnknownInvocations, PendingInvocation{
+						InvocationID: inv.ID, Tool: inv.Name, Arguments: inv.Arguments,
+					})
+				}
+			}
+		}
 	case domain.WaitUser:
 		for i := len(batches) - 1; i >= 0; i-- {
 			for _, inv := range batches[i].Invocations {

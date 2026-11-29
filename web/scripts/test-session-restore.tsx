@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import React, { act, StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
+import type { RunView } from '../src/api';
 
 // Mount the actual App and effects, without a browser or the acceptance DB.
 const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://fixture.invalid/ui/' });
@@ -10,11 +11,13 @@ for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event',
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+Object.assign(globalThis, { CSS: { escape: (id: string) => id.replace(/[^\w-]/g, '\\$&') } });
 Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
 dom.window.HTMLElement.prototype.scrollIntoView = () => {};
 const { createRoot } = await import('react-dom/client');
 const { flushSync } = await import('react-dom');
 const { default: App } = await import('../src/App');
+const { api } = await import('../src/api');
 
 const key = 'cloud-harness.web-session';
 const id = 'ses_saved';
@@ -55,6 +58,7 @@ async function unmount() {
 async function reset() {
   await unmount();
   localStorage.clear();
+  window.history.replaceState(null, '', '/ui/');
   seen.length = 0;
   runsStatus = messagesStatus = 200;
   runError = 'record not found';
@@ -62,7 +66,170 @@ async function reset() {
   releaseSessions = undefined;
 }
 
+async function click(selector: string) {
+  const button = container.querySelector<HTMLButtonElement>(selector);
+  assert.ok(button && !button.disabled, selector);
+  await act(async () => { button.click(); });
+}
+
+async function enter(selector: string, value: string) {
+  const node = container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+  const proto = node.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(node, value);
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
 try {
+  await test('sessions distinguish first load, failure, retry, stored title search and selected route', async t => {
+    await reset();
+    const list = t.mock.method(api, 'listSessions', () => new Promise(() => {}));
+    await mount();
+    assert.match(container.querySelector('.sidebar-empty')!.textContent!, /正在加载/);
+    await unmount();
+    list.mock.mockImplementation(async () => { throw new Error('network unavailable'); });
+    await mount();
+    assert.match(container.querySelector('.sidebar [role=alert]')!.textContent!, /network unavailable/);
+    list.mock.mockImplementation(async () => [{ ...session, title: '服务器保存的首句' }]);
+    await click('.sidebar-empty button');
+    await enter('input[type=search]', '保存的首句');
+    await click('[data-session-id]');
+    assert.equal(window.location.search, '?session=' + id);
+    assert.equal(container.querySelector('[data-session-id]')?.getAttribute('aria-current'), 'page');
+    await click('.new-chat');
+    assert.equal(window.location.search, '');
+    await act(async () => {
+      const popped = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+      window.history.back();
+      await popped;
+    });
+    assert.equal(container.querySelector('[data-session-id]')?.getAttribute('aria-current'), 'page');
+    assert.match(container.querySelector('h1')!.textContent!, /服务器保存的首句/);
+  });
+
+  await test('a recovered credential opens the notified question and posts only to that run', async t => {
+    await reset();
+    window.history.replaceState(null, '', '/ui/?run=question_a');
+    const question = {
+      id: 'question_a', session_id: id, turn_id: 'turn_a', status: 'WAITING', wait_reason: 'USER',
+      question: '第一条问题', budget: { used_tool_calls: 0 }, version: 1, created_at: session.created_at, updated_at: session.updated_at,
+    } as RunView;
+    const later = { ...question, id: 'question_b', turn_id: 'turn_b', question: '第二条问题' };
+    t.mock.method(api, 'getRun', async (runId: string) => {
+      if (!localStorage.getItem('cloud-harness.http-token')) throw new Error('401');
+      return runId === question.id ? question : later;
+    });
+    t.mock.method(api, 'listRuns', async () => [question, later]);
+    t.mock.method(api, 'streamEvents', async (_id: string, _seq: number, _cb: unknown, signal: AbortSignal) => {
+      if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+    });
+    const respond = t.mock.method(api, 'respond', async (runId: string) => {
+      const target = runId === later.id ? later : question;
+      if (target === question) target.status = 'COMPLETED';
+      return { ...target, version: 2 };
+    });
+    await mount();
+    assert.match(container.querySelector('.flash')!.textContent!, /401/);
+    await click('.sidebar-foot .nav-item');
+    const connectionTab = [...container.querySelectorAll<HTMLButtonElement>('[role=radio]')].find(el => el.textContent === '服务连接')!;
+    await act(async () => { connectionTab.click(); });
+    await enter('#host-token', 'fixture');
+    await act(async () => {
+      container.querySelector('.host-credential-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    assert.equal(window.location.hash, '');
+    assert.equal(localStorage.getItem(key), id);
+    assert.equal(container.querySelector('textarea')?.placeholder, '回答问题…');
+    Object.assign(dom.window.HTMLDialogElement.prototype, {
+      show() { this.open = true; }, close() { this.open = false; },
+    });
+    await click('.current-run[data-run-id="question_b"] .question-hint button');
+    await enter('textarea', '给第二条问题的回答');
+    await click('.turn[data-run-id="question_b"] [aria-label="运行详情"]');
+    await act(async () => {
+      const popped = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+      container.querySelector<HTMLButtonElement>('[aria-label="关闭运行详情"]')!.click();
+      await popped;
+    });
+    await click('.composer button[aria-label="发送"]');
+    assert.deepEqual(respond.mock.calls[0].arguments, [later.id, { answer: '给第二条问题的回答' }]);
+    await enter('textarea', '给第一条问题的回答');
+    await click('.composer button[aria-label="发送"]');
+    assert.deepEqual(respond.mock.calls[1].arguments, [question.id, { answer: '给第一条问题的回答' }]);
+    // The remaining question belongs to another run. Even after the target
+    // finishes and only B is waiting, this notification must not answer B.
+    assert.notEqual(container.querySelector('textarea')?.placeholder, '回答问题…');
+    await unmount();
+  });
+
+  await test('desktop commands invoke the same session, settings and sidebar navigation', async () => {
+    await reset();
+    localStorage.setItem(key, id);
+    await mount();
+    const command = async (detail: string) => act(async () => {
+      window.dispatchEvent(new dom.window.CustomEvent('workspace-command', { detail }));
+    });
+    await command('settings');
+    assert.equal(window.location.hash, '#settings');
+    await command('new-chat');
+    assert.equal(window.location.hash, '');
+    assert.equal(window.location.search, '');
+    assert.equal(localStorage.getItem(key), null);
+    await command('sidebar');
+    assert.ok(container.querySelector('[aria-label="展开侧栏"]'));
+  });
+
+  await test('failed preference load can be retried in the selected conversation', async t => {
+    await reset();
+    localStorage.setItem(key, id);
+    const load = t.mock.method(api, 'getPreferences', async () => { throw new Error('temporarily unavailable'); });
+    await mount();
+    assert.equal(container.querySelector<HTMLButtonElement>('[aria-label="审批模式"]')!.disabled, true);
+    load.mock.mockImplementation(async () => ({ model_id: 'default', approval_mode: 'ask' }));
+    await click('.flash .ghost-button');
+    assert.equal(container.querySelector<HTMLButtonElement>('[aria-label="审批模式"]')!.disabled, false);
+    assert.equal(container.querySelector('.flash'), null);
+  });
+
+  await test('system appearance follows changes and sends the explicit intent to the native shell', async t => {
+    await reset();
+    let dark = false;
+    const changes = new dom.window.EventTarget();
+    t.mock.method(window, 'matchMedia', (query: string) => ({
+      get matches() { return dark && query.includes('color-scheme'); },
+      addEventListener: changes.addEventListener.bind(changes), removeEventListener: changes.removeEventListener.bind(changes),
+    }));
+    const choices: string[] = [];
+    Object.defineProperty(window, 'webkit', { configurable: true, value: { messageHandlers: { workspaceTheme: { postMessage: (value: string) => choices.push(value) } } } });
+    await mount();
+    assert.equal(localStorage.getItem('cloud-harness.web-theme'), 'system');
+    await act(async () => { dark = true; changes.dispatchEvent(new Event('change')); });
+    assert.equal(document.documentElement.dataset.theme, 'dark');
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="外观"]')!;
+    await act(async () => { select.value = 'light'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    assert.equal(document.documentElement.dataset.theme, 'light');
+    assert.equal(choices.at(-1), 'light');
+    await unmount();
+    Reflect.deleteProperty(window, 'webkit');
+  });
+
+  await test('mobile sidebar uses a modal, handles cancel and restores opener focus', async t => {
+    await reset();
+    t.mock.method(window, 'matchMedia', (query: string) => ({ matches: query.includes('860px'), addEventListener() {}, removeEventListener() {} }));
+    Object.assign(dom.window.HTMLDialogElement.prototype, {
+      showModal() { this.open = true; }, close() { this.open = false; },
+    });
+    await mount();
+    await click('[aria-label="展开侧栏"]');
+    const drawer = container.querySelector<HTMLDialogElement>('dialog.sidebar')!;
+    assert.equal(drawer.open, true);
+    assert.equal(document.activeElement, drawer.querySelector('[type=search]'));
+    await act(async () => { drawer.dispatchEvent(new Event('cancel', { cancelable: true })); });
+    assert.equal(drawer.open, false);
+    assert.equal(document.activeElement, container.querySelector('[aria-label="展开侧栏"]'));
+    await unmount();
+  });
   await test('App saves the selected session during the click, before a refresh can outrun effects', async () => {
     await reset();
     await mount();

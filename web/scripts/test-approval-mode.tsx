@@ -33,25 +33,27 @@ async function selectFullAuto() {
 const confirmation = () => container.querySelector<HTMLDialogElement>('dialog')!;
 const enable = () => confirmation().querySelector<HTMLButtonElement>('.primary')!;
 const expectedModes = [
-  { id: 'ask', label: '按策略确认', path: 'M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01' },
-  { id: 'safe', label: '读取自动', path: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z' },
-  { id: 'workspace-write', label: '工作区自动', path: 'M13.4 14.6 17 11l1.6 1.6-3.6 3.6H13.4z' },
-  { id: 'full-auto', label: '完全自主', path: 'M13 2 3 14h9l-1 8 10-12h-9l1-8z' },
+  { id: 'ask', label: '按策略确认', icon: 'lucide-circle-help' },
+  { id: 'safe', label: '读取自动', icon: 'lucide-eye' },
+  { id: 'workspace-write', label: '工作区自动', icon: 'lucide-folder-pen' },
+  { id: 'full-auto', label: '完全自主', icon: 'lucide-zap' },
 ];
 function assertTrigger(mode: string) {
   const expected = expectedModes.find((item) => item.id === mode)!;
   assert.equal(trigger().textContent, expected.label);
   assert.equal(trigger().dataset.mode, mode);
   assert.equal(trigger().title, expected.label + ' · 下一轮生效');
-  const icon = trigger().querySelector('svg')!;
+  assertIcon(trigger().querySelector('svg'), expected.icon);
+}
+function assertIcon(icon: Element | null, className: string) {
   assert.ok(icon);
+  assert.ok(icon.classList.contains(className));
   assert.equal(icon.getAttribute('aria-hidden'), 'true');
-  assert.equal(icon.getAttribute('viewBox'), '0 0 24 24');
+  assert.equal(icon.getAttribute('focusable'), 'false');
+  assert.equal(icon.getAttribute('width'), '14');
+  assert.equal(icon.getAttribute('height'), '14');
   assert.equal(icon.getAttribute('stroke'), 'currentColor');
-  assert.equal(icon.getAttribute('stroke-width'), '2');
-  assert.equal(icon.getAttribute('stroke-linecap'), 'round');
-  assert.equal(icon.getAttribute('stroke-linejoin'), 'round');
-  assert.ok([...icon.querySelectorAll('path')].some((path) => path.getAttribute('d') === expected.path));
+  assert.equal(icon.getAttribute('stroke-width'), '1.75');
 }
 
 try {
@@ -69,13 +71,10 @@ try {
     assert.doesNotMatch(approvalWaitReason(), /应自动放行|已自动执行|模式未记录/);
   });
   await test('四种模式显示对应的图标和短名称，title 提示下一轮生效', async () => {
-    const icons = new Set<string>();
     for (const mode of expectedModes) {
       await mount(mode.id);
       assertTrigger(mode.id);
-      icons.add(trigger().querySelector('svg')!.innerHTML);
     }
-    assert.equal(icons.size, 4);
   });
   await test('菜单横排展示模式图标、四种短名称和当前选中勾', async () => {
     await mount();
@@ -91,8 +90,7 @@ try {
     for (const [index, option] of [...container.querySelectorAll<HTMLButtonElement>('.mode-option')].entries()) {
       const expected = expectedModes[index];
       assert.equal(option.dataset.mode, expected.id);
-      assert.equal(option.firstElementChild?.tagName.toLowerCase(), 'svg');
-      assert.ok([...option.firstElementChild!.querySelectorAll('path')].some((path) => path.getAttribute('d') === expected.path));
+      assertIcon(option.firstElementChild, expected.icon);
       assert.equal(option.getAttribute('aria-pressed'), String(index === 0));
       assert.equal(option.querySelectorAll('svg').length, index === 0 ? 2 : 1);
     }
@@ -159,10 +157,14 @@ try {
   await test('键盘退出、外点关闭与禁用状态保持可用', async () => {
     changed.length = 0;
     await mount('safe'); await open();
+    assert.equal(container.querySelector('.approval-mode-popover')?.getAttribute('data-opened-by'), 'keyboard');
+    assert.equal(document.activeElement, container.querySelector('[aria-pressed="true"]'));
     await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     assert.equal(container.querySelector('.approval-mode-popover'), null);
     assert.equal(document.activeElement, trigger());
-    await open();
+    await act(async () => { trigger().dispatchEvent(new dom.window.MouseEvent('click', { detail: 1, bubbles: true })); });
+    assert.equal(container.querySelector('.approval-mode-popover')?.getAttribute('data-opened-by'), 'pointer');
+    assert.equal(document.activeElement, trigger());
     await act(async () => { document.getElementById('outside')!.dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true })); });
     assert.equal(container.querySelector('.approval-mode-popover'), null);
     await mount('workspace-write', true); await open();

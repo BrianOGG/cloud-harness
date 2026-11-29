@@ -5,6 +5,7 @@ export interface HarnessEvent {
 }
 
 export class EventStreamDecoder {
+  replayComplete = false;
   private readonly decoder = new TextDecoder();
   private line = '';
   private ignoreNextLF = false;
@@ -18,6 +19,10 @@ export class EventStreamDecoder {
 
   finish(): HarnessEvent[] {
     return this.consume(this.decoder.decode());
+  }
+
+  get incomplete(): boolean {
+    return Boolean(this.line || this.type || this.seq || this.data.length);
   }
 
   private consume(text: string): HarnessEvent[] {
@@ -48,7 +53,9 @@ export class EventStreamDecoder {
       return;
     }
 
-    if (this.line.startsWith('id:')) {
+    if (this.line === ': replay-complete') {
+      this.replayComplete = true;
+    } else if (this.line.startsWith('id:')) {
       const value = this.line.slice(3).trim();
       if (/^\d+$/.test(value)) this.seq = Number(value);
     } else if (this.line.startsWith('event:')) {

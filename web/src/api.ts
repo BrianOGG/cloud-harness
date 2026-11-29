@@ -26,6 +26,7 @@ export interface Budget {
   reasoning_reported?: boolean;
   max_cost_usd?: number;
   used_cost_usd?: number;
+  priced_model_calls?: number;
 }
 
 export interface BudgetExtension {
@@ -62,6 +63,7 @@ export interface RunView {
   wait_kind?: string;
   question?: string;
   pending_invocation?: PendingInvocation;
+  unknown_invocations?: PendingInvocation[];
   budget: Budget;
   final_answer?: string;
   error?: { code?: string; message?: string };
@@ -72,6 +74,7 @@ export interface RunView {
 
 export interface SessionView {
   id: string;
+  title?: string;
   created_at: string;
   updated_at: string;
   run_count: number;
@@ -165,6 +168,8 @@ export interface StatsView {
     output_tokens: number;
     cached_tokens: number;
     cache_hit_rate: number;
+    cache_reported?: boolean;
+    cache_reported_input_tokens?: number;
     cost: number | null;
   };
   budget: { model_used: number; model_max: number; tool_used: number; tool_max: number };
@@ -281,7 +286,7 @@ export const api = {
       body: JSON.stringify(extension),
     }),
   cancel: (runId: string) => req<RunView>(`/v1/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' }),
-  getTrace: (runId: string) => req<TraceView>(`/v1/runs/${encodeURIComponent(runId)}/trace`),
+  getTrace: (runId: string, signal?: AbortSignal) => req<TraceView>(`/v1/runs/${encodeURIComponent(runId)}/trace`, { signal }),
   // One short read of the persistent events after `after`. serve keeps the
   // stream of a live run open, so the read stops at the first complete block
   // or after 750 ms.
@@ -316,10 +321,14 @@ export const api = {
   },
   // Follows the event stream until serve closes it or `signal` aborts, calling
   // `onEvent` for each block as it arrives. Stream deltas come through with seq 0.
-  streamEvents: async (runId: string, after: number, onEvent: (event: HarnessEvent) => void, signal: AbortSignal): Promise<void> => {
+  streamEvents: async (runId: string, after: number, onEvent: (event: HarnessEvent) => void, signal: AbortSignal,
+    options: { onOpen?: () => void; requireComplete?: boolean } = {}): Promise<void> => {
     const response = await eventsRequest(runId, after, signal);
     if (!response.ok) throw eventsError(response);
+    options.onOpen?.();
+    const expectMarker = options.requireComplete && response.headers.get('X-Harness-Replay-End') === 'comment';
     if (!response.body) {
+      if (expectMarker) throw new Error('事件传输中断');
       parseEventStream(await response.text()).forEach(onEvent);
       return;
     }
@@ -330,6 +339,7 @@ export const api = {
         const { done, value } = await reader.read();
         if (done) {
           decoder.finish().forEach(onEvent);
+          if ((expectMarker && !decoder.replayComplete) || (options.requireComplete && decoder.incomplete)) throw new Error('事件传输中断');
           break;
         }
         decoder.push(value).forEach(onEvent);

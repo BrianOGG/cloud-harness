@@ -6,6 +6,7 @@ import './ProjectMemory.css';
 import './SkillInput.css';
 import './SkillSettings.css';
 import './RunChanges.css';
+import './controls.css';
 import App from './App.tsx';
 
 createRoot(document.getElementById('root')!).render(

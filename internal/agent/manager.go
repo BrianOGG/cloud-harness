@@ -93,6 +93,7 @@ type Manager struct {
 	cancelOwner *Manager
 
 	bgMu     sync.Mutex
+	bgActive int // includes accepted work before its run ID is available
 	bgClosed bool
 	bgRuns   map[string]struct{}
 	bgWG     sync.WaitGroup

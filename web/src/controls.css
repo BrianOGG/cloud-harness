@@ -1,0 +1,28 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+.segmented-control {
+  @apply inline-flex min-w-0 items-center gap-0.5 rounded-[9px] p-0.5 align-middle;
+  background: var(--surface-muted);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 7%);
+}
+
+.segmented-control .segment {
+  @apply relative isolate inline-flex h-7 flex-1 cursor-pointer items-center justify-center whitespace-nowrap rounded-[7px] border-0 bg-transparent px-2.5 text-[13px] font-medium leading-none tracking-tight;
+  color: var(--text-secondary);
+  transition: color 140ms, background-color 140ms, scale 140ms;
+}
+
+.segment:hover { background-color: var(--hover); }
+.segment:active { scale: .98; }
+.segment[data-state="checked"] { color: #171717; }
+.segment-thumb {
+  @apply pointer-events-none absolute inset-0 rounded-[7px] bg-white;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 11%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .segmented-control .segment { transition: none; }
+  .segment:active { scale: 1; }
+}

@@ -98,6 +98,16 @@ func TestReconciliationDecisionsOverHTTP(t *testing.T) {
 			if err := db.SaveBatch(ctx, batch); err != nil {
 				t.Fatal(err)
 			}
+			current, err := httpServer.Client().Get(httpServer.URL + "/v1/runs/" + run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var waiting agent.WaitInfo
+			err = json.NewDecoder(current.Body).Decode(&waiting)
+			_ = current.Body.Close()
+			if err != nil || len(waiting.UnknownInvocations) != 1 || waiting.UnknownInvocations[0].InvocationID != invocation.ID || waiting.UnknownInvocations[0].Tool != invocation.Name {
+				t.Fatalf("reconciliation context: %+v, %v", waiting, err)
+			}
 
 			body := `{"decision":"` + test.decision + `"}`
 			response, err := httpServer.Client().Post(httpServer.URL+"/v1/runs/"+run.ID+"/responses?wait=1", "application/json", strings.NewReader(body))
@@ -139,16 +149,15 @@ func TestReconciliationDecisionsOverHTTP(t *testing.T) {
 
 func buttonDecision(t *testing.T, source, label string) string {
 	t.Helper()
-	labelIndex := strings.Index(source, ">"+label+"</button>")
+	labelIndex := strings.Index(source, ">"+label+"</Button>")
 	if labelIndex < 0 {
 		t.Fatalf("could not find %q button in Chat.tsx", label)
 	}
-	buttonStart := strings.LastIndex(source[:labelIndex], "<button")
-	buttonEnd := strings.Index(source[labelIndex:], "</button>")
-	if buttonStart < 0 || buttonEnd < 0 {
+	buttonStart := strings.LastIndex(source[:labelIndex], "<Button ")
+	if buttonStart < 0 {
 		t.Fatalf("could not isolate %q button in Chat.tsx", label)
 	}
-	button := source[buttonStart : labelIndex+buttonEnd]
+	button := source[buttonStart:labelIndex]
 	match := regexp.MustCompile(`decision:\s*'([^']+)'`).FindStringSubmatch(button)
 	if len(match) != 2 {
 		t.Fatalf("could not read decision payload from %q button", label)

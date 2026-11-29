@@ -66,6 +66,9 @@ func TestCustomProviderStorePersistsPrivateKeyWithoutEcho(t *testing.T) {
 	if err != nil || saved.APIKey != input.APIKey {
 		t.Fatal("key did not survive reopening")
 	}
+	if key, err := saved.SavedKeyForBase("https://example.invalid:8443"); err == nil || key != "" {
+		t.Fatal("saved key must stay bound to its origin")
+	}
 	stat, err := os.Stat(filepath.Join(store.Directory, "compatible-providers.json"))
 	if err != nil || stat.Mode().Perm() != 0o600 {
 		t.Fatal("provider file must have mode 0600")
@@ -100,6 +103,35 @@ func TestCustomProviderURLValidation(t *testing.T) {
 		if _, err := store.Save(CustomProvider{ID: "ok", Name: "OK", Model: "test", BaseURL: endpoint, APIKey: "test-only"}); err != nil {
 			t.Errorf("rejected URL %q: %v", endpoint, err)
 		}
+	}
+}
+
+func TestProviderOrigin(t *testing.T) {
+	for _, tc := range []struct{ base, want string }{
+		{"https://EXAMPLE.invalid/catalog", "https://example.invalid:443"},
+		{"https://example.invalid:443/v1", "https://example.invalid:443"},
+		{"https://example.invalid:8443", "https://example.invalid:8443"},
+		{"http://localhost", "http://localhost:80"},
+		{"https://localhost", "https://localhost:443"},
+		{"http://[0:0:0:0:0:0:0:1]:9000/v1", "http://[::1]:9000"},
+		{"", ""},
+	} {
+		if got := providerOrigin(tc.base); got != tc.want {
+			t.Errorf("providerOrigin(%q) = %q, want %q", tc.base, got, tc.want)
+		}
+	}
+}
+
+func TestEditKeylessProvider(t *testing.T) {
+	store := CustomProviderStore{Directory: t.TempDir()}
+	p := CustomProvider{ID: "local", Name: "local", Model: "chat", BaseURL: "http://localhost:11001"}
+	if err := store.write(customProviderFile{Providers: []CustomProvider{p}}); err != nil {
+		t.Fatal(err)
+	}
+	p.BaseURL = "http://localhost:11002"
+	got, err := store.Save(p)
+	if err != nil || got.HasAPIKey || got.BaseURL != p.BaseURL {
+		t.Fatal("editing a keyless record must preserve keyless operation", err)
 	}
 }
 

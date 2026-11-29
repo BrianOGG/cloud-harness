@@ -84,6 +84,17 @@ Object.defineProperty(globalThis, 'fetch', {
 });
 await api.streamEvents('run_test', 1, (event) => truncatedEvents.push(event), new AbortController().signal);
 assert.deepEqual(truncatedEvents, []);
+await assert.rejects(api.streamEvents('run_test', 1, () => {}, new AbortController().signal, { requireComplete: true }), /事件传输中断/);
+for (const end of ['', ': replay-complete\n\n']) {
+  Object.defineProperty(globalThis, 'fetch', { configurable: true, value: async () => new Response(firstFrame + end, {
+    headers: { 'X-Harness-Replay-End': 'comment' },
+  }) });
+  const log: HarnessEvent[] = [];
+  const read = api.streamEvents('run_test', 0, event => log.push(event), new AbortController().signal, { requireComplete: true });
+  if (end) await read;
+  else await assert.rejects(read, /事件传输中断/);
+  assert.deepEqual(log.map(event => event.seq), [1]);
+}
 
 const originalSetTimeout = window.setTimeout;
 window.setTimeout = ((callback: TimerHandler) => globalThis.setTimeout(callback, 10)) as typeof window.setTimeout;

@@ -435,11 +435,14 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// On Windows, SIGTERM also covers console close, logoff, and shutdown.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var desktopReady chan func() bool
 	if *desktop {
-		if err := configureDesktopHost(&cfg, stdin, stop); err != nil {
+		if err := configureDesktopHost(&cfg, stdin); err != nil {
 			_, _ = fmt.Fprintln(stderr, err)
 			return 1
 		}
+		desktopReady = make(chan func() bool, 1)
+		go watchDesktopParent(stdin, stdout, desktopReady, stop)
 	}
 	if err := cfg.ValidateBind(); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -497,6 +500,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}).NewHTTPServer(cfg.ListenAddr)
 	errCh := make(chan error, 1)
 	if *desktop {
+		desktopReady <- mgr.PrepareIdleShutdown
 		if err := json.NewEncoder(stdout).Encode(map[string]any{"protocol": 1, "url": "http://" + cfg.ListenAddr}); err != nil {
 			return 1
 		}

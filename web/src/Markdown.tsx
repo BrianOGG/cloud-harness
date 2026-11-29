@@ -16,7 +16,7 @@ interface CopyChoice { label: string; text: string }
 function CopyAction({ label, choices }: { label: string; choices: () => CopyChoice[] }) {
   const [options, setOptions] = useState<CopyChoice[]>([]);
   const [feedback, setFeedback] = useState('');
-  const group = useRef<HTMLDivElement>(null);
+  const group = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -46,7 +46,7 @@ function CopyAction({ label, choices }: { label: string; choices: () => CopyChoi
     timer.current = window.setTimeout(() => setFeedback(''), 2200);
   };
 
-  return <div className="copy-action" ref={group} onKeyDown={event => {
+  return <span className="copy-action" ref={group} onKeyDown={event => {
     if (options.length && event.key === 'Escape') {
       event.stopPropagation();
       setOptions([]);
@@ -65,10 +65,24 @@ function CopyAction({ label, choices }: { label: string; choices: () => CopyChoi
         }
       }}><Icon name={feedback === '已复制' ? 'check' : 'copy'} size={14} /></button>
     <span className="copy-feedback" role="status">{feedback}</span>
-    {options.length > 0 && <div className="copy-options" role="group" aria-label="选择复制内容">
+    {options.length > 0 && <span className="copy-options" role="group" aria-label="选择复制内容">
       {options.map(option => <button type="button" key={option.label} onClick={() => void copy(option.text)}>{option.label}</button>)}
-    </div>}
-  </div>;
+    </span>}
+  </span>;
+}
+
+function ReplyLink({ href, children }: { href?: string; children?: ReactNode }) {
+  if (!href) return <>{children}</>;
+  // The desktop host loads same-origin links in the current workspace window.
+  // Only external web/mail links should navigate. Keep file references copyable.
+  const url = document.createElement('a');
+  url.href = href;
+  if (url.protocol === 'mailto:' || (['https:', 'http:'].includes(url.protocol) && url.origin !== window.location.origin)) {
+    return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
+  }
+  return <span data-copy-path={href}>{children}
+    {plainText(children) !== href && <> <code>{href}</code></>}
+  </span>;
 }
 
 function CodeBlock({ children, copy = true }: { children?: ReactNode; copy?: boolean }) {
@@ -99,7 +113,8 @@ export function Markdown({ text, copyReply = false }: { text: string; copyReply?
     }));
     const standalone = markdown.querySelector(':scope > .code-block:only-child');
     if (standalone && Array.from(markdown.childNodes).every(node => node === standalone || !node.textContent?.trim())) return blocks;
-    return [{ label: '完整回复', text }, ...blocks];
+    const paths = new Set(Array.from(markdown.querySelectorAll<HTMLElement>('[data-copy-path]'), el => el.dataset.copyPath!));
+    return [{ label: '完整回复', text }, ...blocks, ...Array.from(paths, path => ({ label: '路径 · ' + path, text: path }))];
   };
   return (
     <><div className="markdown" ref={body}>
@@ -107,7 +122,7 @@ export function Markdown({ text, copyReply = false }: { text: string; copyReply?
         remarkPlugins={[remarkGfm]}
         components={{
           pre: copyReply ? ReplyCodeBlock : CodeBlock,
-          a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>,
+          a: ReplyLink,
           table: ({ children }) => <div className="table-scroll"><table>{children}</table></div>,
         }}
       >

@@ -119,6 +119,9 @@ func TestMockRunOverHTTP(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, "/v1/runs/"+run.ID+"/events", nil)
 	h.ServeHTTP(rec, req)
 	body := rec.Body.String()
+	if rec.Header().Get("X-Harness-Replay-End") != "comment" || !strings.HasSuffix(body, ": replay-complete\n\n") {
+		t.Fatalf("terminal replay missing completion marker: %s", body)
+	}
 	if !strings.Contains(body, "id: 1\n") || !strings.Contains(body, "event: run.created") {
 		t.Fatalf("sse:\n%s", body)
 	}

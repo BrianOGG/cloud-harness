@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +46,53 @@ type CustomProviderInfo struct {
 	Models           []string            `json:"models"`
 	Catalog          []modelconfig.Model `json:"catalog"`
 	CatalogFetchedAt *time.Time          `json:"catalog_fetched_at,omitempty"`
+}
+
+// SavedKeyForBase permits path changes on a provider, but keeps its stored
+// credential bound to the original scheme, host and effective port.
+func (p CustomProvider) SavedKeyForBase(base string) (string, error) {
+	if p.APIKey == "" {
+		return "", nil
+	}
+	original, target := providerOrigin(p.BaseURL), providerOrigin(base)
+	if original == "" || original != target {
+		return "", domain.E(domain.CodeInvalidArgument, "服务来源已更改，请为新地址输入 API key")
+	}
+	return p.APIKey, nil
+}
+
+func providerOrigin(base string) string {
+	valid, err := modelconfig.NormalizeBaseURL(base)
+	if err != nil {
+		return ""
+	}
+	u, _ := url.Parse(valid)
+	host := u.Hostname()
+	if ip, err := netip.ParseAddr(host); err == nil {
+		host = ip.String()
+	} else {
+		// DNS is case insensitive for ASCII labels. Avoid folding distinct
+		// Unicode names together when deciding whether to reuse a credential.
+		host = strings.Map(func(r rune) rune {
+			if r >= 'A' && r <= 'Z' {
+				return r + ('a' - 'A')
+			}
+			return r
+		}, host)
+	}
+	port := u.Port()
+	if port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil {
+			return ""
+		}
+		port = strconv.FormatUint(n, 10)
+	} else if u.Scheme == "https" {
+		port = "443"
+	} else {
+		port = "80"
+	}
+	return u.Scheme + "://" + net.JoinHostPort(host, port)
 }
 
 type customProviderFile struct {
@@ -150,7 +201,10 @@ func (s CustomProviderStore) Save(input CustomProvider) (CustomProviderInfo, err
 		if p.ID == input.ID {
 			found = true
 			if input.APIKey == "" {
-				input.APIKey = p.APIKey
+				input.APIKey, err = p.SavedKeyForBase(input.BaseURL)
+				if err != nil {
+					return CustomProviderInfo{}, err
+				}
 			}
 			data.Providers[i] = input
 			break

@@ -7,6 +7,10 @@ import (
 
 const mcpLaunchPath = "/v1/mcp/oauth/launch"
 
+// This cookie prefix selects the completion instructions. Only the opaque
+// state, checked against the callback and the pending flow, authenticates it.
+const desktopCookiePrefix = "desktop."
+
 func requestScheme(r *http.Request) string {
 	if r.TLS != nil {
 		return "https"
@@ -59,11 +63,11 @@ func (s *Server) mcpLaunch(w http.ResponseWriter, r *http.Request) {
 	if err == nil && len(query) == 1 && len(query["ticket"]) == 1 {
 		location, state, ok := s.MCP.ConsumeOAuthLaunch(query.Get("ticket"), r.Host, requestScheme(r))
 		if ok {
-			setOAuthStateCookie(w, state, r.TLS != nil)
+			setOAuthStateCookie(w, desktopCookiePrefix+state, r.TLS != nil)
 			w.Header().Set("Location", location)
 			w.WriteHeader(http.StatusFound)
 			return
 		}
 	}
-	http.Error(w, "授权链接无效或已过期，请返回设置重新授权。", http.StatusBadRequest)
+	http.Error(w, "授权链接无效或已过期。请切回 Cloud Harness 桌面窗口，在扩展 → MCP 服务中重新授权。", http.StatusBadRequest)
 }

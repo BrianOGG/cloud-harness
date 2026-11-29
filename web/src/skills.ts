@@ -12,7 +12,14 @@ export function skillInvocation(draft: string) {
   return match ? { name: match[1], task: match[2] || '' } : null;
 }
 
+export function pickerCommand(draft: string) {
+  if (draft === '/model') return 'models';
+  if (draft === '/reasoning') return 'slider';
+  return null;
+}
+
 export function skillQuery(draft: string) {
-  const match = /^\/(?:skill[ \t]+)?([A-Za-z0-9_-]*)$/.exec(draft);
+  if (pickerCommand(draft)) return null;
+  const match = /^(?:\/(?:skill[ \t]+)?|\$)([A-Za-z0-9_-]*)$/.exec(draft);
   return match ? match[1].toLowerCase() : null;
 }

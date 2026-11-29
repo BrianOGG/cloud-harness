@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
@@ -190,4 +191,53 @@ test('a waiting run receives slash text as a literal answer', async () => {
   await type('/skill Review-UI 示例');
   await key('Enter');
   assert.deepEqual(posts, [{ path: '/v1/runs/run_1/responses?wait=0', body: { answer: '/skill Review-UI 示例' } }]);
+});
+
+test('exact picker commands open the existing controls without posting; arguments remain ordinary text', async () => {
+  const { posts } = await mount({ existing: true });
+  for (const [command, target] of [['/model', '[role="option"]'], ['/reasoning', '[role="slider"]']]) {
+    await type(command);
+    assert.equal(document.querySelector('.skill-popover'), null);
+    await key('Enter', { isComposing: true });
+    assert.equal(document.querySelector('.reasoning-popover'), null);
+    await key('Enter');
+    assert.equal(input().value, '');
+    assert.equal(document.activeElement, document.querySelector('.reasoning-popover ' + target));
+    await act(async () => document.activeElement!.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    assert.equal(document.querySelector('.reasoning-popover'), null);
+    await act(async () => input().focus());
+  }
+  assert.deepEqual(posts, []);
+  await type('/model describe this');
+  await key('Enter');
+  assert.equal(posts[0].body.message, '/model describe this');
+});
+
+test('dollar skill completion resolves to the explicit command and the menu stays above transcript navigation', async () => {
+  const { posts } = await mount({ existing: true });
+  const style = document.createElement('style');
+  style.textContent = readFileSync(new URL('../src/App.css', import.meta.url), 'utf8').replace(/^@import[^;]*;/m, '');
+  document.head.append(style);
+  try {
+    const thread = document.querySelector('.thread')!;
+    Object.defineProperty(thread, 'scrollHeight', { value: 1000 });
+    await act(async () => thread.dispatchEvent(new Event('scroll')));
+    const jump = document.querySelector('.jump-latest')!;
+    assert.equal(window.getComputedStyle(jump).visibility, 'visible');
+    await type('$rev');
+    assert.deepEqual(optionNames(), ['Review-UI', 'review_api']);
+    assert.equal(window.getComputedStyle(jump).visibility, 'hidden');
+    await key('Tab');
+    assert.equal(input().value, '/skill Review-UI ');
+    assert.equal(window.getComputedStyle(jump).visibility, 'visible');
+    assert.deepEqual(posts, []);
+  } finally { style.remove(); }
+});
+
+test('picker aliases are literal when answering a waiting run', async () => {
+  const { posts } = await mount({ existing: true, waiting: true });
+  await type('/model');
+  await key('Enter');
+  assert.equal(document.querySelector('.reasoning-popover'), null);
+  assert.deepEqual(posts, [{ path: '/v1/runs/run_1/responses?wait=0', body: { answer: '/model' } }]);
 });

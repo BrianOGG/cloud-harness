@@ -50,16 +50,18 @@ const calls = {
   max_child_runs: 2, used_child_runs: 1,
 };
 // A run from a server without token accounting, then one with limits.
-assert.deepEqual(getBudgetCounters(calls).map((counter) => `${counter.usedText} / ${counter.maxText}`), ['3 / 10', '8 / 20', '1 / 4', '1 / 2', '0 / 不限', '$0.00 / 不限']);
+assert.deepEqual(getBudgetCounters(calls).map((counter) => `${counter.usedText} / ${counter.maxText}`), ['3 / 10', '8 / 20', '1 / 4', '1 / 2', '0 / 不限', '费用未知 / 不限']);
+assert.equal(getBudgetCounters({ ...calls, priced_model_calls: 3 }).at(-1)?.usedText, '$0.00');
+assert.deepEqual(getBudgetCounters({ ...calls, priced_model_calls: 1 }).at(-1)?.details, ['仅含已计价用量']);
 const limited = { ...calls, max_tokens: 1000, used_input_tokens: 900, used_output_tokens: 300, used_cached_input_tokens: 500, max_cost_usd: 2, used_cost_usd: 0.004 };
 assert.deepEqual(getBudgetCounters(limited).slice(4).map((counter) => `${counter.usedText} / ${counter.maxText}`), ['1,200 / 1,000', '$0.0040 / $2.00']);
 assert.deepEqual(getTokenBreakdown(calls), ['输入 0 · 输出 0']);
 assert.deepEqual(getTokenBreakdown({ ...calls, used_input_tokens: 1234, used_output_tokens: 5678 }), ['输入 1,234 · 输出 5,678']);
-assert.deepEqual(getTokenBreakdown({ ...calls, used_input_tokens: 1000, used_output_tokens: 200, used_cached_input_tokens: 250 }), ['输入 1,000 · 输出 200', '缓存命中 250（25%）']);
+assert.deepEqual(getTokenBreakdown({ ...calls, used_input_tokens: 1000, used_output_tokens: 200, used_cached_input_tokens: 250 }), ['输入 1,000 · 输出 200', '缓存命中 250（占总输入 25%）']);
 assert.deepEqual(getTokenBreakdown({ ...calls, used_input_tokens: 1000, used_cache_creation_input_tokens: 150 }), ['输入 1,000 · 输出 0', '缓存写入 150']);
 assert.deepEqual(getTokenBreakdown({ ...calls, used_output_tokens: 300, used_reasoning_tokens: 100 }), ['输入 0 · 输出 300', '其中推理 100']);
 assert.deepEqual(getTokenBreakdown({ ...calls, cache_reported: true, reasoning_reported: true }), ['输入 0 · 输出 0', '缓存命中 0', '其中推理 0']);
-assert.deepEqual(getTokenBreakdown({ ...calls, used_input_tokens: 100, cache_reported: true }), ['输入 100 · 输出 0', '缓存命中 0（0%）']);
+assert.deepEqual(getTokenBreakdown({ ...calls, used_input_tokens: 100, cache_reported: true }), ['输入 100 · 输出 0', '缓存命中 0（占总输入 0%）']);
 assert.deepEqual(getTokenBreakdown({ ...calls, used_cached_input_tokens: 8 }), ['输入 0 · 输出 0', '缓存命中 8']);
 
 // The budget wait raises every limit the run has reached, and only those.

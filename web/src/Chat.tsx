@@ -1,9 +1,11 @@
+import { Button } from './components/ui/button';
 import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent, RefObject } from 'react';
 import { api } from './api';
 import type { BudgetExtension, HarnessEvent, ModelOption, ReasoningEffort, RunView, TraceView } from './api';
 import { ApprovalModeMenu } from './ApprovalMode';
-import { ReasoningEffortPicker } from './ReasoningEffort';
+import { ReasoningEffortPicker, type ReasoningPickerHandle } from './ReasoningEffort';
+import { pickerCommand } from './skills';
 import { approvalModeLabel, approvalOperation, approvalWaitReason, approvalWorkingDirectory } from './approval';
 import { MessageList } from './MessageList';
 import { ConfirmMemory } from './ProjectMemory';
@@ -13,6 +15,7 @@ import type { TranscriptTurn } from './transcript';
 import { budgetExtension } from './budget';
 import { actionLabels, errorText, isActive, statusName, statusTone } from './format';
 import { Icon } from './Icon';
+import { RunEventStatus } from './RunEventStatus';
 import { Markdown } from './Markdown';
 import { buildWork } from './timeline';
 import type { WorkItem } from './timeline';
@@ -85,19 +88,19 @@ function WorkBlock({ turn, events, live, acting, actions, approvalMode }: { turn
           setOpen(!open);
         }}>
           <span className={'work-state tone-' + statusTone(status)}>
-            {status === 'RUNNING' ? <span className="spinner" /> : <Icon name={status === 'COMPLETED' ? 'check' : status === 'WAITING' ? 'question' : 'alert'} size={13} />}
+            {status === 'RUNNING' ? <Icon name="loading" /> : <Icon name={status === 'COMPLETED' ? 'check' : status === 'WAITING' ? 'question' : 'alert'} />}
           </span>
-          <span className="work-summary">{turnSummary(turn)}</span><span className="work-caret"><Icon name="right" size={13} /></span>
+          <span className="work-summary">{turnSummary(turn)}</span><span className="work-caret"><Icon name="right" /></span>
         </button>
         {active.filter((run) => approvalMode && run.approval_mode && run.approval_mode !== approvalMode).map((run) => {
           const description = (run.parent_id ? '子任务' : '本轮') + '使用「' + approvalModeLabel(run.approval_mode) + '」，下一轮为「' + approvalModeLabel(approvalMode) + '」。当前选择不会改变本轮。';
-          return <span key={run.id} className="mode-difference" role="img" tabIndex={0} title={description} aria-label={description}><Icon name="shield" size={13} /><span className="mode-tooltip" aria-hidden="true">{description}</span></span>;
+          return <span key={run.id} className="mode-difference" role="img" tabIndex={0} title={description} aria-label={description}><Icon name="shield" /><span className="mode-tooltip" aria-hidden="true">{description}</span></span>;
         })}
         <div className="turn-actions">
           {primary && <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(primary.id)}><Icon name="panel" size={14} /></button>}
           {active.map((run, index) => {
             const label = run.parent_id ? '取消子任务 ' + (index + 1) : '取消运行';
-            return <button key={run.id} type="button" className="icon-button" aria-label={label} title={label} disabled={acting[run.id]} onClick={() => actions.cancel(run.id)}><Icon name="stop" size={12} /></button>;
+            return <button key={run.id} type="button" className="icon-button" aria-label={label} title={label} disabled={acting[run.id]} onClick={() => actions.cancel(run.id)}><Icon name="stop" /></button>;
           })}
         </div>
       </div>
@@ -112,16 +115,54 @@ function WorkBlock({ turn, events, live, acting, actions, approvalMode }: { turn
             <h3>{run.parent_id ? '子任务 ' + (index + 1) : '本轮'} · {statusName(run.status)}</h3>
             {work.items.length > 0 && <ul className="work-list">{work.items.map((item) => <WorkRow key={item.kind + '-' + item.seq + '-' + (item.kind === 'tool' ? item.key : '')} item={item} />)}</ul>}
             {run.status === 'RUNNING' && live[run.id] && <div className="live-draft"><strong>实时草稿（非最终答复）</strong><div className="streaming"><Markdown text={live[run.id]} /></div></div>}
-            {trace?.error && <p className="history-error" role="alert">工具明细加载失败：{trace.error}<button type="button" className="ghost-button" onClick={() => setRetry((value) => value + 1)}>重试工具明细</button></p>}
+            {trace?.error && <p className="history-error" role="alert">工具明细加载失败：{trace.error}<Button type="button" variant="ghost" onClick={() => setRetry((value) => value + 1)}>重试工具明细</Button></p>}
             {!trace && <p className="process-note" role="status">正在加载工具参数与结果…</p>}
             {calls.map((call) => <details className="process-call" key={call.id}><summary><code>{call.name}</code> · {statusName(call.status)}</summary><p className="process-note">调用 {call.id}</p>{call.arguments !== undefined && <><strong>参数</strong><pre>{JSON.stringify(call.arguments, null, 2)}</pre></>}{call.result !== undefined && <><strong>结果</strong><pre>{JSON.stringify(call.result, null, 2)}</pre></>}</details>)}
-            {log.length > 0 ? <details className="process-event-log"><summary>事件 · {log.length} 条</summary><ol>{log.map((event) => <li key={event.seq}><code>#{event.seq} {event.type}</code><pre>{event.data}</pre></li>)}</ol></details> : <p className="process-note">暂无事件。</p>}
-            {run.id !== primary?.id && <button type="button" className="ghost-button" onClick={() => actions.inspect(run.id)}><Icon name="panel" size={14} /><span>子任务详情</span></button>}
+            {log.length > 0 && <details className="process-event-log"><summary>事件 · {log.length} 条</summary><ol>{log.map((event) => <li key={event.seq}><code>#{event.seq} {event.type}</code><pre>{event.data}</pre></li>)}</ol></details>}
+            <RunEventStatus run={run} count={log.length} retry={() => actions.loadEvents(run)} />
+            {run.id !== primary?.id && <Button type="button" variant="ghost" onClick={() => actions.inspect(run.id)}><Icon name="panel" size={14} /><span>子任务详情</span></Button>}
           </section>;
         })}
       </div>}
     </div>
   );
+}
+
+function ReconciliationCard({ run, acting, actions }: { run: RunView; acting: boolean; actions: TurnActions }) {
+  const [retry, setRetry] = useState(0);
+  const [legacyCalls, setLegacyCalls] = useState<RunView['unknown_invocations']>();
+  const [failure, setFailure] = useState('');
+  const hasContext = Boolean(run.unknown_invocations?.length);
+  useEffect(() => {
+    if (hasContext) return;
+    // Older servers expose calls in the trace only. Use the batch this decision affects.
+    const ctl = new AbortController();
+    api.getTrace(run.id, ctl.signal).then(({ run: trace }) => {
+      if (ctl.signal.aborted) return;
+      const batch = trace.steps?.flatMap(step => step.batches || []).at(-1);
+      const unknown = batch?.calls?.filter(call => call.status === 'UNKNOWN');
+      if (trace.id !== run.id || !unknown?.length) throw new Error('未找到等待核对的工具调用');
+      setLegacyCalls(unknown.map(call => ({ invocation_id: call.id, tool: call.name, arguments: call.arguments })));
+    }).catch(reason => { if (!ctl.signal.aborted) setFailure(errorText(reason)); });
+    return () => ctl.abort();
+  }, [hasContext, run.id, retry]);
+  const calls = hasContext ? run.unknown_invocations : legacyCalls;
+  const disabled = acting || !calls?.length;
+  return <div className="wait-card" role="group" aria-label="等待确认工具结果">
+    <div className="wait-head"><Icon name="alert" /><strong>工具调用的结果未知</strong></div>
+    {calls?.map(call => <div key={call.invocation_id}>
+      <code className="wait-operation">{approvalOperation(call)}</code>
+      <p className="process-note">工具 <code>{call.tool || call.name || '未记录'}</code> · 调用 <code>{call.invocation_id}</code></p>
+      {call.arguments !== undefined && <details className="wait-details"><summary>参数</summary><pre className="wait-args">{JSON.stringify(call.arguments, null, 2)}</pre></details>}
+    </div>)}
+    {!calls && (failure ? <div role="alert">{failure} <Button type="button" variant="ghost" onClick={() => { setFailure(''); setRetry(value => value + 1); }}>重新读取调用</Button></div>
+      : <p role="status">正在读取待核对的调用…</p>)}
+    <p className="wait-text">请核对实际结果。{(calls?.length || 0) > 1 ? '决定将应用于以上所有调用。' : ''}确认后继续运行，工具不会自动重试。</p>
+    <div className="wait-actions">
+      <Button type="button" disabled={disabled} onClick={() => actions.respond(run.id, { decision: 'reconcile_fail' })}>标记失败</Button>
+      <Button type="button" variant="primary" disabled={disabled} onClick={() => actions.respond(run.id, { decision: 'reconcile_success' })}>标记成功</Button>
+    </div>
+  </div>;
 }
 
 function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunView; acting: boolean; actions: TurnActions; questionVisible?: boolean }) {
@@ -139,8 +180,8 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
         {(pending?.warnings ?? []).map((warning) => <p key={warning} className="wait-warning" role="alert"><Icon name="alert" size={14} />{warning}</p>)}
         {pending.arguments !== undefined && <details className="wait-details"><summary>详情</summary><pre className="wait-args">{JSON.stringify(pending.arguments, null, 2)}</pre></details>}
         <div className="wait-actions">
-          <button type="button" className="button" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'deny' })}>拒绝</button>
-          <button type="button" className="button primary" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'approve' })}>{acting ? '提交中…' : '批准并继续'}</button>
+          <Button type="button" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'deny' })}>拒绝</Button>
+          <Button type="button" variant="primary" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'approve' })}>{acting ? '提交中…' : '批准并继续'}</Button>
         </div>
       </div>
     );
@@ -151,7 +192,7 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
         {!questionVisible && run.question && <div className="current-question"><Markdown text={run.question} /></div>}
         <p className="question-hint">
           <Icon name="question" size={14} /><span>等待你的回答</span>
-          <button type="button" className="ghost-button" disabled={acting} onClick={() => actions.focusAnswer(run.id)}>回答这个问题</button>
+          <Button type="button" variant="ghost" disabled={acting} onClick={() => actions.focusAnswer(run.id)}>回答这个问题</Button>
         </p>
       </div>
     );
@@ -162,21 +203,12 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
       <div className="wait-card" role="group" aria-label="等待补充预算">
         <div className="wait-head"><Icon name="alert" /><strong>{title}</strong></div>
         <p className="wait-text">运行已暂停，进度不会丢失。补充预算后继续。</p>
-        <div className="wait-actions"><button type="button" className="button primary" disabled={acting} onClick={() => actions.addBudget(run.id, extension)}>{label}</button></div>
+        <div className="wait-actions"><Button type="button" variant="primary" disabled={acting} onClick={() => actions.addBudget(run.id, extension)}>{label}</Button></div>
       </div>
     );
   }
   if (run.wait_reason === 'RECONCILIATION') {
-    return (
-      <div className="wait-card" role="group" aria-label="等待确认工具结果">
-        <div className="wait-head"><Icon name="alert" /><strong>有一次工具调用的结果未知</strong></div>
-        <p className="wait-text">请确认实际结果；此调用不会自动重试。</p>
-        <div className="wait-actions">
-          <button type="button" className="button" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'reconcile_fail' })}>标记失败</button>
-          <button type="button" className="button primary" disabled={acting} onClick={() => actions.respond(run.id, { decision: 'reconcile_success' })}>标记成功</button>
-        </div>
-      </div>
-    );
+    return <ReconciliationCard key={`${run.id}:${run.version}`} run={run} acting={acting} actions={actions} />;
   }
   return null;
 }
@@ -211,13 +243,15 @@ export function PendingTurn({ text }: { text: string }) {
     <article className="turn" data-status="SENDING">
       <div className="user-row"><div className="user-bubble">{text}</div></div>
       <div className="assistant">
-        <div className="work" role="status"><div className="work-toggle static"><span className="work-state tone-run"><span className="spinner" /></span><span className="shimmer">正在发送…</span></div></div>
+        <div className="work" role="status"><div className="work-toggle static"><span className="work-state tone-run"><Icon name="loading" /></span><span className="shimmer">正在发送…</span></div></div>
       </div>
     </article>
   );
 }
 
-export function Composer({ value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+export function Composer({ inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
+  previousPrompt?: string;
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -239,22 +273,37 @@ export function Composer({ value, onChange, onSubmit, onStop, busy, stopping, pl
   reasoningEffort?: ReasoningEffort;
   onReasoningChange: (value: ReasoningEffort) => void;
 }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
+  const localRef = useRef<HTMLTextAreaElement>(null);
+  const ref = inputRef ?? localRef;
+  const picker = useRef<ReasoningPickerHandle>(null);
+  const command = skillsEnabled ? pickerCommand(value) : null;
+  const canSubmit = command ? !modelSelectionDisabled && models.length > 0 : !busy && Boolean(value.trim());
+  const submit = () => {
+    if (!canSubmit) return;
+    if (!command) { onSubmit(); return; }
+    if (picker.current?.open(command)) onChange('');
+  };
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
     node.style.height = 'auto';
     node.style.height = `${Math.min(node.scrollHeight, 220)}px`;
     node.style.overflowY = node.scrollHeight > 220 ? 'auto' : 'hidden';
-  }, [value]);
+  }, [value, ref]);
   useEffect(() => {
     if (autoFocus) ref.current?.focus();
-  }, [autoFocus]);
+  }, [autoFocus, ref]);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'ArrowUp' && skillsEnabled && !value && previousPrompt
+      && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      onChange(previousPrompt);
+      return;
+    }
     // Enter confirms an IME candidate while composing; it must not send.
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    if (!busy && value.trim()) onSubmit();
+    submit();
   };
   return (
     <div className="composer">
@@ -263,10 +312,10 @@ export function Composer({ value, onChange, onSubmit, onStop, busy, stopping, pl
         <ApprovalModeMenu value={approvalMode} onChange={onApprovalModeChange} disabled={preferencesBusy} />
         {hint && <span className="composer-hint">{hint}</span>}
         <div className="composer-controls-right">
-          <ReasoningEffortPicker models={models} selectedModel={selectedModel} modelsLoading={modelsLoading} modelSelectionDisabled={modelSelectionDisabled} value={reasoningEffort} onModelChange={onModelChange} onChange={onReasoningChange} disabled={preferencesBusy} />
+          <ReasoningEffortPicker ref={picker} models={models} selectedModel={selectedModel} modelsLoading={modelsLoading} modelSelectionDisabled={modelSelectionDisabled} value={reasoningEffort} onModelChange={onModelChange} onChange={onReasoningChange} disabled={preferencesBusy} />
           {busy && onStop
             ? <button type="button" className="send stop" onClick={onStop} disabled={stopping} aria-label="停止运行" title="停止运行"><Icon name="stop" /></button>
-            : <button type="button" className="send" onClick={onSubmit} disabled={busy || !value.trim()} aria-label="发送" title="发送"><Icon name="up" /></button>}
+            : <button type="button" className="send" onClick={submit} disabled={!canSubmit} aria-label="发送" title="发送"><Icon name="up" /></button>}
         </div>
       </div>
     </div>

@@ -47,8 +47,17 @@ func (s *Server) mcpCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
 	cookie, err := r.Cookie(mcpCookie)
 	state := r.URL.Query().Get("state")
-	if err != nil || state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(cookie.Value)) != 1 {
-		http.Error(w, "授权状态不匹配，请从扩展中的 MCP 服务重新授权。", http.StatusBadRequest)
+	if err != nil {
+		http.Error(w, "授权状态不匹配。请回到发起授权的 Cloud Harness，在扩展 → MCP 服务中重新授权。", http.StatusBadRequest)
+		return
+	}
+	cookieState, desktop := strings.CutPrefix(cookie.Value, desktopCookiePrefix)
+	retry := "请返回扩展 → MCP 服务检查状态后重新授权。"
+	if desktop {
+		retry = "请切回 Cloud Harness 桌面窗口，在扩展 → MCP 服务中检查状态后重新授权。"
+	}
+	if state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(cookieState)) != 1 {
+		http.Error(w, "授权状态不匹配。"+retry, http.StatusBadRequest)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: mcpCookie, Path: mcpCallbackPath, HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode, MaxAge: -1})
@@ -57,9 +66,13 @@ func (s *Server) mcpCallback(w http.ResponseWriter, r *http.Request) {
 		code = ""
 	}
 	if err := s.MCP.FinishOAuth(r.Context(), state, code, r.URL.Query().Get("iss"), r.Host); err != nil {
-		http.Error(w, "授权或连接失败，请返回扩展检查 MCP 服务状态后重试。", http.StatusBadRequest)
+		http.Error(w, "授权或连接失败。"+retry, http.StatusBadRequest)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = strings.NewReader(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>MCP 授权完成</title><p>授权完成，服务已连接。</p><a href="/ui/#mcp">返回 MCP 服务</a></html>`).WriteTo(w)
+	next := `<a href="/ui/#mcp">返回 MCP 服务</a>`
+	if desktop {
+		next = "<p>请切回 Cloud Harness 桌面窗口查看连接状态。可以关闭此浏览器页面。</p>"
+	}
+	_, _ = strings.NewReader(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>MCP 授权完成</title><p>授权完成，服务已连接。</p>` + next + `</html>`).WriteTo(w)
 }

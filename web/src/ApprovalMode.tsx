@@ -1,8 +1,9 @@
+import { Button } from './components/ui/button';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import { approvalModeLabel, approvalModes } from './approval';
 
-const modeIcons: Record<string, string> = {
+const modeIcons: Record<string, IconName> = {
   ask: 'question',
   safe: 'eye',
   'workspace-write': 'folder-edit',
@@ -10,7 +11,8 @@ const modeIcons: Record<string, string> = {
 };
 
 export function ApprovalModeMenu({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled?: boolean }) {
-  const [open, setOpen] = useState(false);
+  const [openedBy, setOpenedBy] = useState<'pointer' | 'keyboard' | null>(null);
+  const open = openedBy !== null;
   const [confirming, setConfirming] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -18,6 +20,9 @@ export function ApprovalModeMenu({ value, onChange, disabled }: { value: string;
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
+  useEffect(() => {
+    if (openedBy === 'keyboard') ref.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+  }, [openedBy]);
   useEffect(() => {
     if (!confirming) return;
     const modal = dialog.current!;
@@ -27,34 +32,36 @@ export function ApprovalModeMenu({ value, onChange, disabled }: { value: string;
   }, [confirming]);
   useEffect(() => {
     if (!open) return;
-    const outside = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) setOpen(false); };
-    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); button.current?.focus(); } };
+    const outside = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) setOpenedBy(null); };
+    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') { setOpenedBy(null); button.current?.focus(); } };
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
   }, [open]);
   return <div className="approval-mode" ref={ref}>
-    <button ref={button} type="button" className="approval-mode-trigger" data-mode={value} aria-label="审批模式" aria-expanded={open} disabled={disabled} title={`${approvalModeLabel(value)} · 下一轮生效`} onClick={() => setOpen(!open)}>
-      <Icon name={modeIcons[value] || 'question'} size={16} /><span>{approvalModeLabel(value)}</span><Icon name="down" size={11} />
+    <button ref={button} type="button" className="approval-mode-trigger" data-mode={value} aria-label="审批模式" aria-expanded={open} disabled={disabled} title={`${approvalModeLabel(value)} · 下一轮生效`} onClick={event => {
+      setOpenedBy(open ? null : event.detail > 0 ? 'pointer' : 'keyboard');
+    }}>
+      <Icon name={modeIcons[value] || 'question'} /><span>{approvalModeLabel(value)}</span><Icon name="down" />
     </button>
-    {open && <div className="approval-mode-popover" role="group" aria-label="选择下一轮审批模式">
+    {open && <div className="approval-mode-popover" data-opened-by={openedBy} role="group" aria-label="选择下一轮审批模式">
       {approvalModes.map((mode) => <button type="button" key={mode.id} className="mode-option" data-mode={mode.id} aria-pressed={value === mode.id} disabled={disabled} onClick={() => {
-        setOpen(false);
+        setOpenedBy(null);
         if (mode.id === value) { button.current?.focus(); return; }
         if (mode.id === 'full-auto') { setAcknowledged(false); setConfirming(true); return; }
         onChange(mode.id); button.current?.focus();
-      }}><Icon name={modeIcons[mode.id]} /><strong>{mode.label}</strong>{value === mode.id && <Icon name="check" size={13} />}</button>)}
+      }}><Icon name={modeIcons[mode.id]} /><strong>{mode.label}</strong>{value === mode.id && <Icon name="check" />}</button>)}
     </div>}
     {confirming && <dialog ref={dialog} className="full-auto-confirmation" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId} onCancel={() => setConfirming(false)} onClose={() => setConfirming(false)}>
       <h2 id={titleId}>确认启用完全自主？</h2>
       <p id={descriptionId}>启用后，下一轮将自动执行命令（可读写工作区外文件）和工作区内文件写入，不再逐次询问；误操作或提示注入可能导致修改文件、执行命令或对外发送数据；既有拒绝规则仍生效，但这不是安全保障。仅在你信任当前任务和环境时使用。</p>
       <label><input type="checkbox" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} />我已了解风险，并愿意继续</label>
       <div className="full-auto-actions">
-        <button type="button" className="button" autoFocus onClick={() => setConfirming(false)}>取消</button>
-        <button type="button" className="button primary" disabled={disabled || !acknowledged} onClick={() => {
+        <Button type="button" autoFocus onClick={() => setConfirming(false)}>取消</Button>
+        <Button type="button" variant="primary" disabled={disabled || !acknowledged} onClick={() => {
           if (!acknowledged || disabled) return;
           onChange('full-auto'); setConfirming(false);
-        }}>启用完全自主</button>
+        }}>启用完全自主</Button>
       </div>
     </dialog>}
   </div>;

@@ -125,6 +125,106 @@ function assertApprovalMode(mode: string, label: string) {
   assert.equal(button.title, label + ' · 下一轮生效');
 }
 try {
+  await test('failed sends restore only the submitting session and keep newer drafts and recalled prompts isolated', async () => {
+    await reset();
+    localStorage.setItem('cloud-harness.web-session', 'ses_a');
+    await mount();
+    const original = api.createRun;
+    const input = () => container.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    const send = async () => act(async () => container.querySelector<HTMLButtonElement>('.send')!.click());
+    const select = async (id: string) => act(async () => container.querySelector<HTMLButtonElement>(`[data-session-id="${id}"]`)!.click());
+    const up = async (init: KeyboardEventInit = {}) => act(async () => {
+      input().dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true, ...init }));
+    });
+    try {
+      for (const newerDraft of ['', 'A 新草稿']) {
+        const delayed = Promise.withResolvers<RunView>();
+        api.createRun = (id, text, options) => id === 'ses_a' ? delayed.promise : original(id, text, options);
+        await type('.composer textarea', 'A 请求失败');
+        await send();
+        if (newerDraft) await type('.composer textarea', newerDraft);
+        await select('ses_b');
+        assert.equal(input().value, '');
+        await type('.composer textarea', 'B 已提交');
+        await send();
+        await type('.composer textarea', 'B 草稿');
+        await act(async () => { delayed.reject(new Error('A 请求失败')); });
+        assert.equal(input().value, 'B 草稿');
+        assert.equal(container.querySelector('.flash'), null);
+        await up();
+        assert.equal(input().value, 'B 草稿');
+        await type('.composer textarea', '');
+        await up({ isComposing: true }); await up({ metaKey: true });
+        assert.equal(input().value, '');
+        await up();
+        assert.equal(input().value, 'B 已提交');
+        await type('.composer textarea', '');
+        await select('ses_a');
+        assert.equal(input().value, newerDraft || 'A 请求失败');
+        assert.match(container.querySelector('.flash')!.textContent!, /A 请求失败/);
+        await type('.composer textarea', '');
+        await up();
+        assert.equal(input().value, '');
+      }
+    } finally { api.createRun = original; }
+  });
+
+  await test('finishing new-session creation after switching cannot take focus or overwrite the selected draft', async () => {
+    await reset(); await mount();
+    const original = api.createSession;
+    const delayed = Promise.withResolvers<Awaited<ReturnType<typeof api.createSession>>>();
+    api.createSession = () => delayed.promise;
+    try {
+      await type('textarea', '为新会话发送');
+      await act(async () => container.querySelector<HTMLButtonElement>('.send')!.click());
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-session-id="ses_b"]')!.click());
+      await type('textarea', 'B 草稿');
+      await act(async () => delayed.resolve({ id: 'ses_created' }));
+      assert.equal(localStorage.getItem('cloud-harness.web-session'), 'ses_b');
+      assert.equal(container.querySelector('textarea')!.value, 'B 草稿');
+      assert.ok(seen.some(r => r.path === '/v1/sessions/ses_created/runs?wait=0'));
+    } finally { api.createSession = original; }
+  });
+
+  await test('answer focus targets the composer even when an older reply has a memory textarea', async () => {
+    await reset();
+    localStorage.setItem('cloud-harness.web-session', 'ses_a');
+    const original = api.listRuns;
+    api.listRuns = async () => [
+      { ...waiting, id: 'run_done', turn_id: 'turn_done', status: 'COMPLETED', final_answer: '旧答复' },
+      { ...waiting, wait_reason: 'USER', question: '继续？' },
+    ];
+    try {
+      await mount();
+      await clickText('存为项目记忆');
+      assert.equal(document.activeElement, container.querySelector('.memory-form textarea'));
+      await clickText('回答这个问题');
+      assert.equal(document.activeElement, container.querySelector('.composer textarea'));
+      await type('.composer textarea', '继续');
+      assert.equal(container.querySelector<HTMLTextAreaElement>('.memory-form textarea')!.value, '');
+    } finally { api.listRuns = original; }
+  });
+
+  await test('a delayed preference save disables reset until it settles', async () => {
+    await reset();
+    localStorage.setItem('cloud-harness.web-session', 'ses_a');
+    await mount();
+    const original = api.savePreferences;
+    const delayed = Promise.withResolvers<SessionPreferences>();
+    const writes: SessionPreferences[] = [];
+    api.savePreferences = (_id, value) => { writes.push(value); return delayed.promise; };
+    try {
+      await act(async () => container.querySelector<HTMLButtonElement>('.reasoning-trigger')!.click());
+      await act(async () => document.querySelector('[role="slider"]')!.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+      const reset = document.querySelector<HTMLButtonElement>('.reasoning-reset')!;
+      assert.equal(reset.disabled, true);
+      await act(async () => reset.click());
+      assert.deepEqual(writes.map(value => value.reasoning_effort), ['high']);
+      await act(async () => delayed.resolve(writes[0]));
+      assert.equal(reset.disabled, false);
+    } finally { api.savePreferences = original; }
+  });
+
   await test('host credentials are validated before replacing the saved credential and the chat draft survives', async () => {
     await reset(); await mount();
     await type('textarea', '继续当前对话');
@@ -144,13 +244,34 @@ try {
     await type('textarea', 'draft before managing a skill');
     await clickText('扩展');
     assert.equal(window.location.hash, '#skills');
-    await clickText('MCP 服务');
+    await clickText('新建技能');
+    await type('.skill-settings-form textarea', '未提交的技能指令');
+    const scope = container.querySelector<HTMLSelectElement>('.skill-settings-form select')!;
+    await act(async () => { scope.value = 'global'; scope.dispatchEvent(new Event('change', { bubbles: true })); });
+    const radio = container.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]')!;
+    assert.equal(radio.textContent, 'Skills');
+    await act(async () => {
+      radio.focus();
+      radio.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      // Radix defers roving focus until after keydown has propagated.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      document.activeElement?.dispatchEvent(new dom.window.KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }));
+    });
     assert.equal(window.location.hash, '#mcp');
+    assert.equal(document.activeElement?.getAttribute('aria-checked'), 'true');
+    await clickText('添加 MCP 服务');
+    await type('.mcp-form [name="name"]', 'draft');
+    await clickText('Skills');
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.skill-settings-form textarea')?.value, '未提交的技能指令');
+    assert.equal(container.querySelector<HTMLSelectElement>('.skill-settings-form select')?.value, 'global');
+    await clickText('MCP 服务');
+    assert.equal(container.querySelector<HTMLInputElement>('.mcp-form [name="name"]')?.value, 'draft');
+    assert.equal(seen.some(request => request.method === 'POST'), false);
     await clickText('返回会话');
     assert.equal(container.querySelector('textarea')?.value, 'draft before managing a skill');
     await reset('#mcp');
     await mount();
-    assert.equal(container.querySelector('.extension-nav [aria-current="page"]')?.textContent, 'MCP 服务');
+    assert.equal(container.querySelector('nav[aria-label="扩展类型"] [aria-checked="true"]')?.textContent, 'MCP 服务');
     assert.ok(seen.some(request => request.path === '/v1/mcp/servers'));
   });
   await test('session search filters by title or ID while starter tasks stay editable', async () => {
@@ -223,8 +344,13 @@ try {
   await test('composer shows the current approval mode on the left and keeps model and effort controls together', async () => {
     await reset(); await mount();
     assert.equal(container.querySelector('button.brand')?.textContent, 'Cloud Harness');
-    assert.ok(container.querySelector('button.brand > span.brand-mark'));
-    assert.equal(container.querySelector('svg.brand-mark'), null);
+    assert.ok(container.querySelector('button.brand > svg.lucide-terminal[aria-hidden="true"]'));
+    for (const icon of container.querySelectorAll('button svg')) {
+      assert.ok(icon.classList.contains('lucide'));
+      assert.equal(icon.getAttribute('width'), '14');
+      assert.equal(icon.getAttribute('height'), '14');
+      assert.equal(icon.getAttribute('stroke-width'), '1.75');
+    }
     assert.equal(container.querySelector('.welcome h2')?.textContent, '今天想构建什么？');
     assert.equal(container.querySelector('header [aria-label="会话模型"], header .header-model, header [aria-label="思考强度"], header [role="slider"]'), null);
     const composer = container.querySelector('.composer')!;
@@ -261,8 +387,7 @@ try {
     const topbar = container.querySelector('.topbar')!;
     assert.deepEqual([...topbar.children].map((child) => child.tagName.toLowerCase()), ['button', 'button', 'h1']);
     assert.deepEqual([...topbar.querySelectorAll('button')].map((button) => button.getAttribute('aria-label')), ['展开侧栏', '新对话']);
-    assert.equal(topbar.querySelector('.brand-mark'), null);
-    assert.equal(container.querySelector('svg.brand-mark'), null);
+    assert.equal(topbar.querySelector('.lucide-terminal'), null);
   });
   await test('settings CRUD, blank key edits and connection checks never auto-select models or lose the draft', async () => {
     await reset(); localStorage.setItem('cloud-harness.web-session', 'ses_a'); await mount();
@@ -270,12 +395,14 @@ try {
     await clickText('设置');
     assert.ok(container.querySelector('[aria-label="模型服务设置"]'));
     assert.equal(container.querySelector('textarea'), null);
-    assert.ok(container.querySelector<HTMLInputElement>('[aria-label="搜索模型服务"]'));
+    assert.equal(container.querySelector('[aria-label="搜索模型服务"]'), null);
+    assert.ok(container.querySelector('.page-empty .primary'));
     await clickText('添加模型服务');
     await type('#provider-name', 'Fixture'); await type('#provider-url', 'http://127.0.0.1:1234/v1'); await type('#provider-model-search', 'custom'); await clickText('添加并勾选'); await type('#provider-key', 'test-only-form-key');
     assert.equal(container.querySelector<HTMLInputElement>('#provider-key')!.type, 'password');
     await submitProvider();
     assert.equal(providers.length, 1);
+    assert.ok(container.querySelector('[aria-label="搜索模型服务"]'));
     const id = providers[0].id;
     assert.equal(container.querySelector('input[type="password"]'), null);
     assert.ok(container.textContent?.includes('密钥已配置'));
@@ -305,7 +432,12 @@ try {
     assert.equal(container.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.disabled, true);
     assert.equal(container.querySelector<HTMLButtonElement>('.composer [aria-label="选择思考强度"]')!.disabled, false);
     assert.equal(container.querySelector<HTMLTextAreaElement>('textarea')!.value, '保留我的草稿');
-    await choose('会话模型', 'default');
+    await type('textarea', '/model');
+    await act(async () => container.querySelector('textarea')!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    const replacement = document.querySelector<HTMLButtonElement>('[role="option"][data-model-id="default"]');
+    assert.ok(replacement, 'the picker command can replace a deleted model');
+    await act(async () => replacement.click());
+    await type('textarea', '继续聊天');
     assert.equal(container.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.disabled, false);
   });
   await test('no configured models has a settings action and preserves the unsent draft', async () => {

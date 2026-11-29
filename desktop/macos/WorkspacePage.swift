@@ -2,19 +2,22 @@ import AppKit
 import WebKit
 
 @MainActor
-final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate {
+final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     let view: WKWebView
     private let origin: HelperOrigin
     private let failed: (String) -> Void
     private let running: () -> Bool
+    private let onTheme: (String) -> Void
     private let smokeSuccess: (() -> Void)?
     private(set) var smokeStage = "加载页面"
     private var live = true
+    private var initialThemeScript: WKUserScript?
 
-    init(origin: HelperOrigin, token: String, running: @escaping () -> Bool,
+    init(origin: HelperOrigin, token: String, theme: String?, onTheme: @escaping (String) -> Void, running: @escaping () -> Bool,
          smokeSuccess: (() -> Void)?, failed: @escaping (String) -> Void) {
         self.origin = origin
         self.running = running
+        self.onTheme = onTheme
         self.failed = failed
         self.smokeSuccess = smokeSuccess
         let config = WKWebViewConfiguration()
@@ -30,12 +33,19 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 value: '\(token)', enumerable: false, writable: false, configurable: false
             });
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if let theme, ["system", "dark", "light"].contains(theme) {
+            let script = WKUserScript(source: guardUI + " window.__cloudHarnessTheme = '\(theme)';",
+                                      injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            initialThemeScript = script
+            scripts.addUserScript(script)
+        }
         if smokeSuccess != nil {
             scripts.addUserScript(WKUserScript(source: guardUI + DesktopSmoke.bootstrap,
                                                injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         view = WKWebView(frame: .zero, configuration: config)
         super.init()
+        scripts.add(self, name: "workspaceTheme")
         view.navigationDelegate = self
         view.uiDelegate = self
         view.allowsLinkPreview = false
@@ -45,6 +55,7 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func detach() {
         live = false
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceTheme")
         view.configuration.userContentController.removeAllUserScripts()
         view.stopLoading()
         view.navigationDelegate = nil
@@ -55,6 +66,35 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate {
     func activated() {
         guard live, running(), origin.owns(view.url) else { return }
         view.evaluateJavaScript("window.dispatchEvent(new Event('focus'))", completionHandler: nil)
+    }
+
+    private func isWorkspaceUI(_ url: URL?) -> Bool {
+        origin.owns(url) && (url?.path == "/ui" || url?.path == "/ui/")
+    }
+
+    var commandsAvailable: Bool {
+        live && running() && !view.isLoading && isWorkspaceUI(view.url)
+    }
+
+    func performCommand(_ command: String) {
+        guard commandsAvailable, ["settings", "new-chat", "sidebar"].contains(command) else { return }
+        view.evaluateJavaScript("window.dispatchEvent(new CustomEvent('workspace-command', {detail:'\(command)'}))",
+                                completionHandler: nil)
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard live, running(), trusted(message.frameInfo), isWorkspaceUI(message.frameInfo.request.url),
+              message.name == "workspaceTheme", let value = message.body as? String,
+              ["system", "light", "dark"].contains(value) else { return }
+        // The page has persisted the initial app-wide choice in this origin.
+        // A reload now reads the user's latest change, not the launch value.
+        if let initialThemeScript {
+            let kept = userContentController.userScripts.filter { $0.source != initialThemeScript.source }
+            userContentController.removeAllUserScripts()
+            for script in kept { userContentController.addUserScript(script) }
+            self.initialThemeScript = nil
+        }
+        onTheme(value)
     }
 
     private func trusted(_ frame: WKFrameInfo) -> Bool {
@@ -139,10 +179,18 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func checkSmoke() {
         guard live, running(), origin.owns(view.url) else { return }
-        view.evaluateJavaScript("window.__cloudHarnessSmokeStep?.()") { [weak self] result, _ in
+        view.evaluateJavaScript("window.__cloudHarnessSmokeStep?.()") { [weak self] result, error in
             guard let self, self.live else { return }
+            if let error {
+                self.failed("桌面验收脚本失败（" + self.smokeStage + "）：" + error.localizedDescription)
+                return
+            }
             let stage = result as? String
             if stage == "done" { self.smokeSuccess?(); return }
+            if let stage, stage.hasPrefix("mismatch:") {
+                self.failed("外观校验（预期 / 实际 / 侧栏 RGBA / 主区 RGBA）：" + stage.dropFirst("mismatch:".count))
+                return
+            }
             if let stage, stage.hasPrefix("capture:") {
                 let name = String(stage.dropFirst("capture:".count))
                 DesktopSmoke.capture(name, view: self.view) { [weak self] success in
@@ -154,8 +202,7 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 }
                 return
             }
-            self.smokeStage = ["chat": "会话列表和输入框", "settings": "设置入口",
-                               "mcp": "MCP 服务列表", "skills": "技能列表和文件导入"][stage ?? ""] ?? "加载页面"
+            self.smokeStage = stage ?? "加载页面"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.checkSmoke() }
         }
     }

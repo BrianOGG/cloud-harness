@@ -1,0 +1,38 @@
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+
+// A modeless side pane on a wide window, a native modal on a narrow one.
+// Keeping the same dialog preserves scroll, file selection and confirmation on resize.
+export function RunInspector({ children, onClose, trigger }: {
+  children: ReactNode; onClose: () => void; trigger: RefObject<HTMLElement | null>;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const returnTarget = trigger.current;
+    const media = window.matchMedia('(max-width: 1180px)');
+    const update = () => {
+      const focus = document.activeElement;
+      const inside = focus instanceof HTMLElement && dialog.contains(focus);
+      if (dialog.open) dialog.close();
+      if (media.matches) dialog.showModal();
+      else dialog.show();
+      if (inside) focus.focus();
+      else dialog.querySelector('button')?.focus();
+    };
+    update();
+    media.addEventListener('change', update);
+    return () => {
+      media.removeEventListener('change', update);
+      dialog.close();
+      queueMicrotask(() => {
+        // The originating dashboard can still be hidden until this commit ends.
+        if (!dialog.open && returnTarget?.isConnected) returnTarget.focus();
+      });
+    };
+  }, [trigger]);
+  return <dialog ref={ref} className="inspector" aria-label="运行详情"
+    onCancel={event => { event.preventDefault(); onClose(); }}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onClose(); }
+    }}>{children}</dialog>;
+}

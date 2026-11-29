@@ -207,6 +207,11 @@ it. A run records events after its status turns terminal, such as
 before it closes. For a run that another process is executing against the
 same database, the stream ends when it first sees the terminal status; send
 `Last-Event-ID` on a new request to read what that process wrote afterwards.
+
+Servers advertising `X-Harness-Replay-End: comment` finish a successful terminal
+replay with the SSE comment `: replay-complete`. If the connection ends before
+that comment, keep the received events and retry from the last persistent ID.
+The comment has no ID and is never stored.
 For a run that is `WAITING` the stream stays open, and continues when the run
 is resumed.
 A `: ping` comment is sent while nothing else is.
@@ -983,7 +988,9 @@ older run. The run view reports its frozen choices separately.
 
 GET returns `{id, name, base_url, model, has_api_key, protocol, protocol_source, models, catalog, catalog_fetched_at?}`.
 PUT accepts the same configuration with `api_key?` instead of `has_api_key`.
-A new service requires a key; an omitted/empty key during edit retains it.
+A new service requires a key. During edit, an omitted or empty key retains the
+saved key for the same origin (scheme, host and effective port). Changing the
+origin of a keyed service requires supplying a new key.
 Keys are never returned. Old files without the new fields load as OpenAI
 compatible with the original default model enabled.
 
@@ -1009,7 +1016,7 @@ bearer, Host/Origin, JSON content type and body limits as other `/v1/` routes.
 ## POST /v1/providers/detect
 
 Accepts `{base_url, api_key?, provider_id?, protocol?}`. An empty key with a
-saved `provider_id` reuses that key privately. No settings are written and
+saved `provider_id` reuses that key privately for the saved origin. No settings are written and
 no inference is performed. URL validation is identical to save.
 Official Gemini/Anthropic hosts select their protocol directly; other hosts
 are probed concurrently using Bearer, `x-api-key` + `anthropic-version`, or

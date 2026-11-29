@@ -3,8 +3,14 @@ import WebKit
 
 // Opt-in CI automation of the packaged UI; no direct API writes or fake replies.
 enum DesktopSmoke {
+    static let requestedTheme: String? = {
+        guard let theme = ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_THEME"],
+              ["light", "dark"].contains(theme) else { return nil }
+        return theme
+    }()
     static let bootstrap = """
     {
+        const requestedTheme = '\(requestedTheme ?? "")';
         const reads = new Set();
         const original = window.fetch;
         window.fetch = async function (...args) {
@@ -13,67 +19,147 @@ enum DesktopSmoke {
             if (response.ok && url.origin === location.origin) reads.add(url.pathname);
             return response;
         };
-        const controls = () => [...document.querySelectorAll('button, [role=tab], nav a')];
+        const controls = () => [...document.querySelectorAll('button, [role=tab], nav a')]
+            .filter(el => el.getClientRects().length && !el.disabled && !el.closest('[inert]'));
         function navigate(labels) {
             const match = controls().find(el => labels.includes((el.textContent || '').trim()) ||
                 labels.includes(el.getAttribute('aria-label')));
             if (match) match.click();
             return Boolean(match);
         }
-        let step = 0;
+        // Normalize the browser's color serialization before comparing design tokens.
+        function srgb(value) {
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.fillStyle = value;
+            ctx.fillRect(0, 0, 1, 1);
+            return [...ctx.getImageData(0, 0, 1, 1).data].join(',');
+        }
+        function assertStyle(el, property, expected) {
+            const value = getComputedStyle(el).getPropertyValue(property);
+            const actual = property.endsWith('color') ? srgb(value) : value;
+            if (actual !== expected) throw new Error(el.tagName + ' ' + property + ': ' + actual + ' != ' + expected);
+        }
+        let step = 'start';
+        let appearanceAttempts = 0;
         window.__cloudHarnessSmokeCaptured = '';
         const capture = name => window.__cloudHarnessSmokeCaptured === name;
         const prompt = '云端 Mac 桌面验收：请确认聊天界面可以发送消息。';
         window.__cloudHarnessSmokeStep = () => {
             const main = document.querySelector('#root main');
             if (!main || !reads.has('/v1/sessions')) return 'chat';
-            if (step === 0 && main.querySelector('.welcome .composer textarea')) {
+            if (step === 'start' && main.querySelector('.welcome .composer textarea')) {
+                const theme = document.documentElement.dataset.theme;
+                if (requestedTheme) {
+                    const dark = requestedTheme === 'dark';
+                    const background = selector => srgb(getComputedStyle(document.querySelector(selector)).backgroundColor);
+                    const sidebar = background('.sidebar'), canvas = background('.app');
+                    if (requestedTheme !== theme || sidebar !== (dark ? '23,23,23,255' : '249,249,249,255') ||
+                        canvas !== (dark ? '33,33,33,255' : '255,255,255,255')) {
+                        if (++appearanceAttempts > 12) {
+                            if (!capture('appearance-mismatch')) return 'capture:appearance-mismatch';
+                            return 'mismatch:' + [requestedTheme, theme, sidebar, canvas].join(' / ');
+                        }
+                        const appearance = document.querySelector('select[aria-label="外观"]');
+                        if (appearance && requestedTheme !== theme) {
+                            appearance.value = requestedTheme;
+                            appearance.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+                        return 'appearance';
+                    }
+                    const send = main.querySelector('.welcome .send:disabled');
+                    if (!send) throw new Error('Empty composer should have a disabled send button');
+                    assertStyle(send, 'background-color', dark ? '54,54,54,255' : '234,234,234,255');
+                    assertStyle(send, 'opacity', '1');
+                    const icon = send.querySelector('svg');
+                    if (Number.parseFloat(getComputedStyle(icon).strokeWidth) !== 1.75 ||
+                        icon.getBoundingClientRect().width !== 14) throw new Error('Unexpected send icon metrics');
+                }
                 if (!capture('01-new-chat')) return 'capture:01-new-chat';
                 const input = main.querySelector('.composer textarea');
                 input.focus();
                 Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, prompt);
                 input.dispatchEvent(new Event('input', { bubbles: true }));
-                step = 1;
+                step = 'send';
                 return 'chat';
             }
-            if (step === 1) {
+            if (step === 'send') {
                 const input = main.querySelector('.composer textarea');
                 const send = main.querySelector('button[aria-label="发送"]');
                 if (input?.value === prompt && send && !send.disabled) {
                     send.click();
-                    step = 2;
+                    step = 'reply';
                 }
                 return 'chat';
             }
-            if (step === 2) {
+            if (step === 'reply') {
                 const reply = main.querySelector('.turn-final');
                 const complete = main.textContent.includes('工作已完成');
                 if (!reply?.textContent.includes('Mock answer: ' + prompt) || !complete) return 'chat';
                 if (!capture('02-chat-completed')) return 'capture:02-chat-completed';
                 console.log('Desktop smoke: editable composer submitted; completed mock reply matched exactly');
-                if (navigate(['设置'])) step = 3;
+                if (navigate(['设置'])) step = 'settings';
                 return 'settings';
             }
-            if (step === 3 && main.querySelector('nav[aria-label="设置类别"]')) {
-                if (reads.has('/v1/providers')) {
+            if (step === 'settings' && main.querySelector('nav[aria-label="设置类别"]')) {
+                if (reads.has('/v1/providers') && main.querySelector('.page-empty .primary')) {
+                    const selected = main.querySelector('nav[aria-label="设置类别"] [role="radio"][aria-checked="true"]');
+                    assertStyle(selected, 'font-size', '13px');
+                    assertStyle(selected, 'font-weight', '500');
+                    assertStyle(selected, 'color', '23,23,23,255');
+                    assertStyle(selected.querySelector('.segment-thumb'), 'background-color', '255,255,255,255');
                     if (!capture('03-settings')) return 'capture:03-settings';
-                    if (navigate(['扩展'])) step = 4;
+                    if (navigate(['扩展'])) step = 'skills';
                 }
                 return 'settings';
             }
-            if (step === 4 && main.querySelector('.skill-settings input[type=file]')) {
-                if (reads.has('/v1/skill-definitions')) {
+            if (step === 'skills' && main.querySelector('.skill-settings input[type=file]')) {
+                if (reads.has('/v1/skill-definitions') && main.querySelector('.skill-settings .page-empty .primary')) {
                     if (!capture('04-skills')) return 'capture:04-skills';
-                    if (navigate(['MCP 服务'])) step = 5;
+                    if (navigate(['MCP 服务'])) step = 'mcp';
                 }
                 return 'skills';
             }
-            if (step === 5 && main.querySelector('.mcp-settings') && reads.has('/v1/mcp/servers')
+            if (step === 'mcp' && main.querySelector('.mcp-settings .page-empty .primary') && reads.has('/v1/mcp/servers')
                 && reads.has('/v1/mcp/management')) {
                 if (!capture('05-mcp')) return 'capture:05-mcp';
+                if (navigate(['Skills'])) step = 'new-skill';
+                return step;
+            }
+            if (step === 'new-skill' && navigate(['新建技能'])) step = 'skill-editor';
+            if (step === 'skill-editor') {
+                const input = main.querySelector('.skill-settings-form textarea');
+                if (!input) return step;
+                const save = input.form.querySelector('button[type="submit"]').getBoundingClientRect();
+                if (save.bottom > window.innerHeight || save.top < 0) throw new Error('New skill Save button is outside the initial viewport');
+                input.focus();
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, prompt);
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                if (navigate(['MCP 服务'])) step = 'switch-back';
+                return step;
+            }
+            if (step === 'switch-back' && navigate(['Skills'])) { step = 'verify-draft'; return step; }
+            if (step === 'verify-draft') {
+                const input = main.querySelector('.skill-settings-form textarea');
+                if (input?.getClientRects().length && input.value === prompt) {
+                    if (!capture('06-skill-draft')) return 'capture:06-skill-draft';
+                    if (navigate(['返回会话'])) step = 'inspect';
+                }
+                return step;
+            }
+            if (step === 'inspect' && navigate(['运行详情'])) { step = 'drawer'; return step; }
+            if (step === 'drawer' && document.querySelector('.inspector .run-changes') &&
+                [...reads].some(path => path.endsWith('/trace'))) {
+                if (!capture('07-run-details')) return 'capture:07-run-details';
+                if (navigate(['关闭运行详情'])) step = 'open-stats';
+                return step;
+            }
+            if (step === 'open-stats' && navigate(['观测'])) { step = 'stats'; return step; }
+            if (step === 'stats' && main.querySelector('.stat-grid') &&
+                reads.has('/v1/stats') && reads.has('/v1/doctor')) {
+                if (!capture('08-observability')) return 'capture:08-observability';
                 return 'done';
             }
-            return 'mcp';
+            return step;
         };
     }
     """
@@ -82,7 +168,8 @@ enum DesktopSmoke {
     // require the explicitly labelled AppKit + WKWebView snapshot fallback.
     @MainActor
     static func capture(_ name: String, view: WKWebView, completion: @escaping (Bool) -> Void) {
-        let stages: Set<String> = ["01-new-chat", "02-chat-completed", "03-settings", "04-skills", "05-mcp"]
+        let stages: Set<String> = ["01-new-chat", "02-chat-completed", "03-settings", "04-skills", "05-mcp",
+                                   "06-skill-draft", "07-run-details", "08-observability", "appearance-mismatch"]
         guard stages.contains(name) else { completion(false); return }
         // Existing command-line smoke callers need no screenshot directory.
         guard let directory = ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_EVIDENCE"],
