@@ -88,7 +88,7 @@ await test('external Issue text stays in preview and publishing requires reviewi
     const message = rootEl.querySelector('textarea')!;
     assert.equal(message.value, '');
     await enter(message, '本地审核内容');
-    await click('确认要求并启动会话');
+    await click('确认要求并启动隔离会话');
     const inputs = rootEl.querySelectorAll<HTMLInputElement>('details input');
     for (const [i, value] of ['调整文档', 'docs', 'dev'].entries()) await enter(inputs[i], value);
     await click('核对发布内容');

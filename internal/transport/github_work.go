@@ -128,7 +128,10 @@ func (s *Server) reviewedWorkRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Titles, bodies, review comments and URLs never enter the prompt.
-	if err = s.startTask(ctx, item.SessionID, item.RunID, runRequest{Message: b.Message}); err != nil {
+	if err = s.Manager.IsolateTaskSession(ctx, item.SessionID); err == nil {
+		err = s.startTask(ctx, item.SessionID, item.RunID, runRequest{Message: b.Message})
+	}
+	if err != nil {
 		if cleanup := db.ReleaseGitHubWork(context.WithoutCancel(ctx), db.scope, item.ID, item.RunID); cleanup != nil {
 			writeErr(w, cleanup)
 			return

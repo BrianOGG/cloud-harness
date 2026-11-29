@@ -117,6 +117,8 @@ func (f githubFixture) RoundTrip(r *http.Request) (*http.Response, error) { retu
 func TestGitHubWorkReviewedRunAndApprovedPublication(t *testing.T) {
 	m, _ := newServer(t)
 	m.Workspace, m.SkipPlanner = t.TempDir(), true
+	changesGit(t, m.Workspace, "init", "-q", "--template=")
+	changesGit(t, m.Workspace, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "base")
 	const key = "gh-fixture-secret"
 	const external = "EXTERNAL_TEXT_ONLY"
 	client := NewGitHubClient(key)
@@ -169,6 +171,10 @@ func TestGitHubWorkReviewedRunAndApprovedPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitTask(t, m, w.RunID)
+	bound, err := m.Store.GetRun(t.Context(), w.RunID)
+	if err != nil || bound.WorktreePath == "" || bound.WorktreeOwner() != w.SessionID {
+		t.Fatal("issue must run in its own checkout", err)
+	}
 	modelConfigRequest(t, h, "POST", entry+"/run", run, 409, key)
 	requests := m.Provider.(*provider.Mock).Requests
 	raw, _ := json.Marshal(requests)

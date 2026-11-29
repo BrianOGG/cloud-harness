@@ -46,6 +46,43 @@ func (m *Manager) CreateIsolatedSession(ctx context.Context) (storage.Session, e
 	return s, nil
 }
 
+// IsolateTaskSession binds the claimed GitHub work session before its first run.
+func (m *Manager) IsolateTaskSession(ctx context.Context, id string) error {
+	unlock, err := worktree.LockCheckout(m.Workspace, true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	session, err := m.Store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if session.Worktree != nil {
+		info, err := m.SessionBinding(session)
+		if err != nil {
+			return err
+		}
+		if session.Worktree.Closed() {
+			return domain.E(domain.CodeConflict, "此工作树已结束")
+		}
+		return worktree.CheckRetained(ctx, m.Workspace, info)
+	}
+	info, exists, err := worktree.Lookup(ctx, m.Workspace, id)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		info, err = worktree.Create(ctx, m.Workspace, id)
+		if err != nil {
+			return domain.E(domain.CodeConflict, "无法为 Issue 创建隔离工作树："+err.Error())
+		}
+	}
+	if err := worktree.CheckRetained(ctx, m.Workspace, info); err != nil {
+		return err
+	}
+	return m.Store.BindNewSessionWorktree(ctx, id, storage.SessionWorktree{Path: info.Path, BaseSHA: info.BaseSHA, Branch: info.Branch, State: "ready"})
+}
+
 // SessionBinding validates even closed records against the server workspace
 // before a status read or cleanup may disclose or access their paths.
 func (m *Manager) SessionBinding(s storage.Session) (worktree.Info, error) {

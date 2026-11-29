@@ -75,3 +75,10 @@ func (db *DB) GetSession(ctx context.Context, id string) (storage.Session, error
 	}
 	return s, nil
 }
+
+// BindNewSessionWorktree only attaches a checkout before the first turn.
+func (db *DB) BindNewSessionWorktree(ctx context.Context, id string, w storage.SessionWorktree) error {
+	res, err := db.sql.ExecContext(ctx, `INSERT INTO session_worktrees(session_id,base_sha,branch,path,state)
+ SELECT id,?,?,?,'ready' FROM sessions WHERE id=? AND NOT EXISTS(SELECT 1 FROM runs WHERE session_id=?)`, w.BaseSHA, w.Branch, w.Path, id, id)
+	return workClaimed(res, err)
+}

@@ -36,7 +36,7 @@ function WorkItem({ work, publish, refresh }: { work: Work; publish: boolean; re
     <h3><a href={root + '/issues/' + work.issue} target="_blank" rel="noreferrer">{work.repo} #{work.issue}</a></h3>
     {!work.run_id ? <form onSubmit={e => { e.preventDefault(); void action.act(async () => { await tasks.run(work.id, message); refresh(); }); }}>
       <label>已核对的工作要求<textarea required maxLength={4000} placeholder="用自己的话说明目标与验收条件" value={message} onChange={e => setMessage(e.target.value)} /></label>
-      <button className="button primary" disabled={action.busy || !message.trim()}>确认要求并启动会话</button>
+      <button className="button primary" disabled={action.busy || !message.trim()}>确认要求并启动隔离会话</button>
     </form> : work.run_status ? <p><a href={runLink(work.run_id)}>查看工作会话</a> · {statusName(work.run_status)}</p> : <p>未找到运行记录，可能已清理或启动中断。</p>}
     {work.pr ? <>
       <div className="task-actions"><a href={root + '/pull/' + work.pr} target="_blank" rel="noreferrer">打开 PR #{work.pr}</a>

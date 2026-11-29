@@ -254,6 +254,7 @@ type PruneRunsResult struct {
 // Store is the single persisted source of truth used by the run manager.
 type Store interface {
 	WorkspaceActive(context.Context, string) (bool, error)
+	BindNewSessionWorktree(context.Context, string, SessionWorktree) error
 	SetSessionWorktreeState(context.Context, string, string) error
 	SetSessionWorktreeTest(context.Context, string, string) error
 	FollowUpStore
