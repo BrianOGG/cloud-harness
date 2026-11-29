@@ -430,7 +430,12 @@ try {
     assert.equal(container.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.disabled, true);
     assert.equal(container.querySelector<HTMLButtonElement>('.composer [aria-label="选择思考强度"]')!.disabled, false);
     assert.equal(container.querySelector<HTMLTextAreaElement>('textarea')!.value, '保留我的草稿');
-    await choose('会话模型', 'default');
+    await type('textarea', '/model');
+    await act(async () => container.querySelector('textarea')!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    const replacement = document.querySelector<HTMLButtonElement>('[role="option"][data-model-id="default"]');
+    assert.ok(replacement, 'the picker command can replace a deleted model');
+    await act(async () => replacement.click());
+    await type('textarea', '继续聊天');
     assert.equal(container.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.disabled, false);
   });
   await test('no configured models has a settings action and preserves the unsent draft', async () => {

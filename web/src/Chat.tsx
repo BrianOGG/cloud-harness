@@ -276,10 +276,12 @@ export function Composer({ inputRef, previousPrompt, value, onChange, onSubmit, 
   const localRef = useRef<HTMLTextAreaElement>(null);
   const ref = inputRef ?? localRef;
   const picker = useRef<ReasoningPickerHandle>(null);
+  const command = skillsEnabled ? pickerCommand(value) : null;
+  const canSubmit = command ? !modelSelectionDisabled && models.length > 0 : !busy && Boolean(value.trim());
   const submit = () => {
-    const view = skillsEnabled && pickerCommand(value);
-    if (!view) { onSubmit(); return; }
-    if (picker.current?.open(view)) onChange('');
+    if (!canSubmit) return;
+    if (!command) { onSubmit(); return; }
+    if (picker.current?.open(command)) onChange('');
   };
   useEffect(() => {
     const node = ref.current;
@@ -301,7 +303,7 @@ export function Composer({ inputRef, previousPrompt, value, onChange, onSubmit, 
     // Enter confirms an IME candidate while composing; it must not send.
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    if (!busy && value.trim()) submit();
+    submit();
   };
   return (
     <div className="composer">
@@ -313,7 +315,7 @@ export function Composer({ inputRef, previousPrompt, value, onChange, onSubmit, 
           <ReasoningEffortPicker ref={picker} models={models} selectedModel={selectedModel} modelsLoading={modelsLoading} modelSelectionDisabled={modelSelectionDisabled} value={reasoningEffort} onModelChange={onModelChange} onChange={onReasoningChange} disabled={preferencesBusy} />
           {busy && onStop
             ? <button type="button" className="send stop" onClick={onStop} disabled={stopping} aria-label="停止运行" title="停止运行"><Icon name="stop" /></button>
-            : <button type="button" className="send" onClick={submit} disabled={busy || !value.trim()} aria-label="发送" title="发送"><Icon name="up" /></button>}
+            : <button type="button" className="send" onClick={submit} disabled={!canSubmit} aria-label="发送" title="发送"><Icon name="up" /></button>}
         </div>
       </div>
     </div>
