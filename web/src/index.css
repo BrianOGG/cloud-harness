@@ -1,24 +1,111 @@
-html,
-body,
-#root {
-  min-height: 100%;
-  margin: 0;
+:root {
+  color-scheme: light;
+  --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace;
+  --canvas: #FFFFFF;
+  --sidebar: #F9F9F9;
+  --surface: #FFFFFF;
+  --surface-muted: #F5F5F5;
+  --text: #202020;
+  --text-secondary: #545454;
+  --text-tertiary: #686868;
+  --line: rgb(0 0 0 / 8%);
+  --line-strong: rgb(0 0 0 / 18%);
+  --hover: rgb(0 0 0 / 6%);
+  --selected: rgb(0 0 0 / 9%);
+  --focus: #737373;
+  --disabled: #EAEAEA;
+  --primary: #000000;
+  --primary-hover: #2A2A2A;
+  --primary-text: #FFFFFF;
+  --accent: var(--text);
+  --accent-soft: var(--selected);
+  --key-shadow: 0 1px 1px rgb(0 0 0 / 7%);
+  --top-highlight: inset 0 1px 0 rgb(255 255 255 / 12%);
+  --shadow: 0 1px 3px rgb(0 0 0 / 7%);
+  --status-ok: #368754;
+  --status-wait: #A16B22;
+  --status-fail: #B54A47;
+  --speed: 140ms;
+  font-family: var(--sans);
+  font-synthesis: none;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
 }
 
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #212121;
+  --sidebar: #171717;
+  --surface: #282828;
+  --surface-muted: #2B2B2B;
+  --text: #F3F3F3;
+  --text-secondary: #C4C4C4;
+  --text-tertiary: #A4A4A4;
+  --line: rgb(255 255 255 / 9%);
+  --line-strong: rgb(255 255 255 / 18%);
+  --hover: rgb(255 255 255 / 7%);
+  --selected: rgb(255 255 255 / 11%);
+  --focus: #A8A8A8;
+  --disabled: #363636;
+  --primary: #FFFFFF;
+  --primary-hover: #E5E5E5;
+  --primary-text: #000000;
+  --key-shadow: 0 1px 1px rgb(0 0 0 / 18%);
+  --shadow: 0 1px 3px rgb(0 0 0 / 16%);
+  --status-ok: #7DBB92;
+  --status-wait: #D2AA66;
+  --status-fail: #DA8A85;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root { min-height: 100%; margin: 0; }
+html, body { overscroll-behavior: none; }
 body {
   min-height: 100vh;
-}
-
-button:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-[tabindex='0']:focus-visible,
-summary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-::selection {
+  background: var(--canvas);
   color: var(--text);
-  background: var(--accent-soft);
+  -webkit-user-select: none;
+  user-select: none;
+}
+:where(input, textarea, [contenteditable='true'], .turn-final, .markdown, .user-bubble,
+  .history-fact, .memory-text, .wait-text, .wait-operation, .wait-cwd,
+  .approval-summary, .inspector-context dd, .provider-info dd, .failure-copy p,
+  .process-note, .rule-sources li, .doctor-copy, .settings-page [role='status'],
+  [role='alert'], code, pre, samp, kbd) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+:where(button, summary, [role='button']) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+button, input, textarea, select { color: inherit; font: inherit; }
+button, select, input[type='checkbox'], input[type='radio'] { accent-color: var(--primary); }
+button, summary { -webkit-tap-highlight-color: transparent; }
+button, a, summary {
+  transition: background-color var(--speed) ease, border-color var(--speed) ease,
+    color var(--speed) ease, box-shadow var(--speed) ease, scale 120ms ease;
+}
+button:not(:disabled, .scrim):active, .link-button[href]:active { scale: .98; }
+:root :is(button, input, select, textarea):disabled {
+  background-color: var(--disabled);
+  color: var(--text-secondary);
+  -webkit-text-fill-color: currentColor;
+  cursor: not-allowed;
+  opacity: 1;
+}
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+::selection { color: var(--text); background: var(--selected); }
+a { color: inherit; text-underline-offset: .18em; }
+code, pre, kbd, samp, time, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+  button:not(:disabled, .scrim):active, .link-button[href]:active { scale: 1; }
 }
