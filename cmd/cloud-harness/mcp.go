@@ -24,7 +24,7 @@ var doctorMCPProbeTimeout = 10 * time.Second
 // policy, approval, hook, and audit path as a built-in tool. A server that
 // fails is reported on stderr and skipped. The caller must Close the result.
 func startMCP(ctx context.Context, cfg config.Config, mgr *agent.Manager, stderr io.Writer) *tools.MCPSet {
-	if len(cfg.Servers) == 0 || mgr == nil || mgr.Broker == nil {
+	if mgr == nil || mgr.Broker == nil {
 		return nil
 	}
 	set := tools.StartMCPConnections(ctx, mgr.Broker, cfg.Servers, mcpStartTimeout, transport.NewRemoteMCPServer)
@@ -43,21 +43,21 @@ func startMCP(ctx context.Context, cfg config.Config, mgr *agent.Manager, stderr
 // of the servers owned by a running serve process; when it is nil the servers
 // are started, discovered, and stopped again just for this check.
 func checkMCP(ctx context.Context, servers []config.MCPServerConfig, live func() []tools.MCPServerStatus) doctorItem {
-	if err := validateMCPServers(servers); err != nil {
-		return doctorItem{Name: "mcp", Status: "fail", Detail: err.Error()}
-	}
-	if len(servers) == 0 {
-		return doctorItem{Name: "mcp", Status: "ok", Detail: "0 server(s) configured"}
-	}
 	var status []tools.MCPServerStatus
 	source := "running in this process"
 	if live != nil {
 		status = live()
-	} else {
+	} else if len(servers) > 0 {
+		if err := validateMCPServers(servers); err != nil {
+			return doctorItem{Name: "mcp", Status: "fail", Detail: err.Error()}
+		}
 		source = "probed and stopped"
 		set := tools.StartMCPConnections(ctx, nil, servers, doctorMCPProbeTimeout, transport.NewRemoteMCPServer)
 		status = set.Status()
 		_ = set.Close()
+	}
+	if len(status) == 0 {
+		return doctorItem{Name: "mcp", Status: "ok", Detail: "0 server(s) configured"}
 	}
 	// Server output can echo environment values; scrub it like every other doctor detail.
 	for i := range status {

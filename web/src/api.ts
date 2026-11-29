@@ -180,7 +180,14 @@ export interface DoctorCheck {
   run_id?: string;
 }
 
-const TOKEN_HINT = '需要有效的 HTTP token。请在浏览器 localStorage 设置 cloud-harness.http-token。';
+const TOKEN_HINT = '需要有效的 HTTP token。请打开「设置 → 服务连接」更新凭据。';
+export const HTTP_TOKEN_KEY = 'cloud-harness.http-token';
+
+declare global {
+  interface Window {
+    readonly __cloudHarnessDesktopToken?: string;
+  }
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -208,7 +215,7 @@ function eventsError(response: Response): Error {
 
 function fetchWithToken(path: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
-  const token = localStorage.getItem('cloud-harness.http-token');
+  const token = globalThis.window?.__cloudHarnessDesktopToken || localStorage.getItem(HTTP_TOKEN_KEY);
   if (token) headers.set('Authorization', `Bearer ${token}`);
   return fetch(path, { ...init, headers });
 }

@@ -4,11 +4,27 @@ import type { CatalogModel, CustomProvider, ProviderProtocol } from './api';
 import { errorText } from './format';
 import { Icon } from './Icon';
 import { ProjectMemories } from './ProjectMemory';
-import { MCPSettings } from './MCPSettings';
+import { HostConnection } from './HostConnection';
 
 const protocolNames: Record<ProviderProtocol, string> = { openai: 'OpenAI 兼容', anthropic: 'Anthropic', gemini: 'Gemini' };
 
-export function Settings({ onModelsChanged, onBack }: { onModelsChanged: () => Promise<void>; onBack: () => void }) {
+export function Settings({ onModelsChanged, onConnected, onBack }: { onModelsChanged: () => Promise<void>; onConnected?: () => void; onBack: () => void }) {
+  const [section, setSection] = useState('模型服务');
+  return <section className="page-inner settings-page" aria-label="设置">
+    <div className="extension-bar">
+      <nav aria-label="设置类别" className="extension-nav">
+        {['模型服务', '项目记忆', '服务连接'].map(item => <button type="button" key={item}
+          aria-current={section === item ? 'page' : undefined} onClick={() => setSection(item)}>{item}</button>)}
+      </nav>
+      <button type="button" className="link-button" onClick={onBack}>返回会话</button>
+    </div>
+    {section === '模型服务' && <ProviderSettings onModelsChanged={onModelsChanged} />}
+    {section === '项目记忆' && <ProjectMemories />}
+    {section === '服务连接' && <HostConnection onConnected={() => onConnected?.()} />}
+  </section>;
+}
+
+function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<void> }) {
   const [providers, setProviders] = useState<CustomProvider[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -66,8 +82,7 @@ export function Settings({ onModelsChanged, onBack }: { onModelsChanged: () => P
     finally { setRemoving(false); }
   };
   const filtered = providers.filter((p) => (p.name + ' ' + p.model).toLowerCase().includes(query.toLowerCase()));
-  return <section className="page-inner settings-page" aria-label="模型服务设置">
-    <button type="button" className="link-button settings-back" onClick={onBack}><Icon name="right" size={13} />返回会话</button>
+  return <section aria-label="模型服务设置">
     <div className="page-head"><h2>模型服务</h2><button type="button" className="button primary" onClick={() => { setEditing('new'); setNotice(''); }}><Icon name="plus" size={14} />添加模型服务</button></div>
     <div className="settings-toolbar"><input type="search" aria-label="搜索模型服务" placeholder="搜索名称或模型" value={query} onChange={(event) => setQuery(event.target.value)} /><button type="button" className="button" disabled={loading} onClick={() => void reload()}><Icon name="refresh" size={14} />刷新</button></div>
     {error && <p className="settings-error" role="alert">{error}</p>}
@@ -95,8 +110,6 @@ export function Settings({ onModelsChanged, onBack }: { onModelsChanged: () => P
         {deleting === p.id && <div className="provider-delete" role="group" aria-label="确认删除模型服务"><p>删除「{p.name}」？当前模型可能不可用，请重新选择。</p><div className="settings-actions"><button type="button" className="button" disabled={removing} onClick={() => setDeleting(null)}>取消</button><button type="button" className="button" disabled={removing} onClick={() => void remove(p.id)}>{removing ? '删除中…' : '确认删除'}</button></div></div>}
       </li>)}
     </ul>
-    <ProjectMemories />
-    <MCPSettings />
   </section>;
 }
 

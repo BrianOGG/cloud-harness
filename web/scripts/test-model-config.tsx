@@ -4,8 +4,9 @@ import { JSDOM } from 'jsdom';
 import React, { act, StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import type { CustomProvider, ModelDetection, ModelOption, SessionPreferences } from '../src/api';
+import type { MCPForm } from '../src/mcpApi';
 
-const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://fixture.invalid/ui/' });
+const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://fixture.invalid/ui/' });
 for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event', 'MouseEvent', 'FocusEvent']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }
@@ -15,6 +16,8 @@ dom.window.HTMLElement.prototype.scrollIntoView = function () {};
 const { createRoot } = await import('react-dom/client');
 const { default: App } = await import('../src/App');
 const { Settings } = await import('../src/Settings');
+const { MCPSettings } = await import('../src/MCPSettings');
+const { MCPConnectorForm } = await import('../src/MCPConnectorForm');
 const { api } = await import('../src/api');
 api.streamEvents = async (_id, _after, _cb, signal) => { if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true })); };
 const container = document.getElementById('root')!;
@@ -52,6 +55,7 @@ globalThis.fetch = async (input, init) => {
     result = { ...providers[0], catalog: detection.models, catalog_fetched_at: fetchedAt };
   }
   else if (path === '/v1/mcp/servers') result = [];
+  else if (path === '/v1/mcp/management') result = { can_edit: true, can_edit_operator: false };
   else if (path === '/healthz') result = { status: 'ok', provider: 'fixture' };
   else if (path === '/v1/models') result = [{ id: 'default', name: 'Agnes', model: 'agnes-3.0-flash', provider: 'openai', thinking, ...modelOverrides }, { id: 'custom:' + customProviderID + '/sonnet', legacy_id: 'custom:' + customProviderID, name: '服务 · sonnet', model: 'sonnet', provider: 'anthropic', provider_id: customProviderID, provider_name: '服务', thinking: 'supported' }];
   else if (path === '/v1/sessions') result = [{ id: 'session', created_at: fetchedAt, updated_at: fetchedAt, run_count: 0 }];
@@ -302,6 +306,91 @@ try {
     await reset(); customProviderID = 'default'; await mount(<App />); await openModelList();
     assert.deepEqual([...document.querySelectorAll('.reasoning-popover .model-group-label')].map((group) => group.textContent), ['默认服务', '服务']);
   });
+  await test('MCP form creates and edits a remote service, keeps failed drafts and confirms deletion', async () => {
+    await reset();
+    const originalFetch = globalThis.fetch;
+    let saved: { name: string; url: string; oauth?: { client_id: string; issuer: string; redirect_uri: string } } | undefined;
+    let failSave = true;
+    globalThis.fetch = async (input, init) => {
+      const method = init?.method || 'GET';
+      if (input === '/v1/mcp/servers' && method === 'GET') {
+        return Response.json(saved ? [{ name: saved.name, transport: 'streamable_http', state: 'disconnected', readonly: false, auth: saved.oauth ? 'oauth' : 'none' }] : []);
+      }
+      if (input === '/v1/mcp/servers/demo' && method === 'GET') return Response.json(saved);
+      if ((input === '/v1/mcp/servers' && method === 'POST') || (input === '/v1/mcp/servers/demo' && method === 'PUT')) {
+        if (failSave) return Response.json({ error: '配置未保存' }, { status: 409 });
+        saved = JSON.parse(String(init?.body));
+        return new Response(null, { status: 204 });
+      }
+      if (input === '/v1/mcp/servers/demo' && method === 'DELETE') {
+        saved = undefined; return new Response(null, { status: 204 });
+      }
+      return originalFetch(input, init);
+    };
+    try {
+      await mount(<MCPSettings />);
+      await click('添加 MCP 服务'); await choose('.mcp-form select', 'stdio');
+      assert.match(container.textContent!, /由运维批准本地命令/);
+      assert.equal(container.querySelector('.mcp-form input[name="command"]'), null);
+      await choose('.mcp-form select', 'http');
+      await type('.mcp-form [name="name"]', 'demo'); await type('.mcp-form [name="url"]', 'https://demo.invalid/mcp');
+      await click('保存配置'); assert.match(container.textContent!, /配置未保存/);
+      assert.equal(container.querySelector<HTMLInputElement>('.mcp-form [name="name"]')!.value, 'demo');
+      failSave = false; await click('保存配置'); assert.match(container.textContent!, /已断开/);
+      await click('编辑配置'); assert.ok(container.querySelector<HTMLInputElement>('.mcp-form [name="name"]')!.disabled);
+      await choose('.mcp-form [name="auth"]', 'oauth');
+      assert.equal(container.querySelector<HTMLInputElement>('.mcp-form input[readonly]')?.value, window.location.origin + '/v1/mcp/oauth/callback');
+      await type('.mcp-form [name="issuer"]', 'https://id.invalid'); await type('.mcp-form [name="client_id"]', 'public');
+      await click('保存配置'); assert.equal(saved?.oauth?.client_id, 'public');
+      assert.equal(saved?.oauth?.redirect_uri, window.location.origin + '/v1/mcp/oauth/callback');
+      await click('删除'); await click('取消'); assert.ok(saved);
+      await click('删除'); await click('确认删除'); assert.equal(saved, undefined);
+      assert.match(container.textContent!, /暂无 MCP 服务/);
+    } finally { globalThis.fetch = originalFetch; }
+  });
+  await test('editing readonly preserves the registered MCP OAuth callback across form origins', async () => {
+    await reset();
+    const oauth = { issuer: 'https://id.invalid', client_id: 'public', redirect_uri: 'http://127.0.0.1:19420/v1/mcp/oauth/callback', scopes: ['read'] };
+    const initial: MCPForm = { name: 'demo', url: 'https://demo.invalid/mcp', readonly: false, oauth };
+    const saved: MCPForm[] = [];
+    await mount(<MCPConnectorForm initial={initial} editing operator={false} busy={false} onSave={form => saved.push(form)} onCancel={() => {}} />);
+    const callback = () => container.querySelector<HTMLInputElement>('.mcp-form input[readonly]')?.value;
+    assert.equal(callback(), oauth.redirect_uri);
+    await act(async () => container.querySelector<HTMLInputElement>('.mcp-form input[type="checkbox"]')!.click());
+    await click('保存配置');
+    assert.deepEqual(saved.at(-1), { ...initial, readonly: true });
+    await choose('.mcp-form [name="auth"]', 'none');
+    assert.equal(callback(), undefined);
+    await click('保存配置');
+    assert.equal(saved.at(-1)?.oauth, undefined);
+    await choose('.mcp-form [name="auth"]', 'oauth');
+    assert.equal(callback(), oauth.redirect_uri);
+    await click('使用当前 Web 地址');
+    const current = window.location.origin + '/v1/mcp/oauth/callback';
+    assert.equal(callback(), current);
+    await click('保存配置');
+    assert.equal(saved.at(-1)?.oauth?.redirect_uri, current);
+    await click('使用已登记的地址');
+    assert.equal(callback(), oauth.redirect_uri);
+  });
+  await test('non-loopback HTTP can keep a registered callback but cannot select an invalid one', async () => {
+    await reset();
+    const originalURL = window.location.href;
+    const oauth = { issuer: 'https://id.invalid', client_id: 'public', redirect_uri: 'https://old.invalid/v1/mcp/oauth/callback' };
+    const saved: MCPForm[] = [];
+    try {
+      dom.reconfigure({ url: 'http://remote.invalid/ui/' });
+      const render = (initial: MCPForm, editing: boolean) => mount(<MCPConnectorForm initial={initial} editing={editing} operator={false} busy={false} onSave={form => saved.push(form)} onCancel={() => {}} />);
+      await render({ name: 'demo', url: 'https://demo.invalid/mcp', readonly: false, oauth }, true);
+      assert.ok(!container.textContent?.includes('使用当前 Web 地址'));
+      await type('.mcp-form [name="client_id"]', 'updated');
+      await click('保存配置');
+      assert.deepEqual(saved.at(-1)?.oauth, { ...oauth, client_id: 'updated', scopes: [] });
+      await reset();
+      await render({ name: '', readonly: false }, false);
+      assert.equal(container.querySelector<HTMLOptionElement>('option[value="oauth"]')?.disabled, true);
+    } finally { dom.reconfigure({ url: originalURL }); }
+  });
   await test('MCP settings refresh status, search the inventory and disconnect a server', async () => {
     await reset();
     const fetchSettings = globalThis.fetch;
@@ -318,7 +407,7 @@ try {
       return fetchSettings(input, init);
     };
     try {
-      await mount(<Settings onModelsChanged={async () => {}} onBack={() => {}} />);
+      await mount(<MCPSettings />);
       assert.equal(container.querySelectorAll('.mcp-inventory li').length, 50);
       await click('显示更多');
       assert.equal(container.querySelectorAll('.mcp-inventory li').length, 80);

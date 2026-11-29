@@ -49,7 +49,7 @@ await test('saving a conversation memory is explicit and its source survives a c
   };
   try {
     await act(async () => root.render(<><article><div className="turn-final">selected passage · private fixture</div>
-      <ConfirmMemory sessionId="session" runId="run" /></article><ProjectMemories /></>));
+      <ConfirmMemory sessionId="session" runId="run" /></article></>));
     await click('存为项目记忆');
     assert.equal(container.querySelector('textarea')!.value, '');
     await click('取消');
@@ -65,7 +65,7 @@ await test('saving a conversation memory is explicit and its source survives a c
     await content('manual fact');
     assert.deepEqual(calls, []);
     await click('确认保存');
-    await click('项目记忆');
+    await act(async () => root.render(<ProjectMemories />));
     const link = () => new URL(container.querySelector('a')!.href);
     assert.equal(link().searchParams.get('run'), 'run');
     assert.equal(link().searchParams.get('session'), 'session');

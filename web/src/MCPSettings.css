@@ -1,3 +1,9 @@
-.mcp-settings { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line-strong); }
+.mcp-settings { min-width: 0; }
 .mcp-settings summary { cursor: pointer; color: var(--blue); }
 .mcp-inventory { overflow: auto; max-height: 14rem; padding-left: 1.5rem; overflow-wrap: anywhere; }
+.mcp-settings input:not([type=checkbox]), .mcp-settings select { min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+.mcp-settings .mcp-form fieldset { border: 0; padding: 0; min-width: 0; }
+.mcp-settings .mcp-form input:not([type=checkbox]), .mcp-settings .mcp-form select { width: 100%; box-sizing: border-box; }
+.mcp-settings .mcp-form .mcp-readonly { display: flex; align-items: center; gap: .5rem; }
+.mcp-settings .mcp-operator pre { overflow-x: auto; padding: .75rem; background: var(--surface-muted); }
+.mcp-settings .mcp-delete { margin-top: .75rem; padding: .75rem; border: 1px solid var(--line); border-radius: .5rem; }

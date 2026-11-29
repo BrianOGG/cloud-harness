@@ -12,6 +12,7 @@ const mcpCallbackPath = config.MCPOAuthCallbackPath
 const mcpCookie = "cloud_harness_mcp_state"
 
 func (s *Server) mcpRoutes(mux *http.ServeMux) {
+	s.mcpManagementRoutes(mux)
 	mux.HandleFunc("GET /v1/mcp/servers", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		status := s.MCP.Status()
@@ -37,16 +38,7 @@ func (s *Server) mcpRoutes(mux *http.ServeMux) {
 		}
 		w.WriteHeader(204)
 	})
-	mux.HandleFunc("POST /v1/mcp/servers/{name}/authorize", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		location, state, secure, err := s.MCP.BeginOAuth(r.Context(), r.PathValue("name"), r.Host)
-		if err != nil {
-			writeJSON(w, 400, map[string]string{"error": err.Error()})
-			return
-		}
-		http.SetCookie(w, &http.Cookie{Name: mcpCookie, Value: state, Path: mcpCallbackPath, HttpOnly: true, Secure: secure || r.TLS != nil, SameSite: http.SameSiteLaxMode, MaxAge: 300})
-		writeJSON(w, 200, map[string]string{"url": location})
-	})
+	mux.HandleFunc("POST /v1/mcp/servers/{name}/authorize", s.mcpAuthorize)
 }
 
 func (s *Server) mcpCallback(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +48,7 @@ func (s *Server) mcpCallback(w http.ResponseWriter, r *http.Request) {
 	cookie, err := r.Cookie(mcpCookie)
 	state := r.URL.Query().Get("state")
 	if err != nil || state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(cookie.Value)) != 1 {
-		http.Error(w, "授权状态不匹配，请从设置重新授权。", http.StatusBadRequest)
+		http.Error(w, "授权状态不匹配，请从扩展中的 MCP 服务重新授权。", http.StatusBadRequest)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: mcpCookie, Path: mcpCallbackPath, HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode, MaxAge: -1})
@@ -65,9 +57,9 @@ func (s *Server) mcpCallback(w http.ResponseWriter, r *http.Request) {
 		code = ""
 	}
 	if err := s.MCP.FinishOAuth(r.Context(), state, code, r.URL.Query().Get("iss"), r.Host); err != nil {
-		http.Error(w, "授权或连接失败，请返回设置检查服务状态后重试。", http.StatusBadRequest)
+		http.Error(w, "授权或连接失败，请返回扩展检查 MCP 服务状态后重试。", http.StatusBadRequest)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = strings.NewReader(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>MCP 授权完成</title><p>授权完成，服务已连接。</p><a href="/ui/">返回会话</a></html>`).WriteTo(w)
+	_, _ = strings.NewReader(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>MCP 授权完成</title><p>授权完成，服务已连接。</p><a href="/ui/#mcp">返回 MCP 服务</a></html>`).WriteTo(w)
 }

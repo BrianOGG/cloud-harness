@@ -59,6 +59,9 @@ type Server struct {
 	Stats             http.HandlerFunc
 	Doctor            http.HandlerFunc
 	MCP               *tools.MCPSet
+	MCPFile           config.MCPFile
+	// DesktopAddr is the bound native helper socket, supplied after Listen.
+	DesktopAddr string
 	// LoopbackBind is set when the listener is bound to a loopback address.
 	// The Host header must then name a loopback address or an AllowedHosts entry.
 	LoopbackBind bool
@@ -163,6 +166,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /v1/models", s.models)
 	mux.HandleFunc("GET /v1/skills", s.skills)
+	mux.HandleFunc("GET /v1/skill-definitions", s.skillDefinitions)
+	mux.HandleFunc("POST /v1/skill-definitions/{scope}", s.skillDefinitions)
+	mux.HandleFunc("GET /v1/skill-definitions/{scope}/{name}", s.skillDefinitions)
+	mux.HandleFunc("PUT /v1/skill-definitions/{scope}/{name}", s.skillDefinitions)
+	mux.HandleFunc("DELETE /v1/skill-definitions/{scope}/{name}", s.skillDefinitions)
 	mux.HandleFunc("GET /v1/providers", s.customProviders)
 	mux.HandleFunc("PUT /v1/providers", s.customProviders)
 	mux.HandleFunc("DELETE /v1/providers/{id}", s.deleteCustomProvider)
@@ -203,8 +211,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/runs/{id}/cancel", s.cancel)
 
 	return s.guard(withUI(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// OAuth redirects come from the authorization server without an API bearer.
-		// Only the callback accepts them, with PKCE, one-time state and a browser cookie.
+		// The system browser has a one-time launch ticket, but no API bearer.
+		if r.Method == http.MethodGet && r.URL.EscapedPath() == mcpLaunchPath {
+			s.mcpLaunch(w, r)
+			return
+		}
+		// OAuth callbacks use PKCE, one-time state and a browser cookie.
 		if r.Method == http.MethodGet && r.URL.Path == mcpCallbackPath {
 			s.mcpCallback(w, r)
 			return

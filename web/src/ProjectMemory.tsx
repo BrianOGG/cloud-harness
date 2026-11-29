@@ -131,9 +131,5 @@ function MemoryList() {
 }
 
 export function ProjectMemories() {
-  const [open, setOpen] = useState(false);
-  return <section className="project-memories" aria-label="项目记忆">
-    <h2><button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>项目记忆 <span aria-hidden="true">{open ? '▾' : '▸'}</span></button></h2>
-    {open && <MemoryList />}
-  </section>;
+  return <section aria-label="项目记忆"><h2>项目记忆</h2><MemoryList /></section>;
 }

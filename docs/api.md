@@ -321,7 +321,7 @@ and contain no run data. Navigation to an
 app route under `/ui/` returns the same `index.html` with `Cache-Control: no-store`.
 
 The browser calls the real `/v1/` API on the same origin. If the server
-requires a token, configure it for that origin in browser storage. The Web UI reads
+requires a token, open **设置 → 服务连接** to verify it and save it for that origin. The Web UI reads
 `cloud-harness.http-token` from `localStorage` and sends `Authorization: Bearer <token>`
 with API requests, including the event stream. Without a token, the page still
 opens and protected API requests return 401. A reverse proxy serving the Web UI
@@ -329,8 +329,9 @@ should forward `/ui`, `/ui/`, and `/v1/` on the same origin.
 
 Notification links use `/ui?run=<run-id>` to open the run's session and scroll
 to its in-conversation WaitCard. `/ui?session=<session-id>` opens a session.
-Approve/deny remain in that WaitCard; the sidebar offers conversations and
-observability. Work details and uncommitted live drafts are collapsed by
+The Extensions sidebar item opens Skill management at `/ui/#skills` and MCP
+server management at `/ui/#mcp`. Returning to chat preserves the current draft.
+Approve/deny remain in that WaitCard. Work details and uncommitted live drafts are collapsed by
 default, including during active runs. The saved response transcript remains
 visible independently.
 
@@ -895,6 +896,45 @@ precedence over global entries. Discovery skips invalid files and returns
 `[]` for an empty catalog. If discovery fails to read any valid summaries,
 the response is HTTP 503. This endpoint works before a session is created.
 
+## Skill definitions
+
+Scope is `project` for the server workspace or `global` for the CLI config directory
+(the directory containing `CLOUD_HARNESS_CONFIG` when set). Both use
+`.agents/skills/<name>/SKILL.md`. The management catalog includes both copies of
+a name. The project copy takes precedence when both pass CLI discovery.
+
+| Method | Path | JSON body | Success |
+|---|---|---|---|
+| GET | `/v1/skill-definitions` | | 200 with `[{name, description, scope, effective}]` |
+| GET | `/v1/skill-definitions/{scope}/{name}` | | 200 with the selected document |
+| POST | `/v1/skill-definitions/{scope}` | `{"content":"---\nname: review\ndescription: Review code\n---\nCheck the change.\n"}` | 201 with the created document |
+| PUT | `/v1/skill-definitions/{scope}/{name}` | `{"content":"…","revision":"…"}` | 200 with the updated document |
+| DELETE | `/v1/skill-definitions/{scope}/{name}` | `{"revision":"…"}` | 204 |
+
+A document has `name`, `description`, `scope`, `content` (the full Markdown source),
+`truncated` and, for editable documents, a SHA-256 `revision`. Create and import use
+the same POST. The server derives the directory name from frontmatter and accepts
+only CLI-compatible UTF-8 files up to 64 KiB. Existing larger files have a
+read-only preview. As in CLI discovery, malformed frontmatter and symbolic links
+are skipped. Edit and delete address exactly one scope and preserve sibling files.
+Deleting a project definition makes a valid same-name global definition effective immediately.
+
+A workspace and global config that resolve to the same directory are read-only in
+management because a scoped mutation would affect both entries. Writes return 409.
+The skill name must match the on-disk skill directory exactly. On a case-insensitive
+volume, requesting `review` when the directory is named `Review` returns 409.
+The fixed directories and filename follow the filesystem's lookup rules, as in CLI
+discovery. For example, a skill at `.Agents/Skills/review/skill.md` on such a volume
+can be opened, edited and deleted as `review`. Creating another `review` in the same
+scope returns 409 and preserves the existing document.
+A duplicate create, stale revision or busy writer also returns 409. Open the latest document
+before retrying an edit. An invalid scope, name, content or missing revision returns 400.
+A missing document returns 404. Mutations serialize across cooperating server processes
+and stage complete files in the target directory. Create uses a hard link to publish
+without overwriting existing entries. Direct filesystem editors do not participate in
+the advisory lock. A change already visible at revision check time is detected, but an
+external write racing the final replacement or removal cannot be made conditional.
+
 ## GET /v1/models
 
 Returns an array of `{id, name, model, fallback_model?, provider, provider_id?, provider_name?, legacy_id?, display_name?, thinking?, reasoning_type?, reasoning_values?, category?}`.
@@ -1071,8 +1111,13 @@ fixture and loopback HTTP servers, with no external requests.
 | Request | Result |
 | --- | --- |
 | `GET /v1/mcp/servers` | Lists configured servers with transport, authorization method, status, diagnostics and tool names. |
+| `GET /v1/mcp/management` | Returns `can_edit` and `can_edit_operator` for the current client. |
+| `GET /v1/mcp/servers/{name}` | Returns editable fields. Operator-managed records expose only their name and read-only setting. |
+| `POST /v1/mcp/servers` | Creates a disconnected remote service from `name`, `url`, `readonly` and optional `oauth`. Returns 204. |
+| `PUT /v1/mcp/servers/{name}` | Replaces the editable settings, persists them and closes the previous connection. The body must include the existing name. Returns 204. |
+| `DELETE /v1/mcp/servers/{name}` | Closes the connection and removes the saved configuration. Returns 204. |
 | `POST /v1/mcp/servers/{name}/connect` | Opens the configured connection and refreshes its tools. Returns 204 on success. |
 | `POST /v1/mcp/servers/{name}/disconnect` | Removes the tools and clears the connection and its credentials. Returns 204 on success. |
 | `POST /v1/mcp/servers/{name}/authorize` | Starts an OAuth flow for a configured public client. Sets the state cookie and returns a JSON object with the browser authorization URL in `url`. |
 
-The settings page opens the authorization URL in the same browser. The issuer redirects back to `GET /v1/mcp/oauth/callback`. A successful exchange reconnects the server and displays a link back to the workspace.
+The Web Extensions page opens the authorization URL in the same browser. In the Mac app, an authenticated desktop request returns a one-use local launch URL that expires in 60 seconds. The system browser redeems it to acquire its own state cookie before contacting the issuer. The issuer redirects back to `GET /v1/mcp/oauth/callback`. A successful exchange reconnects the server and displays a link back to the workspace.

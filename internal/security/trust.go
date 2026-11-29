@@ -255,31 +255,36 @@ func trustStoreExposed(workspaceKey, configDir string) string {
 // can stay behind after a crash, but the OS releases the lock with the
 // process, so the next command reuses the file instead of treating it as held.
 func lockTrustStore(configDir string) (func(), error) {
-	if err := os.MkdirAll(configDir, 0o700); err != nil {
+	return LockSettingsFile(TrustStorePath(configDir))
+}
+
+// LockSettingsFile serializes read-modify-write operations across local processes.
+func LockSettingsFile(path string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	lock := TrustStorePath(configDir) + ".lock"
+	lock := path + ".lock"
 	f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("trust store lock %s: %w", lock, err)
+		return nil, fmt.Errorf("settings lock %s: %w", lock, err)
 	}
 	if err := prepareTrustLockFile(f); err != nil {
 		_ = f.Close()
-		return nil, fmt.Errorf("trust store lock %s: %w", lock, err)
+		return nil, fmt.Errorf("settings lock %s: %w", lock, err)
 	}
 	deadline := time.Now().Add(trustLockWait)
 	for {
 		locked, err := tryLockTrustFile(f)
 		if err != nil {
 			_ = f.Close()
-			return nil, fmt.Errorf("trust store lock %s: %w", lock, err)
+			return nil, fmt.Errorf("settings lock %s: %w", lock, err)
 		}
 		if locked {
 			return func() { _ = unlockTrustFile(f); _ = f.Close() }, nil
 		}
 		if time.Now().After(deadline) {
 			_ = f.Close()
-			return nil, fmt.Errorf("trust store is locked by another cloud-harness process; retry")
+			return nil, fmt.Errorf("settings file is locked by another cloud-harness process; retry")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

@@ -54,7 +54,7 @@ current session / next run; it contains no API credentials form.
 Connection tests only read the provider's model catalog, not inference.
 Approval notifications open `/ui?run=<id>` at the corresponding conversation's
 WaitCard. Old `/approval` links redirect into `/ui`. For protected servers,
-configure `cloud-harness.http-token` in same-origin browser localStorage; API
+open **设置 → 服务连接** and verify the HTTP token for this browser. API
 calls use that token and never put it in notification URLs.
 
 On Linux, `run_command` processes and their children run under kernel resource
@@ -174,6 +174,8 @@ export OPENAI_MODEL=gpt-4.1-mini
 ```
 
 ## Release artifacts
+
+On macOS 13.3 or newer, run `scripts/build-macos.sh` with Go and Xcode Command Line Tools installed, then open `bin/macos/Cloud Harness.app`. The archive alongside it contains the app, the Go host, and the same embedded Web workspace. The macOS CI job builds a development-signed copy and uploads it as **Cloud-Harness-macOS**. Open the app and select your project folder. Sessions use the same database as running the CLI from that project. See [desktop architecture and distribution](docs/macos-desktop-plan.md).
 
 Release builds produce Go binaries for Linux, macOS, and Windows plus a container image. The `release` workflow runs on `v*` tags; see [docs/release.md](docs/release.md) for local builds and `ghcr.io/brianogg/cloud-harness`.
 

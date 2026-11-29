@@ -13,10 +13,16 @@ import { RunBudget } from './RunBudget';
 import { syncSessionMessages, type TranscriptSnapshot } from './history';
 import { SessionHistory } from './SessionHistory';
 import { Settings } from './Settings';
+import { SkillSettings } from './SkillSettings';
+import { MCPSettings } from './MCPSettings';
 import { approvalModeLabel } from './approval';
 import { liveText, mergeEvents } from './timeline';
 
-type View = 'chat' | 'observability' | 'settings';
+type View = 'chat' | 'observability' | 'settings' | 'skills' | 'mcp';
+function currentView(): View {
+  const value = window.location.hash.slice(1);
+  return value === 'skills' || value === 'mcp' || value === 'settings' || value === 'observability' ? value : 'chat';
+}
 type Theme = 'light' | 'dark';
 
 const THEME_KEY = 'cloud-harness.web-theme';
@@ -115,7 +121,17 @@ function useSessionMessages(sessionId: string | null, revision: string, onMissin
 }
 
 export default function App() {
-  const [view, setView] = useState<View>('chat');
+  const [view, setView] = useState<View>(currentView);
+  const inExtensions = view === 'skills' || view === 'mcp';
+  useEffect(() => {
+    const sync = () => setView(currentView());
+    window.addEventListener('popstate', sync);
+    window.addEventListener('hashchange', sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener('hashchange', sync);
+    };
+  }, []);
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem(THEME_KEY);
     if (saved === 'dark' || saved === 'light') return saved;
@@ -134,6 +150,7 @@ export default function App() {
   const [models, setModels] = useState<ModelOption[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
+  const [connectionRevision, setConnectionRevision] = useState(0);
   const [draftPreferences, setDraftPreferences] = useStored<SessionPreferences>(DRAFT_PREFERENCES_KEY, DEFAULT_PREFERENCES);
   const [loadedPreferences, setLoadedPreferences] = useState<{ sessionId: string; value: SessionPreferences } | null>(null);
   const [savingPreferences, setSavingPreferences] = useState(false);
@@ -183,7 +200,7 @@ export default function App() {
   const sessionRevision = sessionSummary ? `${sessionSummary.updated_at}:${sessionSummary.run_count}:${sessionSummary.latest_run_at}:${sessionSummary.latest_run_status}` : '';
   const latestRun = [...activeRuns].reverse().find((run) => !run.parent_id) || activeRuns[activeRuns.length - 1] || null;
   const followKey = useMemo(() => activeRuns.filter(isActive).map((run) => run.id).join(','), [activeRuns]);
-  const historyRevision = `${sessionRevision}|${activeRuns.map((run) => `${run.id}:${run.version}:${run.status}:${events[run.id]?.at(-1)?.seq || 0}`).join('|')}`;
+  const historyRevision = `${connectionRevision}|${sessionRevision}|${activeRuns.map((run) => `${run.id}:${run.version}:${run.status}:${events[run.id]?.at(-1)?.seq || 0}`).join('|')}`;
   const history = useSessionMessages(activeSession, historyRevision, forgetMissingSession);
   const sending = pending !== null;
   const optimistic = pending && pending.sessionId === activeSession && !history.messages.some((message) => message.kind === 'input' && message.run_id === pending.runId) ? pending : null;
@@ -262,7 +279,7 @@ export default function App() {
       else setError('会话偏好加载失败：' + errorText(reason));
     });
     return () => { cancelled = true; };
-  }, [activeSession, forgetMissingSession]);
+  }, [activeSession, forgetMissingSession, connectionRevision]);
 
   const changePreferences = async (value: SessionPreferences) => {
     const sessionId = activeSession;
@@ -385,7 +402,7 @@ export default function App() {
       else setError(`运行状态加载失败：${errorText(reason)}`);
     });
     return () => { stopped = true; };
-  }, [activeSession, sessionRevision, refreshRuns, forgetMissingSession]);
+  }, [activeSession, sessionRevision, refreshRuns, forgetMissingSession, connectionRevision]);
 
   // Follow every run of the open session that has not finished: one event
   // stream each, plus a poll of the run view once a second.
@@ -474,14 +491,18 @@ export default function App() {
     stickToBottom.current = true;
     setAwayFromBottom(false);
     setError('');
-    setView('chat');
+    showPage('chat');
     setInspected(null);
     setAnswerRun(null);
     selectSession(sessionId);
-    if (window.matchMedia(NARROW).matches) setSidebarOpen(false);
   };
 
   const showPage = (page: View) => {
+    if (currentView() !== page) {
+      const url = new URL(window.location.href);
+      url.hash = page === 'chat' ? '' : page;
+      window.history.pushState(null, '', url);
+    }
     setView(page);
     if (window.matchMedia(NARROW).matches) setSidebarOpen(false);
   };
@@ -624,7 +645,6 @@ export default function App() {
       api.getRun(runId).then((run) => {
         if (cancelled) return;
         selectSession(run.session_id);
-        setView('chat');
         focusRun.current = run.id;
         upsertRun(run);
       }).catch((reason: unknown) => { if (!cancelled) setError('无法打开运行：' + errorText(reason)); });
@@ -722,6 +742,7 @@ export default function App() {
         </div>
         <nav className="sidebar-nav" aria-label="工作区">
           <button type="button" className={`nav-item new-chat ${view === 'chat' && !activeSession ? 'current' : ''}`} onClick={() => openSession(null)}><Icon name="compose" />新对话</button>
+          <button type="button" className={`nav-item ${inExtensions ? 'current' : ''}`} aria-current={inExtensions ? 'page' : undefined} title="管理 Skills 和 MCP 服务" onClick={() => showPage(view === 'mcp' ? 'mcp' : 'skills')}><Icon name="extensions" />扩展</button>
           <button type="button" className={`nav-item ${view === 'observability' ? 'current' : ''}`} aria-current={view === 'observability' ? 'page' : undefined} onClick={() => showPage('observability')}><Icon name="activity" />观测</button>
         </nav>
         <label className="session-search">
@@ -760,7 +781,7 @@ export default function App() {
             <button type="button" className="icon-button" aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar" size={18} /></button>
             <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" size={18} /></button>
           </>}
-          <h1>{view === 'settings' ? '设置' : view === 'observability' ? '观测' : activeSession ? titleOf(activeSession) : '新对话'}</h1>
+          <h1>{inExtensions ? '扩展' : view === 'settings' ? '设置' : view === 'observability' ? '观测' : activeSession ? titleOf(activeSession) : '新对话'}</h1>
           {view === 'chat' && activeSession && <button type="button" className="icon-button" disabled={history.loading} onClick={refreshHistory} aria-label="刷新会话历史" title="刷新会话历史"><Icon name="refresh" size={15} /></button>}
         </header>
 
@@ -809,7 +830,22 @@ export default function App() {
         </>}
 
         {view === 'observability' && <div className="page-scroll"><Observability onOpenRun={(runId) => void openRun(runId)} /></div>}
-        {view === 'settings' && <div className="page-scroll"><Settings onModelsChanged={refreshModels} onBack={() => showPage('chat')} /></div>}
+        {view === 'settings' && <div className="page-scroll"><Settings onModelsChanged={refreshModels} onBack={() => showPage('chat')} onConnected={() => {
+          setError('');
+          setConnectionRevision(value => value + 1);
+          void refreshModels();
+          void refreshSessions().catch(reason => setError(errorText(reason)));
+        }} /></div>}
+        {inExtensions && <div className="page-scroll"><div className="page-inner settings-page extensions-page">
+          <div className="extension-bar">
+            <nav aria-label="扩展类型" className="extension-nav">
+              <button type="button" aria-current={view === 'skills' ? 'page' : undefined} onClick={() => showPage('skills')}>Skills</button>
+              <button type="button" aria-current={view === 'mcp' ? 'page' : undefined} onClick={() => showPage('mcp')}>MCP 服务</button>
+            </nav>
+            <button type="button" className="link-button" onClick={() => showPage('chat')}>返回会话</button>
+          </div>
+          {view === 'skills' ? <SkillSettings /> : <MCPSettings />}
+        </div></div>}
       </main>
 
       {inspectedRun && view === 'chat' && (

@@ -46,13 +46,8 @@ Open `http://127.0.0.1:5173/ui/`. The API sends no CORS headers, so the Vite
 dev server proxies `/v1` and `/healthz` to `serve` on `127.0.0.1:19421`
 (`vite.config.ts`). The proxy forwards the browser's `Host` unchanged
 (`changeOrigin: false`), because `serve` refuses a request whose `Origin`
-differs from its `Host`. If `serve` runs with an HTTP token, set it for the dev
-origin in the browser console, because `localStorage` is per origin and the
-token pasted on `http://127.0.0.1:19421/approval` is not visible on port 5173:
-
-```js
-localStorage.setItem('cloud-harness.http-token', 'TOKEN')
-```
+differs from its `Host`. If `serve` runs with an HTTP token, open **设置 → 服务连接**
+on the development origin to verify it. The browser stores the token per origin.
 
 The app is built with `base: '/ui/'`, so asset URLs in `dist/index.html` start
 with `/ui/`.
@@ -78,6 +73,17 @@ OPENAI_BASE_URL=http://127.0.0.1:19422/v1 ./cloud-harness serve
 `/skill 名称 ` 插入草稿。按 Esc 收起列表。补充任务后点击发送，例如
 `/skill review 检查新接口的错误处理`。也可以直接输入完整命令。
 发送时使用 CLI 的加载规则读取所选技能，保留当前模型与审批设置。
+
+### 技能管理
+
+设置页可以挂载 `import { SkillSettings } from './SkillSettings'` 导出的
+`<SkillSettings />`。组件会读取当前工作区与全局配置目录，分别显示同名技能及覆盖关系。
+新建时填写名称、简介与 Markdown 指令，或选择本机的 SKILL.md 预览后导入。
+作用域决定文件写到运行服务的哪一层。导入支持单个 UTF-8 文件，最大 64 KiB。
+
+点击列表条目可查看原始元数据、编辑简介与指令，或确认删除该作用域的定义。
+编辑会保留其他元数据，删除后目录中的脚本、参考资料仍然保留。
+保存后再次输入 `/` 即可看到最新技能。打开的选择器也会随本页的修改刷新。
 
 ## How a run is followed
 

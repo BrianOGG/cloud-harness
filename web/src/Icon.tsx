@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 const paths: Record<string, ReactNode> = {
+  extensions: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /><path d="M14 6.5h7m-3.5-3.5v7" /></>,
   search: <><circle cx="10" cy="10" r="6.5" /><path d="m15 15 5 5" /></>,
   plus: <path d="M5 12h14M12 5v14" />,
   down: <path d="m6 9 6 6 6-6" />,
