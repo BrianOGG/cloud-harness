@@ -106,6 +106,17 @@ func TestCatalogMCPRemoteURL(t *testing.T) {
 	}
 }
 
+func TestCatalogMCPSourceLinkPreservesSetupPage(t *testing.T) {
+	const setup = "https://docs.example.com/guide?client=desktop#setup"
+	server := registryMCPServer{WebsiteURL: setup}
+	if got := server.item("active").SourceURL; got != setup {
+		t.Fatalf("publisher setup page = %q", got)
+	}
+	if got := registryHTTPS(setup); got != "" {
+		t.Fatal("publisher documentation accepted as a transport endpoint")
+	}
+}
+
 func TestCatalogMCPValidationAndEmptyPages(t *testing.T) {
 	payload := `{"servers":null,"metadata":{"count":0}}`
 	var upstreamErr error

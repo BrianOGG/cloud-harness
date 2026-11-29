@@ -155,14 +155,29 @@ func registryHTTPS(raw string) string {
 	return u.String()
 }
 
+// A publisher's instructions may use a query or a section anchor. Only
+// configured transport endpoints need the MCP client's stricter path rules.
+func registrySourceURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || len(raw) > 4096 {
+		return ""
+	}
+	base := *u
+	base.RawQuery, base.ForceQuery, base.Fragment, base.RawFragment = "", false, "", ""
+	if registryHTTPS(base.String()) == "" {
+		return ""
+	}
+	return u.String()
+}
+
 func (s registryMCPServer) item(status string) catalogMCPItem {
 	item := catalogMCPItem{Name: s.Name, Title: s.Title, Description: s.Description, Version: s.Version,
-		SourceURL: registryHTTPS(s.Repository.URL), Remotes: []string{}, Packages: []string{}}
+		SourceURL: registrySourceURL(s.Repository.URL), Remotes: []string{}, Packages: []string{}}
 	if item.Title == "" {
 		item.Title = item.Name
 	}
 	if item.SourceURL == "" {
-		item.SourceURL = registryHTTPS(s.WebsiteURL)
+		item.SourceURL = registrySourceURL(s.WebsiteURL)
 	}
 	if item.SourceURL == "" {
 		item.SourceURL = mcpRegistryEndpoint + "/" + url.PathEscape(s.Name) + "/versions/" + url.PathEscape(s.Version)
