@@ -10,6 +10,7 @@ const { createRoot } = await import('react-dom/client');
 
 await test('review, cancel, handle a stale restore, refresh, and confirm the selected file', async () => {
   const selection = { before: 'snap_pre', after: 'snap_post', path: 'a &[1].txt' };
+  const diff = '--- a/file\n+++ b/file\n@@ -1 +1 @@\n-before\n+++after\n';
   const container = document.getElementById('root')!;
   const root = createRoot(container);
   let posts = 0;
@@ -18,7 +19,7 @@ await test('review, cancel, handle a stale restore, refresh, and confirm the sel
     const url = new URL(String(input), dom.window.location.origin);
     if (url.pathname === '/v1/runs/run_1/changes/diff') {
       assert.deepEqual(Object.fromEntries(url.searchParams), selection);
-      return Response.json({ diff: '-before\n+after', truncated: false });
+      return Response.json({ diff, truncated: false });
     }
     if (url.pathname === '/v1/runs/run_1/changes/restore') {
       assert.equal(init?.method, 'POST');
@@ -39,7 +40,9 @@ await test('review, cancel, handle a stale restore, refresh, and confirm the sel
   try {
     await act(async () => root.render(<RunChanges runId="run_1" />));
     await click(selection.path);
-    assert.match(container.querySelector('pre')!.textContent!, /-before\n\+after/);
+    assert.equal(container.querySelector('pre')!.textContent, diff);
+    assert.equal(container.querySelector('.diff-add')!.textContent, '+++after\n');
+    assert.equal(container.querySelector('.diff-remove')!.textContent, '-before\n');
     await click('还原此文件');
     await click('取消');
     assert.equal(posts, 0);

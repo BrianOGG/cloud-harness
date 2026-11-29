@@ -216,6 +216,7 @@
 .copy-options { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; max-height: 9rem; overflow-y: auto; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .copy-options button { min-height: 30px; padding: 4px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 13px; cursor: pointer; }
 .copy-options button:hover, .copy-options button:focus-visible { background: var(--hover); color: var(--text); }
+.copy-options button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; text-align: start; }
 .copy-options button:focus-visible { outline-offset: -2px; }
 
 /* Composer */

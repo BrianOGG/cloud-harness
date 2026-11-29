@@ -5,6 +5,21 @@ import type { FilePatch, ReviewedPath, RunChangeList } from './runChangesApi';
 const statuses: Record<string, string> = { A: '新增', D: '删除', M: '修改', T: '类型' };
 const errorText = (err: unknown) => err instanceof Error ? err.message : '请求失败，请刷新重试';
 
+function PatchPreview({ diff }: { diff: string }) {
+  let inHunk = false;
+  const parts: { tone: string; text: string }[] = [];
+  for (const line of diff.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    if (line.startsWith('diff --git ')) inHunk = false;
+    if (line.startsWith('@@ ')) inHunk = true;
+    const tone = inHunk && line.startsWith('+') ? 'diff-add' : inHunk && line.startsWith('-') ? 'diff-remove' : '';
+    const last = parts.at(-1);
+    if (last && last.tone === tone) last.text += line;
+    else parts.push({ tone, text: line });
+  }
+  return <pre aria-label="文件差异" tabIndex={0}>{parts.map((part, i) =>
+    part.tone ? <span className={part.tone} key={i}>{part.text}</span> : part.text)}</pre>;
+}
+
 export function RunChanges({ runId }: { runId: string }) {
   const [revision, setRevision] = useState(0);
   const [list, setList] = useState<RunChangeList>();
@@ -86,7 +101,7 @@ export function RunChanges({ runId }: { runId: string }) {
           {selected && <div className="changes-detail">
             {!patch && !error && <p>正在读取差异…</p>}
             {patch && <>
-              <pre aria-label="文件差异" tabIndex={0}>{patch.diff}</pre>
+              <PatchPreview diff={patch.diff} />
               {patch.truncated && <p>差异仅展示前 64 KiB</p>}
               {list.terminal && (confirm ? <div className="changes-confirm">
                 <p>将 {item.path} 还原到本次工具执行前，并保存安全快照？</p>
