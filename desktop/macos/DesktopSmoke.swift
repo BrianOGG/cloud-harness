@@ -143,9 +143,52 @@ enum DesktopSmoke {
                 const name = (step === 'skill-results' ? '09-skill-catalog' : '10-mcp-catalog') +
                     (alert ? '-unavailable' : empty ? '-empty' : '');
                 if (!capture(name)) return 'capture:' + name;
+                if (first && step === 'skill-results') {
+                    const field = area.querySelector('input[type=search]');
+                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'specify');
+                    field.dispatchEvent(new Event('input', { bubbles: true }));
+                    step = 'submit-skill-query';
+                    return step;
+                }
+                if (first && step === 'mcp-results') {
+                    const upstream = area.querySelector('[data-key="io.github.upstash/context7"]');
+                    if (upstream) { upstream.click(); step = 'mcp-detail'; return step; }
+                }
                 if (navigate(['返回管理'])) step = step === 'skill-results' ? 'goto-mcp' : 'goto-skills';
                 return step;
             }
+            if (step === 'submit-skill-query' && navigate(['搜索'])) { step = 'find-skill'; return step; }
+            if (step === 'find-skill') {
+                const area = main.querySelector('.catalog');
+                const selected = area.querySelector('[data-key="mardemsean/specify"]');
+                if (selected) { selected.click(); step = 'skill-preview'; }
+                else if ((area.querySelector('.catalog-results') || area.querySelector('[role=alert]')) && navigate(['返回管理'])) step = 'goto-mcp';
+                return step;
+            }
+            if (step === 'skill-preview') {
+                const preview = main.querySelector('.catalog textarea[readonly]');
+                if (preview && preview.value.length) {
+                    if (!capture('11-skill-preview')) return 'capture:11-skill-preview';
+                    if (navigate(['导入技能'])) step = 'imported';
+                } else if (main.querySelector('.catalog details, .catalog [role=alert]') && navigate(['返回结果'])) step = 'back-from-skills';
+                return step;
+            }
+            if (step === 'imported' && main.querySelector('.skill-settings [role=status]')?.textContent.includes('已保存项目技能')) {
+                if (!capture('12-imported-skill')) return 'capture:12-imported-skill';
+                step = 'goto-mcp';
+            }
+            if (step === 'back-from-skills' && navigate(['返回管理'])) { step = 'goto-mcp'; return step; }
+            if (step === 'mcp-detail') {
+                if (navigate(['配置连接'])) step = 'mcp-prefill';
+                else if (navigate(['返回结果'])) step = 'back-from-mcp';
+                return step;
+            }
+            if (step === 'mcp-prefill' && main.querySelector('.mcp-form input[name=url]')?.value) {
+                if (!capture('13-mcp-configuration')) return 'capture:13-mcp-configuration';
+                if (navigate(['取消'])) step = 'goto-skills';
+                return step;
+            }
+            if (step === 'back-from-mcp' && navigate(['返回管理'])) { step = 'goto-skills'; return step; }
             if (step === 'goto-mcp' && navigate(['MCP 服务'])) { step = 'mcp'; return step; }
             if (step === 'goto-skills' && navigate(['Skills'])) { step = 'new-skill'; return step; }
             if (step === 'new-skill' && navigate(['新建技能'])) step = 'skill-editor';
@@ -194,7 +237,7 @@ enum DesktopSmoke {
         let stages: Set<String> = ["01-new-chat", "02-chat-completed", "03-settings", "04-skills", "05-mcp",
                                    "06-skill-draft", "07-run-details", "08-observability", "appearance-mismatch",
                                    "09-skill-catalog", "10-mcp-catalog", "09-skill-catalog-unavailable", "10-mcp-catalog-unavailable",
-                                   "09-skill-catalog-empty", "10-mcp-catalog-empty"]
+                                   "09-skill-catalog-empty", "10-mcp-catalog-empty", "11-skill-preview", "12-imported-skill", "13-mcp-configuration"]
         guard stages.contains(name) else { completion(false); return }
         // Existing command-line smoke callers need no screenshot directory.
         guard let directory = ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_EVIDENCE"],
