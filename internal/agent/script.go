@@ -38,6 +38,9 @@ func (m *Manager) executePoll(ctx context.Context, args json.RawMessage) (json.R
 			return nil, err
 		}
 	}
+	if m.isChildExecution(ctx) && rootOnlyTool(body.TargetTool) {
+		return nil, domain.E(domain.CodeAuthDenied, "poll target "+body.TargetTool+" is only available to the root run")
+	}
 	if excludedByChildToolLimit(ctx, body.TargetTool) {
 		return nil, domain.E(domain.CodeAuthDenied, "poll target is outside the child tool allowlist")
 	}
@@ -45,7 +48,7 @@ func (m *Manager) executePoll(ctx context.Context, args json.RawMessage) (json.R
 		return nil, err
 	}
 	res, err := m.pollHooked(ctx, tools.PollRequest{
-		RunID: runID, SessionID: sessionID, TargetTool: body.TargetTool, TargetArgs: body.TargetArgs,
+		RunID: runID, SessionID: sessionID, ChildRun: m.isChildExecution(ctx), TargetTool: body.TargetTool, TargetArgs: body.TargetArgs,
 		Until: body.Until, Interval: time.Duration(body.IntervalSeconds * float64(time.Second)),
 		MaxAttempts: body.MaxAttempts, Timeout: time.Duration(body.TimeoutSeconds * float64(time.Second)),
 		Now: m.now(),
@@ -77,6 +80,7 @@ func (m *Manager) executeProgram(ctx context.Context, args json.RawMessage) (jso
 	if runID == "" {
 		return nil, domain.E(domain.CodeToolError, "program has no run")
 	}
+	child := m.isChildExecution(ctx)
 	facts, err := m.authorizeScript(ctx, runID, sessionID, body.Allow, body.ConfirmSideEffects)
 	if err != nil {
 		return nil, err
@@ -93,6 +97,9 @@ func (m *Manager) executeProgram(ctx context.Context, args json.RawMessage) (jso
 	invoke := func(callCtx context.Context, tool string, toolArgs json.RawMessage) (bool, json.RawMessage, *domain.Error) {
 		if uncertain {
 			return false, nil, domain.E(domain.CodeToolError, "script stopped after an uncertain tool outcome")
+		}
+		if child && rootOnlyTool(tool) {
+			return false, nil, domain.E(domain.CodeAuthDenied, "tool "+tool+" is only available to the root run")
 		}
 		if !allow[tool] {
 			return false, nil, domain.E(domain.CodeAuthDenied, "script cannot request a tool that was not pre-authorized")
@@ -111,7 +118,7 @@ func (m *Manager) executeProgram(ctx context.Context, args json.RawMessage) (jso
 			return false, nil, asDomain(err)
 		}
 		res, callErr := m.invokeNestedHooked(callCtx, tools.Request{
-			RunID: runID, SessionID: sessionID, Tool: tool, Args: toolArgs, Now: m.now(),
+			RunID: runID, SessionID: sessionID, ChildRun: child, Tool: tool, Args: toolArgs, Now: m.now(),
 		})
 		if callErr != nil {
 			return false, nil, asDomain(callErr)
@@ -159,12 +166,16 @@ func (m *Manager) authorizeScript(ctx context.Context, runID, sessionID string, 
 	if len(allow) == 0 {
 		return nil, domain.E(domain.CodeScriptPolicy, "script allowlist is empty")
 	}
+	child := m.isChildExecution(ctx)
 	okConfirm := map[string]bool{}
 	for _, name := range confirmed {
 		okConfirm[name] = true
 	}
 	var facts []program.ToolFact
 	for _, name := range allow {
+		if child && rootOnlyTool(name) {
+			return nil, domain.E(domain.CodeScriptPolicy, "tool "+name+" is only available to the root run")
+		}
 		if excludedByChildToolLimit(ctx, name) {
 			return nil, domain.E(domain.CodeScriptPolicy, "tool "+name+" is outside the child tool allowlist")
 		}
@@ -179,7 +190,7 @@ func (m *Manager) authorizeScript(ctx context.Context, runID, sessionID string, 
 		if err != nil {
 			return nil, err
 		}
-		if !grantCovers(grants, name) {
+		if !grantCovers(grants, name, child) {
 			return nil, domain.E(domain.CodeScriptPolicy, "script cannot start without pre-authorization for "+name)
 		}
 		facts = append(facts, program.ToolFact{
@@ -193,9 +204,15 @@ func sideEffectTool(fact tools.Fact) bool {
 	return !fact.Readonly || (fact.SideEffect != "" && fact.SideEffect != "none")
 }
 
-func grantCovers(grants []domain.Grant, tool string) bool {
+func grantCovers(grants []domain.Grant, tool string, child bool) bool {
 	for _, g := range grants {
-		if g.Tool == tool && g.State == "active" && g.InvocationID == "" {
+		if g.Tool != tool {
+			continue
+		}
+		if child && g.RunID == "" && tools.IsBrowserTool(g.Tool) {
+			continue
+		}
+		if g.State == "active" && g.InvocationID == "" {
 			return true
 		}
 	}

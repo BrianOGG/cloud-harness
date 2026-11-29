@@ -42,6 +42,21 @@ func rootOnlyTool(name string) bool {
 	return name == domain.ToolAskUser || name == domain.ToolDelegateTask || name == tools.ToolAskOracle || tools.IsBrowserTool(name)
 }
 
+func (m *Manager) isChildRun(run storage.Run) bool {
+	return m.Depth > 0 || run.ParentRunID != ""
+}
+
+func (m *Manager) isChildExecution(ctx context.Context) bool {
+	if m.Depth > 0 {
+		return true
+	}
+	if child, ok := ctx.Value(childExecutionKey{}).(bool); ok && child {
+		return true
+	}
+	p, ok := ctx.Value(policyContextKey{}).(policyContext)
+	return ok && p.run.ParentRunID != ""
+}
+
 func (m *Manager) childGrants(ctx context.Context, run storage.Run) []domain.Grant {
 	if m.definitionToolLimit && len(m.AllowedTools) == 0 {
 		return nil
@@ -175,6 +190,7 @@ func (m *Manager) delegateDefinition(name string) (agents.Definition, error) {
 }
 
 type childToolLimitKey struct{}
+type childExecutionKey struct{}
 
 // The child shares the broker with its parent. Use the call context to apply
 // the child's limit to direct calls and to targets of poll_tool and execute_program.

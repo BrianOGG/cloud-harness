@@ -599,11 +599,12 @@ func (m *Manager) commitAnswer(ctx context.Context, run storage.Run, resp domain
 }
 
 func (m *Manager) gate(ctx context.Context, run storage.Run, st *loopState) func(domain.Invocation) domain.GateDecision {
+	child := m.isChildRun(run)
 	return func(inv domain.Invocation) domain.GateDecision {
 		if st.planTools.unknown(inv.Name) != nil {
 			return domain.GateDeny
 		}
-		if excludedByChildToolLimit(ctx, inv.Name) || m.Depth > 0 && inv.Name == tools.ToolAskOracle {
+		if excludedByChildToolLimit(ctx, inv.Name) || child && rootOnlyTool(inv.Name) {
 			return domain.GateDeny
 		}
 		policy, err := m.decidePolicy(ctx, run, st, inv)
@@ -637,7 +638,7 @@ func (m *Manager) gate(ctx context.Context, run storage.Run, st *loopState) func
 			return domain.GateDeny
 		}
 		res, err := m.Broker.Authorize(ctx, tools.Request{
-			RunID: run.ID, SessionID: run.SessionID, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
+			RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
 			DefaultAllow:     m.oracleDefaultAllow(inv.Name),
 			ApprovalPossible: policyApprovalPossible(inv.Name),
 			SensitiveSeen:    st != nil && st.sensitive,
@@ -661,9 +662,13 @@ func (m *Manager) gate(ctx context.Context, run storage.Run, st *loopState) func
 }
 
 func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) domain.ExecFunc {
+	child := m.isChildRun(run)
 	return func(inv domain.Invocation) (json.RawMessage, error) {
 		if err := st.planTools.unknown(inv.Name); err != nil {
 			return nil, err
+		}
+		if child && rootOnlyTool(inv.Name) {
+			return nil, domain.E(domain.CodeAuthDenied, "tool "+inv.Name+" is only available to the root run")
 		}
 		policy, err := m.decidePolicy(ctx, run, st, inv)
 		if err != nil {
@@ -695,11 +700,14 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 			return nil, domain.ErrUnknownOutcome
 		}
 		callCtx := ctx
+		if child {
+			callCtx = context.WithValue(callCtx, childExecutionKey{}, true)
+		}
 		if inv.Name == searchMCPName {
-			callCtx = context.WithValue(ctx, mcpCatalogKey{}, m.filteredRegistry(st.planTools))
+			callCtx = context.WithValue(callCtx, mcpCatalogKey{}, m.filteredRegistry(st.planTools))
 		}
 		res, err := m.invokeHooked(callCtx, run, st, inv, tools.Request{
-			RunID: run.ID, SessionID: run.SessionID, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
+			RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
 			DefaultAllow:     m.oracleDefaultAllow(inv.Name),
 			IdempotencyKey:   jsonString(inv.Arguments, "idempotency_key"),
 			ApprovalPossible: false,

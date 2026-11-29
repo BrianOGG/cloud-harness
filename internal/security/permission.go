@@ -26,6 +26,7 @@ const (
 type Request struct {
 	RunID               string
 	SessionID           string
+	ChildRun            bool
 	InvocationID        string
 	Tool                string
 	SideEffectClass     string
@@ -91,11 +92,18 @@ func Decide(grants []domain.Grant, req Request) Decision {
 	return Decision{Reason: "no matching grant"}
 }
 
+func isBrowserTool(name string) bool {
+	return name == "browser_navigate" || name == "browser_screenshot"
+}
+
 func grantMatches(g domain.Grant, req Request) bool {
 	if g.State != "" && g.State != "active" {
 		return false
 	}
 	if g.Tool != req.Tool {
+		return false
+	}
+	if req.ChildRun && g.RunID == "" && isBrowserTool(req.Tool) {
 		return false
 	}
 	if g.Op != "" && g.Op != "call" {

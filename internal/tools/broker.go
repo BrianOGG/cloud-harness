@@ -90,6 +90,7 @@ type Request struct {
 	ApprovalMode     string
 	RunID            string
 	SessionID        string
+	ChildRun         bool
 	InvocationID     string
 	Tool             string
 	Args             json.RawMessage
@@ -414,6 +415,7 @@ func (b *Broker) decide(ctx context.Context, req Request) (Spec, security.Decisi
 	decision := security.Decide(grants, security.Request{
 		RunID:               req.RunID,
 		SessionID:           req.SessionID,
+		ChildRun:            req.ChildRun,
 		InvocationID:        req.InvocationID,
 		Tool:                req.Tool,
 		SideEffectClass:     spec.SideEffectClass,

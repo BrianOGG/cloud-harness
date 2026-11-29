@@ -103,8 +103,9 @@ func (m *Manager) decidePolicy(ctx context.Context, run storage.Run, st *loopSta
 // authority that approval uses. Broker still validates, authorizes, charges,
 // and executes, and the command executor still requires an exact command grant.
 func (m *Manager) allowPolicyInvocation(ctx context.Context, run storage.Run, st *loopState, inv domain.Invocation, policy security.PolicyDecision) (bool, error) {
+	child := m.isChildRun(run)
 	legacy, err := m.Broker.Authorize(ctx, tools.Request{
-		RunID: run.ID, SessionID: run.SessionID, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
+		RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
 		DefaultAllow: m.oracleDefaultAllow(inv.Name), ApprovalMode: st.approvalMode,
 		SensitiveSeen: st.sensitive, Egress: isEgressTool(m.Broker, inv.Name), Now: m.now(),
 	})
@@ -129,11 +130,11 @@ func (m *Manager) allowPolicyInvocation(ctx context.Context, run storage.Run, st
 		return false, err
 	}
 	decision := security.Decide(grants, security.Request{
-		RunID: run.ID, SessionID: run.SessionID, InvocationID: inv.ID, Tool: inv.Name,
+		RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name,
 		Readonly: fact.Readonly, SideEffectClass: fact.SideEffect, Resources: resources,
 		UnresolvedResources: resourceErr != nil, SensitiveSeen: st.sensitive,
 		Egress: isEgressTool(m.Broker, inv.Name), Now: m.now(), Policy: &policy,
-		RestrictPolicyAllow: m.Depth > 0,
+		RestrictPolicyAllow: child,
 	})
 	if !decision.Allow {
 		return false, nil
