@@ -59,7 +59,11 @@ enum DesktopSmoke {
                             if (!capture('appearance-mismatch')) return 'capture:appearance-mismatch';
                             return 'mismatch:' + [requestedTheme, theme, sidebar, canvas].join(' / ');
                         }
-                        if (theme && requestedTheme !== theme) navigate([dark ? '切换到深色' : '切换到浅色']);
+                        const appearance = document.querySelector('select[aria-label="外观"]');
+                        if (appearance && requestedTheme !== theme) {
+                            appearance.value = requestedTheme;
+                            appearance.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
                         return 'appearance';
                     }
                     const send = main.querySelector('.welcome .send:disabled');
