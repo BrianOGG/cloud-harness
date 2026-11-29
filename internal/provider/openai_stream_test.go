@@ -272,6 +272,151 @@ func TestOpenAIReasoningReplayOmitMode(t *testing.T) {
 	}
 }
 
+type streamTestGate struct {
+	ch   chan struct{}
+	once sync.Once
+}
+
+func newStreamTestGate() *streamTestGate {
+	return &streamTestGate{ch: make(chan struct{})}
+}
+
+func (g *streamTestGate) release() {
+	g.once.Do(func() { close(g.ch) })
+}
+
+func TestOpenAIStreamingDeltasArriveBeforeCompletion(t *testing.T) {
+	const key = "sk-stream-incremental"
+	chunks := []string{"Hello", ", ", "streaming", " world!"}
+	gates := make([]*streamTestGate, len(chunks))
+	for i := range gates {
+		gates[i] = newStreamTestGate()
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		writeChunk := func(content string) {
+			payload, _ := json.Marshal(map[string]any{
+				"id": "chatcmpl_incremental",
+				"choices": []map[string]any{{
+					"index": 0,
+					"delta": map[string]any{"content": content},
+				}},
+			})
+			_, _ = io.WriteString(w, "data: "+string(payload)+"\n\n")
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		for i, chunk := range chunks {
+			writeChunk(chunk)
+			<-gates[i].ch
+		}
+		_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"finish_reason":"stop","delta":{}}]}`+"\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}))
+	defer srv.Close()
+	var releaseAll sync.Once
+	defer func() {
+		releaseAll.Do(func() {
+			for _, gate := range gates {
+				gate.release()
+			}
+		})
+	}()
+
+	deltaCh := make(chan string, len(chunks)+2)
+	type completion struct {
+		resp domain.ModelResponse
+		err  error
+	}
+	resultCh := make(chan completion, 1)
+	p := &OpenAICompatible{BaseURL: srv.URL, APIKey: key, Model: "gpt-test", Client: srv.Client()}
+	go func() {
+		resp, err := p.Complete(context.Background(), Request{
+			Messages: []Message{{Role: "user", Content: "greet"}},
+			OnDelta:  func(d string) { deltaCh <- d },
+		})
+		resultCh <- completion{resp: resp, err: err}
+	}()
+
+	waitDelta := func(want string) {
+		t.Helper()
+		select {
+		case got := <-deltaCh:
+			if got != want {
+				t.Fatalf("delta = %q, want %q", got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("timed out waiting for streamed delta %q before completion", want)
+		}
+	}
+	for i, chunk := range chunks {
+		waitDelta(chunk)
+		select {
+		case result := <-resultCh:
+			t.Fatalf("Complete returned before the upstream stream finished: %+v err=%v", result.resp, result.err)
+		default:
+		}
+		gates[i].release()
+	}
+
+	result := <-resultCh
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	if !result.resp.Complete || result.resp.Text() != "Hello, streaming world!" {
+		t.Fatalf("unexpected assembled response: complete=%v text=%q", result.resp.Complete, result.resp.Text())
+	}
+	select {
+	case extra := <-deltaCh:
+		t.Fatalf("unexpected extra delta %q", extra)
+	default:
+	}
+}
+
+func TestOpenAIAgnesOrphanCloseStreamsAfterClassification(t *testing.T) {
+	const key = "sk-agnes-incremental"
+	parts := []string{"可以回答问题和草稿", "\n</thi", "nk>\n\n", "可以回答问题、", "最终答复"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		for _, part := range parts {
+			payload, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]string{"content": part}}}})
+			_, _ = io.WriteString(w, "data: "+string(payload)+"\n\n")
+		}
+		_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"finish_reason":"stop","delta":{}}]}`+"\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}))
+	defer srv.Close()
+
+	var deltas []string
+	p := &OpenAICompatible{BaseURL: srv.URL, APIKey: key, Model: "agnes-3.0-flash", Client: srv.Client()}
+	resp, err := p.Complete(context.Background(), Request{
+		Messages: []Message{{Role: "user", Content: "回答"}},
+		OnDelta:  func(d string) { deltas = append(deltas, d) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Complete || resp.Text() != "可以回答问题、最终答复" {
+		t.Fatalf("unexpected response: complete=%v text=%q", resp.Complete, resp.Text())
+	}
+	if len(deltas) != 2 || deltas[0] != "可以回答问题、" || deltas[1] != "最终答复" {
+		t.Fatalf("visible text after the orphan close was not incremental: %q", deltas)
+	}
+	if strings.Contains(strings.Join(deltas, ""), "草稿") {
+		t.Fatal("implicit reasoning leaked through OnDelta")
+	}
+}
+
 func TestOpenAIStreamingAssemblesAndFiresDelta(t *testing.T) {
 	const key = "sk-stream-delta"
 	chunks := []string{"Hello", ", ", "streaming", " world!"}

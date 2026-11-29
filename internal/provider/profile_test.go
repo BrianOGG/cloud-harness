@@ -133,9 +133,9 @@ func TestProfileProviderDoesNotRetryAfterSSEContent(t *testing.T) {
 	}
 	var deltas []string
 	_, err := p.Complete(t.Context(), Request{OnDelta: func(s string) { deltas = append(deltas, s) }})
-	// Unclassified content stays buffered even when the upstream fails. The
+	// Visible content may already have streamed when the upstream fails. The
 	// consumed SSE response still must not trigger a retry or paid fallback.
-	if !domain.IsCode(err, domain.CodeProviderHTTP) || calls.Load() != 1 || len(deltas) != 0 {
+	if !domain.IsCode(err, domain.CodeProviderHTTP) || calls.Load() != 1 || len(deltas) != 1 || deltas[0] != "first" {
 		t.Errorf("error = %v, calls = %d, deltas = %v", err, calls.Load(), deltas)
 	}
 }

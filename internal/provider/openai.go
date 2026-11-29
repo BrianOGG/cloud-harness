@@ -58,6 +58,24 @@ type OpenAICompatible struct {
 
 func (p *OpenAICompatible) Name() string { return "openai" }
 
+// implicitInlineReasoningRisk is limited to the Agnes-style thinking mode
+// whose chat template can open reasoning out of band and close it with an
+// orphan </think>. Ordinary compatible streams are published live; explicit
+// think tags are still filtered in every mode.
+func implicitInlineReasoningRisk(base, model, effort string, metadata modelconfig.Model, params ReasoningParameters) bool {
+	if strings.EqualFold(strings.TrimSpace(effort), "off") {
+		return false
+	}
+	if params.ChatTemplateKwargs != nil {
+		return params.ChatTemplateKwargs.EnableThinking
+	}
+	if metadata.ReasoningType == "toggle" {
+		return true
+	}
+	identity := strings.ToLower(model + " " + base)
+	return strings.Contains(identity, "agnes")
+}
+
 func (p *OpenAICompatible) SupportsImages() bool { return p.SupportsModelImages(p.Model) }
 
 func (p *OpenAICompatible) SupportsModelImages(model string) bool {
@@ -240,9 +258,11 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request) (_ domain.
 	if identity == "" {
 		identity = p.BaseURL
 	}
-	params := MapModelReasoning(protocol, req.ReasoningEffort, ModelMetadata(p, model))
+	metadata := ModelMetadata(p, model)
+	params := MapModelReasoning(protocol, req.ReasoningEffort, metadata)
 	body.ReasoningEffort, body.ExtraBody, body.ChatTemplateKwargs = params.Effort, params.ExtraBody, params.ChatTemplateKwargs
 	reasoningSent := body.ReasoningEffort != "" || body.ExtraBody != nil || body.ChatTemplateKwargs != nil
+	implicitReasoning := implicitInlineReasoningRisk(p.BaseURL, model, req.ReasoningEffort, metadata, params)
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return domain.ModelResponse{}, err
@@ -378,11 +398,11 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request) (_ domain.
 		}
 		ctype := res.Header.Get("Content-Type")
 		if strings.Contains(ctype, "text/event-stream") {
-			return names.restore(parseSSE(bodyReader, scrubber, onDelta))
+			return names.restore(parseSSEWithImplicitReasoning(bodyReader, scrubber, implicitReasoning, onDelta))
 		}
 		br := bufio.NewReader(bodyReader)
 		if !strings.Contains(ctype, "application/json") && looksLikeSSE(br) {
-			return names.restore(parseSSE(br, scrubber, onDelta))
+			return names.restore(parseSSEWithImplicitReasoning(br, scrubber, implicitReasoning, onDelta))
 		}
 		respBody, err := io.ReadAll(io.LimitReader(br, 4<<20))
 		if err != nil {
