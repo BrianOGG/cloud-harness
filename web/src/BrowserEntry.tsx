@@ -21,7 +21,7 @@ export function BrowserEntry() {
       const native = window.webkit?.messageHandlers?.workspaceBrowser;
       if (native) native.postMessage('open');
       else setOpen(true);
-    }}><Globe size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+    }}><Globe size={14} strokeWidth={1.75} aria-hidden="true" /></button>
     {open && <BrowserPreview opener={opener} close={() => setOpen(false)} />}
   </>;
 }
@@ -90,7 +90,7 @@ function BrowserPreview({ opener, close }: { opener: RefObject<HTMLButtonElement
       {current ? <>
         <div className="browser-preview-source">
           <span title={current}>请求来源 <bdi>{new URL(current).origin}</bdi></span>
-          <a href={current} target="_blank" rel="noopener noreferrer">外部打开 <ExternalLink size={13} aria-hidden="true" /></a>
+          <a href={current} target="_blank" rel="noopener noreferrer">外部打开 <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" /></a>
         </div>
         <p className="browser-preview-note" role="status">{loading && '正在请求网页。'}若预览空白，网站可能通过 X-Frame-Options 或 CSP 禁止嵌入，可在外部打开。</p>
         <iframe key={revision} title="网页预览内容" src={current} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer"

@@ -385,8 +385,8 @@ try {
     assert.equal(seen.some((r) => r.path === '/v1/providers'), false);
     await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="收起侧栏"]')!.click(); });
     const topbar = container.querySelector('.topbar')!;
-    assert.deepEqual([...topbar.children].map((child) => child.tagName.toLowerCase()), ['button', 'button', 'h1']);
-    assert.deepEqual([...topbar.querySelectorAll('button')].map((button) => button.getAttribute('aria-label')), ['展开侧栏', '新对话']);
+    assert.deepEqual([...topbar.children].map((child) => child.tagName.toLowerCase()), ['button', 'button', 'h1', 'button']);
+    assert.deepEqual([...topbar.querySelectorAll('button')].map((button) => button.getAttribute('aria-label')), ['展开侧栏', '新对话', '内置浏览器']);
     assert.equal(topbar.querySelector('.lucide-terminal'), null);
   });
   await test('settings CRUD, blank key edits and connection checks never auto-select models or lose the draft', async () => {
