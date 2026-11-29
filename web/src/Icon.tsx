@@ -47,6 +47,5 @@ export function Icon({ name, size = 14, label }: { name: IconName; size?: number
   const Glyph = icons[name];
   const loading = name === 'loading';
   return <Glyph className={loading ? 'icon spinner' : 'icon'} size={size} strokeWidth={1.75}
-    style={loading ? { border: 0, width: size, height: size } : undefined}
     aria-hidden={label ? undefined : true} role={label ? 'img' : undefined} aria-label={label} focusable="false" />;
 }

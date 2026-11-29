@@ -1,7 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="9" fill="#2458c5"/>
-  <g fill="white" transform="skewX(-22)">
-    <rect x="15" y="8" width="5.8" height="16" rx="2.9"/>
-    <rect x="23.5" y="8" width="5.8" height="16" rx="2.9" opacity=".65"/>
+  <!-- Terminal from Lucide. Copyright Cole Bemis 2013-2022 and Lucide Contributors 2022.
+       Permission to use, copy, modify, and/or distribute this software for any purpose with or
+       without fee is hereby granted, provided that the above copyright notice and this permission
+       notice appear in all copies. -->
+  <rect width="32" height="32" rx="8" fill="#212121"/>
+  <g transform="translate(4 4)" fill="none" stroke="#fff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="4 17 10 11 4 5"/>
+    <line x1="12" y1="19" x2="20" y2="19"/>
   </g>
 </svg>
