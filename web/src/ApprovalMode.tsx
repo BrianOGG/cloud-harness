@@ -21,6 +21,9 @@ export function ApprovalModeMenu({ value, onChange, disabled }: { value: string;
   const titleId = useId();
   const descriptionId = useId();
   useEffect(() => {
+    if (openedBy === 'keyboard') ref.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+  }, [openedBy]);
+  useEffect(() => {
     if (!confirming) return;
     const modal = dialog.current!;
     const trigger = button.current;

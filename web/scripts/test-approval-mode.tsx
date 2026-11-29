@@ -157,10 +157,14 @@ try {
   await test('键盘退出、外点关闭与禁用状态保持可用', async () => {
     changed.length = 0;
     await mount('safe'); await open();
+    assert.equal(container.querySelector('.approval-mode-popover')?.getAttribute('data-opened-by'), 'keyboard');
+    assert.equal(document.activeElement, container.querySelector('[aria-pressed="true"]'));
     await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     assert.equal(container.querySelector('.approval-mode-popover'), null);
     assert.equal(document.activeElement, trigger());
-    await open();
+    await act(async () => { trigger().dispatchEvent(new dom.window.MouseEvent('click', { detail: 1, bubbles: true })); });
+    assert.equal(container.querySelector('.approval-mode-popover')?.getAttribute('data-opened-by'), 'pointer');
+    assert.equal(document.activeElement, trigger());
     await act(async () => { document.getElementById('outside')!.dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true })); });
     assert.equal(container.querySelector('.approval-mode-popover'), null);
     await mount('workspace-write', true); await open();
