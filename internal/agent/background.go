@@ -100,6 +100,7 @@ func (m *Manager) start(ctx context.Context, execute func(context.Context) (stor
 		return nil, domain.E(domain.CodeConflict, "runtime is shutting down")
 	}
 	m.bgWG.Add(1)
+	m.bgActive++
 	m.bgMu.Unlock()
 
 	ex := &Execution{done: make(chan struct{})}
@@ -135,6 +136,7 @@ func (m *Manager) start(ctx context.Context, execute func(context.Context) (stor
 		}
 		m.bgMu.Lock()
 		delete(m.bgRuns, runID)
+		m.bgActive--
 		m.bgMu.Unlock()
 		close(ex.done)
 	}()
@@ -185,6 +187,19 @@ func (m *Manager) Executing(runID string) bool {
 	_, background := m.bgRuns[runID]
 	m.bgMu.Unlock()
 	return background || m.tracked(runID)
+}
+
+// PrepareIdleShutdown reserves an idle manager for the desktop parent's
+// immediate shutdown. A concurrent start either wins and keeps the workspace
+// open, or receives the usual shutdown conflict before creating any run.
+func (m *Manager) PrepareIdleShutdown() bool {
+	m.bgMu.Lock()
+	defer m.bgMu.Unlock()
+	if m.bgActive != 0 {
+		return false
+	}
+	m.bgClosed = true
+	return true
 }
 
 // shutdownRecheck is how often Shutdown looks for an execution that recorded

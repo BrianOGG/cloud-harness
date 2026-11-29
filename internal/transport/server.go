@@ -288,6 +288,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 
 type sessionView struct {
 	ID              string           `json:"id"`
+	Title           string           `json:"title,omitempty"`
 	CreatedAt       time.Time        `json:"created_at"`
 	UpdatedAt       time.Time        `json:"updated_at"`
 	RunCount        int              `json:"run_count"`
@@ -304,7 +305,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	out := make([]sessionView, 0, len(sessions))
 	for _, session := range sessions {
 		out = append(out, sessionView{
-			ID: session.ID, CreatedAt: session.CreatedAt, UpdatedAt: session.UpdatedAt,
+			ID: session.ID, Title: session.Title, CreatedAt: session.CreatedAt, UpdatedAt: session.UpdatedAt,
 			RunCount: session.RunCount, LatestRunStatus: session.LatestRunStatus, LatestRunAt: session.LatestRunAt,
 		})
 	}

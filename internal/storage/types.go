@@ -35,6 +35,7 @@ type SessionPreferencesUpdate struct {
 // SessionSummary is a session and its run aggregates for read-only listings.
 type SessionSummary struct {
 	ID              string
+	Title           string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	RunCount        int

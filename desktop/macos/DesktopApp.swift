@@ -2,7 +2,7 @@ import AppKit
 import Darwin
 
 @MainActor
-final class DesktopApp: NSObject, NSApplicationDelegate {
+final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
                                   styleMask: [.titled, .closable, .resizable, .miniaturizable],
                                   backing: .buffered, defer: false)
@@ -14,6 +14,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
     private var page: WorkspacePage?
     private var generation = 0
     private var quitting = false
+    private var checkingSwitch = false
+    private var openingWorkspace = false
 
     init(smokeWorkspace: URL?) {
         self.smokeWorkspace = smokeWorkspace
@@ -22,6 +24,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenu()
+        applyTheme(defaults.string(forKey: "desktopTheme") ?? "system")
         window.title = "Cloud Harness"
         window.minSize = NSSize(width: 640, height: 460)
         window.isReleasedWhenClosed = false
@@ -98,7 +101,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
     }
 
     @objc private func chooseWorkspace() {
-        guard !quitting, smokeWorkspace == nil, window.attachedSheet == nil else { return }
+        guard !quitting, !checkingSwitch, smokeWorkspace == nil, window.attachedSheet == nil else { return }
         window.makeKeyAndOrderFront(nil)
         let panel = NSOpenPanel()
         panel.prompt = "打开工作区"
@@ -116,8 +119,61 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
     }
 
     private func open(_ path: URL) {
-        guard !quitting else { return }
+        guard !quitting, !checkingSwitch else { return }
         let folder = path.standardizedFileURL.resolvingSymlinksInPath()
+        let fm = FileManager.default
+        func accessible() -> Bool {
+            var dir: ObjCBool = false
+            return fm.fileExists(atPath: folder.path, isDirectory: &dir) && dir.boolValue
+                && fm.isReadableFile(atPath: folder.path) && fm.isExecutableFile(atPath: folder.path)
+        }
+        guard accessible() else {
+            let reason = "工作区文件夹不存在或不可访问：" + folder.path
+            if workspace != nil { notify(reason) }
+            else { workspace = folder; showFailure(reason) }
+            return
+        }
+        if let current = workspace, page != nil || openingWorkspace,
+           current.path == folder.path { return }
+        guard let helper, page != nil else { switchTo(folder); return }
+        checkingSwitch = true
+        let revision = generation
+        helper.prepareSwitch { [weak self] state in
+            guard let self else { return }
+            self.checkingSwitch = false
+            guard self.generation == revision, !self.quitting else { return }
+            switch state {
+            case .idle:
+                self.switchTo(folder)
+            case .busy:
+                let alert = NSAlert()
+                alert.messageText = "切换到“" + folder.lastPathComponent + "”？"
+                alert.informativeText = "当前工作区正在执行任务。切换会停止当前服务，取消仍在执行的运行。已暂停等待人工处理的运行会保留。"
+                alert.addButton(withTitle: "留在当前工作区")
+                alert.addButton(withTitle: "停止任务并切换")
+                self.checkingSwitch = true
+                alert.beginSheetModal(for: self.window) { response in
+                    self.checkingSwitch = false
+                    guard self.generation == revision, !self.quitting, response == .alertSecondButtonReturn else { return }
+                    if accessible() {
+                        self.switchTo(folder)
+                    } else { self.notify("目标工作区已不可访问。") }
+                }
+            case .unavailable:
+                self.notify("无法确认服务状态，已保留当前工作区。")
+            }
+        }
+    }
+
+    private func notify(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "确定")
+        alert.beginSheetModal(for: window, completionHandler: nil)
+    }
+
+    private func switchTo(_ folder: URL) {
+        openingWorkspace = true
         generation += 1
         let revision = generation
         workspace = folder
@@ -128,11 +184,6 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         status("正在打开工作区…", retry: false)
         afterStopping { [weak self] in
             guard let self, self.generation == revision, !self.quitting else { return }
-            var dir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &dir), dir.boolValue else {
-                self.showFailure("工作区文件夹不存在或不可访问。")
-                return
-            }
             let savedPort = self.smokeWorkspace == nil ? self.ports[folder.path] ?? 0 : 0
             self.start(folder, port: (1...65535).contains(savedPort) ? savedPort : 0,
                        revision: revision, retries: 1)
@@ -171,11 +222,17 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
             let success: (() -> Void)? = self.smokeWorkspace == nil ? nil : { [weak self] in
                 self?.finishSmoke(true, "Web 界面及认证请求已验证。")
             }
-            let page = WorkspacePage(origin: origin, token: token, running: { current() && child?.process.isRunning == true },
+            let theme = self.smokeWorkspace == nil ? self.defaults.string(forKey: "desktopTheme") : DesktopSmoke.requestedTheme
+            let page = WorkspacePage(origin: origin, token: token, theme: theme, onTheme: { [weak self] value in
+                guard let self, current(), self.smokeWorkspace == nil else { return }
+                self.defaults.set(value, forKey: "desktopTheme")
+                self.applyTheme(value)
+            }, running: { current() && child?.process.isRunning == true },
                                      smokeSuccess: success) { [weak self] error in
                 if current() { self?.showFailure(error) }
             }
             self.page = page
+            self.openingWorkspace = false
             self.window.contentView = page.view
             self.window.makeFirstResponder(page.view)
         } onFailure: { [weak self] reason, retryPort in
@@ -185,6 +242,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
     }
 
     private func showFailure(_ reason: String) {
+        openingWorkspace = false
         if smokeWorkspace != nil { finishSmoke(false, reason); return }
         generation += 1
         page?.detach()
@@ -219,6 +277,27 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
         window.contentView = content
     }
 
+    private func applyTheme(_ theme: String) {
+        switch theme {
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        default: NSApp.appearance = nil
+        }
+    }
+
+    @objc private func workspaceCommand(_ item: NSMenuItem) {
+        guard let command = item.representedObject as? String else { return }
+        window.makeKeyAndOrderFront(nil)
+        page?.performCommand(command)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(workspaceCommand(_:)) {
+            return page?.commandsAvailable == true && !checkingSwitch && window.attachedSheet == nil
+        }
+        return !checkingSwitch && window.attachedSheet == nil && !quitting
+    }
+
     private func installMenu() {
         let menu = NSMenu()
         func submenu(_ title: String) -> NSMenu {
@@ -228,12 +307,20 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
             return submenu
         }
         let app = submenu("Cloud Harness")
+        func command(_ menu: NSMenu, _ label: String, _ key: String, _ name: String) {
+            let item = menu.addItem(withTitle: label, action: #selector(workspaceCommand(_:)), keyEquivalent: key)
+            item.representedObject = name
+            item.target = self
+        }
         app.addItem(withTitle: "关于 Cloud Harness", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        command(app, "设置…", ",", "settings")
         app.addItem(.separator())
         app.addItem(withTitle: "隐藏 Cloud Harness", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 Cloud Harness", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = submenu("文件")
+        command(file, "新对话", "n", "new-chat")
         file.addItem(withTitle: "打开工作区…", action: #selector(chooseWorkspace), keyEquivalent: "o").target = self
         file.addItem(withTitle: "最近工作区", action: nil, keyEquivalent: "").submenu = recentMenu
         refreshRecent()
@@ -245,6 +332,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate {
                                        ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
             edit.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)
         }
+        let view = submenu("显示")
+        command(view, "切换侧栏", "b", "sidebar")
         let windows = submenu("窗口")
         windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         NSApp.windowsMenu = windows

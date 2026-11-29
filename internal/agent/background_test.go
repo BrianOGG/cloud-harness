@@ -201,11 +201,52 @@ func TestShutdownLeavesWaitingRunResumable(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitDone(t, ex)
+	if !m.PrepareIdleShutdown() {
+		t.Fatal("a run waiting for human input blocked the workspace switch")
+	}
 	if err := m.Shutdown(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if got := statusOf(t, m, ex.Run.ID); got.Status != domain.RunWaiting || got.WaitReason != domain.WaitUser {
 		t.Fatalf("run = %s(%s)", got.Status, got.WaitReason)
+	}
+}
+
+func TestPrepareIdleShutdownDoesNotCancelAcceptedWork(t *testing.T) {
+	m, session := backgroundManager(t, newBlockingProvider(nil))
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.start(t.Context(), func(context.Context) (storage.Run, error) {
+			close(entered) // admitted, but no run ID has been assigned
+			<-release
+			return storage.Run{}, nil
+		})
+		done <- err
+	}()
+	<-entered
+	idle := m.PrepareIdleShutdown()
+	close(release)
+	if err := <-done; err != nil || idle {
+		t.Fatalf("pending work was not protected: idle=%t err=%v", idle, err)
+	}
+	// Declining the switch leaves this manager usable.
+	ex, err := m.StartMessage(t.Context(), session.ID, "continue", RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.PrepareIdleShutdown() {
+		t.Fatal("running work did not require confirmation")
+	}
+	if _, err := m.Cancel(t.Context(), ex.Run.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, ex)
+	if !m.PrepareIdleShutdown() {
+		t.Fatal("idle workspace did not reserve shutdown")
+	}
+	if _, err := m.StartMessage(t.Context(), session.ID, "too late", RunOptions{}); err == nil {
+		t.Fatal("accepted a run after granting the idle switch")
 	}
 }
 

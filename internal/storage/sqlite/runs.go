@@ -31,7 +31,10 @@ func (db *DB) GetSession(ctx context.Context, id string) (storage.Session, error
 
 func (db *DB) ListSessions(ctx context.Context) ([]storage.SessionSummary, error) {
 	rows, err := db.sql.QueryContext(ctx, `
-		SELECT s.id, s.created_at, s.updated_at, COUNT(r.id), latest.status, latest.created_at
+		SELECT s.id, s.created_at, s.updated_at, COUNT(r.id), latest.status, latest.created_at,
+		       COALESCE((SELECT substr(m.content, 1, 80) FROM messages m
+		                 WHERE m.session_id = s.id AND m.kind = 'input'
+		                 ORDER BY m.created_at, m.id LIMIT 1), '')
 		FROM sessions s
 		LEFT JOIN runs r ON r.session_id = s.id
 		LEFT JOIN runs latest ON latest.id = (
@@ -52,7 +55,7 @@ func (db *DB) ListSessions(ctx context.Context) ([]storage.SessionSummary, error
 		var session storage.SessionSummary
 		var created, updated string
 		var latestStatus, latestAt sql.NullString
-		if err := rows.Scan(&session.ID, &created, &updated, &session.RunCount, &latestStatus, &latestAt); err != nil {
+		if err := rows.Scan(&session.ID, &created, &updated, &session.RunCount, &latestStatus, &latestAt, &session.Title); err != nil {
 			return nil, err
 		}
 		session.CreatedAt, err = parseTime(created)

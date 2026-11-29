@@ -1,8 +1,8 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -64,6 +64,14 @@ func TestDesktopHostStartup(t *testing.T) {
 			t.Fatalf("%s status %d, want %d", tc.path, resp.StatusCode, tc.status)
 		}
 	}
+	// An idle switch reserves shutdown on the private control pipe. HTTP
+	// remains up until the native parent uses its normal EOF cleanup.
+	if _, err := io.WriteString(send, "?"); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(ready).ReadString('\n'); err != nil || line != "idle\n" {
+		t.Fatalf("switch reply %q, %v", line, err)
+	}
 	_ = send.Close()
 	select {
 	case code := <-done:
@@ -82,9 +90,7 @@ func TestDesktopHostRequiresPrivateCredentialAndLoopback(t *testing.T) {
 		{"127.0.0.1:0", strings.Repeat("z", 64) + "\n"},
 	} {
 		cfg := config.Config{ListenAddr: tc.addr}
-		_, stop := context.WithCancel(context.Background())
-		err := configureDesktopHost(&cfg, strings.NewReader(tc.input), stop)
-		stop()
+		err := configureDesktopHost(&cfg, strings.NewReader(tc.input))
 		if err == nil || cfg.HTTPToken != "" {
 			t.Fatal("invalid desktop configuration accepted")
 		}

@@ -31,6 +31,13 @@ func TestListSessionsAggregatesAndSorts(t *testing.T) {
 	createTestSession(t, db, "ses_empty", base.Add(-time.Hour), base.Add(-time.Hour))
 	createTestSession(t, db, "ses_two", base.Add(-time.Hour), base.Add(-20*time.Minute))
 	createTestSession(t, db, "ses_mixed", base.Add(-time.Hour), base)
+	firstInput := strings.Repeat("题", 81)
+	for i, input := range []string{firstInput, "later turn"} {
+		if err := db.CreateTurn(ctx, storage.Turn{ID: strconv.Itoa(i), SessionID: "ses_mixed",
+			UserInput: input, CreatedAt: base.Add(time.Duration(i) * time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	createTestRun(t, db, "run_two_old", "ses_two", domain.RunRunning, base.Add(-10*time.Minute))
 	createTestRun(t, db, "run_two_latest", "ses_two", domain.RunFailed, base.Add(-5*time.Minute))
@@ -50,6 +57,9 @@ func TestListSessionsAggregatesAndSorts(t *testing.T) {
 	}
 	if len(got) != 3 {
 		t.Fatalf("got %d sessions: %+v", len(got), got)
+	}
+	if got[0].Title != strings.Repeat("题", 80) || got[2].Title != "" {
+		t.Fatalf("expected the first persisted input, truncated on a codepoint boundary: %+v", got)
 	}
 	if got[0].ID != "ses_mixed" || got[1].ID != "ses_two" || got[2].ID != "ses_empty" {
 		t.Fatalf("sessions not sorted by updated_at descending: %+v", got)

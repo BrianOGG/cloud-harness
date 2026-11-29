@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, isNotFound } from './api';
 import type { ModelOption, SessionPreferences, BudgetExtension, HarnessEvent, RunView, SessionMessage, SessionView, TraceView } from './api';
 import { Composer, PendingTurn } from './Chat';
@@ -6,6 +6,7 @@ import { skillInvocation } from './skills';
 import type { TurnActions } from './Chat';
 import { actionLabels, dayGroup, errorText, isActive, shortId, statusName, statusTone, waitLabels } from './format';
 import { Icon } from './Icon';
+import { useWorkspaceAppearance } from './WorkspaceAppearance';
 import { RuleSources } from './RuleSources';
 import { Observability } from './Observability';
 import { RunChanges } from './RunChanges';
@@ -25,15 +26,28 @@ function currentView(): View {
   const value = window.location.hash.slice(1);
   return value === 'skills' || value === 'mcp' || value === 'settings' || value === 'observability' ? value : 'chat';
 }
-type Theme = 'light' | 'dark';
-
-const THEME_KEY = 'cloud-harness.web-theme';
+function writeLocation(session: string | null, page: View, run: string | null, replace = false) {
+  const url = new URL(window.location.href);
+  for (const [key, value] of [['session', session], ['run', run]] as const) {
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+  }
+  url.hash = page === 'chat' ? '' : page;
+  if (url.href !== window.location.href) {
+    if (replace) window.history.replaceState(null, '', url);
+    else window.history.pushState(null, '', url);
+  }
+}
 const TITLES_KEY = 'cloud-harness.web-titles';
 const SESSION_KEY = 'cloud-harness.web-session';
 const SIDEBAR_KEY = 'cloud-harness.web-sidebar';
 const DRAFT_PREFERENCES_KEY = 'cloud-harness.web-draft-preferences';
 const DEFAULT_PREFERENCES: SessionPreferences = { model_id: 'default', approval_mode: 'ask' };
 const NARROW = '(max-width: 860px)';
+
+function sessionTitle(session: SessionView | undefined, fallback?: string) {
+  return session?.title || fallback || '未命名对话';
+}
 
 const suggestions = [
   { label: '了解助手能力', icon: 'spark', prompt: '介绍一下你能做什么' },
@@ -123,28 +137,24 @@ function useSessionMessages(sessionId: string | null, revision: string, onMissin
 }
 
 export default function App() {
+  const appearanceControl = useWorkspaceAppearance();
   const [view, setView] = useState<View>(currentView);
   const inExtensions = view === 'skills' || view === 'mcp';
-  useEffect(() => {
-    const sync = () => setView(currentView());
-    window.addEventListener('popstate', sync);
-    window.addEventListener('hashchange', sync);
-    return () => {
-      window.removeEventListener('popstate', sync);
-      window.removeEventListener('hashchange', sync);
-    };
-  }, []);
-  const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem(THEME_KEY);
-    if (saved === 'dark' || saved === 'light') return saved;
-    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  });
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
+  const drawer = useRef<HTMLDialogElement>(null);
+  const openSidebarButton = useRef<HTMLButtonElement>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_KEY) !== 'closed' && !window.matchMedia(NARROW).matches);
   const [sessions, setSessions] = useState<SessionView[]>([]);
+  const [listState, setListState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [listError, setListError] = useState('');
+  const listRequest = useRef(0);
   const [sessionQuery, setSessionQuery] = useState('');
   const [runs, setRuns] = useState<Record<string, RunView[]>>({});
   const [titles, setTitles] = useStored<Record<string, string>>(TITLES_KEY, {});
-  const [activeSession, setActiveSession] = useState<string | null>(() => new URLSearchParams(window.location.search).get('session') || localStorage.getItem(SESSION_KEY));
+  const [linkedRun, setLinkedRun] = useState(() => new URLSearchParams(window.location.search).get('run'));
+  const [linkFailure, setLinkFailure] = useState<{ id: string; message: string } | null>(null);
+  const [linkRetry, setLinkRetry] = useState(0);
+  const [activeSession, setActiveSession] = useState<string | null>(() => new URLSearchParams(window.location.search).get('session') || (linkedRun ? null : localStorage.getItem(SESSION_KEY)));
   // The empty key belongs to the new-conversation composer until a session exists.
   const draftKey = activeSession ?? '';
   const [pendingBySession, setPendingBySession] = useState<Record<string, { text: string; runId?: string }>>({});
@@ -165,6 +175,8 @@ export default function App() {
   const [loadedPreferences, setLoadedPreferences] = useState<{ sessionId: string; value: SessionPreferences } | null>(null);
   const [savingPreferences, setSavingPreferences] = useState(false);
   const preferenceRequest = useRef(false);
+  const [preferenceError, setPreferenceError] = useState('');
+  const [preferenceRetry, setPreferenceRetry] = useState(0);
   const preferences = activeSession ? (loadedPreferences?.sessionId === activeSession ? loadedPreferences.value : DEFAULT_PREFERENCES) : draftPreferences;
   const preferencesBusy = savingPreferences || Boolean(activeSession && loadedPreferences?.sessionId !== activeSession);
   const [inspected, setInspected] = useState<string | null>(null);
@@ -186,7 +198,8 @@ export default function App() {
 
   const activeSessionRef = useRef(activeSession);
   const selectionVersion = useRef(0);
-  const selectSession = useCallback((sessionId: string | null) => {
+  const navRevision = useRef(0);
+  const selectSession = useCallback((sessionId: string | null, updateURL = true) => {
     // Save inside the selection action: a reload must not beat a passive
     // effect, and an old effect must not overwrite a newer selection.
     if (sessionId) localStorage.setItem(SESSION_KEY, sessionId);
@@ -194,13 +207,21 @@ export default function App() {
     if (activeSessionRef.current !== sessionId) {
       selectionVersion.current++;
       setLoadedPreferences(null);
+      setPreferenceError('');
+      setAnswerRun(null);
     }
     activeSessionRef.current = sessionId;
     setActiveSession(sessionId);
+    if (updateURL) {
+      navRevision.current++;
+      writeLocation(sessionId, 'chat', null);
+      setLinkedRun(null);
+    }
   }, []);
   const forgetMissingSession = useCallback((sessionId: string) => {
     if (activeSessionRef.current !== sessionId) return;
-    selectSession(null);
+    selectSession(null, false);
+    writeLocation(null, currentView(), new URLSearchParams(window.location.search).get('run'), true);
     setError('');
   }, [selectSession]);
 
@@ -215,6 +236,31 @@ export default function App() {
   const stickToBottom = useRef(true);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   const focusRun = useRef<string | null>(null);
+  useEffect(() => {
+    const sync = () => {
+      navRevision.current++;
+      const params = new URLSearchParams(window.location.search);
+      setView(currentView());
+      setError('');
+      setInspected(null);
+      setAnswerRun(null);
+      focusRun.current = null;
+      setLinkedRun(params.get('run'));
+      setLinkFailure(null);
+      selectSession(params.get('session'), false);
+      if (window.matchMedia(NARROW).matches) setSidebarOpen(false);
+    };
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('run') && !params.has('session') && activeSessionRef.current) {
+      writeLocation(activeSessionRef.current, currentView(), null, true);
+    }
+    window.addEventListener('popstate', sync);
+    window.addEventListener('hashchange', sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener('hashchange', sync);
+    };
+  }, [selectSession]);
   const runsRef = useRef(runs);
   const runRequests = useRef<Record<string, number>>({});
 
@@ -236,12 +282,15 @@ export default function App() {
   const sending = Boolean(pending);
   const optimistic = activeSession && pending && !history.messages.some((message) => message.kind === 'input' && message.run_id === pending.runId) ? pending : null;
   // A question can also wait on a run that is no longer the newest of the session.
+  const routedRunId = new URLSearchParams(window.location.search).get('run');
   const asking = useMemo(() => {
     const waiting = activeRuns.filter((run) => run.status === 'WAITING' && run.wait_reason === 'USER');
-    return waiting.find((run) => run.id === answerRun) || waiting[waiting.length - 1] || null;
-  }, [activeRuns, answerRun]);
+    if (answerRun) return waiting.find((run) => run.id === answerRun) ?? null;
+    if (routedRunId) return waiting.find((run) => run.id === routedRunId) ?? null;
+    return waiting.length === 1 ? waiting[0] : null;
+  }, [activeRuns, answerRun, routedRunId]);
   const answering = sending ? null : asking;
-  const busy = preferencesBusy || sending || (answering ? Boolean(acting[answering.id]) : activeRuns.some(isActive));
+  const busy = Boolean(linkedRun || (answerRun && !asking)) || preferencesBusy || sending || (answering ? Boolean(acting[answering.id]) : activeRuns.some(isActive));
 
   const upsertRun = useCallback((run: RunView) => {
     setRuns((previous) => {
@@ -255,8 +304,18 @@ export default function App() {
     });
   }, []);
 
-  const refreshSessions = useCallback(async () => {
-    setSessions(await api.listSessions());
+  const refreshSessions = useCallback(() => {
+    const request = ++listRequest.current;
+    return api.listSessions().then(rows => {
+      if (request !== listRequest.current) return;
+      setSessions(rows);
+      setListState('ready');
+      setListError('');
+    }, reason => {
+      if (request !== listRequest.current) return;
+      setListState('error');
+      setListError(errorText(reason));
+    });
   }, []);
 
   const refreshRuns = useCallback(async (sessionId: string) => {
@@ -303,14 +362,17 @@ export default function App() {
     const sessionId = activeSession;
     let cancelled = false;
     api.getPreferences(sessionId).then((value) => {
-      if (!cancelled) setLoadedPreferences({ sessionId, value });
+      if (!cancelled) {
+        setPreferenceError('');
+        setLoadedPreferences({ sessionId, value });
+      }
     }).catch((reason: unknown) => {
       if (cancelled) return;
       if (isNotFound(reason)) forgetMissingSession(sessionId);
-      else setError('会话偏好加载失败：' + errorText(reason));
+      else setPreferenceError('会话偏好加载失败：' + errorText(reason));
     });
     return () => { cancelled = true; };
-  }, [activeSession, forgetMissingSession, connectionRevision]);
+  }, [activeSession, forgetMissingSession, connectionRevision, preferenceRetry]);
 
   const changePreferences = async (value: SessionPreferences) => {
     const sessionId = activeSession;
@@ -385,24 +447,34 @@ export default function App() {
     runsRef.current = runs;
   }, [runs]);
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem(THEME_KEY, theme);
-  }, [theme]);
-
   // The sidebar is an overlay on a narrow window: it closes when the window
   // becomes narrow and returns to the saved choice when it widens again.
   useEffect(() => {
     const query = window.matchMedia(NARROW);
-    const onChange = () => setSidebarOpen(!query.matches && localStorage.getItem(SIDEBAR_KEY) !== 'closed');
+    const onChange = () => {
+      setNarrow(query.matches);
+      setSidebarOpen(!query.matches && localStorage.getItem(SIDEBAR_KEY) !== 'closed');
+    };
     query.addEventListener('change', onChange);
     return () => query.removeEventListener('change', onChange);
   }, []);
 
-  const toggleSidebar = (open: boolean) => {
+  const toggleSidebar = useCallback((open: boolean) => {
     setSidebarOpen(open);
     if (!window.matchMedia(NARROW).matches) localStorage.setItem(SIDEBAR_KEY, open ? 'open' : 'closed');
-  };
+  }, []);
+
+  useLayoutEffect(() => {
+    const dialog = drawer.current;
+    if (!dialog) return;
+    if (sidebarOpen && !dialog.open) {
+      dialog.showModal();
+      dialog.querySelector<HTMLInputElement>('input[type=search]')?.focus();
+    } else if (!sidebarOpen && dialog.open) {
+      dialog.close();
+      openSidebarButton.current?.focus();
+    }
+  }, [narrow, sidebarOpen]);
 
   // Connection state and the session list.
   useEffect(() => {
@@ -416,10 +488,10 @@ export default function App() {
       });
     };
     check();
-    api.listSessions().then(setSessions).catch((reason: unknown) => setError(`会话加载失败：${errorText(reason)}`));
+    void refreshSessions();
     const slow = window.setInterval(() => {
       check();
-      refreshSessions().catch(() => undefined);
+      void refreshSessions();
     }, 8000);
     return () => {
       stopped = true;
@@ -476,7 +548,7 @@ export default function App() {
     return () => {
       controller.abort();
       window.clearInterval(timer);
-      refreshSessions().catch(() => undefined);
+      void refreshSessions();
     };
   }, [followKey, onEvent, pullEvents, refreshRun, refreshSessions, setLiveText]);
 
@@ -512,7 +584,7 @@ export default function App() {
     const node = threadRef.current;
     if (!node) return;
     const runSelector = focusRun.current ? '[data-run-id="' + CSS.escape(focusRun.current) + '"]' : '';
-    const target = runSelector ? node.querySelector('.current-run' + runSelector + ' .wait-card') || node.querySelector('.turn' + runSelector + ' .wait-card') || node.querySelector('.turn' + runSelector) || node.querySelector('.history-message' + runSelector) : null;
+    const target = runSelector ? node.querySelector('.current-run' + runSelector + ' :is(.wait-card, .question)') || node.querySelector('.turn' + runSelector) || node.querySelector('.history-message' + runSelector) : null;
     if (target) {
       // A run opened by id is shown at its own turn, not at the newest one.
       stickToBottom.current = false;
@@ -523,25 +595,40 @@ export default function App() {
     }
   }, [activeRuns, events, history.loading, history.messages, live, optimistic, view]);
 
-  const openSession = (sessionId: string | null) => {
+  const openSession = useCallback((sessionId: string | null) => {
     stickToBottom.current = true;
     setAwayFromBottom(false);
     setError('');
-    showPage('chat');
+    focusRun.current = null;
+    setView('chat');
+    if (window.matchMedia(NARROW).matches) setSidebarOpen(false);
     setInspected(null);
     setAnswerRun(null);
     selectSession(sessionId);
-  };
+  }, [selectSession]);
 
-  const showPage = (page: View) => {
-    if (currentView() !== page) {
-      const url = new URL(window.location.href);
-      url.hash = page === 'chat' ? '' : page;
-      window.history.pushState(null, '', url);
-    }
+  const showPage = useCallback((page: View) => {
+    navRevision.current++;
+    // Keep a notification while the user supplies its missing credential.
+    const pendingLink = page === 'settings' ? linkedRun : null;
+    writeLocation(activeSessionRef.current, page, pendingLink);
+    setLinkedRun(pendingLink);
     setView(page);
     if (window.matchMedia(NARROW).matches) setSidebarOpen(false);
-  };
+  }, [linkedRun]);
+
+  useEffect(() => {
+    const onCommand = (event: Event) => {
+      if (document.querySelector('dialog[open]:not(.sidebar)')) return;
+      switch ((event as CustomEvent<string>).detail) {
+        case 'new-chat': openSession(null); break;
+        case 'settings': showPage('settings'); break;
+        case 'sidebar': toggleSidebar(!sidebarOpen); break;
+      }
+    };
+    window.addEventListener('workspace-command', onCommand);
+    return () => window.removeEventListener('workspace-command', onCommand);
+  }, [openSession, showPage, sidebarOpen, toggleSidebar]);
 
   const send = async (text: string) => {
     setError('');
@@ -611,7 +698,7 @@ export default function App() {
       window.clearInterval(finder);
       clearPending(target);
       history.refresh();
-      refreshSessions().catch(() => undefined);
+      void refreshSessions();
     }
   };
 
@@ -650,7 +737,10 @@ export default function App() {
   const answer = async (run: RunView, text: string) => {
     setDraft('');
     stickToBottom.current = true;
-    if (await respond(run.id, { answer: text })) return;
+    if (await respond(run.id, { answer: text })) {
+      setAnswerRun(current => current === run.id ? null : current);
+      return;
+    }
     setSessionDraft(run.session_id, text, true);
   };
 
@@ -671,34 +761,42 @@ export default function App() {
   };
 
   const openRun = async (runId: string) => {
+    const revision = ++navRevision.current;
     try {
       const run = await api.getRun(runId);
+      if (navRevision.current !== revision) return;
       openSession(run.session_id);
       // Held while the rest of the session loads around the turn.
       focusRun.current = run.id;
-      window.setTimeout(() => { if (focusRun.current === run.id) focusRun.current = null; }, 1500);
+      writeLocation(run.session_id, 'chat', run.id, true);
+      if (run.status === 'WAITING' && run.wait_reason === 'USER') setAnswerRun(run.id);
       upsertRun(run);
       setInspected(run.id);
       loadEvents(run);
     } catch (reason) {
-      setError(`无法打开运行：${errorText(reason)}`);
+      if (navRevision.current === revision) setError(`无法打开运行：${errorText(reason)}`);
     }
   };
 
   useEffect(() => {
-    const query = new URLSearchParams(window.location.search);
-    const runId = query.get('run');
+    if (!linkedRun) return;
     let cancelled = false;
-    if (runId) {
-      api.getRun(runId).then((run) => {
-        if (cancelled) return;
-        selectSession(run.session_id);
-        focusRun.current = run.id;
-        upsertRun(run);
-      }).catch((reason: unknown) => { if (!cancelled) setError('无法打开运行：' + errorText(reason)); });
-    }
+    api.getRun(linkedRun).then((run) => {
+      if (cancelled || new URLSearchParams(window.location.search).get('run') !== linkedRun) return;
+      selectSession(run.session_id, false);
+      writeLocation(run.session_id, 'chat', run.id, true);
+      setLinkedRun(null);
+      setView('chat');
+      setLinkFailure(null);
+      setError('');
+      focusRun.current = run.id;
+      setAnswerRun(run.status === 'WAITING' && run.wait_reason === 'USER' ? run.id : null);
+      upsertRun(run);
+    }).catch((reason: unknown) => {
+      if (!cancelled) setLinkFailure({ id: linkedRun, message: '无法打开运行：' + errorText(reason) });
+    });
     return () => { cancelled = true; };
-  }, [selectSession, upsertRun]);
+  }, [linkedRun, connectionRevision, linkRetry, selectSession, upsertRun]);
 
   const actions: TurnActions = {
     respond: (runId, body) => void respond(runId, body),
@@ -725,7 +823,7 @@ export default function App() {
     const sorted = [...sessions].sort((a, b) => (b.latest_run_at || b.updated_at).localeCompare(a.latest_run_at || a.updated_at));
     const out: { label: string; items: SessionView[] }[] = [];
     for (const session of sorted) {
-      if (query && ![titles[session.id] || '未命名对话', session.id].some(value => value.toLowerCase().includes(query))) continue;
+      if (query && ![sessionTitle(session, titles[session.id]), session.id].some(value => value.toLowerCase().includes(query))) continue;
       const label = dayGroup(session.latest_run_at || session.updated_at);
       const group = out.find((item) => item.label === label);
       if (group) group.items.push(session);
@@ -734,9 +832,9 @@ export default function App() {
     return out;
   }, [sessions, titles, sessionQuery]);
 
-  const titleOf = (sessionId: string) => titles[sessionId] || '未命名对话';
   const refreshHistory = () => {
     history.refresh();
+    if (preferenceError) setPreferenceRetry(value => value + 1);
     if (activeSession) void refreshRuns(activeSession).catch(() => undefined);
   };
   const empty = view === 'chat' && !activeSession && !optimistic;
@@ -782,16 +880,23 @@ export default function App() {
     </>
   );
 
+  const Sidebar = narrow ? 'dialog' : 'aside';
   return (
     <div className={`app ${sidebarOpen ? 'with-sidebar' : ''} ${inspectedRun && view === 'chat' ? 'with-inspector' : ''}`}>
-      {sidebarOpen && <button type="button" className="scrim" aria-label="关闭侧栏" onClick={() => toggleSidebar(false)} />}
-      <aside className="sidebar" aria-label="对话列表" hidden={!sidebarOpen}>
+      <Sidebar id="workspace-sidebar" className="sidebar" aria-label="对话列表" hidden={!sidebarOpen}
+        ref={node => { drawer.current = narrow ? node as HTMLDialogElement : null; }}
+        onCancel={event => { event.preventDefault(); toggleSidebar(false); }}
+        onClick={event => {
+          if (!narrow || event.target !== event.currentTarget) return;
+          const bounds = event.currentTarget.getBoundingClientRect();
+          if (event.clientX < bounds.left || event.clientX >= bounds.right || event.clientY < bounds.top || event.clientY >= bounds.bottom) toggleSidebar(false);
+        }}>
         <div className="sidebar-top">
           <button type="button" className="brand" onClick={() => openSession(null)}><Icon name="terminal" />Cloud Harness</button>
           <button type="button" className="icon-button" aria-label="收起侧栏" title="收起侧栏" onClick={() => toggleSidebar(false)}><Icon name="sidebar" /></button>
         </div>
         <nav className="sidebar-nav" aria-label="工作区">
-          <button type="button" className={`nav-item new-chat ${view === 'chat' && !activeSession ? 'current' : ''}`} onClick={() => openSession(null)}><Icon name="compose" />新对话</button>
+          <button type="button" aria-current={view === 'chat' && !activeSession ? 'page' : undefined} className={`nav-item new-chat ${view === 'chat' && !activeSession ? 'current' : ''}`} onClick={() => openSession(null)}><Icon name="compose" />新对话</button>
           <button type="button" className={`nav-item ${inExtensions ? 'current' : ''}`} aria-current={inExtensions ? 'page' : undefined} title="管理 Skills 和 MCP 服务" onClick={() => showPage(view === 'mcp' ? 'mcp' : 'skills')}><Icon name="extensions" />扩展</button>
           <button type="button" className={`nav-item ${view === 'observability' ? 'current' : ''}`} aria-current={view === 'observability' ? 'page' : undefined} onClick={() => showPage('observability')}><Icon name="activity" />观测</button>
         </nav>
@@ -800,13 +905,17 @@ export default function App() {
           <input type="search" aria-label="搜索对话" placeholder="搜索对话" value={sessionQuery} onChange={event => setSessionQuery(event.target.value)} />
         </label>
         <div className="session-list">
-          {groups.length === 0 && <p className="sidebar-empty">{sessionQuery ? '没有匹配的对话' : '历史对话会显示在这里'}</p>}
+          {listState === 'error' && <div className="sidebar-empty" role="alert">会话加载失败：{listError}
+            <button type="button" className="ghost-button" onClick={() => { setListState('loading'); void refreshSessions(); }}>重试</button>
+          </div>}
+          {listState === 'loading' && <p className="sidebar-empty" role="status">正在加载对话…</p>}
+          {listState === 'ready' && groups.length === 0 && <p className="sidebar-empty" role="status">{sessionQuery ? '没有匹配的对话' : '历史对话会显示在这里'}</p>}
           {groups.map((group) => (
             <section key={group.label}>
               <h2>{group.label}</h2>
               {group.items.map((session) => (
-                <button type="button" key={session.id} data-session-id={session.id} className={`session-item ${view === 'chat' && session.id === activeSession ? 'current' : ''}`} onClick={() => openSession(session.id)} title={titleOf(session.id)}>
-                  <span className="session-title">{titleOf(session.id)}</span>
+                <button type="button" key={session.id} data-session-id={session.id} aria-current={view === 'chat' && session.id === activeSession ? 'page' : undefined} className={`session-item ${view === 'chat' && session.id === activeSession ? 'current' : ''}`} onClick={() => openSession(session.id)} title={sessionTitle(session, titles[session.id])}>
+                  <span className="session-title">{sessionTitle(session, titles[session.id])}</span>
                   {session.latest_run_status === 'RUNNING' && <Icon name="loading" label="运行中" />}
                   {session.latest_run_status === 'WAITING' && <span className="dot tone-wait" aria-label="等待处理" />}
                   {session.latest_run_status === 'FAILED' && <span className="dot tone-fail" aria-label="失败" />}
@@ -821,21 +930,32 @@ export default function App() {
             <span className={`dot ${online === false ? 'tone-fail' : online ? 'tone-ok' : 'tone-idle'}`} />
             {online === false ? '未连接' : online ? '已连接' : '连接中…'}
           </span>
-          <button type="button" className="icon-button theme-toggle" aria-label={theme === 'dark' ? '切换到浅色' : '切换到深色'} title={theme === 'dark' ? '切换到浅色' : '切换到深色'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
+          {appearanceControl}
         </div>
-      </aside>
+      </Sidebar>
 
       <main className="main">
         <header className="topbar">
           {!sidebarOpen && <>
-            <button type="button" className="icon-button" aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar" /></button>
+            <button type="button" ref={openSidebarButton} className="icon-button" aria-controls="workspace-sidebar" aria-expanded={false} aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar" /></button>
             <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" /></button>
           </>}
-          <h1>{inExtensions ? '扩展' : view === 'settings' ? '设置' : view === 'observability' ? '观测' : activeSession ? titleOf(activeSession) : '新对话'}</h1>
+          <h1>{inExtensions ? '扩展' : view === 'settings' ? '设置' : view === 'observability' ? '观测' : activeSession ? sessionTitle(sessionSummary, titles[activeSession]) : '新对话'}</h1>
           {view === 'chat' && activeSession && <button type="button" className="icon-button" disabled={history.loading} onClick={refreshHistory} aria-label="刷新会话历史" title="刷新会话历史"><Icon name="refresh" /></button>}
         </header>
 
         {(error || submitError) && <div className="flash" role="alert"><Icon name="alert" /><span>{error || submitError}</span><button type="button" className="icon-button" aria-label="关闭提示" onClick={() => error ? setError('') : setSubmitError(draftKey, '')}><Icon name="close" size={14} /></button></div>}
+        {view === 'chat' && linkedRun && <div className="flash" role={linkFailure?.id === linkedRun ? 'alert' : 'status'}>
+          <span>{linkFailure?.id === linkedRun ? linkFailure.message : '正在打开目标运行…'}</span>
+          {linkFailure?.id === linkedRun && <button type="button" className="ghost-button" onClick={() => { setLinkFailure(null); setLinkRetry(value => value + 1); }}>重试</button>}
+          <button type="button" className="ghost-button" onClick={() => openSession(activeSession)}>取消打开</button>
+        </div>}
+        {view === 'chat' && preferenceError && <div className="flash" role="alert"><span>{preferenceError}</span>
+          <button type="button" className="ghost-button" onClick={() => setPreferenceRetry(value => value + 1)}>重试会话偏好</button>
+        </div>}
+        {view === 'chat' && answerRun && !asking && <div className="flash" role="status"><span>选中的问题已不再等待回答。</span>
+          <button type="button" className="ghost-button" onClick={() => setAnswerRun(null)}>结束此次答复</button>
+        </div>}
 
         {view === 'chat' && empty && (
           <div className="welcome">
@@ -884,7 +1004,7 @@ export default function App() {
           setError('');
           setConnectionRevision(value => value + 1);
           void refreshModels();
-          void refreshSessions().catch(reason => setError(errorText(reason)));
+          void refreshSessions();
         }} /></div>}
         {inExtensions && <div className="page-scroll"><div className="page-inner settings-page extensions-page">
           <div className="extension-bar">
