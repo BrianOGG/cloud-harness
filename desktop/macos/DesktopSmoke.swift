@@ -11,6 +11,7 @@ enum DesktopSmoke {
     static let bootstrap = """
     {
         const requestedTheme = '\(requestedTheme ?? "")';
+        const checkCatalog = \(ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_CATALOG"] == "1" ? "true" : "false");
         const reads = new Set();
         const original = window.fetch;
         window.fetch = async function (...args) {
@@ -115,16 +116,38 @@ enum DesktopSmoke {
             if (step === 'skills' && main.querySelector('.skill-settings input[type=file]')) {
                 if (reads.has('/v1/skill-definitions') && main.querySelector('.skill-settings .page-empty .primary')) {
                     if (!capture('04-skills')) return 'capture:04-skills';
-                    if (navigate(['MCP 服务'])) step = 'mcp';
+                    if (checkCatalog) {
+                        if (navigate(['发现技能'])) step = 'skill-results';
+                    }
+                    else if (navigate(['MCP 服务'])) step = 'mcp';
                 }
                 return 'skills';
             }
             if (step === 'mcp' && main.querySelector('.mcp-settings .page-empty .primary') && reads.has('/v1/mcp/servers')
                 && reads.has('/v1/mcp/management')) {
                 if (!capture('05-mcp')) return 'capture:05-mcp';
-                if (navigate(['Skills'])) step = 'new-skill';
+                if (checkCatalog) {
+                    if (navigate(['发现 MCP'])) step = 'mcp-results';
+                }
+                else if (navigate(['Skills'])) step = 'new-skill';
                 return step;
             }
+            if (step === 'skill-results' || step === 'mcp-results') {
+                const area = main.querySelector('.catalog');
+                const first = area?.querySelector('.catalog-result');
+                const alert = area?.querySelector('[role=alert]');
+                // Public catalogs can be unavailable. Preserve the actual
+                // error screen separately from a successful search capture.
+                const empty = area?.querySelector('.catalog-results [role=status]');
+                if (!first && !alert && !empty) return step;
+                const name = (step === 'skill-results' ? '09-skill-catalog' : '10-mcp-catalog') +
+                    (alert ? '-unavailable' : empty ? '-empty' : '');
+                if (!capture(name)) return 'capture:' + name;
+                if (navigate(['返回管理'])) step = step === 'skill-results' ? 'goto-mcp' : 'goto-skills';
+                return step;
+            }
+            if (step === 'goto-mcp' && navigate(['MCP 服务'])) { step = 'mcp'; return step; }
+            if (step === 'goto-skills' && navigate(['Skills'])) { step = 'new-skill'; return step; }
             if (step === 'new-skill' && navigate(['新建技能'])) step = 'skill-editor';
             if (step === 'skill-editor') {
                 const input = main.querySelector('.skill-settings-form textarea');
@@ -169,7 +192,9 @@ enum DesktopSmoke {
     @MainActor
     static func capture(_ name: String, view: WKWebView, completion: @escaping (Bool) -> Void) {
         let stages: Set<String> = ["01-new-chat", "02-chat-completed", "03-settings", "04-skills", "05-mcp",
-                                   "06-skill-draft", "07-run-details", "08-observability", "appearance-mismatch"]
+                                   "06-skill-draft", "07-run-details", "08-observability", "appearance-mismatch",
+                                   "09-skill-catalog", "10-mcp-catalog", "09-skill-catalog-unavailable", "10-mcp-catalog-unavailable",
+                                   "09-skill-catalog-empty", "10-mcp-catalog-empty"]
         guard stages.contains(name) else { completion(false); return }
         // Existing command-line smoke callers need no screenshot directory.
         guard let directory = ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_EVIDENCE"],

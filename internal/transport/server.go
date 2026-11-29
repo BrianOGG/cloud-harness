@@ -196,6 +196,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /v1/stats", s.Stats)
 	}
 	s.mcpRoutes(mux)
+	catalogRoutes(mux)
 	if s.Doctor != nil {
 		mux.HandleFunc("GET /v1/doctor", s.Doctor)
 	}

@@ -903,6 +903,16 @@ the response is HTTP 503. This endpoint works before a session is created.
 
 ## Skill definitions
 
+Both the Web and macOS extension pages can discover public entries through the local server.
+
+| Read endpoint | Result |
+| --- | --- |
+| `GET /v1/catalog/skills?q=markdown` | ClawHub matches with publisher, slug, version, description, and a source link. |
+| `GET /v1/catalog/skills/preview?owner=…&slug=…&version=…` | Version file list and either the importable Markdown or a reason to install manually. |
+| `GET /v1/catalog/mcp?q=context7` | Latest matching MCP Registry servers, compatible remote endpoints, local package descriptions, and an optional `next_cursor` for the next request's `cursor`. |
+
+Discovery uses the same API authentication as other workspace reads. Searches send the query to the selected public directory. Importing a supported single-file skill uses the existing scoped creation endpoint. Choosing an MCP endpoint opens the connection editor. Saving, connecting, and authorizing use the existing MCP management routes.
+
 Scope is `project` for the server workspace or `global` for the CLI config directory
 (the directory containing `CLOUD_HARNESS_CONFIG` when set). Both use
 `.agents/skills/<name>/SKILL.md`. The management catalog includes both copies of

@@ -5,6 +5,7 @@ import './App.css';
 import './ProjectMemory.css';
 import './SkillInput.css';
 import './SkillSettings.css';
+import './ExtensionDiscovery.css';
 import './RunChanges.css';
 import './controls.css';
 import App from './App.tsx';
