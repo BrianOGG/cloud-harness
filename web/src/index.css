@@ -1,62 +1,35 @@
 :root {
   color-scheme: light;
-  --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
-  --mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace;
-  --canvas: #FFFFFF;
-  --sidebar: #F9F9F9;
-  --surface: #FFFFFF;
-  --surface-muted: #F5F5F5;
-  --text: #202020;
-  --text-secondary: #545454;
-  --text-tertiary: #686868;
-  --line: rgb(0 0 0 / 8%);
-  --line-strong: rgb(0 0 0 / 18%);
-  --hover: rgb(0 0 0 / 6%);
-  --selected: rgb(0 0 0 / 9%);
-  --focus: #737373;
-  --disabled: #EAEAEA;
-  --primary: #000000;
-  --primary-hover: #2A2A2A;
-  --primary-text: #FFFFFF;
+  /* Earlier component styles read these names; they now follow the reference palette in codex.css. */
+  --sans: var(--font);
+  --canvas: var(--bg);
+  --sidebar: var(--bg);
+  --surface: var(--bg-pop);
+  --surface-muted: var(--bg-rail);
+  --text-secondary: var(--text-2);
+  --text-tertiary: var(--text-3);
+  --line-strong: var(--line-2);
+  --hover: var(--bg-hover);
+  --selected: var(--bg-active);
+  --focus: var(--blue);
+  --disabled: var(--bg-tray);
+  --primary: var(--inverse);
+  --primary-hover: color-mix(in srgb, var(--inverse) 86%, var(--bg));
+  --primary-text: var(--inverse-text);
   --accent: var(--text);
   --accent-soft: var(--selected);
-  --key-shadow: 0 1px 1px rgb(0 0 0 / 7%);
-  --top-highlight: inset 0 1px 0 rgb(255 255 255 / 12%);
-  --shadow: 0 1px 3px rgb(0 0 0 / 7%);
-  --status-ok: #368754;
-  --status-wait: #A16B22;
-  --status-fail: #B54A47;
-  --speed: 140ms;
-  font-family: var(--sans);
+  --key-shadow: none;
+  --top-highlight: none;
+  --shadow: var(--shadow-card);
+  --status-ok: var(--green);
+  --status-wait: #b35309;
+  --status-fail: var(--red);
+  --speed: 150ms;
+  font-family: var(--font);
   font-synthesis: none;
   font-variant-numeric: tabular-nums;
-  -webkit-font-smoothing: antialiased;
 }
-
-:root[data-theme='dark'] {
-  color-scheme: dark;
-  --canvas: #212121;
-  --sidebar: #171717;
-  --surface: #282828;
-  --surface-muted: #2B2B2B;
-  --text: #F3F3F3;
-  --text-secondary: #C4C4C4;
-  --text-tertiary: #A4A4A4;
-  --line: rgb(255 255 255 / 9%);
-  --line-strong: rgb(255 255 255 / 18%);
-  --hover: rgb(255 255 255 / 7%);
-  --selected: rgb(255 255 255 / 11%);
-  --focus: #A8A8A8;
-  --disabled: #363636;
-  --primary: #FFFFFF;
-  --primary-hover: #E5E5E5;
-  --primary-text: #000000;
-  --key-shadow: 0 1px 1px rgb(0 0 0 / 18%);
-  --shadow: 0 1px 3px rgb(0 0 0 / 16%);
-  --status-ok: #7DBB92;
-  --status-wait: #D2AA66;
-  --status-fail: #DA8A85;
-}
+:root[data-theme='dark'] { --status-wait: #f0b072; }
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { min-height: 100%; margin: 0; }

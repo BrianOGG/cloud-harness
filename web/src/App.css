@@ -1,7 +1,5 @@
 @import './MCPSettings.css';
 
-.app { display: flex; height: 100dvh; overflow: hidden; background: var(--canvas); color: var(--text); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
-.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .icon, .lucide { flex: none; stroke-width: 1.75; }
 :where(button, .button, .link-button) :is(.icon, .lucide) { width: 14px; height: 14px; }
 .muted { color: var(--text-tertiary); font-size: 13px; }
@@ -55,16 +53,10 @@
 .shimmer { color: var(--text-secondary); }
 
 /* Sidebar */
-.sidebar { display: flex; flex: none; flex-direction: column; width: 240px; border-right: 1px solid var(--line); background: var(--sidebar); }
 .sidebar[hidden] { display: none; }
 .theme-toggle { position: relative; }
 .theme-toggle select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .theme-toggle:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
-.sidebar-top { display: flex; align-items: center; justify-content: space-between; flex: none; height: 48px; padding: 0 10px; }
-.brand { display: inline-flex; align-items: center; gap: 9px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; font-size: 14.5px; font-weight: 650; }
-.brand { letter-spacing: -.035em; }
-.brand:hover { background: var(--hover); }
-.sidebar-nav { display: grid; gap: 2px; margin: 0 10px; padding: 6px 0 12px; border-bottom: 1px solid var(--line); }
 .session-search { display: flex; align-items: center; gap: 9px; min-height: 32px; margin: 10px 10px 0; padding: 4px 9px; border: 1px solid transparent; border-radius: 8px; color: var(--text-secondary); }
 @media (hover: hover) and (pointer: fine) {
   .session-search:hover { background: var(--hover); }
@@ -73,23 +65,12 @@
 .session-search:focus-within { background: var(--surface); border-color: var(--focus); }
 .session-search input { width: 100%; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text); font-size: 13px; }
 .session-search input::placeholder { color: var(--text-tertiary); }
-.nav-item, .session-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); cursor: pointer; font-size: 13px; text-align: left; }
-.nav-item, .session-item { font-weight: 500; letter-spacing: -.015em; }
-.nav-item.current, .session-item.current { background: var(--selected); color: var(--text); font-weight: 550; }
-.nav-item .icon { color: var(--text-secondary); }
 .badge { min-width: 20px; margin-left: auto; padding: 0 6px; border-radius: 999px; background: var(--surface-muted); color: var(--text-secondary); font-size: 11.5px; font-weight: 650; line-height: 20px; text-align: center; }
-.session-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 10px 12px; }
-.session-list h2 { margin: 14px 10px 4px; color: var(--text-tertiary); font-size: 11.5px; font-weight: 550; }
-.session-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-item .spinner { color: var(--text-secondary); }
 .sidebar-empty { margin: 16px 10px; color: var(--text-tertiary); font-size: 12px; }
-.sidebar-foot { display: flex; align-items: center; flex: none; gap: 6px; padding: 8px 10px max(8px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
-.sidebar-foot .nav-item { width: auto; margin-right: auto; }
 .connection { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-secondary); font-size: 12.5px; }
 
 /* Top bar */
-.topbar { display: flex; align-items: center; flex: none; gap: 4px; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--line); }
-.topbar h1 { flex: 1; min-width: 0; margin: 0 6px; overflow: hidden; font-size: 14.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .flash { display: flex; align-items: center; gap: 10px; width: min(100% - 32px, 768px); margin: 0 auto 8px; padding: 6px 6px 6px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-muted); color: var(--text); font-size: 13px; animation: appear var(--speed) ease; }
 .flash > span { flex: 1; }
 
@@ -594,3 +575,25 @@
 .rule-sources ul { margin: 6px 0; padding-left: 16px; }
 .rule-sources li { margin: 4px 0; overflow-wrap: anywhere; }
 .rule-sources small { display: block; color: var(--text-tertiary); }
+
+
+/* Shell parts the reference has no equivalent for, written against its tokens. */
+.app { color: var(--text); overflow: hidden; overflow-wrap: anywhere; }
+.sidebar[hidden] { display: none; }
+.sidebar { display: block; padding: 0; color: inherit; max-width: none; max-height: none; height: auto; border-width: 0 1px 0 0; border-style: solid; border-color: var(--line); }
+.brand { font-size: 16px; gap: 7px; padding: 4px 8px 4px 6px; }
+.brand .icon { color: var(--text-2); }
+.rail-btn .badge.tone-ok { background: var(--green); }
+.rail-btn .badge.tone-fail { background: var(--red); }
+.rail-btn .badge.tone-idle { background: var(--text-4); }
+.rail .theme-toggle { width: 38px; height: 38px; border-radius: 11px; color: var(--text-3); }
+.sidebar-nav { display: grid; gap: 2px; }
+.row .icon { flex: none; color: var(--text-2); }
+.row.current { background: var(--bg-active); }
+.side-scroll section { display: contents; }
+.side-scroll .sect { margin: 0; font-weight: 400; }
+.session-search { margin: 0 0 4px; min-height: 36px; padding: 0 10px; border: 0; border-radius: 10px; color: var(--text-3); }
+.session-search:focus-within { background: var(--bg-hover); }
+.sidebar-foot { display: flex; align-items: center; gap: 6px; padding: 8px 8px max(8px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.sidebar-foot .row { width: auto; margin-right: auto; }
+.topbar h1 { flex: 1; min-width: 0; }
