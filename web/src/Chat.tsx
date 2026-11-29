@@ -35,7 +35,7 @@ export interface TurnActions {
   loadEvents: (run: RunView) => void;
 }
 
-type ToolCall = { id: string; name: string; arguments?: unknown };
+type ToolCall = { id: string; provider_call_id?: string; name: string; status: string; arguments?: unknown };
 
 const toolVerbs: [RegExp, string][] = [
   [/read|view|cat|open/i, '读取'],
@@ -165,15 +165,16 @@ function WorkBlock({ turn, events, live, acting, actions, approvalMode }: { turn
           const trace = traces[run.id];
           const calls = (trace?.data?.run?.steps || []).flatMap((step) => (step.batches || []).flatMap((batch) => batch.calls || []));
           const remaining = [...calls];
-          const matchCall = (key: string, name: string) => {
-            const exact = remaining.findIndex((call) => key.endsWith(':' + call.id));
-            const at = exact >= 0 ? exact : remaining.findIndex((call) => call.name === name);
+          const matchCall = (callId: string, name: string, status: string) => {
+            const at = callId
+              ? remaining.findIndex((call) => call.provider_call_id === callId && call.name === name)
+              : remaining.findIndex((call) => !call.provider_call_id && call.name === name && call.status === status);
             return at >= 0 ? remaining.splice(at, 1)[0] : undefined;
           };
           const hasAudit = calls.length > 0 || log.length > 0 || Boolean(trace?.error);
           return <section className="process-run" key={run.id}>
             <h3>{run.parent_id ? '子任务 ' + (index + 1) : '本轮'} · {statusName(run.status)}</h3>
-            {work.items.length > 0 && <ol className="work-list">{work.items.map((item) => <WorkRow key={item.kind + '-' + item.seq + '-' + (item.kind === 'tool' ? item.key : '')} item={item} call={item.kind === 'tool' ? matchCall(item.key, item.name) : undefined} />)}</ol>}
+            {work.items.length > 0 && <ol className="work-list">{work.items.map((item) => <WorkRow key={item.kind + '-' + item.seq + '-' + (item.kind === 'tool' ? item.key : '')} item={item} call={item.kind === 'tool' ? matchCall(item.callId, item.name, item.status) : undefined} />)}</ol>}
             {run.status === 'RUNNING' && live[run.id] && <div className="live-draft"><strong>实时草稿（非最终答复）</strong><div className="streaming"><Markdown text={live[run.id]} /></div></div>}
             {trace?.error && <p className="history-error" role="alert">工具明细加载失败：{trace.error}<Button type="button" variant="ghost" onClick={() => setRetry((value) => value + 1)}>重试工具明细</Button></p>}
             {!trace && !work.items.length && <p className="process-note" role="status">正在加载工具参数与结果…</p>}
