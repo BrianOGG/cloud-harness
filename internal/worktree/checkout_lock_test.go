@@ -48,8 +48,18 @@ func TestSharedLinkedCheckoutWithGitUnavailable(t *testing.T) {
 	root := testRepo(t)
 	linked := filepath.Join(t.TempDir(), "linked")
 	testGit(t, root, "worktree", "add", "--detach", linked)
+	admin := testGit(t, linked, "rev-parse", "--absolute-git-dir")
+	relative, err := filepath.Rel(linked, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, linked, ".git", "gitdir: "+relative+"\n")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(linked, alias); err != nil {
+		t.Skip(err)
+	}
 	t.Setenv("PATH", t.TempDir())
-	shared, err := LockCheckout(linked, false)
+	shared, err := LockCheckout(alias, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -75,7 +75,12 @@ func lockGitDir(marker string) (string, error) {
 		return "", errors.New("invalid Git directory pointer")
 	}
 	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(marker), target)
+		// Resolve links before "..", as Git and the filesystem do.
+		target = filepath.Dir(marker) + string(os.PathSeparator) + target
+	}
+	target, err = filepath.EvalSymlinks(target)
+	if err != nil {
+		return "", err
 	}
 	head, err := os.Stat(filepath.Join(target, "HEAD"))
 	if err != nil {
