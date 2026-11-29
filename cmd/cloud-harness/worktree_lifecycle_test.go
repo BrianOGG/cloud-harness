@@ -29,6 +29,20 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/worktree"
 )
 
+func TestSessionMergeUsesConfiguredNonGoTest(t *testing.T) {
+	root := t.TempDir()
+	test := sessionMergeOptions(nil, nil, "git diff --no-index --exit-code expected.txt actual.txt").Test
+	writeReviewFile(t, root, "expected.txt", "ok")
+	writeReviewFile(t, root, "actual.txt", "ok")
+	if err := test(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	writeReviewFile(t, root, "actual.txt", "changed")
+	if err := test(t.Context(), root); err == nil {
+		t.Fatal("failing test gate allowed merge")
+	}
+}
+
 func lifecycleFixture(t *testing.T) (string, *sqlite.DB) {
 	t.Helper()
 	root := newReviewRepo(t)

@@ -292,6 +292,7 @@ func (m *Manager) executeDelegate(ctx context.Context, args json.RawMessage) (js
 		childModelOverride:  def.Model != "",
 		Broker:              m.Broker,
 		Workspace:           m.Workspace,
+		controlWorkspace:    m.controlWorkspace,
 		DisableRepoMap:      m.DisableRepoMap,
 		DisableSnapshots:    m.DisableSnapshots,
 		Depth:               m.Depth + 1,

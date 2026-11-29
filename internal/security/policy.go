@@ -130,6 +130,21 @@ func LoadPolicy(workspace string) (*Policy, error) {
 	return LoadPolicyFrom(workspace, dir)
 }
 
+// LoadCheckoutPolicy reads rules and trust decisions from the configured project,
+// then evaluates their paths relative to the checkout containing the actual files.
+func LoadCheckoutPolicy(project, checkout string) (*Policy, error) {
+	p, err := LoadPolicy(project)
+	if err != nil {
+		return nil, err
+	}
+	root, err := filepath.Abs(checkout)
+	if err != nil {
+		return nil, err
+	}
+	p.Workspace = root
+	return p, nil
+}
+
 // LoadPolicyFrom reads each layer once. Missing files are empty layers; all
 // other I/O errors and invalid configuration fail the load with the file name.
 func LoadPolicyFrom(workspace, configDir string) (*Policy, error) {

@@ -26,9 +26,11 @@ type ScopedSkill struct {
 
 type SkillDocument struct {
 	LoadedSkill
-	Description string `json:"description"`
-	Scope       string `json:"scope"`
-	Revision    string `json:"revision,omitempty"`
+	Description string       `json:"description"`
+	Scope       string       `json:"scope"`
+	Revision    string       `json:"revision,omitempty"`
+	Origin      *SkillOrigin `json:"origin,omitempty"`
+	Modified    bool         `json:"modified,omitempty"`
 }
 
 func skillLayer(workspace, scope string) (string, error) {
@@ -95,6 +97,15 @@ func skillDirectory(workspace, scope, name string, create bool) (*os.Root, error
 	if !skillName.MatchString(name) {
 		return nil, domain.E(domain.CodeInvalidArgument, "名称只能包含英文字母、数字、下划线或连字符")
 	}
+	parent, err := skillParent(workspace, scope, create)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = parent.Close() }()
+	return skillSubdir(parent, name, create, true)
+}
+
+func skillParent(workspace, scope string, create bool) (*os.Root, error) {
 	path, err := skillLayer(workspace, scope)
 	if err != nil {
 		return nil, err
@@ -110,9 +121,8 @@ func skillDirectory(workspace, scope, name string, create bool) (*os.Root, error
 	if err != nil {
 		return nil, err
 	}
-	parts := [...]string{".agents", "skills", name}
-	for i, part := range parts {
-		next, err := skillSubdir(root, part, create, i == len(parts)-1)
+	for _, part := range []string{".agents", "skills"} {
+		next, err := skillSubdir(root, part, create, false)
 		_ = root.Close()
 		if err != nil {
 			return nil, err
@@ -217,6 +227,14 @@ func OpenSkillDocument(workspace, scope, name string) (SkillDocument, error) {
 	}
 	defer func() { _ = dir.Close() }()
 	doc, _, err := readSkillDocument(dir, scope, name)
+	if err == nil {
+		record, _, readErr := readBundleRecord(dir)
+		if readErr == nil {
+			doc.Origin = &record.SkillOrigin
+			_, scanErr := inspectBundle(dir, record)
+			doc.Modified = scanErr != nil
+		}
+	}
 	return doc, err
 }
 
@@ -244,6 +262,9 @@ func SaveSkillDocument(workspace, scope, name, content, revision string) (SkillD
 		return SkillDocument{}, err
 	}
 	defer unlock()
+	if err := checkCurrentSkill(workspace, scope, skill.Name, dir); err != nil {
+		return SkillDocument{}, err
+	}
 	if err := publishSkill(dir, scope, name, content, revision); err != nil {
 		return SkillDocument{}, err
 	}
@@ -309,9 +330,31 @@ func DeleteSkillDocument(workspace, scope, name, revision string) error {
 		return err
 	}
 	defer unlock()
+	if err := checkCurrentSkill(workspace, scope, name, dir); err != nil {
+		return err
+	}
 	if _, err := checkSkillRevision(dir, scope, name, revision); err != nil {
 		return err
 	}
 	// Skills can have arbitrary user-authored scripts and reference files.
 	return dir.Remove(skillFile)
+}
+
+// A bundle update atomically exchanges directory inodes. A manual writer
+// that opened the retired directory must retry against the current document.
+func checkCurrentSkill(workspace, scope, name string, dir *os.Root) error {
+	current, err := skillDirectory(workspace, scope, name, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = current.Close() }()
+	a, err := current.Stat(".")
+	if err != nil {
+		return err
+	}
+	b, err := dir.Stat(".")
+	if err != nil || !os.SameFile(a, b) {
+		return skillConflict()
+	}
+	return nil
 }

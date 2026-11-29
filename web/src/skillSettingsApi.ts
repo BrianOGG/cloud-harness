@@ -6,7 +6,10 @@ export interface ScopedSkill extends SkillSummary {
   scope: SkillScope;
   effective: boolean;
 }
+export interface SkillOrigin { owner: string; slug: string; version: string }
 export interface SkillDocument {
+  origin?: SkillOrigin;
+  modified?: boolean;
   name: string;
   description: string;
   scope: SkillScope;

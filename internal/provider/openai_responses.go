@@ -23,6 +23,7 @@ type OpenAIResponses struct {
 	MaxRetries      int
 	RetryBaseDelay  time.Duration
 	DisableImages   bool
+	ModelsDev       *ModelsDev
 	// ResponseHeaderTimeout and IdleTimeout bound a streamed attempt. Zero
 	// uses DefaultResponseHeaderTimeout and DefaultIdleTimeout.
 	ResponseHeaderTimeout time.Duration
@@ -31,7 +32,11 @@ type OpenAIResponses struct {
 
 func (p *OpenAIResponses) Name() string { return "openai-responses" }
 
-func (p *OpenAIResponses) SupportsImages() bool { return !p.DisableImages }
+func (p *OpenAIResponses) SupportsImages() bool { return p.SupportsModelImages(p.Model) }
+
+func (p *OpenAIResponses) SupportsModelImages(model string) bool {
+	return (&OpenAICompatible{BaseURL: p.BaseURL, Model: p.Model, DisableImages: p.DisableImages, ModelsDev: p.ModelsDev}).SupportsModelImages(model)
+}
 
 func (p *OpenAIResponses) Complete(ctx context.Context, req Request) (domain.ModelResponse, error) {
 	var images []Image
@@ -41,7 +46,7 @@ func (p *OpenAIResponses) Complete(ctx context.Context, req Request) (domain.Mod
 	if err := ValidateImages(images); err != nil {
 		return domain.ModelResponse{}, err
 	}
-	if len(images) > 0 && !p.SupportsImages() {
+	if len(images) > 0 && !p.SupportsModelImages(req.Model) {
 		return domain.ModelResponse{}, domain.E(domain.CodeProviderConfig, "openai-responses model does not support image input")
 	}
 	if strings.TrimSpace(p.APIKey) == "" {

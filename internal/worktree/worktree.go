@@ -62,7 +62,15 @@ func Validate(ctx context.Context, workspace string) error {
 	if !filepath.IsAbs(common) {
 		common = filepath.Join(root, common)
 	}
-	if filepath.Clean(common) != filepath.Clean(strings.TrimSpace(string(gitDir))) {
+	mainDir, err := os.Stat(strings.TrimSpace(string(gitDir)))
+	if err != nil {
+		return err
+	}
+	sharedDir, err := os.Stat(common)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(mainDir, sharedDir) {
 		return errors.New("--worktree cannot create a nested worktree: workspace is already a linked Git worktree")
 	}
 	_, err = git(ctx, root, nil, "rev-parse", "--verify", "HEAD^{commit}")
@@ -214,13 +222,19 @@ func ensureExclude(ctx context.Context, root string) error {
 			return nil
 		}
 	}
+	line := ".cloud-harness/\n"
 	if len(data) > 0 && data[len(data)-1] != '\n' {
-		data = append(data, '\n')
+		line = "\n" + line
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(data, []byte(".cloud-harness/\n")...), 0644)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0644)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(line)
+	return errors.Join(err, f.Close())
 }
 
 func git(ctx context.Context, cwd string, env []string, args ...string) ([]byte, error) {

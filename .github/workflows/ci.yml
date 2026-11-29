@@ -92,9 +92,18 @@ jobs:
             workspace="$(mktemp -d)/Workspace with spaces"
             evidence="$CLOUD_HARNESS_SMOKE_EVIDENCE/$theme"
             mkdir -p "$workspace" "$evidence"
+            git -C "$workspace" init --quiet
+            echo "Desktop acceptance fixture" > "$workspace/notes.txt"
+            git -C "$workspace" add notes.txt
+            git -C "$workspace" -c user.name=Fixture -c user.email=fixture@example.invalid commit --quiet -m baseline
             CLOUD_HARNESS_SMOKE_THEME="$theme" CLOUD_HARNESS_SMOKE_EVIDENCE="$evidence" \
               "$app/Contents/MacOS/CloudHarness" --smoke-test "$workspace" 2>&1 | tee "$evidence/smoke.log"
           done
+      - name: Verify isolated native browser navigation against two local origins
+        timeout-minutes: 4
+        env:
+          CLOUD_HARNESS_SMOKE_EVIDENCE: ${{ runner.temp }}/desktop-smoke
+        run: python3 scripts/test-macos-browser.py
       - name: Upload Mac-native desktop evidence
         if: always()
         uses: actions/upload-artifact@v4

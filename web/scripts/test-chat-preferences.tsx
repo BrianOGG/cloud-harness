@@ -5,8 +5,8 @@ import React, { act, StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import type { RunView, SessionPreferences } from '../src/api';
 
-const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://fixture.invalid/ui/' });
-for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event', 'MouseEvent']) {
+const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://fixture.invalid/ui/', pretendToBeVisual: true });
+for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event', 'MouseEvent', 'FileReader']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, CSS: { escape: (s: string) => s.replace(/[^\w-]/g, '\\$&') } });
@@ -31,6 +31,7 @@ let models = [...initialModels];
 let providers: { id: string; name: string; base_url: string; model: string; has_api_key: boolean }[] = [];
 let seen: { path: string; method: string; body?: Record<string, string> }[] = [];
 let linked = false;
+let completedPlan = false;
 let connectionFailure = false;
 let saveFailure = false;
 
@@ -46,6 +47,8 @@ globalThis.fetch = async (input, init) => {
   else if (path === '/v1/mcp/management') result = { can_edit: true, can_edit_operator: false };
   else if (path === '/v1/mcp/servers' || path === '/v1/skill-definitions' || path.startsWith('/v1/skills')) result = [];
   else if (path === '/v1/models') result = models;
+  else if (path.startsWith('/v1/project-files?q=')) result = { files: ['docs/计划.md'], truncated: false };
+  else if (path.endsWith('/images')) result = { id: 'img_draft' };
   else if (path === '/v1/providers') {
     if (method === 'PUT') {
       if (saveFailure) return new Response(JSON.stringify({ error: '保存失败，请重试' }), { status: 500 });
@@ -68,7 +71,7 @@ globalThis.fetch = async (input, init) => {
     result = preferences[id] || defaultPrefs;
   } else if (path.includes('/messages')) result = { messages: [{ id: 'msg_a', session_id: path.split('/')[3], run_id: 'run_done', turn_id: 'turn_done', role: 'assistant', kind: 'response', status: 'recorded', content: '最终回答始终可见', created_at: now }], next_cursor: '' };
   else if (path.endsWith('/runs?wait=0')) result = { ...waiting, id: 'run_created', session_id: path.split('/')[3], status: 'COMPLETED', wait_reason: null };
-  else if (path.endsWith('/runs')) result = linked && path.includes('ses_a') ? [{ ...waiting, id: 'run_done', turn_id: 'turn_done', status: 'COMPLETED', final_answer: '最终回答始终可见' }, waiting] : [];
+  else if (path.endsWith('/runs')) result = completedPlan && path.includes('ses_a') ? [{ ...waiting, id: 'run_done', turn_id: 'turn_done', status: 'COMPLETED', plan_mode: true, final_answer: '最终回答始终可见' }] : linked && path.includes('ses_a') ? [{ ...waiting, id: 'run_done', turn_id: 'turn_done', status: 'COMPLETED', final_answer: '最终回答始终可见' }, waiting] : [];
   else if (path === '/v1/runs/run_wait') result = waiting;
   else throw new Error('Unexpected request: ' + path);
   return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
@@ -78,7 +81,7 @@ async function reset(query = '') {
   if (root) await act(async () => { root!.unmount(); root = undefined; });
   localStorage.clear(); window.history.replaceState(null, '', '/ui/' + query);
   preferences = { ses_a: { model_id: 'profile:fast', approval_mode: 'safe' }, ses_b: { ...defaultPrefs } };
-  models = [...initialModels]; providers = []; seen = []; linked = false; scrolledTo = null; connectionFailure = false; saveFailure = false;
+  models = [...initialModels]; providers = []; seen = []; linked = false; completedPlan = false; scrolledTo = null; connectionFailure = false; saveFailure = false;
 }
 async function choose(label: string, value: string) {
   if (label === '审批模式') {
@@ -125,6 +128,61 @@ function assertApprovalMode(mode: string, label: string) {
   assert.equal(button.title, label + ' · 下一轮生效');
 }
 try {
+  await test('file and photo chips stay with their session and compose with skills and read-only plans', async () => {
+    await reset();
+    localStorage.setItem('cloud-harness.web-session', 'ses_a');
+    await mount();
+    const input = () => container.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    const click = async (selector: string) => act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+    const photo = new dom.window.File(['pixel'], '截图.png', { type: 'image/png' });
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [photo] });
+    await act(async () => fileInput.dispatchEvent(new Event('change', { bubbles: true })));
+    await click('[aria-label="移除图片 截图.png"]');
+    assert.equal(container.querySelector('.reference-chips button'), null);
+    const pasted = new Event('paste', { cancelable: true, bubbles: true });
+    Object.defineProperty(pasted, 'clipboardData', { value: {
+      items: [{ kind: 'file', type: photo.type, getAsFile: () => photo }], getData: () => '',
+    } });
+    await act(async () => input().dispatchEvent(pasted));
+    assert.equal(pasted.defaultPrevented, true);
+    await type('.composer textarea', '/skill review 检查 @计');
+    await act(async () => new Promise(resolve => setTimeout(resolve, 180)));
+    await click('[aria-label="选择项目文件"] button');
+    assert.equal(input().value.trim(), '/skill review 检查');
+    await click('[data-session-id="ses_b"]');
+    assert.equal(container.querySelector('.reference-chips button'), null);
+    await click('[data-session-id="ses_a"]');
+    assert.equal(container.querySelectorAll('.reference-chips button').length, 2);
+    await click('[aria-label="添加上下文或设置计划"]');
+    await clickText('只读计划');
+    await click('button[aria-label="发送"]');
+    await act(async () => new Promise(resolve => setTimeout(resolve, 80)));
+    const upload = seen.find(request => request.path === '/v1/sessions/ses_a/images');
+    assert.equal(upload?.body?.data, 'cGl4ZWw=');
+    const submit = seen.find(request => request.path === '/v1/sessions/ses_a/runs?wait=0')?.body;
+    assert.deepEqual(submit?.files, ['docs/计划.md']);
+    assert.deepEqual(submit?.image_ids, ['img_draft']);
+    assert.equal(submit?.skill, 'review');
+    assert.equal(submit?.message, '检查');
+    assert.equal(submit?.plan, true);
+    assert.equal(container.querySelector('.reference-chips button'), null);
+  });
+
+  await test('implementing a completed plan uses its source run and preserves the current draft', async () => {
+    await reset();
+    completedPlan = true;
+    localStorage.setItem('cloud-harness.web-session', 'ses_a');
+    await mount();
+    await type('.composer textarea', '先保留这条草稿');
+    await clickText('开始实施');
+    const submit = seen.find(request => request.path === '/v1/sessions/ses_a/runs?wait=0')?.body;
+    assert.equal(submit?.message, '开始实施');
+    assert.equal(submit?.plan_run_id, 'run_done');
+    assert.equal(submit?.approval_mode, 'safe');
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '先保留这条草稿');
+  });
+
   await test('failed sends restore only the submitting session and keep newer drafts and recalled prompts isolated', async () => {
     await reset();
     localStorage.setItem('cloud-harness.web-session', 'ses_a');
@@ -354,7 +412,7 @@ try {
     assert.equal(container.querySelector('.welcome h2')?.textContent, '今天想构建什么？');
     assert.equal(container.querySelector('header [aria-label="会话模型"], header .header-model, header [aria-label="思考强度"], header [role="slider"]'), null);
     const composer = container.querySelector('.composer')!;
-    assert.equal(composer.querySelector('select, input, form, .provider-editor'), null);
+    assert.equal(composer.querySelector('select, input:not([type=file][hidden]), form, .provider-editor'), null);
     assert.equal(composer.querySelectorAll('textarea').length, 1);
     assert.ok(composer.querySelector('button[aria-label="选择思考强度"]'));
     assert.equal(composer.querySelector('.reasoning-trigger')!.getAttribute('aria-expanded'), 'false');
@@ -385,8 +443,8 @@ try {
     assert.equal(seen.some((r) => r.path === '/v1/providers'), false);
     await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="收起侧栏"]')!.click(); });
     const topbar = container.querySelector('.topbar')!;
-    assert.deepEqual([...topbar.children].map((child) => child.tagName.toLowerCase()), ['button', 'button', 'h1']);
-    assert.deepEqual([...topbar.querySelectorAll('button')].map((button) => button.getAttribute('aria-label')), ['展开侧栏', '新对话']);
+    assert.deepEqual([...topbar.children].map((child) => child.tagName.toLowerCase()), ['button', 'button', 'h1', 'button']);
+    assert.deepEqual([...topbar.querySelectorAll('button')].map((button) => button.getAttribute('aria-label')), ['展开侧栏', '新对话', '内置浏览器']);
     assert.equal(topbar.querySelector('.lucide-terminal'), null);
   });
   await test('settings CRUD, blank key edits and connection checks never auto-select models or lose the draft', async () => {

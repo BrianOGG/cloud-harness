@@ -393,3 +393,17 @@ func Remove(ctx context.Context, workspace string, info Info) error {
 	}
 	return nil
 }
+
+// CleanupPending reports artifacts left between recording a lifecycle decision
+// and completing its removal.
+func CleanupPending(ctx context.Context, workspace string, info Info) (bool, error) {
+	for _, name := range []string{info.Path, info.Path + ".json"} {
+		if _, err := os.Lstat(name); err == nil {
+			return true, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	raw, err := git(ctx, workspace, nil, "branch", "--list", info.Branch)
+	return len(strings.TrimSpace(string(raw))) != 0, err
+}

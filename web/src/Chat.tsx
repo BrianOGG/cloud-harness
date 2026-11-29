@@ -1,6 +1,6 @@
 import { Button } from './components/ui/button';
 import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent, RefObject } from 'react';
+import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { api } from './api';
 import type { BudgetExtension, HarnessEvent, ModelOption, ReasoningEffort, RunView, TraceView } from './api';
 import { ApprovalModeMenu } from './ApprovalMode';
@@ -9,6 +9,7 @@ import { pickerCommand } from './skills';
 import { approvalModeLabel, approvalOperation, approvalWaitReason, approvalWorkingDirectory } from './approval';
 import { MessageList } from './MessageList';
 import { ConfirmMemory } from './ProjectMemory';
+import { FollowUpPanel, type FollowUpContext, type FollowUpHandle } from './FollowUpPanel';
 import { SkillInput } from './SkillInput';
 import { turnSummary } from './transcript';
 import type { TranscriptTurn } from './transcript';
@@ -20,7 +21,11 @@ import { Markdown } from './Markdown';
 import { buildWork } from './timeline';
 import type { WorkItem } from './timeline';
 
+import { ContextInput, ContextMenu, ReferenceChips } from './ComposerContext';
+import { hasReferences, type DraftContext } from './composerAttachments';
+
 export interface TurnActions {
+  implementPlan?: (run: RunView) => void;
   respond: (runId: string, body: { decision?: string; answer?: string }) => void;
   addBudget: (runId: string, extension: BudgetExtension) => void;
   cancel: (runId: string) => void;
@@ -227,6 +232,9 @@ export function Turn({ turn, events, live, acting, actions, approvalMode }: {
       <MessageList messages={turn.conversation} />
       <div className="assistant">
         {turn.finalAnswer && <div className="turn-final" aria-label="Harness 最终答复"><Markdown text={turn.finalAnswer} copyReply /></div>}
+        {root?.plan_mode && <div className="wait-actions"><span className="process-note">只读计划</span>
+          {root.status === 'COMPLETED' && turn.finalAnswer && <Button type="button" disabled={!actions.implementPlan} onClick={() => actions.implementPlan?.(root)}>开始实施</Button>}
+        </div>}
         {turn.finalAnswer && root && <ConfirmMemory sessionId={root.session_id} runId={root.id} />}
         <WorkBlock turn={turn} events={events} live={live} acting={acting} actions={actions} approvalMode={approvalMode} />
         {root?.status === 'FAILED' && <p className="run-error" role="alert">{root.error?.message || root.error?.code || '未生成最终答复，请查看运行详情。'}</p>}
@@ -249,7 +257,13 @@ export function PendingTurn({ text }: { text: string }) {
   );
 }
 
-export function Composer({ inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+export function Composer({ session, context, onContext, followUp, mcpPicker, hasMCPInput, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+  mcpPicker?: ReactNode;
+  hasMCPInput?: boolean;
+  followUp?: FollowUpContext;
+  session?: string;
+  context?: DraftContext;
+  onContext?: (context: DraftContext) => void;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   previousPrompt?: string;
   value: string;
@@ -276,9 +290,13 @@ export function Composer({ inputRef, previousPrompt, value, onChange, onSubmit, 
   const localRef = useRef<HTMLTextAreaElement>(null);
   const ref = inputRef ?? localRef;
   const picker = useRef<ReasoningPickerHandle>(null);
+  const followUpHandle = useRef<FollowUpHandle>(null);
   const command = skillsEnabled ? pickerCommand(value) : null;
-  const canSubmit = command ? !modelSelectionDisabled && models.length > 0 : !busy && Boolean(value.trim());
+  const contextProps = !followUp?.targets.length && skillsEnabled && context && onContext ? { context, onContext, imagesAllowed: selectedModel?.supports_images !== false, disabled: busy } : undefined;
+  const imageMismatch = Boolean(contextProps && !contextProps.imagesAllowed && contextProps.context.images.length);
+  const canSubmit = command ? !modelSelectionDisabled && models.length > 0 : !busy && !imageMismatch && (Boolean(value.trim() || hasMCPInput) || Boolean(contextProps && hasReferences(contextProps.context)));
   const submit = () => {
+    if (busy && followUp?.targets.length && !command) { followUpHandle.current?.submit(); return; }
     if (!canSubmit) return;
     if (!command) { onSubmit(); return; }
     if (picker.current?.open(command)) onChange('');
@@ -292,7 +310,7 @@ export function Composer({ inputRef, previousPrompt, value, onChange, onSubmit, 
   }, [value, ref]);
   useEffect(() => {
     if (autoFocus) ref.current?.focus();
-  }, [autoFocus, ref]);
+  }, [autoFocus, ref, skillsEnabled]);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'ArrowUp' && skillsEnabled && !value && previousPrompt
       && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -307,9 +325,21 @@ export function Composer({ inputRef, previousPrompt, value, onChange, onSubmit, 
   };
   return (
     <div className="composer">
-      <SkillInput inputRef={ref} value={value} placeholder={placeholder} enabled={skillsEnabled} onChange={onChange} onKeyDown={onKeyDown} />
+      {followUp && <FollowUpPanel key={'follow-up-' + followUp.session} context={followUp} draft={value} handle={followUpHandle} />}
+      {contextProps ? <>
+        <ReferenceChips {...contextProps}/>
+        <ContextInput session={session} {...contextProps} inputRef={ref} value={value} placeholder={placeholder} onChange={onChange} onKeyDown={onKeyDown}/>
+        {imageMismatch && <p className="context-notice" role="alert">当前模型不支持图片，请切换模型或移除图片。</p>}
+      </> : <SkillInput inputRef={ref} value={value} placeholder={placeholder} enabled={skillsEnabled && !followUp?.targets.length} onChange={onChange} onKeyDown={onKeyDown} />}
+      {!followUp?.targets.length && mcpPicker}
       <div className="composer-bar">
         <ApprovalModeMenu value={approvalMode} onChange={onApprovalModeChange} disabled={preferencesBusy} />
+        {contextProps && <ContextMenu {...contextProps} mention={() => {
+          const next = value + (value && !/\s$/.test(value) ? ' @' : '@');
+          onChange(next);
+          ref.current?.focus();
+          window.requestAnimationFrame(() => ref.current?.setSelectionRange(next.length, next.length));
+        }} />}
         {hint && <span className="composer-hint">{hint}</span>}
         <div className="composer-controls-right">
           <ReasoningEffortPicker ref={picker} models={models} selectedModel={selectedModel} modelsLoading={modelsLoading} modelSelectionDisabled={modelSelectionDisabled} value={reasoningEffort} onModelChange={onModelChange} onChange={onReasoningChange} disabled={preferencesBusy} />

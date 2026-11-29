@@ -3,6 +3,7 @@ import { Markdown } from './Markdown';
 
 const kindLabels: Record<SessionMessage['kind'], string> = {
   input: '你的消息',
+  steer: '本轮补充',
   response: '助手回复',
   question: '助手提问',
   answer: '你的回答',

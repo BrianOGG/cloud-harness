@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -227,5 +229,77 @@ func TestClawHubUpstreamErrors(t *testing.T) {
 				t.Errorf("rate-limit status %d", w.Code)
 			}
 		})
+	}
+}
+
+func TestClawHubVettedBundle(t *testing.T) {
+	doc := clawHubExample
+	asset := "asset\x00bytes"
+	entry := clawHubEntry(asset)
+	entry["path"] = "refs/a.bin"
+	entry["contentType"] = "application/octet-stream"
+	file := clawHubFileReply(asset)
+	file.query.Set("path", "refs/a.bin")
+	fixture := []clawHubReply{clawHubManifestReply([]map[string]any{clawHubEntry(doc), entry}), clawHubFileReply(doc), file}
+	root := t.TempDir()
+	c := clawHubFixture(t, append(fixture, fixture...)...)
+	c.workspace = &root
+	w := httptest.NewRecorder()
+	endpoint := clawHubPreviewRequest + "&scope=project"
+	c.previewSkill(w, httptest.NewRequest("GET", endpoint, nil))
+	var p clawHubPreview
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &p) != nil || p.Plan == nil || len(p.Plan.Changes) != 2 || p.Reason != "" {
+		t.Fatalf("preview %s", w.Body)
+	}
+	w = httptest.NewRecorder()
+	c.previewSkill(w, httptest.NewRequest("POST", endpoint, strings.NewReader(`{"digest":"`+p.Plan.Digest+`"}`)))
+	if w.Code != 200 {
+		t.Fatalf("install %s", w.Body)
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".agents/skills/forecast/refs/a.bin"))
+	if err != nil || string(data) != asset {
+		t.Fatal(err, data)
+	}
+}
+func TestClawHubRefusesUnsafeManifest(t *testing.T) {
+	for _, cases := range []struct {
+		key   string
+		value any
+	}{
+		{"type", "symlink"}, {"mode", "120777"}, {"mode", 41471}, {"path", "../external"}, {"path", "SKILL.md"}, {"path", "docs\\ref"}, {"size", 65537}, {"target", "external"},
+	} {
+		f := clawHubEntry("extra")
+		f["path"] = "extra.md"
+		f[cases.key] = cases.value
+		c := clawHubFixture(t, clawHubManifestReply([]map[string]any{clawHubEntry(clawHubExample), f}))
+		p, _, err := c.fetchBundle(t.Context(), skills.SkillOrigin{Owner: "steipete", Slug: "weather", Version: "1.0.0"})
+		if err != nil || p.Reason == "" || p.Content != "" {
+			t.Errorf("accepted invalid file %v, %+v", f, p)
+		}
+	}
+}
+
+func TestClawHubLatestOwner(t *testing.T) {
+	for _, owner := range []string{"team", "other"} {
+		c := clawHubFixture(t, clawHubReply{"/api/v1/skills/review", url.Values{"ownerHandle": {"team"}}, 200, `{"skill":{"slug":"review"},"owner":{"handle":"` + owner + `"},"latestVersion":{"version":"2.0"}}`})
+		w := httptest.NewRecorder()
+		c.latestSkill(w, httptest.NewRequest("GET", "/v1/catalog/skills/latest?owner=team&slug=review", nil))
+		var origin skills.SkillOrigin
+		if owner == "team" {
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &origin) != nil || origin.Version != "2.0" {
+				t.Fatal(w.Code, w.Body)
+			}
+		} else if w.Code != 502 {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+}
+
+func TestClawHubFlaggedVersion(t *testing.T) {
+	reply := clawHubManifestReply([]map[string]any{clawHubEntry(clawHubExample)})
+	reply.body = strings.Replace(reply.body, `"files":`, `"security":{"status":"suspicious"},"files":`, 1)
+	p, _, err := clawHubFixture(t, reply).fetchBundle(t.Context(), skills.SkillOrigin{Owner: "steipete", Slug: "weather", Version: "1.0.0"})
+	if err != nil || p.Reason == "" || p.Content != "" {
+		t.Fatal(p, err)
 	}
 }

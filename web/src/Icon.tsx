@@ -1,11 +1,14 @@
 import {
   Activity, ArrowRight, ArrowUp, Blocks, Check, ChevronDown, ChevronLeft, ChevronRight,
-  CircleHelp, Copy, Cpu, DollarSign, Eye, FileText, FolderPen, GitBranch, LoaderCircle, Moon, PanelLeft, Plug,
+  CircleHelp, Copy, Cpu, DollarSign, Eye, FileText, FolderPen, GitBranch, ImagePlus, ListChecks, Paperclip, LoaderCircle, Moon, PanelLeft, Plug,
   PanelRight, Plus, RefreshCw, Search, Settings, ShieldCheck, Sigma, Sparkles, Square,
   SquarePen, Sun, Terminal, TriangleAlert, Wrench, X, Zap,
 } from 'lucide-react';
 
 const icons = {
+  attach: Paperclip,
+  image: ImagePlus,
+  plan: ListChecks,
   provider: Cpu,
   skill: FileText,
   plug: Plug,

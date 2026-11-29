@@ -6,14 +6,14 @@ import { editDocument, newDocument, splitDocument } from './skillDocument';
 import { skillSettingsApi, type ScopedSkill, type SkillDocument, type SkillScope } from './skillSettingsApi';
 import { skillCatalogChanged } from './skills';
 import { SettingsEmpty } from './SettingsEmpty';
+import { ClawHubReview } from './ClawHubReview';
 import { ExtensionDiscovery } from './ExtensionDiscovery';
 import { Icon } from './Icon';
 
 const scopeLabel = { project: '项目', global: '全局' };
 type Editor = { kind: 'new' } | { kind: 'import'; content: string } | { kind: 'edit'; doc: SkillDocument };
 
-function SkillEditor({ editor, onDone, onCancel, catalog = false }: {
-  catalog?: boolean;
+function SkillEditor({ editor, onDone, onCancel }: {
   editor: Editor;
   onDone: (message: string) => void;
   onCancel?: () => void;
@@ -23,6 +23,7 @@ function SkillEditor({ editor, onDone, onCancel, catalog = false }: {
   const [name, setName] = useState(doc?.name || '');
   const [description, setDescription] = useState(doc?.description || '');
   const [body, setBody] = useState(() => doc && !doc.truncated ? splitDocument(doc.content).body : '');
+  const [review, setReview] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -63,8 +64,18 @@ function SkillEditor({ editor, onDone, onCancel, catalog = false }: {
     }
   }
 
+  if (review && doc?.origin) return <section className="skill-settings-form">
+    <h2>{doc.name}</h2>
+    <p>{doc.origin.owner}/{doc.origin.slug} · {doc.origin.version}</p>
+    <ClawHubReview origin={doc.origin} lockedScope={doc.scope} installedName={doc.name} onDone={onDone} />
+    <Button onClick={() => setReview(false)}>返回编辑</Button>
+  </section>;
   return <form className="skill-settings-form" onSubmit={save}>
-    {!catalog && <h2>{doc ? doc.name : editor.kind === 'import' ? '导入 SKILL.md' : '新建技能'}</h2>}
+    <h2>{doc ? doc.name : editor.kind === 'import' ? '导入 SKILL.md' : '新建技能'}</h2>
+    {doc?.origin && <div>
+      <p>ClawHub · {doc.origin.owner}/{doc.origin.slug} · {doc.origin.version} · {doc.modified ? '本地已修改' : '与发布版本一致'}</p>
+      <Button type="button" onClick={() => setReview(true)}>查看版本与更新</Button>
+    </div>}
     <fieldset disabled={busy}>
       <div className="skill-identity">
         {editor.kind !== 'import' && !doc?.truncated &&
@@ -90,8 +101,8 @@ function SkillEditor({ editor, onDone, onCancel, catalog = false }: {
           <Button type="button" className="danger" onClick={() => void remove()}>确认删除</Button>
         </div>
       </div> : <div className="skill-settings-actions">
-        {!doc?.truncated && <Button type="submit" variant="primary">{busy ? '正在保存…' : catalog ? '导入技能' : '保存'}</Button>}
-        {!catalog && <Button type="button" onClick={onCancel}>返回列表</Button>}
+        {!doc?.truncated && <Button type="submit" variant="primary">{busy ? '正在保存…' : '保存'}</Button>}
+        <Button type="button" onClick={onCancel}>返回列表</Button>
         {doc && !doc.truncated && <Button type="button" className="danger" onClick={() => setConfirm(true)}>删除</Button>}
       </div>}
     </fieldset>
@@ -164,7 +175,7 @@ export function SkillSettings() {
     <Button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>导入 SKILL.md</Button>
   </>;
   if (discovering) return <ExtensionDiscovery kind="skills" onClose={() => setDiscovering(false)}
-    renderImport={content => <SkillEditor catalog editor={{ kind: 'import', content }} onDone={done} />} />;
+    onDone={done} />;
   return <section className="skill-settings" aria-label="技能管理">
     {editor ? <SkillEditor editor={editor} onDone={done} onCancel={() => { setEditor(null); reload(); }} /> : <>
       <div className="page-head"><h2>技能</h2><div className="settings-actions">

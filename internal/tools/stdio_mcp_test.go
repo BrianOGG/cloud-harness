@@ -30,6 +30,21 @@ func runMockMCPServer(mode string) {
 			continue
 		}
 		var res any
+		if mode == "context" {
+			var result json.RawMessage
+			switch req.Method {
+			case "initialize":
+				result = json.RawMessage(`{"capabilities":{"resources":{}}}`)
+			case "resources/list":
+				result = json.RawMessage(`{"resources":[{"name":"note","uri":"memo://note"}]}`)
+			case "resources/read":
+				result = json.RawMessage(`{"contents":[{"uri":"memo://note","text":"data"}]}`)
+			default:
+				return
+			}
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+			continue
+		}
 		switch {
 		case req.Method == "tools/list" && mode == "paged":
 			var p struct {

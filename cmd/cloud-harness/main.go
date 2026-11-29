@@ -22,6 +22,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/eval"
+
 	"github.com/BrianOGG/cloud-harness/internal/hooks"
 	"github.com/BrianOGG/cloud-harness/internal/imageinput"
 	"github.com/BrianOGG/cloud-harness/internal/modelconfig"
@@ -409,13 +410,26 @@ func buildProvider(cfg config.Config) (provider.Provider, error) {
 }
 
 func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	// Keep this optional credential out of child process environments,
+	// including worktree setup, hooks and connector startup.
+	githubClient := transport.NewGitHubClient(os.Getenv("CLOUD_HARNESS_GITHUB_TOKEN"))
+	_ = os.Unsetenv("CLOUD_HARNESS_GITHUB_TOKEN")
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c := addCommon(fs)
 	desktop := fs.Bool("desktop", false, "use the desktop parent's private startup pipe")
 	useWorktree := fs.Bool("worktree", false, "run HTTP-created runs in retained isolated Git worktrees")
+	defaultGate := os.Getenv("CLOUD_HARNESS_WORKTREE_TEST_COMMAND")
+	if defaultGate == "" {
+		defaultGate = "go test ./..."
+	}
+	mergeGate := fs.String("worktree-test-command", defaultGate, "required test command for session worktree merges (arguments separated by spaces; no shell)")
 	allowedHosts := fs.String("http-allowed-hosts", "", "comma-separated extra Host header values accepted by the HTTP API")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if len(strings.Fields(*mergeGate)) == 0 {
+		_, _ = fmt.Fprintln(stderr, "--worktree-test-command requires a test command")
 		return 2
 	}
 	if *desktop && c.addr == "" {
@@ -490,14 +504,24 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if catalog == nil {
 		catalog = provider.NewModelsDev(providerStore.Directory)
 	}
-	srv := (&transport.Server{
-		ModelsDev: catalog,
-		Manager:   mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Doctor: diagnostics.doctor,
+	apiServer := &transport.Server{
+		GitHub:        githubClient,
+		WorktreeMerge: sessionMergeOptions(mgr.Provider, db, *mergeGate),
+		ModelsDev:     catalog,
+		Manager:       mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Doctor: diagnostics.doctor,
 		MCP:          mcpSet,
 		MCPFile:      config.ActiveMCPFile(providerStore.Directory),
 		DesktopAddr:  desktopAddr,
 		LoopbackBind: loopback, AllowedHosts: cfg.HTTPAllowedHosts,
-	}).NewHTTPServer(cfg.ListenAddr)
+	}
+	srv := apiServer.NewHTTPServer(cfg.ListenAddr)
+	queueCtx, stopQueue := context.WithCancel(ctx)
+	queueStopped := make(chan struct{})
+	go func() {
+		defer close(queueStopped)
+		apiServer.RunFollowUpQueue(queueCtx)
+	}()
+	defer func() { stopQueue(); <-queueStopped }()
 	errCh := make(chan error, 1)
 	if *desktop {
 		desktopReady <- mgr.PrepareIdleShutdown
@@ -508,13 +532,18 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		safe, _ := json.Marshal(cfg.Redacted())
 		_, _ = fmt.Fprintf(stdout, "listening on http://%s %s\n", cfg.ListenAddr, safe)
 	}
+	stopScheduler := apiServer.StartSkillScheduler(ctx, stderr)
+	defer stopScheduler()
 	go func() { errCh <- srv.Serve(listener) }()
 	select {
 	case <-ctx.Done():
+		stopScheduler()
 		stopRuns(mgr, stderr)
 		shutdownServe(srv)
 		return 0
 	case err := <-errCh:
+		stopScheduler()
+		stopRuns(mgr, stderr)
 		if err != nil && err != http.ErrServerClosed {
 			_, _ = fmt.Fprintln(stderr, err)
 			return 1
@@ -703,7 +732,7 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 				_, _ = fmt.Fprintln(stderr, "cannot combine --all-expired with a run id")
 				return 2
 			}
-			runs, err := mgr.RecoverExpired(ctx)
+			runs, err := mgr.RecoverExpiredIncludingLegacy(ctx)
 			if err != nil {
 				_, _ = fmt.Fprintln(stderr, err)
 				return 1

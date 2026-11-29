@@ -277,6 +277,9 @@ func TestRunChangesRefusesActiveWorkspaceAndLease(t *testing.T) {
 
 func TestRunChangesRetainedWorktree(t *testing.T) {
 	f := setupChanges(t, true)
+	if !strings.Contains(modelConfigRequest(t, f.h, "GET", f.base(), nil, 200, "").Body.String(), "revision_unavailable") {
+		t.Fatal("a new turn cannot revise a retained per-run worktree")
+	}
 	if err := os.WriteFile(filepath.Join(f.m.Workspace, "new"), []byte("parent"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -303,6 +306,24 @@ func TestRunChangesRetainedWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	modelConfigRequest(t, f.h, "GET", f.base(), nil, 409, "")
+}
+
+func TestReviewFileReplacedByDirectory(t *testing.T) {
+	f := setupChanges(t, false)
+	name := "review [a].txt"
+	before := f.after
+	if err := os.Remove(filepath.Join(f.path, name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(f.path, name), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.write(name+"/child.txt", "different file")
+	after := f.capture("replacement")
+	patch, _, err := f.snap.FileDiff(t.Context(), snapshot.BatchPair{Before: before, After: after}, name)
+	if err != nil || !strings.Contains(patch, "-after") || strings.Contains(patch, "child.txt") {
+		t.Fatalf("expected only the selected deletion, got %q, %v", patch, err)
+	}
 }
 
 func TestRunChangesDelegatedWorktree(t *testing.T) {

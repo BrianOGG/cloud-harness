@@ -58,10 +58,16 @@ type OpenAICompatible struct {
 
 func (p *OpenAICompatible) Name() string { return "openai" }
 
-func (p *OpenAICompatible) SupportsImages() bool { return p.supportsModelImages(p.Model) }
+func (p *OpenAICompatible) SupportsImages() bool { return p.SupportsModelImages(p.Model) }
 
-func (p *OpenAICompatible) supportsModelImages(model string) bool {
+func (p *OpenAICompatible) SupportsModelImages(model string) bool {
+	if model == "" {
+		model = p.Model
+	}
 	if p.DisableImages {
+		return false
+	}
+	if supports, known := p.ModelsDev.imageInput(p.BaseURL, model); known && !supports {
 		return false
 	}
 	model = strings.ToLower(strings.TrimSpace(model))
@@ -126,7 +132,7 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request) (_ domain.
 	if model == "" {
 		return domain.ModelResponse{}, domain.E(domain.CodeProviderConfig, "OPENAI_MODEL is empty")
 	}
-	if len(images) > 0 && !p.supportsModelImages(model) {
+	if len(images) > 0 && !p.SupportsModelImages(model) {
 		return domain.ModelResponse{}, domain.E(domain.CodeProviderConfig, "configured provider/model does not support image input")
 	}
 	replayMode := strings.ToLower(strings.TrimSpace(p.ReasoningReplay))

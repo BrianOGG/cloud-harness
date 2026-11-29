@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
+import { dismissMCPTrigger, mcpTrigger } from './mcpDraft';
 import { api } from './api';
 import { skillCatalogChanged, skillQuery, type SkillSummary } from './skills';
 
 interface Props {
+  completion?: { listId: string; activeId?: string };
   inputRef: RefObject<HTMLTextAreaElement | null>;
   value: string;
   placeholder: string;
@@ -12,7 +14,7 @@ interface Props {
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 
-export function SkillInput({ inputRef, value, placeholder, enabled = true, onChange, onKeyDown }: Props) {
+export function SkillInput({ inputRef, value, placeholder, enabled = true, onChange, onKeyDown, completion }: Props) {
   const listId = useId();
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -63,6 +65,11 @@ export function SkillInput({ inputRef, value, placeholder, enabled = true, onCha
   };
   const handleKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (enabled && mcpTrigger(value) && !event.shiftKey && (event.key === 'Escape' || event.key === 'Enter')) {
+      event.preventDefault();
+      if (event.key === 'Escape') onChange(dismissMCPTrigger(value));
+      return;
+    }
     if (event.key === 'Enter' && event.repeat && !event.shiftKey) {
       event.preventDefault();
       return;
@@ -94,8 +101,8 @@ export function SkillInput({ inputRef, value, placeholder, enabled = true, onCha
 
   return <>
     <textarea ref={inputRef} rows={1} value={value} placeholder={placeholder} aria-label={placeholder}
-      aria-autocomplete={enabled ? 'list' : undefined} aria-controls={open ? listId : undefined}
-      aria-activedescendant={current ? `${listId}-${active}` : undefined}
+      aria-autocomplete={enabled ? 'list' : undefined} aria-controls={completion?.listId ?? (open ? listId : undefined)}
+      aria-activedescendant={completion?.activeId ?? (current ? `${listId}-${active}` : undefined)}
       onFocus={() => {
         setFocused(true);
         setDismissed(false);
@@ -118,6 +125,10 @@ export function SkillInput({ inputRef, value, placeholder, enabled = true, onCha
           <strong>{skill.name}</strong><span>{skill.description}</span>
         </button>)}
       </div>
+      {value === '/' && <>
+        <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => onChange('@mcp')}>选择 MCP 资源</button>
+        <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => onChange('/mcp ')}>选择 MCP 模板</button>
+      </>}
       {!matches.length && <p role="status">{status === 'loading' ? '正在加载技能…' : status === 'error' ? '技能列表暂不可用，重新输入 / 可重试。' : catalog.length ? '没有匹配的技能' : '暂无技能'}</p>}
     </div>}
   </>;

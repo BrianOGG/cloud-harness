@@ -1,14 +1,19 @@
+import { MCPContextPicker } from './MCPContextPicker';
+import { useMCPDraft, mcpTrigger } from './mcpDraft';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, isNotFound } from './api';
 import type { ModelOption, SessionPreferences, BudgetExtension, HarnessEvent, RunView, SessionMessage, SessionView, TraceView } from './api';
+import { emptyContext, hasReferences, withUploadedImages, type DraftContext } from './composerAttachments';
 import { Composer, PendingTurn } from './Chat';
 import { skillInvocation } from './skills';
 import type { TurnActions } from './Chat';
 import { actionLabels, dayGroup, errorText, isActive, shortId, statusName, statusTone, waitLabels } from './format';
 import { Icon } from './Icon';
+import { BrowserEntry } from './BrowserEntry';
 import { useWorkspaceAppearance } from './WorkspaceAppearance';
 import { RuleSources } from './RuleSources';
 import { Observability } from './Observability';
+import { SessionWorkspace, WorkspaceChoice, type WorkspaceMode } from './SessionWorkspace';
 import { RunChanges } from './RunChanges';
 import { RunBudget } from './RunBudget';
 import { RunEventStatus } from './RunEventStatus';
@@ -18,16 +23,17 @@ import { syncSessionMessages, type TranscriptSnapshot } from './history';
 import { SessionHistory } from './SessionHistory';
 import { Settings } from './Settings';
 import { SettingsPanel } from './SettingsPanel';
+import { Tasks } from './tasks/Tasks';
 import { SkillSettings } from './SkillSettings';
 import { MCPSettings } from './MCPSettings';
 import { SegmentedControl } from './components/ui/segmented-control';
 import { approvalModeLabel } from './approval';
 import { liveText, mergeEvents } from './timeline';
 
-type View = 'chat' | 'observability' | 'settings' | 'skills' | 'mcp';
+type View = 'chat' | 'observability' | 'settings' | 'skills' | 'mcp' | 'tasks';
 function currentView(): View {
   const value = window.location.hash.slice(1);
-  return value === 'skills' || value === 'mcp' || value === 'settings' || value === 'observability' ? value : 'chat';
+  return value === 'tasks' || value === 'skills' || value === 'mcp' || value === 'settings' || value === 'observability' ? value : 'chat';
 }
 const TITLES_KEY = 'cloud-harness.web-titles';
 const SESSION_KEY = 'cloud-harness.web-session';
@@ -150,6 +156,7 @@ export default function App() {
   // The empty key belongs to the new-conversation composer until a session exists.
   const draftKey = activeSession ?? '';
   const [pendingBySession, setPendingBySession] = useState<Record<string, { text: string; runId?: string }>>({});
+  const mcpDraft = useMCPDraft(draftKey);
   const pending = pendingBySession[draftKey];
   const clearPending = (key: string) => setPendingBySession(previous => {
     const next = { ...previous };
@@ -165,6 +172,11 @@ export default function App() {
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
   const [connectionRevision, setConnectionRevision] = useState(0);
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('shared');
+  const [workspaceBlocked, setWorkspaceBlocked] = useState('');
+  const onWorkspaceBlocked = useCallback((id: string, blocked: boolean) => {
+    setWorkspaceBlocked(current => blocked ? id : current === id ? '' : current);
+  }, []);
   const [draftPreferences, setDraftPreferences] = useStored<SessionPreferences>(DRAFT_PREFERENCES_KEY, DEFAULT_PREFERENCES);
   const [loadedPreferences, setLoadedPreferences] = useState<{ sessionId: string; value: SessionPreferences } | null>(null);
   const [savingPreferences, setSavingPreferences] = useState(false);
@@ -175,9 +187,14 @@ export default function App() {
   const preferencesBusy = savingPreferences || Boolean(activeSession && loadedPreferences?.sessionId !== activeSession);
   const inspectorTrigger = useRef<HTMLElement | null>(null);
   const [panel, setPanel] = useState<'trace' | 'events'>('trace');
+  const [perRunDefault, setPerRunDefault] = useState(false);
   const [online, setOnline] = useState<boolean | null>(null);
   const [error, setError] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [draftContexts, setDraftContexts] = useState<Record<string, DraftContext>>({});
+  const draftContext = draftContexts[draftKey] ?? emptyContext;
+  const setSessionContext = (key: string, context: DraftContext) =>
+    setDraftContexts(previous => ({ ...previous, [key]: context }));
   const [submitErrors, setSubmitErrors] = useState<Record<string, string>>({});
   const submitError = view === 'chat' ? submitErrors[draftKey] : '';
   const setSubmitError = (key: string, message: string) => setSubmitErrors(previous => ({ ...previous, [key]: message }));
@@ -300,7 +317,7 @@ export default function App() {
     return waiting.length === 1 ? waiting[0] : null;
   }, [activeRuns, answerRun, routedRunId]);
   const answering = sending ? null : asking;
-  const busy = Boolean(linkedRun || (answerRun && !asking)) || preferencesBusy || sending || (answering ? Boolean(acting[answering.id]) : activeRuns.some(isActive));
+  const busy = Boolean(activeSession && activeSession === workspaceBlocked) || Boolean(linkedRun || (answerRun && !asking)) || preferencesBusy || sending || (answering ? Boolean(acting[answering.id]) : activeRuns.some(isActive));
 
   const upsertRun = useCallback((run: RunView) => {
     setRuns((previous) => {
@@ -513,8 +530,9 @@ export default function App() {
   useEffect(() => {
     let stopped = false;
     const check = () => {
-      api.health().then(() => {
+      api.health().then(health => {
         if (stopped) return;
+        setPerRunDefault(health?.workspace_mode === 'per_run');
         setOnline(true);
       }).catch(() => {
         if (!stopped) setOnline(false);
@@ -654,21 +672,23 @@ export default function App() {
     return () => window.removeEventListener('workspace-command', onCommand);
   }, [openSession, showPage, sidebarOpen, toggleSidebar]);
 
-  const send = async (text: string) => {
+  const send = async (text: string, planRunId?: string) => {
     setError('');
     setSubmitError(draftKey, '');
-    setDraft('');
+    const context = planRunId ? emptyContext : draftContext;
+    if (!planRunId) { setDraft(''); setSessionContext(draftKey, emptyContext); }
+    const mcpInputs = planRunId ? [] : mcpDraft.take();
     const selectedPreferences = { ...preferences };
     const originVersion = selectionVersion.current;
     setPendingBySession(previous => ({ ...previous, [draftKey]: { text } }));
     let sessionId = activeSession;
     try {
       if (!sessionId) {
-        sessionId = (await api.createSession()).id;
+        sessionId = (await api.createSession(workspaceMode)).id;
         const saved = await api.savePreferences(sessionId, selectedPreferences);
         const now = new Date().toISOString();
         const created = { id: sessionId, created_at: now, updated_at: now, run_count: 0 };
-        setSessions((previous) => [created, ...previous]);
+        setSessions((previous) => [created, ...previous.filter(item => item.id !== created.id)]);
         setRuns((previous) => ({ ...previous, [created.id]: [] }));
         if (selectionVersion.current === originVersion) {
           setDrafts(previous => ({ ...previous, [created.id]: previous[''] ?? '', '': '' }));
@@ -680,7 +700,8 @@ export default function App() {
       }
     } catch (reason) {
       clearPending(draftKey);
-      setSessionDraft(draftKey, text, true);
+      mcpDraft.restore(draftKey, mcpInputs);
+      if (!planRunId) { setSessionDraft(draftKey, text, true); setSessionContext(draftKey, context); }
       setSubmitError(draftKey, `新建对话失败：${errorText(reason)}`);
       return;
     }
@@ -708,13 +729,17 @@ export default function App() {
     }, 500);
     try {
       const skill = skillInvocation(text);
-      adopt(await api.createRun(target, skill?.task ?? text, { ...selectedPreferences, skill: skill?.name }));
+      adopt(await withUploadedImages(target, context.images, ids => api.createRun(target, skill?.task ?? text, {
+        ...selectedPreferences, mcp_context: mcpInputs.length ? mcpInputs : undefined, skill: skill?.name, plan: context.plan || undefined, plan_run_id: planRunId,
+        files: context.files.length ? context.files : undefined, image_ids: ids.length ? ids : undefined,
+      })));
       setLastSubmitted(previous => ({ ...previous, [target]: text }));
     } catch (reason) {
       if (adopted) {
         refreshRuns(target).catch(() => undefined);
       } else {
-        setSessionDraft(target, text, true);
+        mcpDraft.restore(target, mcpInputs);
+        if (!planRunId) { setSessionDraft(target, text, true); setSessionContext(target, context); }
         setSubmitError(target, `发送失败：${errorText(reason)}`);
       }
     } finally {
@@ -834,7 +859,14 @@ export default function App() {
     return () => { cancelled = true; };
   }, [linkedRun, connectionRevision, linkRetry, selectSession, upsertRun, writeLocation]);
 
+  const selectedModel = models.find((model) => model.id === preferences.model_id || model.legacy_id === preferences.model_id);
+  const modelAvailable = Boolean(selectedModel);
+  const modelBlocked = modelsLoading || Boolean(modelsError) || !modelAvailable;
+
   const actions: TurnActions = {
+    implementPlan: busy || modelBlocked || answering ? undefined : run => {
+      if (run.session_id === activeSession && run.plan_mode && run.status === 'COMPLETED') void send('开始实施', run.id);
+    },
     respond: (runId, body) => void respond(runId, body),
     addBudget: (runId, extension) => void addBudget(runId, extension),
     cancel: (runId) => void cancel(runId),
@@ -873,9 +905,10 @@ export default function App() {
     if (activeSession) void refreshRuns(activeSession).catch(() => undefined);
   };
   const empty = view === 'chat' && !activeSession && !optimistic;
-  const selectedModel = models.find((model) => model.id === preferences.model_id || model.legacy_id === preferences.model_id);
-  const modelAvailable = Boolean(selectedModel);
-  const modelBlocked = modelsLoading || Boolean(modelsError) || !modelAvailable;
+  const followUpTargets = sending || linkedRun || (answerRun && !answering) || preferencesBusy ? [] :
+    activeRuns.filter(run => !run.parent_id && isActive(run) && !acting[run.id]
+      && (!answering || answering.id === run.id || answering.parent_id === run.id))
+      .map(run => ({ id: run.id, running: run.status === 'RUNNING' }));
   const composer = (
     <>
     {!modelsLoading && (modelsError || !modelAvailable) && <div className="model-notice" role="status">
@@ -884,13 +917,26 @@ export default function App() {
       <button type="button" className="ghost-button" onClick={() => showPage('settings')}>去配置模型服务</button>
     </div>}
     <Composer
+      followUp={activeSession && activeRuns.length ? {
+        session: activeSession,
+        targets: followUpTargets,
+        onDispatched: id => { if (!activeRuns.some(run => run.id === id)) void refreshRun(id).catch(() => undefined); },
+        clearSentDraft: text => setDrafts(previous => previous[activeSession] === text ? { ...previous, [activeSession]: '' } : previous),
+      } : undefined}
+      key={draftKey}
+      session={activeSession || undefined}
+      context={draftContext}
+      onContext={value => setSessionContext(draftKey, value)}
       inputRef={composerInput}
+      hasMCPInput={!answering && mcpDraft.items.length > 0}
+      mcpPicker={!answering && <MCPContextPicker key={draftKey} draft={draft} changeDraft={setDraft} items={mcpDraft.items}
+        changeItems={mcpDraft.change} focus={() => composerInput.current?.focus()} />}
       previousPrompt={previousPrompt}
       value={draft}
       onChange={setDraft}
       onSubmit={() => {
-        const text = draft.trim();
-        if (!text || busy || (!answering && modelBlocked)) return;
+        const text = draft.trim() || (!answering && mcpDraft.items.length ? '请参考附加的 MCP 内容。' : '');
+        if ((!text && (answering || !hasReferences(draftContext))) || busy || (!answering && (modelBlocked || mcpTrigger(draft)))) return;
         if (answering) void answer(answering, text);
         else void send(text);
       }}
@@ -933,6 +979,7 @@ export default function App() {
         <nav className="sidebar-nav" aria-label="工作区">
           <button type="button" aria-current={view === 'chat' && !activeSession ? 'page' : undefined} className={`nav-item new-chat ${view === 'chat' && !activeSession ? 'current' : ''}`} onClick={() => openSession(null)}><Icon name="compose" />新对话</button>
           <button type="button" className={`nav-item ${inExtensions ? 'current' : ''}`} aria-current={inExtensions ? 'page' : undefined} title="管理 Skills 和 MCP 服务" onClick={() => showPage(view === 'mcp' ? 'mcp' : 'skills')}><Icon name="extensions" />扩展</button>
+          <button type="button" className={`nav-item ${view === 'tasks' ? 'current' : ''}`} aria-current={view === 'tasks' ? 'page' : undefined} onClick={() => showPage('tasks')}><Icon name="refresh" />任务</button>
           <button type="button" className={`nav-item ${view === 'observability' ? 'current' : ''}`} aria-current={view === 'observability' ? 'page' : undefined} onClick={() => showPage('observability')}><Icon name="activity" />观测</button>
         </nav>
         <label className="session-search">
@@ -977,8 +1024,9 @@ export default function App() {
             <button type="button" ref={openSidebarButton} className="icon-button" aria-controls="workspace-sidebar" aria-expanded={false} aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar" /></button>
             <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" /></button>
           </>}
-          <h1>{inExtensions ? '扩展' : view === 'settings' ? '设置' : view === 'observability' ? '观测' : activeSession ? sessionTitle(sessionSummary, titles[activeSession]) : '新对话'}</h1>
+          <h1>{view === 'tasks' ? '任务' : inExtensions ? '扩展' : view === 'settings' ? '设置' : view === 'observability' ? '观测' : activeSession ? sessionTitle(sessionSummary, titles[activeSession]) : '新对话'}</h1>
           {view === 'chat' && activeSession && <button type="button" className="icon-button" disabled={history.loading} onClick={refreshHistory} aria-label="刷新会话历史" title="刷新会话历史"><Icon name="refresh" /></button>}
+          <BrowserEntry />
         </header>
 
         {(error || submitError) && <div className="flash" role="alert"><Icon name="alert" /><span>{error || submitError}</span><button type="button" className="icon-button" aria-label="关闭提示" onClick={() => error ? setError('') : setSubmitError(draftKey, '')}><Icon name="close" size={14} /></button></div>}
@@ -994,11 +1042,14 @@ export default function App() {
           <button type="button" className="ghost-button" onClick={() => setAnswerRun(null)}>结束此次答复</button>
         </div>}
 
+        {view === 'chat' && activeSession && <SessionWorkspace key={activeSession + connectionRevision} sessionId={activeSession} busy={sending || activeRuns.some(isActive)} onBlocked={onWorkspaceBlocked} />}
+
         {view === 'chat' && empty && (
           <div className="welcome">
             <div className="welcome-inner">
               <h2>今天想构建什么？</h2>
               {composer}
+              {!activeSession && <WorkspaceChoice perRunDefault={perRunDefault} mode={workspaceMode} onChange={setWorkspaceMode} disabled={sending} />}
               <details className="starters">
                 <summary><Icon name="plus" size={14} />示例任务</summary>
                 <div className="suggestions" role="group" aria-label="示例任务">
@@ -1040,10 +1091,12 @@ export default function App() {
           <div className="page-scroll" hidden={view !== 'observability'}><Observability onOpenRun={(runId) => void openRun(runId)} /></div>}
         {view === 'settings' && <div className="page-scroll"><Settings onModelsChanged={refreshModels} onBack={() => showPage('chat')} onConnected={() => {
           setError('');
+          setDraftContexts({});
           setConnectionRevision(value => value + 1);
           void refreshModels();
           void refreshSessions();
         }} /></div>}
+        {view === 'tasks' && <Tasks />}
         {inExtensions && <div className="page-scroll"><div className="page-inner settings-page extensions-page">
           <div className="extension-bar">
             <nav aria-label="扩展类型">
@@ -1072,7 +1125,26 @@ export default function App() {
               <dt>审批模式</dt><dd>{approvalModeLabel(inspectedRun.approval_mode)}</dd>
               {inspectedRun.workspace && <><dt>工作区</dt><dd>{inspectedRun.workspace}</dd></>}
             </dl>
-            <RunChanges key={`${inspectedRun.id}:${inspectedRun.status}`} runId={inspectedRun.id} />
+            <RunChanges key={`${inspectedRun.id}:${inspectedRun.status}`} runId={inspectedRun.id}
+              reviewBlocked={activeRuns.some(isActive) ? '当前运行结束后即可发起返修。'
+                : busy || modelBlocked ? '请先确认模型和会话已就绪。' : undefined}
+              onReview={async message => {
+                const target = inspectedRun.session_id;
+                if (target !== activeSessionRef.current || busy || modelBlocked || activeRuns.some(isActive)) {
+                  throw new Error('当前会话尚未就绪，请稍后重试。');
+                }
+                setPendingBySession(previous => ({ ...previous, [target]: { text: message } }));
+                try {
+                  const next = await api.createRun(target, message, preferences);
+                  upsertRun(next);
+                  if (activeSessionRef.current === target && window.history.state?.inspectorRun === inspectedRun.id) {
+                    openInspector(next.id, true);
+                  }
+                  void refreshSessions();
+                } finally {
+                  clearPending(target);
+                }
+              }} />
             <RunBudget budget={inspectedRun.budget} />
             <RuleSources events={events[inspectedRun.id] || []} />
             <div className="my-3 grid">
@@ -1109,9 +1181,12 @@ function TracePanel({ runId, version }: { runId: string; version: number }) {
   if (!trace) return failure || <p className="panel-empty" role="status">正在加载执行步骤…</p>;
   const steps = trace.run.steps || [];
   const children = trace.run.children || [];
-  if (!steps.length && !children.length) return failure || <p className="panel-empty">还没有执行步骤。</p>;
+  if (!steps.length && !children.length && !trace.run.plan_mode && !trace.run.plan_source_run_id) return failure || <p className="panel-empty">还没有执行步骤。</p>;
   return (
-    <>{failure}<ol className="trace">
+    <>{failure}
+      {trace.run.plan_mode && <p className="process-note">只读计划</p>}
+      {trace.run.plan_source_run_id && <p className="process-note">实施已确认的计划 · <code>{shortId(trace.run.plan_source_run_id)}</code></p>}
+      <ol className="trace">
       {steps.map((step, index) => {
         const action = step.action?.trim() || (step.batches || []).find((batch) => batch.action?.trim())?.action || '';
         return (

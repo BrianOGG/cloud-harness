@@ -38,7 +38,7 @@ type Anthropic struct {
 
 func (p *Anthropic) Name() string { return "anthropic" }
 
-func (p *Anthropic) SupportsImages() bool { return !p.DisableImages }
+func (p *Anthropic) SupportsImages() bool { return p.SupportsModelImages(p.Model) }
 
 // Probe performs the lightest connectivity check used by doctor.
 func (p *Anthropic) Probe(ctx context.Context) error {
@@ -79,7 +79,7 @@ func (p *Anthropic) Complete(ctx context.Context, req Request) (domain.ModelResp
 	if err := ValidateImages(images); err != nil {
 		return domain.ModelResponse{}, err
 	}
-	if len(images) > 0 && !p.SupportsImages() {
+	if len(images) > 0 && !p.SupportsModelImages(req.Model) {
 		return domain.ModelResponse{}, domain.E(domain.CodeProviderConfig, "anthropic model does not support image input")
 	}
 	if strings.TrimSpace(p.APIKey) == "" {
@@ -422,3 +422,11 @@ func addAnthropicBlock(blocks []json.RawMessage, v any) ([]json.RawMessage, erro
 }
 
 const p_name_anthropic = "anthropic"
+
+func (p *Anthropic) SupportsModelImages(model string) bool {
+	if model == "" {
+		model = p.Model
+	}
+	supports, known := p.ModelsDev.imageInput(p.BaseURL, model)
+	return !p.DisableImages && (!known || supports)
+}

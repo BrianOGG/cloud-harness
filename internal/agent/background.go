@@ -301,3 +301,21 @@ func (m *Manager) cancelExecuting(ctx context.Context, id string) error {
 	}
 	return nil
 }
+
+// BeginWorkspaceOperation keeps the desktop helper alive across a worktree
+// action, including its final test gate, decision and cleanup.
+func (m *Manager) BeginWorkspaceOperation() (func(), error) {
+	m.bgMu.Lock()
+	defer m.bgMu.Unlock()
+	if m.bgClosed {
+		return nil, domain.E(domain.CodeConflict, "runtime is shutting down")
+	}
+	m.bgActive++
+	m.bgWG.Add(1)
+	return func() {
+		m.bgMu.Lock()
+		m.bgActive--
+		m.bgMu.Unlock()
+		m.bgWG.Done()
+	}, nil
+}

@@ -216,6 +216,22 @@ func Load(paths []string, workspace string) ([]provider.Image, error) {
 	return images, nil
 }
 
+// Upload validates the actual byte format and extracts checkpoint metadata.
+// The client cannot supply a path, digest, or dimensions.
+func Upload(data []byte) (provider.Image, error) {
+	image := provider.Image{Uploaded: true, Data: data, MediaType: provider.ImageMediaType(data), SizeBytes: len(data)}
+	if err := provider.ValidateImages([]provider.Image{image}); err != nil {
+		return provider.Image{}, err
+	}
+	width, height, err := dimensions(data, image.MediaType)
+	if err != nil || width <= 0 || height <= 0 {
+		return provider.Image{}, domain.E(domain.CodeInvalidArgument, "图片格式无效")
+	}
+	hash := sha256.Sum256(data)
+	image.Width, image.Height, image.SHA256 = width, height, hex.EncodeToString(hash[:])
+	return image, nil
+}
+
 // Reload re-reads checkpoint references and rejects files changed since the
 // original turn. Image bytes remain out of checkpoint JSON.
 func Reload(refs []provider.Image) ([]provider.Image, error) {

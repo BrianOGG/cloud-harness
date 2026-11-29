@@ -40,6 +40,12 @@ enum DesktopSmoke {
             const actual = property.endsWith('color') ? srgb(value) : value;
             if (actual !== expected) throw new Error(el.tagName + ' ' + property + ': ' + actual + ' != ' + expected);
         }
+        function inputText(value) {
+            const input = document.querySelector('.composer textarea');
+            input.focus();
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, value);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
         let step = 'start';
         let appearanceAttempts = 0;
         window.__cloudHarnessSmokeCaptured = '';
@@ -166,11 +172,12 @@ enum DesktopSmoke {
                 return step;
             }
             if (step === 'skill-preview') {
-                const preview = main.querySelector('.catalog textarea[readonly]');
-                if (preview && preview.value.length) {
+                const review = main.querySelector('.catalog [aria-label="审核版本"]');
+                const install = controls().find(el => el.textContent.trim() === '导入技能');
+                if (review && install && review.querySelector('details pre')?.textContent.includes('SKILL.md')) {
                     if (!capture('11-skill-preview')) return 'capture:11-skill-preview';
-                    if (navigate(['导入技能'])) step = 'imported';
-                } else if (!main.querySelector('.catalog [role=status]') && navigate(['返回结果'])) step = 'back-from-skills';
+                    install.click(); step = 'imported';
+                } else if (review?.querySelector('[role=alert], details') && navigate(['返回结果'])) step = 'back-from-skills';
                 return step;
             }
             if (step === 'imported' && main.querySelector('.skill-settings [role=status]')?.textContent.includes('已保存项目技能')) {
@@ -223,8 +230,68 @@ enum DesktopSmoke {
             if (step === 'stats' && main.querySelector('.stat-grid') &&
                 reads.has('/v1/stats') && reads.has('/v1/doctor')) {
                 if (!capture('08-observability')) return 'capture:08-observability';
+                if (!requestedTheme) return 'done';
+                if (navigate(['新对话'])) step = 'isolated-plan';
+                return step;
+            }
+            if (step === 'isolated-plan') {
+                const mode = main.querySelector('.workspace-choice select');
+                if (!mode || !navigate(['添加上下文或设置计划'])) return step;
+                mode.value = 'isolated';
+                mode.dispatchEvent(new Event('change', { bubbles: true }));
+                step = 'choose-plan';
+            }
+            if (step === 'choose-plan' && navigate(['只读计划'])) {
+                inputText('@mcp');
+                step = 'read-resources';
+            }
+            if (step === 'read-resources' && main.querySelector('[aria-label="选择 MCP 资源"] [role=status]')?.textContent.includes('没有提供')) {
+                if (!capture('15-mcp-resources')) return 'capture:15-mcp-resources';
+                if (navigate(['关闭'])) step = 'mention-file';
+                return step;
+            }
+            if (step === 'mention-file' && !main.querySelector('[aria-label="选择 MCP 资源"]')) {
+                inputText('@notes');
+                step = 'choose-file';
+                return step;
+            }
+            if (step === 'choose-file' && navigate(['notes.txt'])) {
+                step = 'attach-image';
+                return step;
+            }
+            if (step === 'attach-image' && main.querySelector('[aria-label="移除文件 notes.txt"]')) {
+                const picker = main.querySelector('input[type=file][aria-label="上传截图或照片"]');
+                const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
+                const bytes = Uint8Array.from(atob(png), letter => letter.charCodeAt(0));
+                const transfer = new DataTransfer();
+                transfer.items.add(new File([bytes], 'preview.png', {type:'image/png'}));
+                picker.files = transfer.files;
+                picker.dispatchEvent(new Event('change', {bubbles:true}));
+                step = 'describe-plan';
+                return step;
+            }
+            if (step === 'describe-plan' && main.querySelector('[aria-label="移除图片 preview.png"]')) {
+                if (!capture('18-plan-context')) return 'capture:18-plan-context';
+                inputText('请规划这个工作区的下一步');
+                step = 'send-plan';
+                return step;
+            }
+            if (step === 'plan-complete') {
+                const problem = main.querySelector('.flash[role=alert], .run-error, .submit-error');
+                if (problem) throw new Error(problem.textContent.slice(0, 350));
+            }
+            if (step === 'send-plan' && navigate(['发送'])) step = 'plan-complete';
+            if (step === 'plan-complete' && main.querySelector('.run-turn[data-status=COMPLETED] .wait-actions') &&
+                main.querySelector('.session-workspace')) {
+                main.querySelector('.session-workspace').open = true;
+                if (!capture('16-isolated-plan')) return 'capture:16-isolated-plan';
+                if (navigate(['开始实施'])) step = 'verify-implementation';
+            }
+            if (step === 'verify-implementation' && main.querySelectorAll('.run-turn[data-status=COMPLETED]').length === 2) {
+                if (!capture('17-implementation')) return 'capture:17-implementation';
                 return 'done';
             }
+            if (step === 'plan-complete') return step + ' ' + (main.querySelector('.run-turn')?.dataset.status || 'pending') + ' ' + (main.querySelector('.session-workspace summary, .workspace-current')?.textContent || '') + ' ' + (main.querySelector('[role=alert]')?.textContent || '').slice(0, 250);
             return step;
         };
     }
@@ -237,7 +304,8 @@ enum DesktopSmoke {
         let stages: Set<String> = ["01-new-chat", "02-chat-completed", "03-settings", "04-skills", "05-mcp",
                                    "06-skill-draft", "07-run-details", "08-observability", "appearance-mismatch",
                                    "09-skill-catalog", "10-mcp-catalog", "09-skill-catalog-unavailable", "10-mcp-catalog-unavailable",
-                                   "09-skill-catalog-empty", "10-mcp-catalog-empty", "11-skill-preview", "12-imported-skill", "13-mcp-configuration"]
+                                   "09-skill-catalog-empty", "10-mcp-catalog-empty", "11-skill-preview", "12-imported-skill", "13-mcp-configuration",
+                                   "14-local-browser", "15-mcp-resources", "16-isolated-plan", "17-implementation", "18-plan-context"]
         guard stages.contains(name) else { completion(false); return }
         // Existing command-line smoke callers need no screenshot directory.
         guard let directory = ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_EVIDENCE"],

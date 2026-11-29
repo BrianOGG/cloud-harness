@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint src",
-    "test": "tsx scripts/test-sse.ts && tsx scripts/test-sse-http.ts && tsx scripts/test-events.ts && tsx scripts/test-timeline.ts && tsx scripts/test-observability.ts && tsx scripts/test-proxy.ts && tsx scripts/test-session-history.ts && tsx scripts/test-session-history-http.ts && npm run test:session-restore && npm run test:chat-preferences && npm run test:transcript && npm run test:approval-mode && npm run test:model-config && npm run test:composer-controls && npm run test:skills && npm run test:run-changes",
+    "test": "tsx scripts/test-sse.ts && tsx scripts/test-sse-http.ts && tsx scripts/test-events.ts && tsx scripts/test-timeline.ts && tsx scripts/test-observability.ts && tsx scripts/test-proxy.ts && tsx scripts/test-session-history.ts && tsx scripts/test-session-history-http.ts && npm run test:session-restore && npm run test:chat-preferences && npm run test:transcript && npm run test:approval-mode && npm run test:model-config && npm run test:composer-controls && npm run test:skills && npm run test:run-changes && npm run test:browser-preview && npm run test:session-workspace && npm run test:periodic-tasks",
+    "test:periodic-tasks": "tsx --tsconfig tsconfig.app.json scripts/test-periodic-tasks.tsx",
     "test:sse-http": "tsx scripts/test-sse-http.ts",
     "test:session-history": "tsx scripts/test-session-history.ts",
     "test:session-history-http": "tsx scripts/test-session-history-http.ts",
@@ -19,8 +20,10 @@
     "test:chat-preferences": "tsx --tsconfig tsconfig.app.json scripts/test-chat-preferences.tsx",
     "test:model-config": "tsx --tsconfig tsconfig.app.json scripts/test-model-config.tsx",
     "test:skills": "tsx --tsconfig tsconfig.app.json scripts/test-skills.tsx && tsx --tsconfig tsconfig.app.json scripts/test-skill-settings.tsx && tsx --tsconfig tsconfig.app.json scripts/test-extension-discovery.tsx",
+    "test:session-workspace": "tsx --tsconfig tsconfig.app.json scripts/test-session-workspace.tsx",
     "test:run-changes": "tsx --tsconfig tsconfig.app.json scripts/test-run-changes.tsx",
-    "test:composer-controls": "tsx --tsconfig tsconfig.app.json scripts/test-composer-controls.tsx"
+    "test:composer-controls": "tsx --tsconfig tsconfig.app.json scripts/test-composer-controls.tsx",
+    "test:browser-preview": "tsx --tsconfig tsconfig.app.json scripts/test-browser-preview.tsx"
   },
   "dependencies": {
     "@radix-ui/react-radio-group": "1.3.8",

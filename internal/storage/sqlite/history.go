@@ -29,12 +29,6 @@ func (db *DB) indexHistory(ctx context.Context, doc storage.HistoryDoc, commit b
 	if len(doc.Metadata) > 0 {
 		meta = string(doc.Metadata)
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM history_exact WHERE source_id = ?`, doc.SourceID); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM history_fts WHERE source_id = ?`, doc.SourceID); err != nil {
-		return err
-	}
 	if _, err = tx.ExecContext(ctx, `
 		INSERT INTO history_docs(source_id, session_id, raw_text, metadata_json, created_at)
 		VALUES(?, ?, ?, ?, ?)
@@ -46,7 +40,7 @@ func (db *DB) indexHistory(ctx context.Context, doc storage.HistoryDoc, commit b
 		doc.SourceID, doc.SessionID, doc.RawText, meta, formatTime(doc.CreatedAt)); err != nil {
 		return err
 	}
-	if err = writeIndex(ctx, tx, doc.SourceID, doc.SessionID, doc.RawText); err != nil {
+	if err = replaceIndex(ctx, tx, doc.SourceID, doc.SessionID, doc.RawText); err != nil {
 		return err
 	}
 	if !commit {
@@ -58,6 +52,16 @@ func (db *DB) indexHistory(ctx context.Context, doc storage.HistoryDoc, commit b
 }
 
 var errForcedRollback = errors.New("forced rollback")
+
+func replaceIndex(ctx context.Context, tx *sql.Tx, sourceID, sessionID, raw string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM history_exact WHERE source_id = ?`, sourceID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM history_fts WHERE source_id = ?`, sourceID); err != nil {
+		return err
+	}
+	return writeIndex(ctx, tx, sourceID, sessionID, raw)
+}
 
 func writeIndex(ctx context.Context, tx *sql.Tx, sourceID, sessionID, raw string) error {
 	analysis := history.Analyze(raw)

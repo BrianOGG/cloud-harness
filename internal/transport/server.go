@@ -18,10 +18,12 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 	"github.com/BrianOGG/cloud-harness/internal/trace"
+	"github.com/BrianOGG/cloud-harness/internal/worktree"
 )
 
 const (
@@ -46,6 +48,8 @@ const (
 
 // Server serves the HTTP API. The default bind is loopback.
 type Server struct {
+	WorktreeMerge     worktree.MergeOptions
+	GitHub            *GitHubClient
 	Manager           *agent.Manager
 	Models            []ModelOption
 	ProviderSettings  config.CustomProviderStore
@@ -71,6 +75,7 @@ type Server struct {
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration
 
+	uploads    imageUploads
 	streamOnce sync.Once
 	hub        *trace.Hub
 }
@@ -163,8 +168,10 @@ func (s *Server) Handler() http.Handler {
 		}
 	}
 	mux := http.NewServeMux()
+	s.taskRoutes(mux)
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /v1/models", s.models)
+	mux.HandleFunc("GET /v1/project-files", s.projectFiles)
 	mux.HandleFunc("GET /v1/skills", s.skills)
 	mux.HandleFunc("GET /v1/skill-definitions", s.skillDefinitions)
 	mux.HandleFunc("POST /v1/skill-definitions/{scope}", s.skillDefinitions)
@@ -190,13 +197,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sessions/{id}/preferences", s.sessionSettings)
 	mux.HandleFunc("PUT /v1/sessions/{id}/preferences", s.sessionSettings)
 	mux.HandleFunc("GET /v1/sessions/{id}/messages", s.listSessionMessages)
+	mux.HandleFunc("POST /v1/sessions/{id}/images", s.imageChunk)
+	mux.HandleFunc("DELETE /v1/sessions/{id}/images/{image}", s.discardImage)
 	mux.HandleFunc("POST /v1/sessions/{id}/runs", s.createRun)
 	mux.HandleFunc("GET /v1/approvals", s.approvals)
 	if s.Stats != nil {
 		mux.HandleFunc("GET /v1/stats", s.Stats)
 	}
+	s.followUpRoutes(mux)
 	s.mcpRoutes(mux)
-	catalogRoutes(mux)
+	s.sessionWorktreeRoutes(mux)
+	s.catalogRoutes(mux)
 	if s.Doctor != nil {
 		mux.HandleFunc("GET /v1/doctor", s.Doctor)
 	}
@@ -271,7 +282,11 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	if s.Manager != nil && s.Manager.Provider != nil {
 		name = s.Manager.Provider.Name()
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "provider": name})
+	out := map[string]string{"status": "ok", "provider": name}
+	if s.Manager != nil && s.Manager.Worktree {
+		out["workspace_mode"] = "per_run"
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
@@ -279,7 +294,16 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	ses, err := s.Manager.CreateSession(r.Context())
+	create := s.Manager.CreateSession
+	switch r.URL.Query().Get("workspace_mode") {
+	case "", "shared":
+	case "isolated":
+		create = s.Manager.CreateIsolatedSession
+	default:
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "无效的工作区模式"))
+		return
+	}
+	ses, err := create(r.Context())
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -332,28 +356,55 @@ func (s *Server) listSessionRuns(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+type runRequest struct {
+	Plan            bool             `json:"plan"`
+	PlanRunID       string           `json:"plan_run_id"`
+	Files           []string         `json:"files"`
+	ImageIDs        []string         `json:"image_ids"`
+	Skill           string           `json:"skill"`
+	Message         string           `json:"message"`
+	ModelID         string           `json:"model_id"`
+	ReasoningEffort string           `json:"reasoning_effort"`
+	ApprovalMode    string           `json:"approval_mode"`
+	MCPContext      []tools.MCPInput `json:"mcp_context"`
+}
+
 func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Skill           string `json:"skill"`
-		Message         string `json:"message"`
-		ModelID         string `json:"model_id"`
-		ReasoningEffort string `json:"reasoning_effort"`
-		ApprovalMode    string `json:"approval_mode"`
-	}
+	var body runRequest
 	if err := decode(r, &body); err != nil {
 		writeErr(w, err)
 		return
 	}
-	if stringsTrim(body.Message) == "" && body.Skill == "" {
-		writeErr(w, domain.E(domain.CodeInvalidArgument, "message is required"))
-		return
-	}
 	sessionID := r.PathValue("id")
-	settings := s.Manager.Store
-	prefs, err := settings.GetSessionPreferences(r.Context(), sessionID)
+	message, opts, err := s.prepareRunRequest(r.Context(), sessionID, body)
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	s.execute(w, r, http.StatusCreated, func(ctx context.Context) (*agent.Execution, error) {
+		if len(body.ImageIDs) == 0 {
+			return s.Manager.StartMessage(ctx, sessionID, message, opts)
+		}
+		images, release, err := s.uploads.reserve(sessionID, body.ImageIDs)
+		if err != nil {
+			return nil, err
+		}
+		opts.Images = images
+		execution, err := s.Manager.StartMessage(ctx, sessionID, message, opts)
+		release(err == nil)
+		return execution, err
+	})
+}
+
+func (s *Server) prepareRunRequest(ctx context.Context, sessionID string, body runRequest) (string, agent.RunOptions, error) {
+	if stringsTrim(body.Message) == "" && body.Skill == "" && len(body.ImageIDs) == 0 && len(body.Files) == 0 && len(body.MCPContext) == 0 && body.PlanRunID == "" {
+		return "", agent.RunOptions{}, domain.E(domain.CodeInvalidArgument, "message is required")
+	}
+
+	settings := s.Manager.Store
+	prefs, err := settings.GetSessionPreferences(ctx, sessionID)
+	if err != nil {
+		return "", agent.RunOptions{}, err
 	}
 	if body.ModelID == "" {
 		if prefs.ModelID == "" {
@@ -369,8 +420,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if body.ApprovalMode != "ask" && body.ApprovalMode != "safe" && body.ApprovalMode != "workspace-write" && body.ApprovalMode != "full-auto" {
-		writeErr(w, domain.E(domain.CodeInvalidArgument, "invalid approval mode"))
-		return
+		return "", agent.RunOptions{}, domain.E(domain.CodeInvalidArgument, "invalid approval mode")
 	}
 	if body.ReasoningEffort == "" {
 		body.ReasoningEffort = prefs.ReasoningEffort
@@ -379,23 +429,21 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		body.ReasoningEffort = "default"
 	}
 	if !provider.ValidReasoningEffort(body.ReasoningEffort) {
-		writeErr(w, domain.E(domain.CodeInvalidArgument, "无效的思考强度"))
-		return
+		return "", agent.RunOptions{}, domain.E(domain.CodeInvalidArgument, "无效的思考强度")
 	}
 	selected, ok := s.modelOption(body.ModelID)
 	if !ok {
-		writeErr(w, domain.E(domain.CodeInvalidArgument, "selected model is not configured"))
-		return
+		return "", agent.RunOptions{}, domain.E(domain.CodeInvalidArgument, "selected model is not configured")
 	}
 	opts := agent.RunOptions{
-		ModelID: body.ModelID, Model: selected.Model, FallbackModel: selected.FallbackModel,
+		MCPContext: body.MCPContext,
+		Plan:       body.Plan, PlanSourceRunID: body.PlanRunID, Files: body.Files, ModelID: body.ModelID, Model: selected.Model, FallbackModel: selected.FallbackModel,
 		ProviderID: selected.ProviderID, ApprovalMode: body.ApprovalMode, ReasoningEffort: body.ReasoningEffort,
 	}
 	if body.Skill != "" {
 		opts.ExplicitSkill, body.Message, err = s.loadRequestedSkill(body.Skill, body.Message)
 		if err != nil {
-			writeErr(w, err)
-			return
+			return "", agent.RunOptions{}, err
 		}
 	}
 	next := prefs
@@ -403,9 +451,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 	if next != prefs {
 		opts.PreferencesUpdate = &storage.SessionPreferencesUpdate{Previous: prefs, Next: next}
 	}
-	s.execute(w, r, http.StatusCreated, func(ctx context.Context) (*agent.Execution, error) {
-		return s.Manager.StartMessage(ctx, sessionID, body.Message, opts)
-	})
+	return body.Message, opts, nil
 }
 
 // defaultWait is the behavior of a request that executes a run when it does
@@ -848,6 +894,8 @@ func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
 }
 
 type view struct {
+	PlanMode           bool                      `json:"plan_mode,omitempty"`
+	PlanSourceRunID    string                    `json:"plan_source_run_id,omitempty"`
 	ID                 string                    `json:"id"`
 	SessionID          string                    `json:"session_id"`
 	TurnID             string                    `json:"turn_id,omitempty"`
@@ -868,7 +916,7 @@ type view struct {
 }
 
 func (s *Server) runView(ctx context.Context, run storage.Run) view {
-	v := view{
+	v := view{PlanMode: run.PlanMode, PlanSourceRunID: run.PlanSourceRunID,
 		ID: run.ID, SessionID: run.SessionID, TurnID: run.TurnID, ParentID: run.ParentRunID, Status: run.Status, WaitReason: run.WaitReason,
 		WaitKind: run.WaitReason, Budget: run.Budget, FinalAnswer: run.FinalAnswer,
 		Error: run.Error, Version: run.Version,

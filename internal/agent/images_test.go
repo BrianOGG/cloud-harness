@@ -109,3 +109,31 @@ func assertAgentImage(t *testing.T, request provider.Request, want provider.Imag
 		t.Fatalf("image lost or changed: %+v", images)
 	}
 }
+
+func TestUploadedImageRestoredFromRunAfterUserWait(t *testing.T) {
+	ctx := t.Context()
+	p := &provider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "ask", Name: "ask_user", Arguments: []byte(`{"question":"哪一处？"}`)})}}
+	m, db, root := testManager(t, p)
+	image, err := imageinput.Upload(writeAgentImage(t, root)[0].Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "shot.png")); err != nil {
+		t.Fatal(err)
+	}
+	session, err := m.CreateSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := m.RunMessageWithOptions(ctx, session.ID, "检查", RunOptions{Images: []provider.Image{image}})
+	if err != nil || run.WaitReason != domain.WaitUser {
+		t.Fatalf("run=%+v, err=%v", run, err)
+	}
+	restarted := &provider.Mock{}
+	manager := &Manager{Store: db, Provider: restarted, Broker: m.Broker, Workspace: root, OwnerID: m.OwnerID, SkipPlanner: true}
+	run, err = manager.Resume(ctx, run.ID, ResumeInput{Answer: "左上角"})
+	if err != nil || run.Status != domain.RunCompleted || len(restarted.Requests) != 1 {
+		t.Fatalf("run=%+v, err=%v", run, err)
+	}
+	assertAgentImage(t, restarted.Requests[0], image)
+}

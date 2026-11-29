@@ -36,6 +36,8 @@ type MCPServerStatus struct {
 	Auth      string   `json:"auth"`
 	Readonly  bool     `json:"readonly"`
 	State     string   `json:"state"`
+	Resources bool     `json:"resources,omitempty"`
+	Prompts   bool     `json:"prompts,omitempty"`
 	Tools     []string `json:"tools,omitempty"`
 	Warnings  []string `json:"warnings,omitempty"`
 	Error     string   `json:"error,omitempty"`
@@ -55,6 +57,7 @@ type MCPAuthorization interface {
 }
 
 type MCPConnection interface {
+	ContextRPC() (MCPCapabilities, ContextRPC)
 	Discover(context.Context) ([]Spec, error)
 	Alive() bool
 	Err() error
@@ -315,6 +318,11 @@ func (s *MCPSet) Status() []MCPServerStatus {
 	for _, srv := range s.snapshot() {
 		srv.mu.Lock()
 		st := srv.status
+		if srv.adapter != nil && srv.adapter.Alive() {
+			caps, _ := srv.adapter.ContextRPC()
+			st.Resources = caps.Resources != nil
+			st.Prompts = caps.Prompts != nil
+		}
 		st.Tools = append([]string(nil), st.Tools...)
 		st.Warnings = append([]string(nil), st.Warnings...)
 		if srv.adapter != nil && !srv.adapter.Alive() {

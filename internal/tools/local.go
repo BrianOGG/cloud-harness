@@ -129,7 +129,10 @@ func readFileSpec(abs string) Spec {
 			}
 			return []string{p}, nil
 		},
-		Execute: func(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
+		Execute: func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+			if req, ok := ctx.Value(requestKey).(Request); ok && req.ProjectFile {
+				return projectFileContent(abs, stringField(args, "path"))
+			}
 			p, err := resolveInside(abs, stringField(args, "path"))
 			if err != nil {
 				return nil, err

@@ -471,6 +471,14 @@ UTC cutoff. New orphans and worktrees of surviving runs are retained.
 branches or metadata; actual entries contain `removed` and optional `error`.
 Unreadable or mismatched artifacts are reported for manual inspection.
 
+### Session worktree merge tests
+
+The server runs the configured test command in both merge phases. It defaults to
+`go test ./...`. For other projects, start the server with e.g.
+`serve --worktree-test-command "npm test"`, or set
+`CLOUD_HARNESS_WORKTREE_TEST_COMMAND` in the environment of the server or desktop
+app. Arguments are separated by spaces and executed without a shell.
+
 ### serve --worktree
 
 ```bash

@@ -12,6 +12,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var workspace: URL?
     private var helper: Helper?
     private var page: WorkspacePage?
+    private var browser: BrowserWindow?
     private var generation = 0
     private var quitting = false
     private var checkingSwitch = false
@@ -227,8 +228,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 guard let self, current(), self.smokeWorkspace == nil else { return }
                 self.defaults.set(value, forKey: "desktopTheme")
                 self.applyTheme(value)
-            }, running: { current() && child?.process.isRunning == true },
-                                     smokeSuccess: success) { [weak self] error in
+            }, openBrowser: { [weak self] in self?.showBrowser() },
+               running: { current() && child?.process.isRunning == true }, smokeSuccess: success) { [weak self] error in
                 if current() { self?.showFailure(error) }
             }
             self.page = page
@@ -291,6 +292,12 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         page?.performCommand(command)
     }
 
+    @objc private func showBrowser() {
+        guard !quitting else { return }
+        if browser == nil { browser = BrowserWindow { [weak self] in self?.browser = nil } }
+        browser?.present()
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(workspaceCommand(_:)) {
             return page?.commandsAvailable == true && !checkingSwitch && window.attachedSheet == nil
@@ -334,6 +341,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         let view = submenu("显示")
         command(view, "切换侧栏", "b", "sidebar")
+        let openBrowser = view.addItem(withTitle: "内置浏览器", action: #selector(showBrowser), keyEquivalent: "b")
+        openBrowser.keyEquivalentModifierMask = [.command, .option]
+        openBrowser.target = self
         let windows = submenu("窗口")
         windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         NSApp.windowsMenu = windows

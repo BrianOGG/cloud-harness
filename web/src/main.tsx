@@ -2,12 +2,17 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import './App.css';
+import './BrowserPreview.css';
+import './ComposerContext.css';
 import './ProjectMemory.css';
 import './SkillInput.css';
 import './SkillSettings.css';
 import './ExtensionDiscovery.css';
 import './RunChanges.css';
+import './SessionWorkspace.css';
+import './tasks/tasks.css';
 import './controls.css';
+import './FollowUpPanel.css';
 import App from './App.tsx';
 
 createRoot(document.getElementById('root')!).render(

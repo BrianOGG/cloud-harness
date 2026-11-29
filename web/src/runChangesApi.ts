@@ -10,6 +10,7 @@ export interface RunChangeList {
   batches: BatchChanges[];
   incomplete: boolean;
   terminal: boolean;
+  revision_unavailable?: string;
 }
 export interface ReviewedPath {
   before: string;

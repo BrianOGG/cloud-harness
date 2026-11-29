@@ -6,7 +6,7 @@ import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 
 const dom = new JSDOM('<div id="root"></div><button id="outside">外部</button>', { url: 'http://fixture.invalid/ui/', pretendToBeVisual: true });
-for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event']) {
+for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event', 'FormData']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -23,8 +23,8 @@ const input = () => document.querySelector('textarea')!;
 const options = () => [...document.querySelectorAll<HTMLButtonElement>('.skill-popover [role="option"]')];
 const optionNames = () => options().map(row => row.querySelector('strong')?.textContent);
 
-async function mount({ catalog = () => Response.json(skills), existing = false, rejectRun = false, waiting = false }:
-  { catalog?: () => Response | Promise<Response>; existing?: boolean; rejectRun?: boolean; waiting?: boolean } = {}) {
+async function mount({ catalog = () => Response.json(skills), existing = false, rejectRun = false, waiting = false, mcp }:
+  { catalog?: () => Response | Promise<Response>; existing?: boolean; rejectRun?: boolean; waiting?: boolean; mcp?: (path: string, body: Record<string, unknown>, method?: string) => Response } = {}) {
   const posts: { path: string; body: Record<string, string> }[] = [];
   const catalogRequests: RequestInit[] = [];
   const now = new Date().toISOString();
@@ -37,6 +37,7 @@ async function mount({ catalog = () => Response.json(skills), existing = false, 
     const path = String(url);
     const body = JSON.parse(String(init?.body || '{}'));
     if (init?.method === 'POST') posts.push({ path, body });
+    if (path.startsWith('/v1/mcp/') && mcp) return mcp(path, body, init?.method);
     if (path === '/healthz') return Response.json({ status: 'ok' });
     if (path === '/v1/models') return Response.json([{ id: 'default', name: 'Test', model: 'test' }]);
     if (path === '/v1/skills') {
@@ -240,4 +241,73 @@ test('picker aliases are literal when answering a waiting run', async () => {
   await key('Enter');
   assert.equal(document.querySelector('.reasoning-popover'), null);
   assert.deepEqual(posts, [{ path: '/v1/runs/run_1/responses?wait=0', body: { answer: '/model' } }]);
+});
+
+test('MCP template requires explicit arguments, preview and attach, and a failed send keeps the input', async () => {
+  const source = { server: 'docs', kind: 'prompts', id: 'review', text: '[user] @file:example' };
+  let reads = 0;
+  const { posts } = await mount({ existing: true, rejectRun: true, mcp(path, body, method) {
+    if (path === '/v1/mcp/servers') return Response.json([{ name: 'docs', state: 'running', prompts: true }]);
+    assert.equal(path, '/v1/mcp/servers/docs/context/prompts');
+    if (method === 'POST') {
+      assert.deepEqual(body, { id: 'review', arguments: { topic: '报告' } });
+      reads++;
+      return Response.json(source);
+    }
+    return Response.json([{ id: 'review', name: '审阅', arguments: [{ name: 'topic', required: true }] }]);
+  } });
+  await type('/');
+  const click = async (label: string) => {
+    const button = Array.from(document.querySelectorAll('button')).find(el => el.textContent === label);
+    assert.ok(button && !button.disabled, label);
+    await act(async () => button.click());
+  };
+  const select = async (index: number, value: string) => {
+    const el = document.querySelectorAll<HTMLSelectElement>('.mcp-context-picker select')[index];
+    await act(async () => { el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); });
+  };
+  await click('选择 MCP 模板');
+  await select(0, 'docs');
+  await select(1, 'review');
+  assert.equal(reads, 0);
+  const arg = document.querySelector<HTMLInputElement>('input[name=topic]')!;
+  assert.ok(arg.required);
+  await act(async () => { arg.value = '报告'; arg.dispatchEvent(new Event('input', { bubbles: true })); });
+  await click('读取预览');
+  assert.equal(reads, 1);
+  assert.equal(document.querySelector('.mcp-context-picker pre')?.textContent, source.text);
+  await click('附加到消息');
+  assert.equal(input().value, '');
+  assert.ok(document.querySelector('button[aria-label="移除 review"]'));
+  assert.ok(!posts.some(p => p.path.includes('/runs?')));
+  await type('总结');
+  await key('Enter');
+  const run = posts.find(p => p.path.includes('/runs?'));
+  assert.deepEqual(run?.body.mcp_context, [source]);
+  assert.equal(run?.body.message, '总结');
+  assert.equal(input().value, '总结');
+  assert.ok(document.querySelector('button[aria-label="移除 review"]'));
+});
+
+test('MCP resources open only through the explicit @mcp token or menu entry', async () => {
+  let lists = 0;
+  const { posts } = await mount({ existing: true, mcp(path) {
+    assert.equal(path, '/v1/mcp/servers');
+    lists++;
+    return Response.json([]);
+  } });
+  await type('选择 @');
+  assert.equal(document.querySelector('.mcp-context-picker'), null);
+  assert.equal(lists, 0);
+  await type('选择 @mcp');
+  assert.ok(document.querySelector('[aria-label="选择 MCP 资源"]'));
+  await key('Escape');
+  assert.equal(input().value, '选择 ');
+  await type('/');
+  const entry = Array.from(document.querySelectorAll('button')).find(el => el.textContent === '选择 MCP 资源')!;
+  await act(async () => entry.click());
+  assert.equal(input().value, '@mcp');
+  assert.ok(document.querySelector('.mcp-context-picker'));
+  assert.equal(lists, 2);
+  assert.deepEqual(posts, []);
 });

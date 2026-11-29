@@ -247,7 +247,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 	// A consultation can switch the planner and executor's shared profile.
 	ctx = m.withOracle(ctx, run.ID, leaseVersion, func() { reloadExecutor = true })
 	if hasImages(messages) {
-		if !provider.SupportsImages(providerFromContext(ctx, m.Provider)) {
+		if !provider.SupportsModelImages(providerFromContext(ctx, m.Provider), st.model) {
 			return m.finish(ctx, run, domain.EventFatal, "", domain.E(domain.CodeProviderConfig, "configured provider/model does not support image input"))
 		}
 		for i := range messages {
@@ -255,7 +255,20 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 				if len(messages[i].Images[j].Data) > 0 {
 					continue
 				}
-				images, err := imageinput.Reload([]provider.Image{messages[i].Images[j]})
+				ref := messages[i].Images[j]
+				if ref.Uploaded {
+					data, err := m.Store.RunImage(ctx, run.ID, ref.SHA256)
+					if err != nil {
+						return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
+					}
+					image, err := imageinput.Upload(data)
+					if err != nil || image.SHA256 != ref.SHA256 {
+						return m.finish(ctx, run, domain.EventFatal, "", domain.E(domain.CodeInvalidArgument, "stored image is invalid"))
+					}
+					messages[i].Images[j] = image
+					continue
+				}
+				images, err := imageinput.Reload([]provider.Image{ref})
 				if err != nil {
 					return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
 				}
@@ -293,6 +306,13 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		if runtime.NeedsRepeatReminder(st.obs) && !st.reminded {
 			messages = append(messages, provider.Message{Role: "user", Content: runtime.RepeatReminder})
 			st.reminded = true
+		}
+		steered, err := m.applySteering(ctx, run, leaseVersion, &messages, st)
+		if err != nil {
+			return storage.Run{}, err
+		}
+		if steered {
+			continuation, contProvider = nil, ""
 		}
 		beforePrefix := ""
 		if st.prefixN > 0 && st.prefixN <= len(messages) {
@@ -389,6 +409,16 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		}
 		if err := m.event(ctx, run.ID, "model.completed", event); err != nil {
 			return storage.Run{}, err
+		}
+		// A correction typed while this request was streaming supersedes the
+		// proposed action before any invocation, grant or final answer commits.
+		steered, err = m.applySteering(ctx, run, leaseVersion, &messages, st)
+		if err != nil {
+			return storage.Run{}, err
+		}
+		if steered {
+			continuation, contProvider = nil, ""
+			continue
 		}
 		// Let the model see newly applicable instructions before the proposed
 		// batch can write files or enter an approval wait. No call was dispatched.

@@ -61,7 +61,7 @@ export function projectTranscript(messages: readonly SessionMessage[], runs: rea
     // their own turn IDs. No refresh/version key may remount an expanded turn.
     turn.id = turn.root ? `run:${turn.root.id}` : turn.id;
     turn.conversation = turn.messages.filter((message) => (
-      message.kind === 'question' || message.kind === 'answer'
+      message.kind === 'question' || message.kind === 'answer' || message.kind === 'steer'
       || (message.kind === 'input' && !(message.run_id && byRun.get(message.run_id)?.parent_id))
     ));
     const visible = new Set(turn.conversation.map((message) => message.id));

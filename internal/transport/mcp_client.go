@@ -49,6 +49,7 @@ type remoteMCP struct {
 	mu               sync.RWMutex
 	session, version string
 	failure          error
+	capabilities     tools.MCPCapabilities
 }
 
 func newRemoteMCP(cfg config.MCPServerConfig, auth *mcpOAuth) *remoteMCP {
@@ -120,15 +121,23 @@ func (s *remoteMCP) Discover(ctx context.Context) ([]tools.Spec, error) {
 	}
 	var init struct {
 		ProtocolVersion string `json:"protocolVersion"`
+		Capabilities    *tools.MCPCapabilities
 	}
 	if json.Unmarshal(raw, &init) != nil || !slices.Contains([]string{mcpVersion, "2025-06-18", "2025-03-26"}, init.ProtocolVersion) {
 		return nil, errors.New("unsupported MCP protocol version")
 	}
 	s.mu.Lock()
+	if init.Capabilities == nil {
+		init.Capabilities = &tools.MCPCapabilities{Tools: &struct{}{}}
+	}
+	s.capabilities = *init.Capabilities
 	s.version = init.ProtocolVersion
 	s.mu.Unlock()
 	if _, err = s.post(ctx, "notifications/initialized", nil, true); err != nil {
 		return nil, err
+	}
+	if init.Capabilities.Tools == nil {
+		return nil, nil
 	}
 	return tools.DiscoverMCPTools(ctx, s.cfg.Name, s.cfg.Readonly, true, tools.DefaultMCPTimeout, func(ctx context.Context, p map[string]any) (json.RawMessage, error) {
 		return s.post(ctx, "tools/list", p, false)
@@ -374,4 +383,12 @@ func readMCPResponse(resp *http.Response, id int64) (json.RawMessage, error) {
 		}
 	}
 	return nil, errFrame
+}
+
+func (s *remoteMCP) ContextRPC() (tools.MCPCapabilities, tools.ContextRPC) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.capabilities, func(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
+		return s.post(ctx, method, params, false)
+	}
 }
