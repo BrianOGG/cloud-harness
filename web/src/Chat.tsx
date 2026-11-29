@@ -1,6 +1,6 @@
 import { Button } from './components/ui/button';
 import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent, RefObject } from 'react';
+import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { api } from './api';
 import type { BudgetExtension, HarnessEvent, ModelOption, ReasoningEffort, RunView, TraceView } from './api';
 import { ApprovalModeMenu } from './ApprovalMode';
@@ -249,7 +249,9 @@ export function PendingTurn({ text }: { text: string }) {
   );
 }
 
-export function Composer({ inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+export function Composer({ mcpPicker, hasMCPInput, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+  mcpPicker?: ReactNode;
+  hasMCPInput?: boolean;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   previousPrompt?: string;
   value: string;
@@ -277,7 +279,7 @@ export function Composer({ inputRef, previousPrompt, value, onChange, onSubmit, 
   const ref = inputRef ?? localRef;
   const picker = useRef<ReasoningPickerHandle>(null);
   const command = skillsEnabled ? pickerCommand(value) : null;
-  const canSubmit = command ? !modelSelectionDisabled && models.length > 0 : !busy && Boolean(value.trim());
+  const canSubmit = command ? !modelSelectionDisabled && models.length > 0 : !busy && Boolean(value.trim() || hasMCPInput);
   const submit = () => {
     if (!canSubmit) return;
     if (!command) { onSubmit(); return; }
@@ -308,6 +310,7 @@ export function Composer({ inputRef, previousPrompt, value, onChange, onSubmit, 
   return (
     <div className="composer">
       <SkillInput inputRef={ref} value={value} placeholder={placeholder} enabled={skillsEnabled} onChange={onChange} onKeyDown={onKeyDown} />
+      {mcpPicker}
       <div className="composer-bar">
         <ApprovalModeMenu value={approvalMode} onChange={onApprovalModeChange} disabled={preferencesBusy} />
         {hint && <span className="composer-hint">{hint}</span>}

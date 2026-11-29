@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
+import { mcpTrigger } from './mcpDraft';
 import { api } from './api';
 import { skillCatalogChanged, skillQuery, type SkillSummary } from './skills';
 
@@ -63,6 +64,11 @@ export function SkillInput({ inputRef, value, placeholder, enabled = true, onCha
   };
   const handleKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (enabled && mcpTrigger(value) && !event.shiftKey && (event.key === 'Escape' || event.key === 'Enter')) {
+      event.preventDefault();
+      if (event.key === 'Escape') onChange(value.slice(0, value.endsWith('@') ? -1 : -5));
+      return;
+    }
     if (event.key === 'Enter' && event.repeat && !event.shiftKey) {
       event.preventDefault();
       return;
@@ -118,6 +124,7 @@ export function SkillInput({ inputRef, value, placeholder, enabled = true, onCha
           <strong>{skill.name}</strong><span>{skill.description}</span>
         </button>)}
       </div>
+      {value === '/' && <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => onChange('/mcp ')}>选择 MCP 模板</button>}
       {!matches.length && <p role="status">{status === 'loading' ? '正在加载技能…' : status === 'error' ? '技能列表暂不可用，重新输入 / 可重试。' : catalog.length ? '没有匹配的技能' : '暂无技能'}</p>}
     </div>}
   </>;

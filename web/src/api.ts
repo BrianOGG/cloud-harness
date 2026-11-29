@@ -1,6 +1,7 @@
 // Same-origin API client. Requests carry the optional bearer token used by serve.
 
 import { EventStreamDecoder, parseEventStream } from './sse';
+import type { MCPInput } from './mcpDraft';
 import type { SkillSummary } from './skills';
 import type { HarnessEvent } from './sse';
 export { parseEventStream } from './sse';
@@ -269,7 +270,7 @@ export const api = {
   syncMessages: (sessionId: string, cursor: string, signal: AbortSignal) =>
     req<MessageSyncPage | SessionMessagesPage>(`/v1/sessions/${encodeURIComponent(sessionId)}/messages?sync=${encodeURIComponent(cursor)}&limit=200`, { signal }),
   listRuns: (sessionId: string) => req<RunView[]>(`/v1/sessions/${encodeURIComponent(sessionId)}/runs`),
-  createRun: (sessionId: string, message: string, options?: { model_id?: string; approval_mode?: string; reasoning_effort?: ReasoningEffort; skill?: string }) =>
+  createRun: (sessionId: string, message: string, options?: { model_id?: string; approval_mode?: string; reasoning_effort?: ReasoningEffort; skill?: string; mcp_context?: MCPInput[] }) =>
     req<RunView>(`/v1/sessions/${encodeURIComponent(sessionId)}/runs?wait=0`, {
       method: 'POST',
       body: JSON.stringify({ message, ...options }),

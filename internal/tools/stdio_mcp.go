@@ -51,15 +51,16 @@ type StdioMCP struct {
 	writeMu sync.Mutex
 	// lifeMu serializes process startup, handshake, and restart so two calls
 	// cannot race to replace a dead server.
-	lifeMu      sync.Mutex
-	mu          sync.Mutex
-	conn        *mcpConn
-	seq         atomic.Int64
-	pending     map[int64]chan rpcResponse
-	closed      bool
-	closedErr   error
-	shutdown    bool
-	initialized bool
+	lifeMu       sync.Mutex
+	mu           sync.Mutex
+	conn         *mcpConn
+	seq          atomic.Int64
+	pending      map[int64]chan rpcResponse
+	closed       bool
+	closedErr    error
+	shutdown     bool
+	initialized  bool
+	capabilities MCPCapabilities
 	// closeOnce makes Close idempotent. It is separate from closed: a server
 	// that exits on its own is reaped and may be restarted by the next call.
 	closeOnce sync.Once
@@ -213,9 +214,17 @@ func (s *StdioMCP) ensureReady(ctx context.Context) (*mcpConn, error) {
 			"version": "1.0.0",
 		},
 	}
-	if _, _, err := s.callDetailed(ctx, conn, "initialize", initParams); err != nil {
+	raw, _, err := s.callDetailed(ctx, conn, "initialize", initParams)
+	if err != nil {
 		return nil, domain.E(domain.CodeToolError, "mcp initialize failed: "+err.Error())
 	}
+	var init struct{ Capabilities *MCPCapabilities }
+	if json.Unmarshal(raw, &init) != nil {
+		return nil, domain.E(domain.CodeToolError, "invalid mcp initialize response")
+	}
+	if init.Capabilities == nil {
+		init.Capabilities = &MCPCapabilities{Tools: &struct{}{}}
+	} // Compatibility with tools-only legacy servers.
 	if err := s.notify(ctx, conn, "notifications/initialized", map[string]any{}); err != nil {
 		s.mu.Lock()
 		closed := s.conn != conn || s.closed || s.shutdown
@@ -229,6 +238,7 @@ func (s *StdioMCP) ensureReady(ctx context.Context) (*mcpConn, error) {
 		s.mu.Unlock()
 		return nil, domain.E(domain.CodeToolError, "mcp server process terminated")
 	}
+	s.capabilities = *init.Capabilities
 	s.initialized = true
 	s.mu.Unlock()
 	return conn, nil
@@ -294,20 +304,19 @@ func (s *StdioMCP) ensureProcessLocked() (*mcpConn, error) {
 }
 
 func (s *StdioMCP) readLoop(conn *mcpConn) {
-	br := bufio.NewReader(conn.stdout)
-	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			trimmed := bytes.TrimSpace(line)
-			if len(trimmed) > 0 {
-				s.dispatchResponse(conn, trimmed)
-			}
-		}
-		if err != nil {
-			s.handleDisconnect(conn, err)
-			return
+	scanner := bufio.NewScanner(conn.stdout)
+	// Bound a wire frame even when an untrusted peer never writes a newline.
+	scanner.Buffer(make([]byte, 4096), 32<<20)
+	for scanner.Scan() {
+		if line := bytes.TrimSpace(scanner.Bytes()); len(line) > 0 {
+			s.dispatchResponse(conn, line)
 		}
 	}
+	err := scanner.Err()
+	if err == nil {
+		err = io.EOF
+	}
+	s.handleDisconnect(conn, err)
 }
 
 func (s *StdioMCP) handleDisconnect(conn *mcpConn, err error) {
@@ -502,6 +511,12 @@ func (s *StdioMCP) Discover(ctx context.Context) ([]Spec, error) {
 		return nil, err
 	}
 
+	s.mu.Lock()
+	hasTools := s.capabilities.Tools != nil
+	s.mu.Unlock()
+	if !hasTools {
+		return nil, nil
+	}
 	return DiscoverMCPTools(ctx, s.name, s.readonly, false, s.timeout, func(ctx context.Context, params map[string]any) (json.RawMessage, error) {
 		raw, _, err := s.callDetailed(ctx, conn, "tools/list", params)
 		return raw, err

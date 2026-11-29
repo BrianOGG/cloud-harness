@@ -1,3 +1,5 @@
+import { MCPContextPicker } from './MCPContextPicker';
+import { useMCPDraft, mcpTrigger } from './mcpDraft';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, isNotFound } from './api';
 import type { ModelOption, SessionPreferences, BudgetExtension, HarnessEvent, RunView, SessionMessage, SessionView, TraceView } from './api';
@@ -151,6 +153,7 @@ export default function App() {
   // The empty key belongs to the new-conversation composer until a session exists.
   const draftKey = activeSession ?? '';
   const [pendingBySession, setPendingBySession] = useState<Record<string, { text: string; runId?: string }>>({});
+  const mcpDraft = useMCPDraft(draftKey);
   const pending = pendingBySession[draftKey];
   const clearPending = (key: string) => setPendingBySession(previous => {
     const next = { ...previous };
@@ -659,6 +662,7 @@ export default function App() {
     setError('');
     setSubmitError(draftKey, '');
     setDraft('');
+    const mcpInputs = mcpDraft.take();
     const selectedPreferences = { ...preferences };
     const originVersion = selectionVersion.current;
     setPendingBySession(previous => ({ ...previous, [draftKey]: { text } }));
@@ -681,6 +685,7 @@ export default function App() {
       }
     } catch (reason) {
       clearPending(draftKey);
+      mcpDraft.restore(draftKey, mcpInputs);
       setSessionDraft(draftKey, text, true);
       setSubmitError(draftKey, `新建对话失败：${errorText(reason)}`);
       return;
@@ -709,12 +714,13 @@ export default function App() {
     }, 500);
     try {
       const skill = skillInvocation(text);
-      adopt(await api.createRun(target, skill?.task ?? text, { ...selectedPreferences, skill: skill?.name }));
+      adopt(await api.createRun(target, skill?.task ?? text, { ...selectedPreferences, skill: skill?.name, mcp_context: mcpInputs.length ? mcpInputs : undefined }));
       setLastSubmitted(previous => ({ ...previous, [target]: text }));
     } catch (reason) {
       if (adopted) {
         refreshRuns(target).catch(() => undefined);
       } else {
+        mcpDraft.restore(target, mcpInputs);
         setSessionDraft(target, text, true);
         setSubmitError(target, `发送失败：${errorText(reason)}`);
       }
@@ -886,12 +892,15 @@ export default function App() {
     </div>}
     <Composer
       inputRef={composerInput}
+      hasMCPInput={!answering && mcpDraft.items.length > 0}
+      mcpPicker={!answering && <MCPContextPicker key={draftKey} draft={draft} changeDraft={setDraft} items={mcpDraft.items}
+        changeItems={mcpDraft.change} focus={() => composerInput.current?.focus()} />}
       previousPrompt={previousPrompt}
       value={draft}
       onChange={setDraft}
       onSubmit={() => {
-        const text = draft.trim();
-        if (!text || busy || (!answering && modelBlocked)) return;
+        const text = draft.trim() || (!answering && mcpDraft.items.length ? '请参考附加的 MCP 内容。' : '');
+        if (!text || busy || (!answering && (modelBlocked || mcpTrigger(draft)))) return;
         if (answering) void answer(answering, text);
         else void send(text);
       }}

@@ -196,7 +196,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /v1/stats", s.Stats)
 	}
 	s.mcpRoutes(mux)
-	catalogRoutes(mux)
+	s.catalogRoutes(mux)
 	if s.Doctor != nil {
 		mux.HandleFunc("GET /v1/doctor", s.Doctor)
 	}
@@ -339,6 +339,8 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		ModelID         string `json:"model_id"`
 		ReasoningEffort string `json:"reasoning_effort"`
 		ApprovalMode    string `json:"approval_mode"`
+
+		MCPContext []tools.MCPInput `json:"mcp_context"`
 	}
 	if err := decode(r, &body); err != nil {
 		writeErr(w, err)
@@ -388,7 +390,8 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := agent.RunOptions{
-		ModelID: body.ModelID, Model: selected.Model, FallbackModel: selected.FallbackModel,
+		MCPContext: body.MCPContext,
+		ModelID:    body.ModelID, Model: selected.Model, FallbackModel: selected.FallbackModel,
 		ProviderID: selected.ProviderID, ApprovalMode: body.ApprovalMode, ReasoningEffort: body.ReasoningEffort,
 	}
 	if body.Skill != "" {

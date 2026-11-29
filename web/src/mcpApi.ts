@@ -7,6 +7,8 @@ export type MCPServer = {
   readonly: boolean;
   state: string;
   tools?: string[];
+  resources?: boolean;
+  prompts?: boolean;
   warnings?: string[];
   error?: string;
 };

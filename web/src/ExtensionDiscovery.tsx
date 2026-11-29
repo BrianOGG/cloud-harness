@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { ClawHubReview } from './ClawHubReview';
 import { req } from './api';
 import { Button } from './components/ui/button';
 import { errorText } from './format';
@@ -7,10 +8,9 @@ import { Icon } from './Icon';
 type Entry = { name: string; version: string; description: string; source_url: string };
 type Skill = Entry & { owner: string; slug: string };
 type Server = Entry & { title: string; remotes: string[]; packages: string[]; notes?: string[] };
-type Preview = { files: string[]; content?: string; reason?: string };
 type Page = { items: (Skill | Server)[]; next_cursor?: string };
 type Props = { onClose: () => void } & (
-  { kind: 'skills'; renderImport: (content: string) => ReactNode } |
+  { kind: 'skills'; onDone: (message: string) => void } |
   { kind: 'mcp'; configure: (name: string, url: string) => void; canEdit: boolean }
 );
 
@@ -20,28 +20,6 @@ function title(item: Skill | Server) {
 
 function identity(item: Skill | Server) {
   return 'owner' in item ? item.owner + '/' + item.slug : item.name;
-}
-
-function SkillPreview({ item, renderImport }: {
-  item: Skill; renderImport: (content: string) => ReactNode;
-}) {
-  const [preview, setPreview] = useState<Preview>();
-  const [error, setError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    const params = new URLSearchParams({ owner: item.owner, slug: item.slug, version: item.version });
-    req<Preview>('/v1/catalog/skills/preview?' + params, { signal: controller.signal })
-      .then(result => { if (!controller.signal.aborted) { setPreview(result); setError(''); } })
-      .catch(e => { if (!controller.signal.aborted) setError(errorText(e)); });
-    return () => controller.abort();
-  }, [item, attempt]);
-  if (error) return <div><p role="alert">{error}</p><Button onClick={() => { setError(''); setAttempt(n => n + 1); }}>重试预览</Button></div>;
-  if (!preview) return <p role="status">正在读取版本文件…</p>;
-  if (preview.content) return renderImport(preview.content);
-  return <div><p>{preview.reason || '此版本需要手动安装。'}</p>
-    {!!preview.files.length && <details><summary>版本文件（{preview.files.length}）</summary>
-      <pre>{preview.files.join('\n')}</pre></details>}</div>;
 }
 
 function SourceLink({ url }: { url: string }) {
@@ -92,7 +70,7 @@ export function ExtensionDiscovery(props: Props) {
       <div className="catalog-meta"><span>{identity(item)}</span><span>{item.version}</span><SourceLink url={item.source_url} /></div>
       {item.description && <p>{item.description}</p>}</header>
     {props.kind === 'skills' && 'owner' in item && (item.version
-      ? <SkillPreview item={item} renderImport={props.renderImport} />
+      ? <ClawHubReview origin={item} onDone={props.onDone} />
       : <p>目录未提供可导入的版本，请查看来源。</p>)}
     {props.kind === 'mcp' && 'remotes' in item && <div className="catalog-methods">
       {item.remotes.map(url => <div className="catalog-endpoint" key={url}><code>{url}</code>

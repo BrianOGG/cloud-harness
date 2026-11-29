@@ -15,6 +15,7 @@ import (
 )
 
 type catalogClient struct {
+	workspace  *string
 	httpClient *http.Client
 	cache      *catalogCache
 }
@@ -29,14 +30,19 @@ type catalogCache struct {
 	pages map[string]catalogPage
 }
 
-func catalogRoutes(mux *http.ServeMux) {
+func (s *Server) catalogRoutes(mux *http.ServeMux) {
 	c := catalogClient{
 		httpClient: &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
 		cache: &catalogCache{pages: make(map[string]catalogPage)},
 	}
+	if s.Manager != nil {
+		c.workspace = &s.Manager.Workspace
+	}
+	mux.HandleFunc("POST /v1/catalog/skills/install", c.previewSkill)
 	mux.HandleFunc("GET /v1/catalog/skills", c.searchSkills)
+	mux.HandleFunc("GET /v1/catalog/skills/latest", c.latestSkill)
 	mux.HandleFunc("GET /v1/catalog/skills/preview", c.previewSkill)
 	mux.HandleFunc("GET /v1/catalog/mcp", c.searchMCP)
 }
