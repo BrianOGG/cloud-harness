@@ -132,9 +132,29 @@ function ChangesCard({ runId, onOpen }: { runId: string; onOpen: () => void }) {
 }
 
 function WorkBlock({ turn, events, live, acting, actions, approvalMode }: { turn: TranscriptTurn; events: Record<string, HarnessEvent[]>; live: Record<string, string>; acting: Record<string, boolean>; actions: TurnActions; approvalMode?: string }) {
-  const [open, setOpen] = useState(false);
+  const inProgress = turn.runs.some((run) => !['COMPLETED', 'FAILED', 'CANCELLED'].includes(run.status));
+  const [expansion, setExpansion] = useState({ inProgress, open: inProgress });
+  // Only a lifecycle transition resets the toggle. Live/version refreshes keep
+  // manual choices; finishing also collapses a process opened while running.
+  if (expansion.inProgress !== inProgress) {
+    setExpansion({ inProgress, open: inProgress });
+  }
+  const open = expansion.open;
   const [traces, setTraces] = useState<Record<string, { data?: TraceView; error?: string }>>({});
   const [retry, setRetry] = useState(0);
+  const eventVersions = useRef(new Map<string, number>());
+  const loadEvents = actions.loadEvents;
+  useEffect(() => {
+    if (!open) {
+      eventVersions.current.clear();
+      return;
+    }
+    for (const run of turn.runs) {
+      if (eventVersions.current.get(run.id) === run.version) continue;
+      eventVersions.current.set(run.id, run.version);
+      loadEvents(run);
+    }
+  }, [open, turn.runs, loadEvents]);
   const versions = JSON.stringify(turn.runs.map((run) => [run.id, run.version]));
   useEffect(() => {
     if (!open) return;
@@ -154,10 +174,7 @@ function WorkBlock({ turn, events, live, acting, actions, approvalMode }: { turn
   return (
     <div className={'work ' + (open ? 'open' : '')}>
       <div className="work-status-row">
-        <button type="button" className="work-toggle" aria-expanded={open} onClick={() => {
-          if (!open) turn.runs.forEach((run) => actions.loadEvents(run));
-          setOpen(!open);
-        }}>
+        <button type="button" className="work-toggle" aria-expanded={open} onClick={() => setExpansion({ inProgress, open: !open })}>
           {status !== 'COMPLETED' && status !== 'RUNNING' && <span className={'work-state tone-' + statusTone(status)}><Icon name={status === 'WAITING' ? 'question' : 'alert'} /></span>}
           <span className={'work-summary' + (status === 'RUNNING' ? ' shimmer' : '')} title={turnSummary(turn)}>{workedLabel(turn)}</span><span className="work-caret"><Icon name="right" /></span>
         </button>
