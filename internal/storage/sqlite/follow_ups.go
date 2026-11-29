@@ -1,7 +1,6 @@
 package sqlite
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -9,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -123,68 +121,58 @@ func (db *DB) ChangeFollowUp(ctx context.Context, f storage.FollowUp, cancel boo
 	return got, tx.Commit()
 }
 
-func (db *DB) ConsumeSteering(ctx context.Context, run storage.Run, owner string, lease int64, now time.Time, checkpoint func([]storage.FollowUp) ([]byte, error)) (bool, error) {
+func (db *DB) NextSteering(ctx context.Context, run storage.Run) (*storage.FollowUp, error) {
 	if run.ParentRunID != "" {
-		return false, nil
+		return nil, nil
 	}
-	// Avoid write locks and checkpoint construction on ordinary model calls.
-	var available bool
-	if err := db.sql.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM follow_ups WHERE run_id=? AND status='pending' AND mode='steer')`, run.ID).Scan(&available); err != nil || !available {
-		return false, err
+	f, err := scanFollowUp(db.sql.QueryRowContext(ctx, "SELECT "+followUpColumns+` FROM follow_ups
+ WHERE run_id=? AND session_id=? AND status='pending' AND mode='steer'
+ AND EXISTS(SELECT 1 FROM runs WHERE id=follow_ups.run_id AND status='RUNNING' AND parent_run_id='')
+ ORDER BY seq LIMIT 1`, run.ID, run.SessionID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &f, err
+}
+
+func (db *DB) ConsumeSteering(ctx context.Context, run storage.Run, owner string, lease int64, now time.Time, checked storage.FollowUp, rejection *domain.Error, checkpoint func() ([]byte, error)) (bool, error) {
+	if run.ParentRunID != "" || checked.SessionID != run.SessionID || checked.RunID != run.ID {
+		return false, nil
 	}
 	tx, err := db.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `UPDATE follow_ups SET status='applied',revision=revision+1 WHERE run_id=? AND session_id=? AND status='pending' AND mode='steer'
- AND EXISTS(SELECT 1 FROM runs r JOIN run_leases l ON l.run_id=r.id WHERE r.id=? AND r.status='RUNNING' AND r.parent_run_id='' AND l.owner_id=? AND l.lease_version=? AND l.expires_at>?)
- RETURNING `+followUpColumns+",seq", run.ID, run.SessionID, run.ID, owner, lease, formatTime(now))
+	status, detail := "applied", ""
+	if rejection != nil {
+		status, detail = "failed", rejection.Message
+	}
+	var itemSeq int64
+	err = tx.QueryRowContext(ctx, `UPDATE follow_ups SET status=?,detail=?,revision=revision+1
+ WHERE run_id=? AND session_id=? AND id=? AND revision=? AND content=? AND status='pending' AND mode='steer'
+ AND EXISTS(SELECT 1 FROM runs r JOIN run_leases l ON l.run_id=r.id WHERE r.id=follow_ups.run_id AND r.status='RUNNING' AND r.parent_run_id='' AND l.owner_id=? AND l.lease_version=? AND l.expires_at>?)
+ RETURNING seq`, status, detail, run.ID, run.SessionID, checked.ID, checked.Revision, checked.Content, owner, lease, formatTime(now)).Scan(&itemSeq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	type orderedItem struct {
-		item storage.FollowUp
-		seq  int64
+	if rejection != nil {
+		return true, tx.Commit()
 	}
-	var applied []orderedItem
-	for rows.Next() {
-		var row orderedItem
-		row.item, err = scanFollowUp(rows, &row.seq)
-		if err != nil {
-			_ = rows.Close()
-			return false, err
-		}
-		applied = append(applied, row)
+	message := storage.Message{
+		ID: fmt.Sprintf("msg_steer_%020d", itemSeq), SessionID: run.SessionID, RunID: run.ID, TurnID: run.TurnID,
+		Role: "user", Source: "follow_up", Kind: "steer", Status: "recorded", Content: checked.Content, CreatedAt: now,
 	}
-	if err := rows.Close(); err != nil {
+	if err := insertMessage(ctx, tx, message); err != nil {
 		return false, err
 	}
-	if err := rows.Err(); err != nil {
+	if err := appendSteeringHistory(ctx, tx, run, checked.Content); err != nil {
 		return false, err
 	}
-	if len(applied) == 0 {
-		return false, nil
-	}
-	// SQLite does not guarantee the order of RETURNING.
-	slices.SortFunc(applied, func(a, b orderedItem) int { return cmp.Compare(a.seq, b.seq) })
-	items := make([]storage.FollowUp, 0, len(applied))
-	ids := make([]string, 0, len(applied))
-	for _, row := range applied {
-		message := storage.Message{
-			ID: fmt.Sprintf("msg_steer_%020d", row.seq), SessionID: run.SessionID, RunID: run.ID, TurnID: run.TurnID,
-			Role: "user", Source: "follow_up", Kind: "steer", Status: "recorded", Content: row.item.Content, CreatedAt: now,
-		}
-		if err := insertMessage(ctx, tx, message); err != nil {
-			return false, err
-		}
-		items = append(items, row.item)
-		ids = append(ids, row.item.ID)
-	}
-	if err := appendSteeringHistory(ctx, tx, run, items); err != nil {
-		return false, err
-	}
-	payload, err := json.Marshal(map[string][]string{"follow_up_ids": ids})
+	payload, err := json.Marshal(map[string][]string{"follow_up_ids": {checked.ID}})
 	if err != nil {
 		return false, err
 	}
@@ -192,7 +180,7 @@ func (db *DB) ConsumeSteering(ctx context.Context, run storage.Run, owner string
 	if err != nil {
 		return false, err
 	}
-	raw, err := checkpoint(items)
+	raw, err := checkpoint()
 	if err != nil {
 		return false, err
 	}
@@ -209,7 +197,7 @@ func (db *DB) ConsumeSteering(ctx context.Context, run storage.Run, owner string
 }
 
 // History retrieval and compaction carry earlier user turns from history_docs.
-func appendSteeringHistory(ctx context.Context, tx *sql.Tx, run storage.Run, items []storage.FollowUp) error {
+func appendSteeringHistory(ctx context.Context, tx *sql.Tx, run storage.Run, content string) error {
 	var prior string
 	err := tx.QueryRowContext(ctx, "SELECT raw_text FROM history_docs WHERE source_id=? AND session_id=?", run.TurnID, run.SessionID).Scan(&prior)
 	// Retention can remove the original document.
@@ -219,16 +207,11 @@ func appendSteeringHistory(ctx context.Context, tx *sql.Tx, run storage.Run, ite
 	if err != nil {
 		return err
 	}
-	var text strings.Builder
-	text.WriteString(prior)
-	for _, item := range items {
-		text.WriteString("\n\n")
-		text.WriteString(item.Content)
-	}
-	if _, err := tx.ExecContext(ctx, "UPDATE history_docs SET raw_text=? WHERE source_id=?", text.String(), run.TurnID); err != nil {
+	text := prior + "\n\n" + content
+	if _, err := tx.ExecContext(ctx, "UPDATE history_docs SET raw_text=? WHERE source_id=?", text, run.TurnID); err != nil {
 		return err
 	}
-	return replaceIndex(ctx, tx, run.TurnID, run.SessionID, text.String())
+	return replaceIndex(ctx, tx, run.TurnID, run.SessionID, text)
 }
 
 const sessionApprovalMode = `COALESCE((SELECT approval_mode FROM session_preferences p WHERE p.session_id=follow_ups.session_id),'ask')`

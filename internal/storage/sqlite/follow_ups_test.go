@@ -194,11 +194,18 @@ func TestConsumeSteeringRequiresLeaseAndAtomicCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	fail := errors.New("invalid snapshot")
-	callback := func([]storage.FollowUp) ([]byte, error) { return nil, fail }
-	if used, err := db.ConsumeSteering(ctx, root, "wrong", lease.LeaseVersion, now, callback); err != nil || used {
+	checked, err := db.NextSteering(ctx, root)
+	if err != nil || checked == nil {
+		t.Fatalf("read steering: %+v %v", checked, err)
+	}
+	callback := func() ([]byte, error) { return nil, fail }
+	if used, err := db.ConsumeSteering(ctx, root, "wrong", lease.LeaseVersion, now, *checked, nil, callback); err != nil || used {
 		t.Fatalf("stale lease: %t %v", used, err)
 	}
-	if _, err := db.ConsumeSteering(ctx, root, "owner", lease.LeaseVersion, now, callback); !errors.Is(err, fail) {
+	if used, err := db.ConsumeSteering(ctx, root, "owner", lease.LeaseVersion, now.Add(time.Minute), *checked, domain.E("hook_blocked", "rejected"), nil); err != nil || used {
+		t.Fatalf("expired lease rejected a pending item: %t %v", used, err)
+	}
+	if _, err := db.ConsumeSteering(ctx, root, "owner", lease.LeaseVersion, now, *checked, nil, callback); !errors.Is(err, fail) {
 		t.Fatal(err)
 	}
 	rows, err := db.ListFollowUps(ctx, root.SessionID)

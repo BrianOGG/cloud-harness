@@ -5,9 +5,11 @@ import (
 	"errors"
 	"log"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/hooks"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	workspacesnapshot "github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
@@ -17,18 +19,42 @@ import (
 // The transaction commits the user messages and the checkpoint containing
 // them together. A resumed run can never lose or double-inject a consumed item.
 func (m *Manager) applySteering(ctx context.Context, run storage.Run, lease int64, messages *[]provider.Message, st *loopState) (bool, error) {
-	var next []provider.Message
-	consumed, err := m.Store.ConsumeSteering(ctx, run, m.owner(), lease, m.now(), func(items []storage.FollowUp) ([]byte, error) {
-		next = append([]provider.Message(nil), (*messages)...)
-		for _, item := range items {
-			next = append(next, provider.Message{Role: "user", Content: item.Content})
+	applied := false
+	for {
+		item, err := m.Store.NextSteering(ctx, run)
+		if err != nil || item == nil {
+			return applied, err
 		}
-		return marshalCheckpoint(next, nil, "", st)
-	})
-	if err == nil && consumed {
-		*messages = next
+		if err := m.Store.RequireLease(ctx, run.ID, m.owner(), lease, m.now()); err != nil {
+			return applied, err
+		}
+		if st == nil || st.hooks == nil || st.hooks.Config == nil {
+			return applied, errors.New("missing run hooks for steering")
+		}
+		// The loop heartbeats during the hook. Run it outside the transaction:
+		// the hook recorder writes audit events and the user can still edit.
+		var rejection *domain.Error
+		if err := m.lifecycleHook(ctx, run, st.hooks, hooks.Input{Point: hooks.UserPromptSubmit, Prompt: item.Content}); err != nil {
+			if !domain.IsCode(err, "hook_blocked") {
+				return applied, err
+			}
+			rejection = asDomain(err)
+		}
+		var next []provider.Message
+		committed, err := m.Store.ConsumeSteering(ctx, run, m.owner(), lease, m.now(), *item, rejection, func() ([]byte, error) {
+			next = append(slices.Clone(*messages), provider.Message{Role: "user", Content: item.Content})
+			return marshalCheckpoint(next, nil, "", st)
+		})
+		if err != nil {
+			return applied, err
+		}
+		if committed && rejection == nil {
+			*messages = next
+			applied = true
+		}
+		// A concurrent edit or cancellation invalidates this decision. Read the
+		// current queue head before moving past the model boundary.
 	}
-	return consumed, err
 }
 
 func (m *Manager) followUpScope() (string, error) {

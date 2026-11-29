@@ -3,6 +3,8 @@ package storage
 import (
 	"context"
 	"time"
+
+	"github.com/BrianOGG/cloud-harness/internal/domain"
 )
 
 // FollowUp is an operator's input pinned to one root run. IDs are supplied
@@ -29,9 +31,10 @@ type FollowUpStore interface {
 	SubmitFollowUp(ctx context.Context, f FollowUp, workspace string, worktree bool) (FollowUp, error)
 	ListFollowUps(ctx context.Context, sessionID string) ([]FollowUp, error)
 	ChangeFollowUp(ctx context.Context, f FollowUp, cancel bool) (FollowUp, error)
-	// The checkpoint callback serializes the new model history inside the same
-	// transaction that consumes the inputs and projects them into the transcript.
-	ConsumeSteering(ctx context.Context, run Run, owner string, lease int64, now time.Time, checkpoint func([]FollowUp) ([]byte, error)) (bool, error)
+	NextSteering(ctx context.Context, run Run) (*FollowUp, error)
+	// Commit the hook decision only if the same revision is still pending under
+	// the active lease. Rejected items get a detail and no model checkpoint.
+	ConsumeSteering(ctx context.Context, run Run, owner string, lease int64, now time.Time, checked FollowUp, rejection *domain.Error, checkpoint func() ([]byte, error)) (bool, error)
 	ClaimNextTurn(ctx context.Context, workspace string, worktree bool, now, until time.Time) (*FollowUpClaim, error)
 	CreateQueuedRun(ctx context.Context, claim FollowUpClaim, turn Turn, run Run) error
 	ReleaseNextTurn(ctx context.Context, claim FollowUpClaim, status, detail string) error

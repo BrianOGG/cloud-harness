@@ -9,8 +9,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/hooks"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
@@ -129,6 +131,113 @@ func TestFollowUpSteeringSupersedesUndispatchedCallAndRespectsBudget(t *testing.
 	}
 	if seen != 1 {
 		t.Fatalf("transcript steering count: %d", seen)
+	}
+}
+
+// Interleave two ordinary user changes immediately after preflight, before
+// the real SQLite commit. This fixes the ordering without a timing assumption.
+type changeBeforeSteeringCommit struct{ storage.Store }
+
+func (s changeBeforeSteeringCommit) ConsumeSteering(ctx context.Context, run storage.Run, owner string, lease int64, now time.Time, checked storage.FollowUp, rejection *domain.Error, checkpoint func() ([]byte, error)) (bool, error) {
+	if checked.Revision == 1 && (checked.ID == "edit" || checked.ID == "revoke") {
+		change := checked
+		change.Content = "deniededit"
+		if _, err := s.ChangeFollowUp(ctx, change, checked.ID == "revoke"); err != nil {
+			return false, err
+		}
+	}
+	return s.Store.ConsumeSteering(ctx, run, owner, lease, now, checked, rejection, checkpoint)
+}
+
+func TestFollowUpSteeringUsesPinnedPromptHookOnExactRevision(t *testing.T) {
+	ctx := t.Context()
+	p := &followUpProvider{entered: make(chan struct{}), release: make(chan struct{})}
+	m, session := backgroundManager(t, p)
+	m.Store = changeBeforeSteeringCommit{m.Store}
+	m.SkipPlanner = true
+	putAgentHooks(t, m.Workspace, map[hooks.Point][]hooks.Action{hooks.UserPromptSubmit: {{Type: "starlark", Script: `def main():
+    prompt = broker.invoke("hook.input", {})["data"]["prompt"]
+    if prompt.startswith("denied"):
+        return {"exit_code": 2, "stderr": "steering rejected"}
+    if prompt == "acceptedsteer":
+        return {"exit_code": 1, "stderr": "steering warning"}
+    return {"exit_code": 0}
+`}}}, false)
+	ex, err := m.StartMessage(ctx, session.ID, "initial", RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-p.entered
+	// A later change to workspace hooks cannot weaken this run's snapshot.
+	putAgentHooks(t, m.Workspace, nil, false)
+	for _, f := range []storage.FollowUp{
+		{ID: "direct", Content: "denieddirect"},
+		{ID: "edit", Content: "allowedold"},
+		{ID: "revoke", Content: "revokedtext"},
+		{ID: "accept", Content: "acceptedsteer"},
+	} {
+		f.RunID, f.SessionID, f.Mode = ex.Run.ID, session.ID, "steer"
+		if _, err := m.SubmitFollowUp(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(p.release)
+	done, err := ex.Wait(ctx)
+	if err != nil || done.Status != domain.RunCompleted || len(p.mock.Requests) != 2 {
+		t.Fatalf("steered run: %+v requests=%d err=%v", done, len(p.mock.Requests), err)
+	}
+	rows, err := m.Store.ListFollowUps(ctx, session.ID)
+	if err != nil || len(rows) != 4 || rows[0].Status != "failed" || rows[1].Status != "failed" || rows[1].Revision != 3 ||
+		rows[2].Status != "cancelled" || rows[3].Status != "applied" {
+		t.Fatalf("steering decisions: %+v %v", rows, err)
+	}
+	for _, row := range rows[:2] {
+		if !strings.Contains(row.Detail, "steering rejected") {
+			t.Fatalf("missing hook rejection: %+v", row)
+		}
+	}
+	blocked, warned := 0, 0
+	for _, event := range hookEvents(t, m.Store, done.ID) {
+		if event.Point == hooks.UserPromptSubmit && event.Blocked {
+			blocked++
+		}
+		if event.Point == hooks.UserPromptSubmit && event.Warning {
+			warned++
+		}
+	}
+	if blocked != 2 || warned != 1 {
+		t.Fatalf("prompt hook audit: blocked=%d warned=%d", blocked, warned)
+	}
+	page, err := m.Store.ListMessages(ctx, session.ID, nil, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var steers []string
+	for _, msg := range page.Messages {
+		if msg.Kind == "steer" {
+			steers = append(steers, msg.Content)
+		}
+	}
+	if len(steers) != 1 || steers[0] != "acceptedsteer" {
+		t.Fatalf("transcript: %v", steers)
+	}
+	snap, err := m.loadCheckpoint(ctx, done.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := m.Store.GetHistory(ctx, done.TurnID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, projection := range []string{string(must(t, p.mock.Requests)), string(must(t, snap.Messages)), history.RawText} {
+		if !strings.Contains(projection, "acceptedsteer") {
+			t.Fatalf("accepted steering missing: %s", projection)
+		}
+		for _, excluded := range []string{"denieddirect", "allowedold", "deniededit", "revokedtext"} {
+			if strings.Contains(projection, excluded) {
+				t.Fatalf("unchecked or rejected content reached model history: %s", excluded)
+			}
+		}
 	}
 }
 
