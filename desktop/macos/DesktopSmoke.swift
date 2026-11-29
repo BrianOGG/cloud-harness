@@ -32,8 +32,19 @@ enum DesktopSmoke {
             const main = document.querySelector('#root main');
             if (!main || !reads.has('/v1/sessions')) return 'chat';
             if (step === 0 && main.querySelector('.welcome .composer textarea')) {
-                const theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-                if (document.documentElement.dataset.theme !== theme || (requestedTheme && theme !== requestedTheme)) return 'appearance';
+                const theme = document.documentElement.dataset.theme;
+                if (requestedTheme && requestedTheme !== theme) {
+                    // A saved Web preference or WebKit's system preference may differ
+                    // from the AppKit test window. Use the app's own theme control.
+                    navigate([requestedTheme === 'dark' ? '切换到深色' : '切换到浅色']);
+                    return 'appearance';
+                }
+                if (requestedTheme) {
+                    const dark = requestedTheme === 'dark';
+                    const background = selector => getComputedStyle(document.querySelector(selector)).backgroundColor;
+                    if (background('.sidebar') !== (dark ? 'rgb(23, 23, 23)' : 'rgb(249, 249, 249)') ||
+                        background('.app') !== (dark ? 'rgb(33, 33, 33)' : 'rgb(255, 255, 255)')) return 'appearance';
+                }
                 if (!capture('01-new-chat')) return 'capture:01-new-chat';
                 const input = main.querySelector('.composer textarea');
                 input.focus();
