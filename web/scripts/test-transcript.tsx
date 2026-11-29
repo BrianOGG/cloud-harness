@@ -88,7 +88,8 @@ try {
     const copy = '.turn-final .copy-action > button';
     async function show(answer: string) {
       await render(history([{ ...base, final_answer: answer }], [input]));
-      assert.equal(container.querySelectorAll('.turn-final button').length, 1);
+      assert.equal(container.querySelectorAll('.turn-final .markdown button').length, 0);
+      assert.equal(container.querySelectorAll('.turn-final .copy-action > button').length, 1);
       await click(copy);
     }
     try {
@@ -99,7 +100,8 @@ try {
         ['https://example.com/help', '_blank'], ['mailto:hello@example.com', '_blank'],
       ]);
       assert.equal(reply.querySelectorAll('[data-copy-path]').length, 3);
-      assert.equal(reply.querySelectorAll('button').length, 1);
+      assert.equal(reply.querySelectorAll('.markdown button').length, 0);
+      assert.equal(reply.querySelectorAll('.copy-action > button').length, 1);
       await click(copy);
       await click('.turn-final .copy-options button:nth-child(2)');
       assert.deepEqual(clipboard.splice(0), ['docs/README.md#usage']);
@@ -156,7 +158,8 @@ try {
     assert.equal(container.querySelectorAll('.history-fact, .turn-process, .wait-card, .past-runs').length, 0);
     assert.equal(container.textContent?.includes(intermediate.content), false);
     assert.equal(container.textContent?.includes(child.final_answer!), false);
-    assert.equal(container.querySelector('.work-toggle')?.textContent, '工作已完成 · 2 次工具调用');
+    assert.equal(container.querySelector('.work-toggle')?.textContent, '已工作 1s');
+    assert.equal(container.querySelector('.work-summary')?.getAttribute('title'), '工作已完成 · 2 次工具调用');
     await click('.work-toggle');
     assert.deepEqual([...container.querySelectorAll('.turn-process [data-message-id]')].map((node) => node.getAttribute('data-message-id')), [...audit.slice(1), childRecord].map((row) => row.id));
     assert.match(container.textContent!, /policy.decided/);

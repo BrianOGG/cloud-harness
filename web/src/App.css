@@ -648,3 +648,37 @@ dialog:not(.sidebar, .inspector)::backdrop { background: rgb(0 0 0 / 28%); }
 }
 .send .icon { width: 20px; height: 20px; }
 .send.stop .icon { width: 16px; height: 16px; }
+/* Thread turn, after the reference: worked line, step list, answer, changes card, action row. */
+.work-toggle { gap: 4px; }
+.work-toggle .work-caret .icon { width: 16px; height: 16px; }
+.work-summary.shimmer { color: transparent; }
+.turn-process { margin: 0 0 4px; padding: 2px 0 2px 14px; border-inline-start: 1px solid var(--line-2); color: var(--text-3); font-size: 13.5px; animation: stepIn 300ms var(--ease-out); }
+.process-run { margin-top: 0; }
+.process-run + .process-run { margin-top: 12px; }
+.process-run h3 { display: none; }
+.process-run + .process-run h3, .process-run:not(:only-of-type) h3 { display: block; font-weight: 500; font-size: 12.5px; }
+.work-list { display: flex; flex-direction: column; gap: 7px; margin: 0 0 6px; padding: 0; border: 0; }
+.work-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13.5px; color: var(--text-3); }
+.work-row b { flex: none; font-weight: 500; color: var(--text-2); }
+.work-row span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--mono); font-size: 12.5px; }
+.work-row em { flex: none; font-style: normal; font-size: 12px; }
+.work-row em.tone-fail { color: var(--red); }
+.process-call, .process-event-log, .process-note { font-size: 12.5px; color: var(--text-3); }
+.process-call > summary code { font-family: var(--mono); }
+.turn-final .markdown { display: flex; flex-direction: column; gap: 14px; }
+.turn-final .markdown > * { margin: 0; }
+.turn-final .markdown :is(code):not(pre code) { font-family: var(--mono); font-size: .9em; padding: 1px 5px; border-radius: 6px; background: var(--bg-hover); }
+.actions { flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.actions .icon-button, .actions .copy-action > .icon-button { width: 30px; height: 30px; border-radius: 8px; color: var(--text-3); }
+.actions .icon-button .icon { width: 17px; height: 17px; }
+.actions .memory-promotion { display: contents; }
+.actions > form, .actions .memory-form { flex-basis: 100%; }
+.turn-final > .changes { margin-top: 12px; }
+.turn-final > .wait-actions { margin-top: 10px; }
+.changes .icon { width: 18px; height: 18px; color: var(--text-3); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.process-audit { margin-top: 6px; font-size: 12.5px; color: var(--text-3); }
+.process-audit > summary { cursor: pointer; list-style: none; }
+.process-audit > summary::-webkit-details-marker { display: none; }
+.process-audit > summary:hover { color: var(--text-2); }
+.process-audit[open] > summary { margin-bottom: 6px; }

@@ -100,7 +100,7 @@ enum DesktopSmoke {
             }
             if (step === 'reply') {
                 const reply = main.querySelector('.turn-final');
-                const complete = main.textContent.includes('工作已完成');
+                const complete = /已工作|工作已完成/.test(main.textContent);
                 if (!reply?.textContent.includes('Mock answer: ' + prompt) || !complete) return 'chat';
                 if (!capture('02-chat-completed')) return 'capture:02-chat-completed';
                 console.log('Desktop smoke: editable composer submitted; completed mock reply matched exactly');

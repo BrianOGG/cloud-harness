@@ -1,11 +1,13 @@
 import {
-  Activity, ArrowRight, ArrowUp, Blocks, Check, ChevronDown, ChevronLeft, ChevronRight,
+  Activity, ArrowRight, Bookmark, File, ArrowUp, Blocks, Check, ChevronDown, ChevronLeft, ChevronRight,
   CircleHelp, Copy, Cpu, DollarSign, Eye, FileText, FolderPen, GitBranch, ImagePlus, ListChecks, Paperclip, LoaderCircle, Moon, PanelLeft, Plug,
   PanelRight, Plus, RefreshCw, Search, Settings, ShieldCheck, Sigma, Sparkles, Square,
   SquarePen, Sun, Terminal, TriangleAlert, Wrench, X, Zap,
 } from 'lucide-react';
 
 const icons = {
+  file: File,
+  bookmark: Bookmark,
   attach: Paperclip,
   image: ImagePlus,
   plan: ListChecks,

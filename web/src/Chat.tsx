@@ -11,7 +11,7 @@ import { MessageList } from './MessageList';
 import { ConfirmMemory } from './ProjectMemory';
 import { FollowUpPanel, type FollowUpContext, type FollowUpHandle } from './FollowUpPanel';
 import { SkillInput } from './SkillInput';
-import { turnSummary } from './transcript';
+import { turnSummary, workedLabel } from './transcript';
 import type { TranscriptTurn } from './transcript';
 import { budgetExtension } from './budget';
 import { actionLabels, errorText, isActive, statusName, statusTone } from './format';
@@ -20,6 +20,7 @@ import { RunEventStatus } from './RunEventStatus';
 import { Markdown } from './Markdown';
 import { buildWork } from './timeline';
 import type { WorkItem } from './timeline';
+import { runChanges } from './runChangesApi';
 
 import { ContextInput, ContextMenu, ReferenceChips } from './ComposerContext';
 import { hasReferences, type DraftContext } from './composerAttachments';
@@ -34,35 +35,85 @@ export interface TurnActions {
   loadEvents: (run: RunView) => void;
 }
 
-function WorkRow({ item }: { item: WorkItem }) {
+type ToolCall = { id: string; name: string; arguments?: unknown };
+
+const toolVerbs: [RegExp, string][] = [
+  [/read|view|cat|open/i, '读取'],
+  [/write|edit|patch|create|replace|delete|restore/i, '编辑'],
+  [/search|grep|glob|find|list|ls/i, '搜索'],
+  [/run|exec|shell|bash|command|terminal|script|program/i, '运行'],
+  [/delegate|task|agent/i, '委派'],
+  [/fetch|http|web|browse/i, '访问'],
+];
+
+function toolDetail(call: ToolCall | undefined) {
+  const input = call?.arguments;
+  if (!input || typeof input !== 'object') return '';
+  const fields = input as Record<string, unknown>;
+  for (const key of ['command', 'path', 'file', 'pattern', 'query', 'url', 'name']) {
+    if (typeof fields[key] === 'string' && fields[key]) return fields[key] as string;
+  }
+  return '';
+}
+
+// Rows follow the reference step list: a short verb, then a monospaced detail.
+function WorkRow({ item, call }: { item: WorkItem; call?: ToolCall }) {
   if (item.kind === 'model') {
-    return (
-      <li className="work-row">
-        <span className="work-icon"><Icon name="spark" size={14} /></span>
-        <span className="work-label">{actionLabels[item.action] || item.action || '模型响应'}</span>
-        <span className="work-meta">{item.inputTokens + item.outputTokens} tokens · {item.latencyMs} ms</span>
-      </li>
-    );
+    return <li className="work-row"><b>{actionLabels[item.action] || item.action || '思考'}</b><span>{item.inputTokens + item.outputTokens} tokens · {item.latencyMs} ms</span></li>;
   }
   if (item.kind === 'tool') {
-    return (
-      <li className="work-row">
-        <span className="work-icon"><Icon name="tool" size={14} /></span>
-        <code className="work-tool">{item.name || '未知工具'}</code>
-        <span className={`chip tone-${statusTone(item.status)}`}>{statusName(item.status)}</span>
-      </li>
-    );
+    const name = item.name || '未知工具';
+    const detail = toolDetail(call);
+    const done = ['COMPLETED', 'SUCCEEDED', 'OK'].includes(item.status);
+    return <li className="work-row" title={name}>
+      <b>{toolVerbs.find(([pattern]) => pattern.test(name))?.[1] || '调用'}</b>
+      <span>{detail ? name + ' ' + detail : name}</span>
+      {!done && <em className={'tone-' + statusTone(item.status)}>{statusName(item.status)}</em>}
+    </li>;
   }
   if (item.kind === 'child') {
-    return (
-      <li className="work-row">
-        <span className="work-icon"><Icon name="branch" size={14} /></span>
-        <span className="work-label">子任务{item.agent ? ` · ${item.agent}` : ''}</span>
-        <span className={`chip tone-${statusTone(item.status)}`}>{statusName(item.status)}</span>
-      </li>
-    );
+    return <li className="work-row"><b>委派</b><span>{item.agent || '子任务'}</span><em className={'tone-' + statusTone(item.status)}>{statusName(item.status)}</em></li>;
   }
-  return <li className="work-row"><span className="work-icon"><Icon name="right" size={14} /></span><span className="work-label">{item.label}</span></li>;
+  return <li className="work-row"><b>{item.label}</b></li>;
+}
+
+const changeCache = new Map<string, Promise<{ files: number; add: number; del: number } | null>>();
+
+function changeStats(id: string) {
+  let known = changeCache.get(id);
+  if (!known) {
+    const signal = new AbortController().signal;
+    known = runChanges.list(id, signal).then(async (list) => {
+      const files = list.batches.flatMap((batch) => batch.files.map((file) => ({ before: batch.before, after: batch.after, path: file.path })));
+      if (!files.length) return null;
+      let add = 0, del = 0;
+      for (const file of files.slice(0, 20)) {
+        const patch = await runChanges.diff(id, file, signal).catch(() => null);
+        for (const line of patch?.diff.split('\n') || []) {
+          if (line.startsWith('+') && !line.startsWith('+++')) add += 1;
+          else if (line.startsWith('-') && !line.startsWith('---')) del += 1;
+        }
+      }
+      return { files: new Set(files.map((file) => file.path)).size, add, del };
+    }).catch(() => { changeCache.delete(id); return null; });
+    changeCache.set(id, known);
+  }
+  return known;
+}
+
+// The reference "N files changed +a -d · Review" card; opens the run's changes.
+function ChangesCard({ runId, onOpen }: { runId: string; onOpen: () => void }) {
+  const [stats, setStats] = useState<{ files: number; add: number; del: number } | null>(null);
+  useEffect(() => {
+    let current = true;
+    void changeStats(runId).then((value) => { if (current) setStats(value); });
+    return () => { current = false; };
+  }, [runId]);
+  if (!stats) return null;
+  return <button type="button" className="changes" onClick={onOpen}>
+    <Icon name="file" size={18} /><span>{stats.files} 个文件已更改</span>
+    <span className="plus-n">+{stats.add}</span><span className="minus-n">-{stats.del}</span><span className="pill">审查</span>
+  </button>;
 }
 
 function WorkBlock({ turn, events, live, acting, actions, approvalMode }: { turn: TranscriptTurn; events: Record<string, HarnessEvent[]>; live: Record<string, string>; acting: Record<string, boolean>; actions: TurnActions; approvalMode?: string }) {
@@ -92,42 +143,53 @@ function WorkBlock({ turn, events, live, acting, actions, approvalMode }: { turn
           if (!open) turn.runs.forEach((run) => actions.loadEvents(run));
           setOpen(!open);
         }}>
-          <span className={'work-state tone-' + statusTone(status)}>
-            {status === 'RUNNING' ? <Icon name="loading" /> : <Icon name={status === 'COMPLETED' ? 'check' : status === 'WAITING' ? 'question' : 'alert'} />}
-          </span>
-          <span className="work-summary">{turnSummary(turn)}</span><span className="work-caret"><Icon name="right" /></span>
+          {status !== 'COMPLETED' && status !== 'RUNNING' && <span className={'work-state tone-' + statusTone(status)}><Icon name={status === 'WAITING' ? 'question' : 'alert'} /></span>}
+          <span className={'work-summary' + (status === 'RUNNING' ? ' shimmer' : '')} title={turnSummary(turn)}>{workedLabel(turn)}</span><span className="work-caret"><Icon name="right" /></span>
         </button>
         {active.filter((run) => approvalMode && run.approval_mode && run.approval_mode !== approvalMode).map((run) => {
           const description = (run.parent_id ? '子任务' : '本轮') + '使用「' + approvalModeLabel(run.approval_mode) + '」，下一轮为「' + approvalModeLabel(approvalMode) + '」。当前选择不会改变本轮。';
           return <span key={run.id} className="mode-difference" role="img" tabIndex={0} title={description} aria-label={description}><Icon name="shield" /><span className="mode-tooltip" aria-hidden="true">{description}</span></span>;
         })}
-        <div className="turn-actions">
+        {active.length > 0 && <div className="turn-actions">
           {primary && <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(primary.id)}><Icon name="panel" size={14} /></button>}
           {active.map((run, index) => {
             const label = run.parent_id ? '取消子任务 ' + (index + 1) : '取消运行';
             return <button key={run.id} type="button" className="icon-button" aria-label={label} title={label} disabled={acting[run.id]} onClick={() => actions.cancel(run.id)}><Icon name="stop" /></button>;
           })}
-        </div>
+        </div>}
       </div>
       {open && <div className="turn-process" aria-label="本轮过程审计">
-        <MessageList messages={turn.process} />
         {turn.runs.map((run, index) => {
           const log = events[run.id] || [];
           const work = buildWork(log);
           const trace = traces[run.id];
           const calls = (trace?.data?.run?.steps || []).flatMap((step) => (step.batches || []).flatMap((batch) => batch.calls || []));
+          const remaining = [...calls];
+          const matchCall = (key: string, name: string) => {
+            const exact = remaining.findIndex((call) => key.endsWith(':' + call.id));
+            const at = exact >= 0 ? exact : remaining.findIndex((call) => call.name === name);
+            return at >= 0 ? remaining.splice(at, 1)[0] : undefined;
+          };
+          const hasAudit = calls.length > 0 || log.length > 0 || Boolean(trace?.error);
           return <section className="process-run" key={run.id}>
             <h3>{run.parent_id ? '子任务 ' + (index + 1) : '本轮'} · {statusName(run.status)}</h3>
-            {work.items.length > 0 && <ul className="work-list">{work.items.map((item) => <WorkRow key={item.kind + '-' + item.seq + '-' + (item.kind === 'tool' ? item.key : '')} item={item} />)}</ul>}
+            {work.items.length > 0 && <ol className="work-list">{work.items.map((item) => <WorkRow key={item.kind + '-' + item.seq + '-' + (item.kind === 'tool' ? item.key : '')} item={item} call={item.kind === 'tool' ? matchCall(item.key, item.name) : undefined} />)}</ol>}
             {run.status === 'RUNNING' && live[run.id] && <div className="live-draft"><strong>实时草稿（非最终答复）</strong><div className="streaming"><Markdown text={live[run.id]} /></div></div>}
             {trace?.error && <p className="history-error" role="alert">工具明细加载失败：{trace.error}<Button type="button" variant="ghost" onClick={() => setRetry((value) => value + 1)}>重试工具明细</Button></p>}
-            {!trace && <p className="process-note" role="status">正在加载工具参数与结果…</p>}
-            {calls.map((call) => <details className="process-call" key={call.id}><summary><code>{call.name}</code> · {statusName(call.status)}</summary><p className="process-note">调用 {call.id}</p>{call.arguments !== undefined && <><strong>参数</strong><pre>{JSON.stringify(call.arguments, null, 2)}</pre></>}{call.result !== undefined && <><strong>结果</strong><pre>{JSON.stringify(call.result, null, 2)}</pre></>}</details>)}
-            {log.length > 0 && <details className="process-event-log"><summary>事件 · {log.length} 条</summary><ol>{log.map((event) => <li key={event.seq}><code>#{event.seq} {event.type}</code><pre>{event.data}</pre></li>)}</ol></details>}
-            <RunEventStatus run={run} count={log.length} retry={() => actions.loadEvents(run)} />
+            {!trace && !work.items.length && <p className="process-note" role="status">正在加载工具参数与结果…</p>}
+            {hasAudit && <details className="process-audit">
+              <summary>明细{calls.length ? ' · ' + calls.length + ' 次调用' : ''}{log.length ? ' · ' + log.length + ' 条事件' : ''}</summary>
+              {calls.map((call) => <details className="process-call" key={call.id}><summary><code>{call.name}</code> · {statusName(call.status)}</summary><p className="process-note">调用 {call.id}</p>{call.arguments !== undefined && <><strong>参数</strong><pre>{JSON.stringify(call.arguments, null, 2)}</pre></>}{call.result !== undefined && <><strong>结果</strong><pre>{JSON.stringify(call.result, null, 2)}</pre></>}</details>)}
+              {log.length > 0 && <details className="process-event-log"><summary>事件 · {log.length} 条</summary><ol>{log.map((event) => <li key={event.seq}><code>#{event.seq} {event.type}</code><pre>{event.data}</pre></li>)}</ol></details>}
+              <RunEventStatus run={run} count={log.length} retry={() => actions.loadEvents(run)} />
+            </details>}
             {run.id !== primary?.id && <Button type="button" variant="ghost" onClick={() => actions.inspect(run.id)}><Icon name="panel" size={14} /><span>子任务详情</span></Button>}
           </section>;
         })}
+        {turn.process.length > 0 && <details className="process-audit">
+          <summary>过程记录 · {turn.process.length} 条</summary>
+          <MessageList messages={turn.process} />
+        </details>}
       </div>}
     </div>
   );
@@ -232,11 +294,19 @@ export function Turn({ turn, events, live, acting, actions, approvalMode }: {
       <MessageList messages={turn.conversation} />
       <div className="assistant">
         <WorkBlock turn={turn} events={events} live={live} acting={acting} actions={actions} approvalMode={approvalMode} />
-        {turn.finalAnswer && <div className="turn-final" aria-label="Harness 最终答复"><Markdown text={turn.finalAnswer} copyReply /></div>}
-        {root?.plan_mode && <div className="wait-actions"><span className="process-note">只读计划</span>
-          {root.status === 'COMPLETED' && turn.finalAnswer && <Button type="button" disabled={!actions.implementPlan} onClick={() => actions.implementPlan?.(root)}>开始实施</Button>}
-        </div>}
-        {turn.finalAnswer && root && <ConfirmMemory sessionId={root.session_id} runId={root.id} />}
+        {turn.finalAnswer && <div className="turn-final" aria-label="Harness 最终答复"><Markdown text={turn.finalAnswer} copyReply
+          beforeActions={<>
+            {root?.plan_mode && <div className="wait-actions"><span className="process-note">只读计划</span>
+              {root.status === 'COMPLETED' && <Button type="button" disabled={!actions.implementPlan} onClick={() => actions.implementPlan?.(root)}>开始实施</Button>}
+            </div>}
+            {root?.status === 'COMPLETED' && !root.plan_mode && <ChangesCard runId={root.id} onOpen={() => actions.inspect(root.id)} />}
+          </>}
+          actions={<>
+            {root && !isActive(root) && <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id)}><Icon name="panel" size={17} /></button>}
+            {root && <ConfirmMemory sessionId={root.session_id} runId={root.id} />}
+          </>} /></div>}
+        {!turn.finalAnswer && root?.plan_mode && <div className="wait-actions"><span className="process-note">只读计划</span></div>}
+        {!turn.finalAnswer && root && !isActive(root) && <div className="actions"><button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id)}><Icon name="panel" size={17} /></button></div>}
         {root?.status === 'FAILED' && <p className="run-error" role="alert">{root.error?.message || root.error?.code || '未生成最终答复，请查看运行详情。'}</p>}
         {turn.runs.filter((run) => run.status === 'WAITING' && ['APPROVAL', 'USER', 'BUDGET', 'RECONCILIATION'].includes(run.wait_reason || '')).map((run) => <section key={run.id} className="current-run" data-run-id={run.id} aria-label={(run.parent_id ? '子任务' : '本轮') + '当前操作'}>
           <WaitCard run={run} acting={Boolean(acting[run.id])} actions={actions} questionVisible={turn.conversation.some((message) => message.run_id === run.id && message.kind === 'question' && message.content === run.question)} />
@@ -251,7 +321,7 @@ export function PendingTurn({ text }: { text: string }) {
     <article className="turn" data-status="SENDING">
       <div className="user-row"><div className="user-bubble">{text}</div></div>
       <div className="assistant">
-        <div className="work" role="status"><div className="work-toggle static"><span className="work-state tone-run"><Icon name="loading" /></span><span className="shimmer">正在发送…</span></div></div>
+        <div className="work" role="status"><div className="work-toggle static"><span className="shimmer">正在发送…</span></div></div>
       </div>
     </article>
   );
