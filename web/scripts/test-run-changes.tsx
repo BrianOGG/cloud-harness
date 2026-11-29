@@ -76,7 +76,7 @@ await test('review, cancel, handle a stale restore, refresh, and confirm the sel
 
 await test('line feedback anchors old/new coordinates and exact whitespace, and keeps the comment on retry', async () => {
   const file = { before: 'snap_1', after: 'snap_2', path: 'demo.ts' };
-  const diff = '@@ -4 +9,2 @@\n-old\n+new\n+extra  \n@@ -40 +82 @@\n-a\n+b\n';
+  const diff = '@@ -4 +9,2 @@\n-old\n+new\n+extra  \n\\ No newline at end of file\n@@ -40 +82 @@\n-a\n+b\n';
   const container = document.getElementById('root')!;
   const root = createRoot(container);
   const messages: string[] = [];
@@ -105,7 +105,7 @@ await test('line feedback anchors old/new coordinates and exact whitespace, and 
     assert.equal(messages[0], messages[1]);
     assert.match(messages[0], /demo\.ts（原文件第 4 行，新文件第 9–10 行）/);
     assert.match(messages[0], /运行：run_A\n快照：snap_1 → snap_2/);
-    assert.ok(messages[0].includes('-old\n+new\n+extra  \n'));
+    assert.ok(messages[0].includes('-old\n+new\n+extra  \n\\ No newline at end of file'));
     assert.equal(container.querySelector('form'), null);
   } finally {
     await act(async () => root.unmount());

@@ -85,7 +85,10 @@ export function ReviewPatch({ diff, file, runId, submit, blocked }: {
     setSaving(true);
     setError('');
     try {
-      await submit(reviewMessage(runId, file, rows.slice(selection[0], selection[1] + 1), comment));
+      let end = selection[1] + 1;
+      // Git's final-newline marker belongs to the preceding source line.
+      if (rows[end]?.text.startsWith('\\ ')) end++;
+      await submit(reviewMessage(runId, file, rows.slice(selection[0], end), comment));
       setComment('');
       setEditing(false);
       setRange(undefined);
