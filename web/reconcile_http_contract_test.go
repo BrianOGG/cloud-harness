@@ -139,16 +139,15 @@ func TestReconciliationDecisionsOverHTTP(t *testing.T) {
 
 func buttonDecision(t *testing.T, source, label string) string {
 	t.Helper()
-	labelIndex := strings.Index(source, ">"+label+"</button>")
+	labelIndex := strings.Index(source, ">"+label+"</Button>")
 	if labelIndex < 0 {
 		t.Fatalf("could not find %q button in Chat.tsx", label)
 	}
-	buttonStart := strings.LastIndex(source[:labelIndex], "<button")
-	buttonEnd := strings.Index(source[labelIndex:], "</button>")
-	if buttonStart < 0 || buttonEnd < 0 {
+	buttonStart := strings.LastIndex(source[:labelIndex], "<Button ")
+	if buttonStart < 0 {
 		t.Fatalf("could not isolate %q button in Chat.tsx", label)
 	}
-	button := source[buttonStart : labelIndex+buttonEnd]
+	button := source[buttonStart:labelIndex]
 	match := regexp.MustCompile(`decision:\s*'([^']+)'`).FindStringSubmatch(button)
 	if len(match) != 2 {
 		t.Fatalf("could not read decision payload from %q button", label)
