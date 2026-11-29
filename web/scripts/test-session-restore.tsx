@@ -18,6 +18,7 @@ const { createRoot } = await import('react-dom/client');
 const { flushSync } = await import('react-dom');
 const { default: App } = await import('../src/App');
 const { api } = await import('../src/api');
+const { runChanges } = await import('../src/runChangesApi');
 
 const key = 'cloud-harness.web-session';
 const id = 'ses_saved';
@@ -160,6 +161,39 @@ try {
     // The remaining question belongs to another run. Even after the target
     // finishes and only B is waiting, this notification must not answer B.
     assert.notEqual(container.querySelector('textarea')?.placeholder, '回答问题…');
+    await unmount();
+  });
+
+  await test('review submits a versioned revision to the original session without consuming its composer draft', async t => {
+    await reset();
+    localStorage.setItem(key, id);
+    Object.assign(dom.window.HTMLDialogElement.prototype, {
+      show() { this.open = true; }, close() { this.open = false; },
+    });
+    const original = { id: 'run_saved', session_id: id, turn_id: 'turn_saved', status: 'COMPLETED', version: 1, final_answer: '完成', budget: {} } as RunView;
+    const revised = { ...original, id: 'run_revised', turn_id: 'turn_revised' };
+    t.mock.method(api, 'listRuns', async () => [original]);
+    t.mock.method(runChanges, 'list', async () => ({ incomplete: false, terminal: true, batches: [
+      { number: 1, before: 's1', after: 's2', files: [{ path: 'menu.ts', status: 'M' }] },
+    ] }));
+    t.mock.method(runChanges, 'diff', async () => ({ truncated: false, diff: '@@ -2 +2 @@\n-before\n+after\n' }));
+    const create = t.mock.method(api, 'createRun', async () => revised);
+    await mount();
+    await enter('.composer textarea', '继续我的草稿');
+    await click('[aria-label="运行详情"]');
+    await click('.changes-file');
+    const comment = [...container.querySelectorAll<HTMLButtonElement>('.changes-detail button')].find(b => b.textContent === '添加行评')!;
+    await act(async () => comment.click());
+    await enter('.line-review textarea', '恢复方向键处理');
+    await click('.line-review button[type=submit]');
+    assert.equal(create.mock.calls.length, 1);
+    const [sessionId, prompt, settings] = create.mock.calls[0].arguments;
+    assert.equal(sessionId, id);
+    assert.match(String(prompt), /menu\.ts（原文件第 2 行）/);
+    assert.match(String(prompt), /恢复方向键处理/);
+    assert.equal((settings as { approval_mode: string }).approval_mode, 'ask');
+    assert.equal(container.querySelector('.inspector-head code')?.textContent, revised.id);
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '继续我的草稿');
     await unmount();
   });
 
