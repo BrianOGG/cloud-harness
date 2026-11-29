@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -21,14 +22,23 @@ func LockCheckout(path string, exclusive bool) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(path, ".git")
 	name := "main"
 	if root, owner, ok := sessionCheckout(path); ok {
-		dir, name = filepath.Join(root, ".git"), owner
-	} else if st, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) || (err == nil && !st.IsDir()) {
+		path, name = root, owner
+	}
+	dir := filepath.Join(path, ".git")
+	st, err := os.Stat(dir)
+	if name == "main" && errors.Is(err, os.ErrNotExist) {
 		return noop, nil
-	} else if err != nil {
+	}
+	if err != nil {
 		return nil, err
+	}
+	if !st.IsDir() {
+		dir, err = canonicalGitDir(context.Background(), path, "--git-dir")
+		if err != nil {
+			return nil, err
+		}
 	}
 	file, err := openCheckoutLock(dir, name)
 	if err != nil {

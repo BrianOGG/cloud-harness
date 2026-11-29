@@ -3,6 +3,7 @@ package worktree
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
@@ -40,5 +41,42 @@ func TestSessionCheckoutLockedAcrossProcesses(t *testing.T) {
 	cmd.Env = append(os.Environ(), "CLOUD_HARNESS_TEST_SESSION_LOCK=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v", out, err)
+	}
+}
+
+func TestSeparateGitDirCheckoutLocksAndRegistration(t *testing.T) {
+	root := testRepo(t)
+	common := filepath.Join(t.TempDir(), "separate git dir")
+	testGit(t, root, "init", "-q", "--separate-git-dir", common)
+	info, err := Create(t.Context(), root, "ses_separate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{root, info.Path} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			unlock, err := LockCheckout(path, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlock()
+			competing, err := LockCheckout(path, true)
+			if err == nil {
+				competing()
+				t.Fatal("exclusive lock acquired while shared lock held")
+			}
+			if !domain.IsCode(err, domain.CodeConflict) {
+				t.Fatal(err)
+			}
+		})
+	}
+	if err := CheckRetained(t.Context(), root, info); err != nil {
+		t.Errorf("registered session checkout: %v", err)
+	}
+	// The forward pointer, branch and common Git dir still match. Change
+	// only the reverse registration and ensure the checkout is rejected.
+	admin := testGit(t, info.Path, "rev-parse", "--absolute-git-dir")
+	write(t, admin, "gitdir", filepath.Join(t.TempDir(), ".git")+"\n")
+	if err := CheckRetained(t.Context(), root, info); err == nil {
+		t.Fatal("accepted a checkout registered to a different path")
 	}
 }

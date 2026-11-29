@@ -43,32 +43,39 @@ func ProjectPath(ctx context.Context, workspace string) (string, error) {
 	return root, nil
 }
 
+func canonicalGitDir(ctx context.Context, dir, flag string) (string, error) {
+	raw, err := git(ctx, dir, nil, "rev-parse", "--path-format=absolute", flag)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(strings.TrimSuffix(string(raw), "\n"))
+}
+
 func linkedProject(ctx context.Context, dir string) string {
-	raw, err := git(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
+	common, err := canonicalGitDir(ctx, dir, "--git-common-dir")
+	if err != nil || !registeredWorktree(ctx, dir, common) {
 		return ""
 	}
-	common, err := filepath.EvalSymlinks(strings.TrimSuffix(string(raw), "\n"))
-	if err != nil {
-		return ""
+	if filepath.Base(common) == ".git" {
+		return filepath.Dir(common)
 	}
-	// A .git file can point anywhere. Require Git's reverse registration in
-	// the actual common directory before sharing that repository's memories.
+	return common
+}
+
+// A .git file can point anywhere. Check the physical checkout path against
+// Git's reverse registration in the expected common directory.
+func registeredWorktree(ctx context.Context, dir, common string) bool {
 	registered, err := git(ctx, dir, nil, "--git-dir="+common, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
-		return ""
+		return false
 	}
 	for _, field := range strings.Split(string(registered), "\x00") {
 		if path, ok := strings.CutPrefix(field, "worktree "); ok {
 			registeredPath, err := filepath.EvalSymlinks(path)
-			if err != nil || registeredPath != dir {
-				continue
+			if err == nil && registeredPath == dir {
+				return true
 			}
-			if filepath.Base(common) == ".git" {
-				return filepath.Dir(common)
-			}
-			return common
 		}
 	}
-	return ""
+	return false
 }

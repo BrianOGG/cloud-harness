@@ -1,7 +1,6 @@
 package worktree
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -61,19 +60,15 @@ func CheckRetained(ctx context.Context, workspace string, info Info) error {
 	if err != nil || actual != filepath.Join(root, ".cloud-harness", "worktrees", info.RunID) {
 		return errors.New("worktree path changed")
 	}
-	mainGit, err := git(ctx, root, nil, "rev-parse", "--absolute-git-dir")
+	mainGit, err := canonicalGitDir(ctx, root, "--git-dir")
 	if err != nil {
 		return err
 	}
-	common, err := git(ctx, actual, nil, "rev-parse", "--git-common-dir")
+	common, err := canonicalGitDir(ctx, actual, "--git-common-dir")
 	if err != nil {
 		return err
 	}
-	commonPath := string(bytes.TrimSpace(common))
-	if !filepath.IsAbs(commonPath) {
-		commonPath = filepath.Join(actual, commonPath)
-	}
-	if filepath.Clean(commonPath) != string(bytes.TrimSpace(mainGit)) || linkedProject(ctx, actual) != root {
+	if common != mainGit || !registeredWorktree(ctx, actual, mainGit) {
 		return errors.New("worktree repository changed")
 	}
 	return nil

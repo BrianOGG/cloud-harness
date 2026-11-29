@@ -94,6 +94,18 @@ func TestSessionWorktreeSecondTurnAndSnapshotRetention(t *testing.T) {
 	}
 }
 
+func TestSessionTurnsWithSeparateGitDir(t *testing.T) {
+	m, _, root := isolationManager(t, &provider.Mock{Responses: []domain.ModelResponse{textOnly("first"), textOnly("second")}})
+	isolationGit(t, root, "init", "-q", "--separate-git-dir", filepath.Join(t.TempDir(), "git metadata"))
+	s := testIsolatedSession(t, m)
+	for _, prompt := range []string{"first", "second"} {
+		run, err := m.RunMessage(t.Context(), s.ID, prompt)
+		if err != nil || run.Status != domain.RunCompleted || run.WorktreePath != s.Worktree.Path || run.WorktreeBaseSHA != s.Worktree.BaseSHA {
+			t.Fatalf("%s turn on separate git dir: %+v %v", prompt, run, err)
+		}
+	}
+}
+
 func TestSessionWorktreeConcurrentDistinctSessions(t *testing.T) {
 	p := newBlockingProvider(nil)
 	m, _, _ := isolationManager(t, p)
