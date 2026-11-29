@@ -29,7 +29,7 @@
   font-synthesis: none;
   font-variant-numeric: tabular-nums;
 }
-:root[data-theme='dark'] { --status-wait: #f0b072; }
+:root[data-theme='dark'] { color-scheme: dark; --status-wait: #f0b072; }
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { min-height: 100%; margin: 0; }

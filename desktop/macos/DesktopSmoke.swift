@@ -79,7 +79,7 @@ enum DesktopSmoke {
                     assertStyle(send, 'opacity', '1');
                     const icon = send.querySelector('svg');
                     if (Number.parseFloat(getComputedStyle(icon).strokeWidth) !== 1.75 ||
-                        icon.getBoundingClientRect().width !== 14) throw new Error('Unexpected send icon metrics');
+                        icon.getBoundingClientRect().width !== 20) throw new Error('Unexpected send icon metrics');
                 }
                 if (!capture('01-new-chat')) return 'capture:01-new-chat';
                 const input = main.querySelector('.composer textarea');
