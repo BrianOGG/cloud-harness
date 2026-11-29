@@ -51,10 +51,11 @@ type Manager struct {
 	System      string
 	Model       string // Empty uses the provider's default model.
 	// ModelRouting overrides process routing settings when set by an embedder.
-	ModelRouting *config.ModelRouting
-	ToolDigest   string
-	Broker       *tools.Broker
-	Workspace    string
+	ModelRouting     *config.ModelRouting
+	ToolDigest       string
+	Broker           *tools.Broker
+	Workspace        string
+	controlWorkspace string
 	// Worktree isolates each new root run at its dispatch HEAD. The store stays
 	// in the caller's workspace; child runs inherit the execution workspace.
 	Worktree bool
@@ -247,7 +248,8 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 			return storage.Run{}, err
 		}
 	}
-	if _, err := m.Store.GetSession(ctx, sessionID); err != nil {
+	session, err := m.Store.GetSession(ctx, sessionID)
+	if err != nil {
 		return storage.Run{}, err
 	}
 	now := m.now()
@@ -257,7 +259,12 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 		Status: domain.RunRunning, Budget: m.budget(), Version: 1,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	executor, err := m.prepareWorktree(ctx, &run)
+	unlock, err := m.lockSessionTurn(ctx, session)
+	if err != nil {
+		return storage.Run{}, err
+	}
+	defer unlock()
+	executor, err := m.prepareWorktree(ctx, &run, session)
 	if err != nil {
 		return storage.Run{}, err
 	}
@@ -307,12 +314,12 @@ func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, m
 	if run.ParentRunID == "" {
 		signalStarted(ctx, run)
 	}
-	policy, err := security.LoadPolicy(m.Workspace)
+	policy, err := m.loadPolicy()
 	if err != nil {
 		result, finishErr := m.finish(ctx, run, domain.EventFatal, "", domain.E(domain.CodeInvalidArgument, err.Error()))
 		return result, errors.Join(err, finishErr)
 	}
-	hookConfig, err := hooks.Load(m.Workspace)
+	hookConfig, err := m.loadHooks()
 	if err != nil {
 		result, finishErr := m.finish(ctx, run, domain.EventFatal, "", domain.E(domain.CodeInvalidArgument, err.Error()))
 		return result, errors.Join(err, finishErr)
@@ -805,6 +812,13 @@ func (m *Manager) Cancel(ctx context.Context, runID string) (storage.Run, error)
 	run, err := m.Store.GetRun(ctx, runID)
 	if err != nil {
 		return storage.Run{}, err
+	}
+	if !active && run.Status == domain.RunWaiting && run.WorktreeOwner() == run.SessionID {
+		unlock, err := m.resumeWorkspace(ctx, run)
+		if err != nil {
+			return run, err
+		}
+		defer unlock()
 	}
 	if run.Status == domain.RunCancelled {
 		if !active {

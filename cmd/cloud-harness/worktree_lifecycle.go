@@ -71,10 +71,17 @@ func reconcileWorktrees(ctx context.Context, root string, runs []storage.Run) ([
 	}
 	entries := map[string]worktree.Entry{}
 	for _, e := range inventory {
+		// Session-owned checkouts have a separate lifecycle.
+		if strings.HasPrefix(e.RunID, "ses_") {
+			continue
+		}
 		entries[e.RunID] = e
 	}
 	rows := make([]worktreeRow, 0, len(inventory)+len(runs))
 	for _, r := range runs {
+		if r.WorktreeOwner() == r.SessionID {
+			continue
+		}
 		// A shared explicit DB may contain bindings for multiple workspaces.
 		if filepath.Dir(r.WorktreePath) != filepath.Join(root, ".cloud-harness", "worktrees") {
 			continue
@@ -176,6 +183,13 @@ func cmdWorktrees(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := runWorktreeContext(true)
 	defer cancel()
 	perform := func() error {
+		if action == "merge" {
+			unlock, err := worktree.LockCheckout(root, true)
+			if err != nil {
+				return err
+			}
+			defer unlock()
+		}
 		if err := worktree.Validate(ctx, root); err != nil {
 			return err
 		}
@@ -313,6 +327,15 @@ func cmdWorktrees(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func sessionMergeOptions(prov provider.Provider, db *sqlite.DB) worktree.MergeOptions {
+	return worktree.MergeOptions{
+		Test: func(ctx context.Context, path string) error {
+			return runWorktreeTests(ctx, path, "go test ./...", io.Discard)
+		},
+		Resolve: worktreeResolverForProvider(prov, db),
+	}
+}
+
 func runWorktreeTests(ctx context.Context, path, command string, output io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -441,6 +464,9 @@ func planWorktreeReclamation(ctx context.Context, workspace, dbPath string, befo
 	}
 	plan := []worktreeReclamation{}
 	for _, e := range inventory {
+		if strings.HasPrefix(e.RunID, "ses_") {
+			continue
+		}
 		r, exists := byID[e.RunID]
 		eligible := !exists && !e.ModifiedAt.IsZero() && e.ModifiedAt.Before(before)
 		if exists {

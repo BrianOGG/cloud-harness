@@ -11,7 +11,6 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/hooks"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
-	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
@@ -64,6 +63,13 @@ func (m *Manager) WaitInfo(ctx context.Context, run storage.Run) (WaitInfo, erro
 	info := WaitInfo{Kind: run.WaitReason}
 	if m == nil || m.Store == nil {
 		return info, nil
+	}
+	if run.WorktreePath != "" && run.WorktreePath != m.Workspace {
+		scoped, err := m.worktreeManager(run)
+		if err != nil {
+			return info, err
+		}
+		return scoped.WaitInfo(ctx, run)
 	}
 	batches, err := m.Store.LoadBatches(ctx, run.ID)
 	if err != nil {
@@ -207,6 +213,13 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 	if err != nil {
 		return storage.Run{}, err
 	}
+	if m.cancelOwner == nil {
+		unlock, err := m.resumeWorkspace(ctx, run)
+		if err != nil {
+			return run, err
+		}
+		defer unlock()
+	}
 	executor, err := m.worktreeManager(run)
 	if err != nil {
 		return run, err
@@ -311,7 +324,7 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 	}
 	hookSnapshot := checkpoint
 	if legacyHooks(hookSnapshot.Hooks) {
-		hookSnapshot.Hooks, err = hooks.Load(m.Workspace)
+		hookSnapshot.Hooks, err = m.loadHooks()
 		if err != nil {
 			return run, err
 		}
@@ -332,7 +345,7 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 	snap := hookSnapshot
 	if snap.Policy == nil {
 		// Checkpoints created before policies existed acquire a snapshot once.
-		snap.Policy, err = security.LoadPolicy(m.Workspace)
+		snap.Policy, err = m.loadPolicy()
 		if err != nil {
 			return storage.Run{}, err
 		}
@@ -688,6 +701,13 @@ func (m *Manager) Recover(ctx context.Context, runID string) (storage.Run, error
 	run, err := m.Store.GetRun(ctx, runID)
 	if err != nil {
 		return storage.Run{}, err
+	}
+	if m.cancelOwner == nil {
+		unlock, err := m.resumeWorkspace(ctx, run)
+		if err != nil {
+			return run, err
+		}
+		defer unlock()
 	}
 	executor, err := m.worktreeManager(run)
 	if err != nil {

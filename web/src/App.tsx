@@ -12,6 +12,7 @@ import { BrowserEntry } from './BrowserEntry';
 import { useWorkspaceAppearance } from './WorkspaceAppearance';
 import { RuleSources } from './RuleSources';
 import { Observability } from './Observability';
+import { SessionWorkspace, WorkspaceChoice, type WorkspaceMode } from './SessionWorkspace';
 import { RunChanges } from './RunChanges';
 import { RunBudget } from './RunBudget';
 import { RunEventStatus } from './RunEventStatus';
@@ -169,6 +170,11 @@ export default function App() {
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
   const [connectionRevision, setConnectionRevision] = useState(0);
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('shared');
+  const [workspaceBlocked, setWorkspaceBlocked] = useState('');
+  const onWorkspaceBlocked = useCallback((id: string, blocked: boolean) => {
+    setWorkspaceBlocked(current => blocked ? id : current === id ? '' : current);
+  }, []);
   const [draftPreferences, setDraftPreferences] = useStored<SessionPreferences>(DRAFT_PREFERENCES_KEY, DEFAULT_PREFERENCES);
   const [loadedPreferences, setLoadedPreferences] = useState<{ sessionId: string; value: SessionPreferences } | null>(null);
   const [savingPreferences, setSavingPreferences] = useState(false);
@@ -179,6 +185,7 @@ export default function App() {
   const preferencesBusy = savingPreferences || Boolean(activeSession && loadedPreferences?.sessionId !== activeSession);
   const inspectorTrigger = useRef<HTMLElement | null>(null);
   const [panel, setPanel] = useState<'trace' | 'events'>('trace');
+  const [perRunDefault, setPerRunDefault] = useState(false);
   const [online, setOnline] = useState<boolean | null>(null);
   const [error, setError] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -304,7 +311,7 @@ export default function App() {
     return waiting.length === 1 ? waiting[0] : null;
   }, [activeRuns, answerRun, routedRunId]);
   const answering = sending ? null : asking;
-  const busy = Boolean(linkedRun || (answerRun && !asking)) || preferencesBusy || sending || (answering ? Boolean(acting[answering.id]) : activeRuns.some(isActive));
+  const busy = Boolean(activeSession && activeSession === workspaceBlocked) || Boolean(linkedRun || (answerRun && !asking)) || preferencesBusy || sending || (answering ? Boolean(acting[answering.id]) : activeRuns.some(isActive));
 
   const upsertRun = useCallback((run: RunView) => {
     setRuns((previous) => {
@@ -517,8 +524,9 @@ export default function App() {
   useEffect(() => {
     let stopped = false;
     const check = () => {
-      api.health().then(() => {
+      api.health().then(health => {
         if (stopped) return;
+        setPerRunDefault(health?.workspace_mode === 'per_run');
         setOnline(true);
       }).catch(() => {
         if (!stopped) setOnline(false);
@@ -669,7 +677,7 @@ export default function App() {
     let sessionId = activeSession;
     try {
       if (!sessionId) {
-        sessionId = (await api.createSession()).id;
+        sessionId = (await api.createSession(workspaceMode)).id;
         const saved = await api.savePreferences(sessionId, selectedPreferences);
         const now = new Date().toISOString();
         const created = { id: sessionId, created_at: now, updated_at: now, run_count: 0 };
@@ -1005,11 +1013,14 @@ export default function App() {
           <button type="button" className="ghost-button" onClick={() => setAnswerRun(null)}>结束此次答复</button>
         </div>}
 
+        {view === 'chat' && activeSession && <SessionWorkspace key={activeSession + connectionRevision} sessionId={activeSession} busy={sending || activeRuns.some(isActive)} onBlocked={onWorkspaceBlocked} />}
+
         {view === 'chat' && empty && (
           <div className="welcome">
             <div className="welcome-inner">
               <h2>今天想构建什么？</h2>
               {composer}
+              {!activeSession && <WorkspaceChoice perRunDefault={perRunDefault} mode={workspaceMode} onChange={setWorkspaceMode} disabled={sending} />}
               <details className="starters">
                 <summary><Icon name="plus" size={14} />示例任务</summary>
                 <div className="suggestions" role="group" aria-label="示例任务">

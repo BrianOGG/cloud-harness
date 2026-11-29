@@ -12,6 +12,7 @@ import (
 
 // Session is a long-lived conversation.
 type Session struct {
+	Worktree  *SessionWorktree
 	ID        string
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -250,6 +251,9 @@ type PruneRunsResult struct {
 
 // Store is the single persisted source of truth used by the run manager.
 type Store interface {
+	WorkspaceActive(context.Context, string) (bool, error)
+	SetSessionWorktreeState(context.Context, string, string) error
+	SetSessionWorktreeTest(context.Context, string, string) error
 	ProjectMemoryStore
 	Close() error
 	CreateSession(ctx context.Context, s Session) error

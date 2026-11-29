@@ -247,9 +247,9 @@ export async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  health: () => req<{ status: string; provider: string }>('/healthz'),
+  health: () => req<{ status: string; provider: string; workspace_mode?: 'per_run' }>('/healthz'),
   listSessions: () => req<SessionView[]>('/v1/sessions'),
-  createSession: () => req<{ id: string }>('/v1/sessions', { method: 'POST' }),
+  createSession: (mode: 'shared' | 'isolated' = 'shared') => req<{ id: string }>(mode === 'isolated' ? '/v1/sessions?workspace_mode=isolated' : '/v1/sessions', { method: 'POST' }),
   getPreferences: (sessionId: string) => req<SessionPreferences>('/v1/sessions/' + encodeURIComponent(sessionId) + '/preferences'),
   savePreferences: (sessionId: string, value: SessionPreferences) => req<SessionPreferences>('/v1/sessions/' + encodeURIComponent(sessionId) + '/preferences', { method: 'PUT', body: JSON.stringify(value) }),
   listModels: () => req<ModelOption[]>('/v1/models'),

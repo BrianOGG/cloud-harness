@@ -22,6 +22,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 	"github.com/BrianOGG/cloud-harness/internal/trace"
+	"github.com/BrianOGG/cloud-harness/internal/worktree"
 )
 
 const (
@@ -46,6 +47,7 @@ const (
 
 // Server serves the HTTP API. The default bind is loopback.
 type Server struct {
+	WorktreeMerge     worktree.MergeOptions
 	Manager           *agent.Manager
 	Models            []ModelOption
 	ProviderSettings  config.CustomProviderStore
@@ -196,6 +198,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /v1/stats", s.Stats)
 	}
 	s.mcpRoutes(mux)
+	s.sessionWorktreeRoutes(mux)
 	s.catalogRoutes(mux)
 	if s.Doctor != nil {
 		mux.HandleFunc("GET /v1/doctor", s.Doctor)
@@ -271,7 +274,11 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	if s.Manager != nil && s.Manager.Provider != nil {
 		name = s.Manager.Provider.Name()
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "provider": name})
+	out := map[string]string{"status": "ok", "provider": name}
+	if s.Manager != nil && s.Manager.Worktree {
+		out["workspace_mode"] = "per_run"
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
@@ -279,7 +286,16 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	ses, err := s.Manager.CreateSession(r.Context())
+	create := s.Manager.CreateSession
+	switch r.URL.Query().Get("workspace_mode") {
+	case "", "shared":
+	case "isolated":
+		create = s.Manager.CreateIsolatedSession
+	default:
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "无效的工作区模式"))
+		return
+	}
+	ses, err := create(r.Context())
 	if err != nil {
 		writeErr(w, err)
 		return

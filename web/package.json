@@ -19,6 +19,7 @@
     "test:chat-preferences": "tsx --tsconfig tsconfig.app.json scripts/test-chat-preferences.tsx",
     "test:model-config": "tsx --tsconfig tsconfig.app.json scripts/test-model-config.tsx",
     "test:skills": "tsx --tsconfig tsconfig.app.json scripts/test-skills.tsx && tsx --tsconfig tsconfig.app.json scripts/test-skill-settings.tsx && tsx --tsconfig tsconfig.app.json scripts/test-extension-discovery.tsx",
+    "test:session-workspace": "tsx --tsconfig tsconfig.app.json scripts/test-session-workspace.tsx",
     "test:run-changes": "tsx --tsconfig tsconfig.app.json scripts/test-run-changes.tsx",
     "test:composer-controls": "tsx --tsconfig tsconfig.app.json scripts/test-composer-controls.tsx",
     "test:browser-preview": "tsx --tsconfig tsconfig.app.json scripts/test-browser-preview.tsx"

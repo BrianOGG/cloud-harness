@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	workspacesnapshot "github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
+	"github.com/BrianOGG/cloud-harness/internal/worktree"
 )
 
 type rewindSnapshotStore struct {
@@ -209,6 +211,27 @@ func cmdRewind(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
+	if withCode {
+		unlock, err := worktree.LockCheckout(c.workspaceOrDot(), true)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+		defer unlock()
+		if run.WorktreeOwner() == run.SessionID {
+			root := filepath.Dir(filepath.Dir(filepath.Dir(run.WorktreePath)))
+			info := worktree.Info{RunID: run.WorktreeOwner(), Path: run.WorktreePath, Branch: run.WorktreeBranch, BaseSHA: run.WorktreeBaseSHA}
+			if err := worktree.CheckRetained(ctx, root, info); err != nil {
+				_, _ = fmt.Fprintln(stderr, err)
+				return 1
+			}
+			busy, err := db.WorkspaceActive(ctx, workspaceID)
+			if busy || err != nil {
+				_, _ = fmt.Fprintln(stderr, "session worktree has an active run or cannot be verified")
+				return 1
+			}
+		}
+	}
 	owner := domain.NewID("rewind_")
 	now := time.Now().UTC()
 	if _, err := db.AcquireLease(ctx, runID, owner, now, now.Add(10*time.Minute)); err != nil {

@@ -13,20 +13,11 @@ import (
 )
 
 func (db *DB) CreateSession(ctx context.Context, s storage.Session) error {
+	if s.Worktree != nil {
+		return db.createIsolatedSession(ctx, s)
+	}
 	_, err := db.sql.ExecContext(ctx, `INSERT INTO sessions(id, created_at, updated_at) VALUES(?, ?, ?)`, s.ID, formatTime(s.CreatedAt), formatTime(s.UpdatedAt))
 	return err
-}
-
-func (db *DB) GetSession(ctx context.Context, id string) (storage.Session, error) {
-	var s storage.Session
-	var created, updated string
-	err := db.sql.QueryRowContext(ctx, `SELECT id, created_at, updated_at FROM sessions WHERE id = ?`, id).Scan(&s.ID, &created, &updated)
-	if err != nil {
-		return storage.Session{}, mapErr(err, id)
-	}
-	s.CreatedAt, _ = parseTime(created)
-	s.UpdatedAt, _ = parseTime(updated)
-	return s, nil
 }
 
 func (db *DB) ListSessions(ctx context.Context) ([]storage.SessionSummary, error) {

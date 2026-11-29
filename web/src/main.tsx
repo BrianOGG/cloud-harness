@@ -8,6 +8,7 @@ import './SkillInput.css';
 import './SkillSettings.css';
 import './ExtensionDiscovery.css';
 import './RunChanges.css';
+import './SessionWorkspace.css';
 import './controls.css';
 import App from './App.tsx';
 

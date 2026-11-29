@@ -491,8 +491,9 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		catalog = provider.NewModelsDev(providerStore.Directory)
 	}
 	srv := (&transport.Server{
-		ModelsDev: catalog,
-		Manager:   mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Doctor: diagnostics.doctor,
+		WorktreeMerge: sessionMergeOptions(mgr.Provider, db),
+		ModelsDev:     catalog,
+		Manager:       mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Doctor: diagnostics.doctor,
 		MCP:          mcpSet,
 		MCPFile:      config.ActiveMCPFile(providerStore.Directory),
 		DesktopAddr:  desktopAddr,

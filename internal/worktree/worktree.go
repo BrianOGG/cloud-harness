@@ -214,13 +214,19 @@ func ensureExclude(ctx context.Context, root string) error {
 			return nil
 		}
 	}
+	line := ".cloud-harness/\n"
 	if len(data) > 0 && data[len(data)-1] != '\n' {
-		data = append(data, '\n')
+		line = "\n" + line
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(data, []byte(".cloud-harness/\n")...), 0644)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0644)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(line)
+	return errors.Join(err, f.Close())
 }
 
 func git(ctx context.Context, cwd string, env []string, args ...string) ([]byte, error) {

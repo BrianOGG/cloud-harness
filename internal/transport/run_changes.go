@@ -36,7 +36,7 @@ func retainedBinding(ctx context.Context, workspace string, run storage.Run) err
 	if run.WorktreeState != "" {
 		return domain.E(domain.CodeConflict, "运行工作树已合并或丢弃")
 	}
-	info := worktree.Info{RunID: run.ID, Path: run.WorktreePath, Branch: run.WorktreeBranch, BaseSHA: run.WorktreeBaseSHA}
+	info := worktree.Info{RunID: run.WorktreeOwner(), Path: run.WorktreePath, Branch: run.WorktreeBranch, BaseSHA: run.WorktreeBaseSHA}
 	if err := worktree.CheckRetained(ctx, workspace, info); err != nil {
 		return domain.E(domain.CodeConflict, "运行工作树已移除或绑定已改变")
 	}
@@ -69,6 +69,11 @@ func (s *Server) openReview(ctx context.Context, id string) (*changeReview, erro
 	path := s.Manager.Workspace
 	if path == "" {
 		return nil, domain.E(domain.CodeConflict, "服务未绑定工作区")
+	}
+	if binding.WorktreeOwner() == binding.SessionID {
+		if _, err := s.Manager.SessionRunBinding(ctx, binding); err != nil {
+			return nil, err
+		}
 	}
 	if err := retainedBinding(ctx, path, binding); err != nil {
 		return nil, err
@@ -124,7 +129,7 @@ func (s *Server) runChanges(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply := review{Batches: []reviewedBatch{}, Incomplete: reviewed.incomplete, Terminal: domain.TerminalRun(reviewed.run.Status)}
-	if reviewed.binding.WorktreePath != "" || s.Manager.Worktree {
+	if reviewed.binding.WorktreeOwner() != reviewed.binding.SessionID && (reviewed.binding.WorktreePath != "" || s.Manager.Worktree) {
 		reply.RevisionUnavailable = "每轮独立工作区会创建新的分支。请在原工作区处理这条意见。"
 	}
 	for _, pair := range reviewed.pairs {
@@ -231,6 +236,12 @@ func (s *Server) restoreRunFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.E(domain.CodeConflict, "运行结束后才能还原文件"))
 		return
 	}
+	unlock, err := worktree.LockCheckout(rv.binding.WorktreePathOr(s.Manager.Workspace), true)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer unlock()
 	pair, err := rv.findFile(ctx, body.Before, body.After, body.Path)
 	if err != nil {
 		writeErr(w, err)

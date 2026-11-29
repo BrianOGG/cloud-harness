@@ -73,7 +73,7 @@ func CheckRetained(ctx context.Context, workspace string, info Info) error {
 	if !filepath.IsAbs(commonPath) {
 		commonPath = filepath.Join(actual, commonPath)
 	}
-	if filepath.Clean(commonPath) != string(bytes.TrimSpace(mainGit)) {
+	if filepath.Clean(commonPath) != string(bytes.TrimSpace(mainGit)) || linkedProject(ctx, actual) != root {
 		return errors.New("worktree repository changed")
 	}
 	return nil
