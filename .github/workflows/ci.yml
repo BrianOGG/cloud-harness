@@ -80,6 +80,7 @@ jobs:
         env:
           CLOUD_HARNESS_PROVIDER: mock
           CLOUD_HARNESS_SMOKE_EVIDENCE: ${{ runner.temp }}/desktop-smoke
+          CLOUD_HARNESS_SMOKE_CATALOG: "1"
         run: |
           set -o pipefail
           mkdir -p "$CLOUD_HARNESS_SMOKE_EVIDENCE"

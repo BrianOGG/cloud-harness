@@ -6,15 +6,17 @@ import { editDocument, newDocument, splitDocument } from './skillDocument';
 import { skillSettingsApi, type ScopedSkill, type SkillDocument, type SkillScope } from './skillSettingsApi';
 import { skillCatalogChanged } from './skills';
 import { SettingsEmpty } from './SettingsEmpty';
+import { ExtensionDiscovery } from './ExtensionDiscovery';
 import { Icon } from './Icon';
 
 const scopeLabel = { project: '项目', global: '全局' };
 type Editor = { kind: 'new' } | { kind: 'import'; content: string } | { kind: 'edit'; doc: SkillDocument };
 
-function SkillEditor({ editor, onDone, onCancel }: {
+function SkillEditor({ editor, onDone, onCancel, catalog = false }: {
+  catalog?: boolean;
   editor: Editor;
   onDone: (message: string) => void;
-  onCancel: () => void;
+  onCancel?: () => void;
 }) {
   const doc = editor.kind === 'edit' ? editor.doc : undefined;
   const [scope, setScope] = useState<SkillScope>(doc?.scope || 'project');
@@ -62,7 +64,7 @@ function SkillEditor({ editor, onDone, onCancel }: {
   }
 
   return <form className="skill-settings-form" onSubmit={save}>
-    <h2>{doc ? doc.name : editor.kind === 'import' ? '导入 SKILL.md' : '新建技能'}</h2>
+    {!catalog && <h2>{doc ? doc.name : editor.kind === 'import' ? '导入 SKILL.md' : '新建技能'}</h2>}
     <fieldset disabled={busy}>
       <div className="skill-identity">
         {editor.kind !== 'import' && !doc?.truncated &&
@@ -88,8 +90,8 @@ function SkillEditor({ editor, onDone, onCancel }: {
           <Button type="button" className="danger" onClick={() => void remove()}>确认删除</Button>
         </div>
       </div> : <div className="skill-settings-actions">
-        {!doc?.truncated && <Button type="submit" variant="primary">{busy ? '正在保存…' : '保存'}</Button>}
-        <Button type="button" onClick={onCancel}>返回列表</Button>
+        {!doc?.truncated && <Button type="submit" variant="primary">{busy ? '正在保存…' : catalog ? '导入技能' : '保存'}</Button>}
+        {!catalog && <Button type="button" onClick={onCancel}>返回列表</Button>}
         {doc && !doc.truncated && <Button type="button" className="danger" onClick={() => setConfirm(true)}>删除</Button>}
       </div>}
     </fieldset>
@@ -105,6 +107,7 @@ export function SkillSettings() {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [discovering, setDiscovering] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -148,6 +151,7 @@ export function SkillSettings() {
     finally { setBusy(false); }
   }
   function done(message: string) {
+    setDiscovering(false);
     window.dispatchEvent(new Event(skillCatalogChanged));
     setEditor(null);
     setNotice(message);
@@ -159,9 +163,14 @@ export function SkillSettings() {
     <Button type="button" variant="primary" disabled={busy} onClick={() => { begin(); setEditor({ kind: 'new' }); }}><Icon name="plus" />新建技能</Button>
     <Button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>导入 SKILL.md</Button>
   </>;
+  if (discovering) return <ExtensionDiscovery kind="skills" onClose={() => setDiscovering(false)}
+    renderImport={content => <SkillEditor catalog editor={{ kind: 'import', content }} onDone={done} />} />;
   return <section className="skill-settings" aria-label="技能管理">
     {editor ? <SkillEditor editor={editor} onDone={done} onCancel={() => { setEditor(null); reload(); }} /> : <>
-      <div className="page-head"><h2>技能</h2><Button type="button" variant="ghost" disabled={busy || loading} onClick={reload}><Icon name="refresh" />刷新</Button></div>
+      <div className="page-head"><h2>技能</h2><div className="settings-actions">
+        <Button disabled={busy} onClick={() => { begin(); setDiscovering(true); }}><Icon name="search" />发现技能</Button>
+        <Button type="button" variant="ghost" disabled={busy || loading} onClick={reload}><Icon name="refresh" />刷新</Button>
+      </div></div>
       {!empty && <>
         <p>在对话中输入 / 选择技能。项目技能优先于同名全局技能。</p>
         <div className="skill-settings-actions">{actions}</div>

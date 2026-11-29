@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { errorText } from './format';
 import { MCPConnectorForm } from './MCPConnectorForm';
 import { SettingsEmpty } from './SettingsEmpty';
+import { ExtensionDiscovery } from './ExtensionDiscovery';
 import { Icon } from './Icon';
 import { mcpApi, type MCPForm, type MCPManagement, type MCPServer } from './mcpApi';
 
@@ -21,6 +22,7 @@ export function MCPSettings() {
   const [revision, setRevision] = useState(0);
   const busy = loading || working;
   const [query, setQuery] = useState('');
+  const [discovering, setDiscovering] = useState(false);
   const [access, setAccess] = useState<MCPManagement>({ can_edit: false, can_edit_operator: false });
   const [editor, setEditor] = useState<{ initial: MCPForm; editing: boolean; operator: boolean }>();
   const [deleting, setDeleting] = useState('');
@@ -68,8 +70,15 @@ export function MCPSettings() {
   const add = <Button variant="primary" disabled={busy || !access.can_edit} onClick={() => {
     setDeleting(''); setNotice(''); setError(''); setEditor({ initial: { name: '', readonly: false }, editing: false, operator: false });
   }}><Icon name="plus" />添加 MCP 服务</Button>;
+  if (discovering) return <ExtensionDiscovery kind="mcp" canEdit={access.can_edit} onClose={() => setDiscovering(false)}
+    configure={(id, url) => {
+      const name = (id.split('/').at(-1) || '').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64);
+      setDiscovering(false); setDeleting(''); setNotice(''); setError('');
+      setEditor({ initial: { name, url, readonly: false }, editing: false, operator: false });
+    }} />;
   return <section className="mcp-settings" aria-label="MCP 服务">
     <div className="page-head"><h2>MCP 服务</h2><div className="settings-actions">
+      {!editor && <Button disabled={busy} onClick={() => setDiscovering(true)}><Icon name="search" />发现 MCP</Button>}
       <Button variant="ghost" disabled={busy} onClick={() => void update()}><Icon name="refresh" />刷新状态</Button>
       {!empty && add}</div></div>
     {error && <p role="alert" className="settings-error">{error}</p>}
