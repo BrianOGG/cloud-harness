@@ -84,6 +84,10 @@ func smoke() async throws {
     try await waitFor("follow redirect and update address") {
         at("/second", title: "Second page 1", source: other) && address.stringValue == other + "/second"
     }
+    let captured = await withCheckedContinuation { continuation in
+        DesktopSmoke.capture("14-local-browser", view: browser.view) { continuation.resume(returning: $0) }
+    }
+    try expect("Capture native browser window") { captured }
     try press("后退")
     try await waitFor("go back") { browserWindow.title == "Isolated preview" && !browser.view.isLoading }
     try press("前进")
@@ -112,6 +116,9 @@ func smoke() async throws {
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
+    if let theme = DesktopSmoke.requestedTheme {
+        app.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
+    }
     Task { @MainActor in
         do { try await smoke(); exit(0) }
         catch { FileHandle.standardError.write(Data(("FAIL: \(error)\n").utf8)); exit(1) }

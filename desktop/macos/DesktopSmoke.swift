@@ -237,7 +237,8 @@ enum DesktopSmoke {
         let stages: Set<String> = ["01-new-chat", "02-chat-completed", "03-settings", "04-skills", "05-mcp",
                                    "06-skill-draft", "07-run-details", "08-observability", "appearance-mismatch",
                                    "09-skill-catalog", "10-mcp-catalog", "09-skill-catalog-unavailable", "10-mcp-catalog-unavailable",
-                                   "09-skill-catalog-empty", "10-mcp-catalog-empty", "11-skill-preview", "12-imported-skill", "13-mcp-configuration"]
+                                   "09-skill-catalog-empty", "10-mcp-catalog-empty", "11-skill-preview", "12-imported-skill", "13-mcp-configuration",
+                                   "14-local-browser"]
         guard stages.contains(name) else { completion(false); return }
         // Existing command-line smoke callers need no screenshot directory.
         guard let directory = ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_EVIDENCE"],

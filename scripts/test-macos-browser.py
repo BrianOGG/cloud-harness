@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the native browser smoke and run it against a loopback-only fixture."""
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -47,7 +48,12 @@ class Fixture(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
             return
-        page = ("<!doctype html><meta charset=utf-8><script>" + script + "</script>").encode()
+        page = ("""<!doctype html><meta charset=utf-8><meta name=color-scheme content="light dark">
+            <style>body{font:16px system-ui;margin:3rem auto;padding:1rem;max-width:40rem}
+            p{line-height:1.6}code{font:14px monospace}</style>"""
+                + "<script>" + script + "</script><main><h1>本地项目预览</h1>"
+                + "<p>此示例页面由当前 Mac 上的 HTTP 服务提供。</p>"
+                + "<code>" + self.path + "</code></main>").encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(page)))
@@ -79,7 +85,12 @@ def main():
             fixture.second_origin = second_origin
             threading.Thread(target=fixture.serve_forever, daemon=True).start()
         try:
-            subprocess.run([binary, "http://127.0.0.1:" + str(server.server_port), second_origin], check=True, timeout=90)
+            for theme in ("light", "dark"):
+                env = dict(os.environ, CLOUD_HARNESS_SMOKE_THEME=theme)
+                if env.get("CLOUD_HARNESS_SMOKE_EVIDENCE"):
+                    env["CLOUD_HARNESS_SMOKE_EVIDENCE"] = str(Path(env["CLOUD_HARNESS_SMOKE_EVIDENCE"]) / theme)
+                subprocess.run([binary, "http://127.0.0.1:" + str(server.server_port), second_origin],
+                               check=True, timeout=90, env=env)
         finally:
             server.shutdown()
             second.shutdown()
