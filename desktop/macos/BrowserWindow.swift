@@ -252,7 +252,11 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
         if let url = ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL, Self.permitted(url) {
             failedAddress = url
         }
-        report("加载失败：" + error.localizedDescription)
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorAppTransportSecurityRequiresSecureConnection {
+            report("macOS 阻止了此 HTTP 连接，请改用 HTTPS 或在系统浏览器打开。")
+        } else {
+            report("加载失败：" + error.localizedDescription)
+        }
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { report("页面进程已退出，请重新加载。") }
 
