@@ -490,7 +490,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if catalog == nil {
 		catalog = provider.NewModelsDev(providerStore.Directory)
 	}
-	srv := (&transport.Server{
+	apiServer := &transport.Server{
 		WorktreeMerge: sessionMergeOptions(mgr.Provider, db),
 		ModelsDev:     catalog,
 		Manager:       mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Doctor: diagnostics.doctor,
@@ -498,7 +498,15 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		MCPFile:      config.ActiveMCPFile(providerStore.Directory),
 		DesktopAddr:  desktopAddr,
 		LoopbackBind: loopback, AllowedHosts: cfg.HTTPAllowedHosts,
-	}).NewHTTPServer(cfg.ListenAddr)
+	}
+	srv := apiServer.NewHTTPServer(cfg.ListenAddr)
+	queueCtx, stopQueue := context.WithCancel(ctx)
+	queueStopped := make(chan struct{})
+	go func() {
+		defer close(queueStopped)
+		apiServer.RunFollowUpQueue(queueCtx)
+	}()
+	defer func() { stopQueue(); <-queueStopped }()
 	errCh := make(chan error, 1)
 	if *desktop {
 		desktopReady <- mgr.PrepareIdleShutdown

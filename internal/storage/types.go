@@ -254,6 +254,7 @@ type Store interface {
 	WorkspaceActive(context.Context, string) (bool, error)
 	SetSessionWorktreeState(context.Context, string, string) error
 	SetSessionWorktreeTest(context.Context, string, string) error
+	FollowUpStore
 	ProjectMemoryStore
 	Close() error
 	CreateSession(ctx context.Context, s Session) error

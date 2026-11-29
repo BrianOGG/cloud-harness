@@ -891,6 +891,10 @@ export default function App() {
   const selectedModel = models.find((model) => model.id === preferences.model_id || model.legacy_id === preferences.model_id);
   const modelAvailable = Boolean(selectedModel);
   const modelBlocked = modelsLoading || Boolean(modelsError) || !modelAvailable;
+  const followUpTargets = sending || linkedRun || (answerRun && !answering) || preferencesBusy ? [] :
+    activeRuns.filter(run => !run.parent_id && isActive(run) && !acting[run.id]
+      && (!answering || answering.id === run.id || answering.parent_id === run.id))
+      .map(run => ({ id: run.id, running: run.status === 'RUNNING' }));
   const composer = (
     <>
     {!modelsLoading && (modelsError || !modelAvailable) && <div className="model-notice" role="status">
@@ -899,6 +903,12 @@ export default function App() {
       <button type="button" className="ghost-button" onClick={() => showPage('settings')}>去配置模型服务</button>
     </div>}
     <Composer
+      followUp={activeSession && activeRuns.length ? {
+        session: activeSession,
+        targets: followUpTargets,
+        onDispatched: id => { if (!activeRuns.some(run => run.id === id)) void refreshRun(id).catch(() => undefined); },
+        clearSentDraft: text => setDrafts(previous => previous[activeSession] === text ? { ...previous, [activeSession]: '' } : previous),
+      } : undefined}
       inputRef={composerInput}
       hasMCPInput={!answering && mcpDraft.items.length > 0}
       mcpPicker={!answering && <MCPContextPicker key={draftKey} draft={draft} changeDraft={setDraft} items={mcpDraft.items}

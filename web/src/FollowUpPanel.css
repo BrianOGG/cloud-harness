@@ -1,0 +1,11 @@
+.follow-ups { color: var(--text-secondary, #626262); font-size: 13px; }
+.follow-ups ul { list-style: none; margin: 0; padding: 0; max-height: 12rem; overflow-y: auto; }
+.follow-ups summary { cursor: pointer; }
+.follow-ups button { background: transparent; border: 0; color: inherit; font: inherit; padding: 4px 7px; border-radius: 4px; cursor: pointer; }
+.follow-ups button:enabled:hover { background: var(--hover, #eee); }
+.follow-ups button:disabled { opacity: .48; cursor: default; }
+.follow-up-actions { display: flex; gap: 4px; }
+.follow-up-row { padding: 4px 0; overflow-wrap: anywhere; }
+.follow-up-row small { display: block; }
+.follow-up-row span { white-space: pre-wrap; }
+.follow-up-row textarea { display: block; width: 100%; font: inherit; color: inherit; background: transparent; }

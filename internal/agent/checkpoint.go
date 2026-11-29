@@ -42,6 +42,35 @@ func (m *Manager) saveCheckpoint(ctx context.Context, run storage.Run, messages 
 }
 
 func (m *Manager) writeCheckpoint(ctx context.Context, run storage.Run, messages []provider.Message, continuation []domain.ResponseItem, contProvider string, st *loopState, initial bool) error {
+	raw, err := marshalCheckpoint(messages, continuation, contProvider, st)
+	if err != nil {
+		return err
+	}
+	if initial {
+		// Version zero keeps this fallback behind every existing checkpoint,
+		// including when a caller uses a frozen clock for the whole run.
+		return m.Store.SaveCheckpoint(ctx, run.ID, 0, raw, m.now())
+	}
+	current, err := m.Store.GetRun(ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	return m.Store.SaveCheckpoint(ctx, run.ID, current.Version, raw, m.now())
+}
+
+func (m *Manager) loadCheckpoint(ctx context.Context, runID string) (snapshot, error) {
+	raw, err := m.Store.LatestCheckpoint(ctx, runID)
+	if err != nil {
+		return snapshot{}, err
+	}
+	var snap snapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return snapshot{}, err
+	}
+	return snap, nil
+}
+
+func marshalCheckpoint(messages []provider.Message, continuation []domain.ResponseItem, contProvider string, st *loopState) ([]byte, error) {
 	snap := snapshot{Messages: messages, Continuation: continuation, ContProvider: contProvider}
 	if st != nil {
 		snap.RuleScope = st.ruleScope
@@ -70,30 +99,5 @@ func (m *Manager) writeCheckpoint(ctx context.Context, run storage.Run, messages
 			snap.Hooks = st.hooks.Config
 		}
 	}
-	raw, err := json.Marshal(snap)
-	if err != nil {
-		return err
-	}
-	if initial {
-		// Version zero keeps this fallback behind every existing checkpoint,
-		// including when a caller uses a frozen clock for the whole run.
-		return m.Store.SaveCheckpoint(ctx, run.ID, 0, raw, m.now())
-	}
-	current, err := m.Store.GetRun(ctx, run.ID)
-	if err != nil {
-		return err
-	}
-	return m.Store.SaveCheckpoint(ctx, run.ID, current.Version, raw, m.now())
-}
-
-func (m *Manager) loadCheckpoint(ctx context.Context, runID string) (snapshot, error) {
-	raw, err := m.Store.LatestCheckpoint(ctx, runID)
-	if err != nil {
-		return snapshot{}, err
-	}
-	var snap snapshot
-	if err := json.Unmarshal(raw, &snap); err != nil {
-		return snapshot{}, err
-	}
-	return snap, nil
+	return json.Marshal(snap)
 }

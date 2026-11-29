@@ -196,6 +196,7 @@ func (m *Manager) RunMessageWithImages(ctx context.Context, sessionID, message s
 // RunOptions applies to one run. Plan restricts the model to read-only tools.
 type RunOptions struct {
 	MCPContext        []tools.MCPInput
+	queued            *storage.FollowUpClaim
 	ExplicitSkill     *contextpkg.LoadedSkill
 	PreferencesUpdate *storage.SessionPreferencesUpdate
 	Images            []provider.Image
@@ -264,7 +265,7 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 		return storage.Run{}, err
 	}
 	defer unlock()
-	executor, err := m.prepareWorktree(ctx, &run, session)
+	executor, err := m.prepareRootWorkspace(ctx, &run, session, opts.queued)
 	if err != nil {
 		return storage.Run{}, err
 	}
@@ -278,10 +279,12 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 		// leave project memory unbound rather than loading another scope.
 		run.ProjectID, _ = m.MemoryProjectID(ctx)
 	}
-	if err := m.Store.CreateTurn(ctx, turn); err != nil {
-		return storage.Run{}, err
+	if opts.queued != nil {
+		err = m.Store.CreateQueuedRun(ctx, *opts.queued, turn, run)
+	} else if err = m.Store.CreateTurn(ctx, turn); err == nil {
+		err = m.Store.CreateRunWithPreferences(ctx, run, opts.PreferencesUpdate)
 	}
-	if err := m.Store.CreateRunWithPreferences(ctx, run, opts.PreferencesUpdate); err != nil {
+	if err != nil {
 		return storage.Run{}, err
 	}
 	if err := m.event(ctx, run.ID, "run.created", map[string]string{"session_id": sessionID}); err != nil {

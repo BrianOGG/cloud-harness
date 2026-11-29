@@ -10,6 +10,7 @@ import './ExtensionDiscovery.css';
 import './RunChanges.css';
 import './SessionWorkspace.css';
 import './controls.css';
+import './FollowUpPanel.css';
 import App from './App.tsx';
 
 createRoot(document.getElementById('root')!).render(

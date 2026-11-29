@@ -97,7 +97,7 @@ export interface SessionMessage {
   run_id: string | null;
   turn_id: string | null;
   role: 'user' | 'assistant' | 'system';
-  kind: 'input' | 'response' | 'question' | 'answer' | 'approval_requested' | 'approval_decision' | 'run_status';
+  kind: 'input' | 'steer' | 'response' | 'question' | 'answer' | 'approval_requested' | 'approval_decision' | 'run_status';
   status: 'recorded' | 'failed' | 'cancelled';
   content: string;
   event: string;

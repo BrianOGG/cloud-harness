@@ -197,6 +197,7 @@ func (s *Server) Handler() http.Handler {
 	if s.Stats != nil {
 		mux.HandleFunc("GET /v1/stats", s.Stats)
 	}
+	s.followUpRoutes(mux)
 	s.mcpRoutes(mux)
 	s.sessionWorktreeRoutes(mux)
 	s.catalogRoutes(mux)

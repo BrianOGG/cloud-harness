@@ -81,17 +81,21 @@ func (db *DB) CreateTurn(ctx context.Context, t storage.Turn) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := insertTurn(ctx, tx, t); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func insertTurn(ctx context.Context, tx *sql.Tx, t storage.Turn) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO turns(id, session_id, user_input, status, created_at) VALUES(?, ?, ?, ?, ?)`,
 		t.ID, t.SessionID, t.UserInput, t.Status, formatTime(t.CreatedAt)); err != nil {
 		return err
 	}
-	if err := insertMessage(ctx, tx, storage.Message{
+	return insertMessage(ctx, tx, storage.Message{
 		ID: "msg_user_" + t.ID, SessionID: t.SessionID, TurnID: t.ID,
 		Role: "user", Source: "turn", Kind: "input", Status: "recorded", Content: t.UserInput, CreatedAt: t.CreatedAt,
-	}); err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
 func (db *DB) CreateRun(ctx context.Context, r storage.Run) error {
@@ -99,29 +103,13 @@ func (db *DB) CreateRun(ctx context.Context, r storage.Run) error {
 }
 
 func (db *DB) CreateRunWithPreferences(ctx context.Context, r storage.Run, change *storage.SessionPreferencesUpdate) error {
-	budget, err := json.Marshal(r.Budget)
-	if err != nil {
-		return err
-	}
-	errJSON, err := marshalError(r.Error)
-	if err != nil {
-		return err
-	}
 	tx, err := db.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err = tx.ExecContext(ctx, `
-		INSERT INTO runs(id, parent_run_id, session_id, turn_id, workspace_id, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, worktree_state)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, r.ParentRunID, r.SessionID, r.TurnID, r.WorkspaceID, r.ProjectID, r.Status, r.WaitReason, string(budget), r.Version, r.FinalAnswer, errJSON, formatTime(r.CreatedAt), formatTime(r.UpdatedAt), r.WorktreeBaseSHA, r.WorktreeBranch, r.WorktreePath, r.WorktreeState); err != nil {
+	if err := insertRun(ctx, tx, r); err != nil {
 		return err
-	}
-	if r.ParentRunID == "" && r.TurnID != "" {
-		if _, err := tx.ExecContext(ctx, "UPDATE messages SET run_id = COALESCE((SELECT root.id FROM runs root WHERE root.turn_id = ? AND root.session_id = ? AND root.parent_run_id = '' ORDER BY root.created_at, root.id LIMIT 1), '') WHERE id = ? AND session_id = ? AND turn_id = ?", r.TurnID, r.SessionID, "msg_user_"+r.TurnID, r.SessionID, r.TurnID); err != nil {
-			return err
-		}
 	}
 	if change != nil {
 		current, err := readSessionPreferences(ctx, tx, r.SessionID)
@@ -135,6 +123,29 @@ func (db *DB) CreateRunWithPreferences(ctx context.Context, r storage.Run, chang
 		}
 	}
 	return tx.Commit()
+}
+
+func insertRun(ctx context.Context, tx *sql.Tx, r storage.Run) error {
+	budget, err := json.Marshal(r.Budget)
+	if err != nil {
+		return err
+	}
+	errJSON, err := marshalError(r.Error)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `
+		INSERT INTO runs(id, parent_run_id, session_id, turn_id, workspace_id, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, worktree_state)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, r.ParentRunID, r.SessionID, r.TurnID, r.WorkspaceID, r.ProjectID, r.Status, r.WaitReason, string(budget), r.Version, r.FinalAnswer, errJSON, formatTime(r.CreatedAt), formatTime(r.UpdatedAt), r.WorktreeBaseSHA, r.WorktreeBranch, r.WorktreePath, r.WorktreeState); err != nil {
+		return err
+	}
+	if r.ParentRunID == "" && r.TurnID != "" {
+		if _, err := tx.ExecContext(ctx, "UPDATE messages SET run_id = COALESCE((SELECT root.id FROM runs root WHERE root.turn_id = ? AND root.session_id = ? AND root.parent_run_id = '' ORDER BY root.created_at, root.id LIMIT 1), '') WHERE id = ? AND session_id = ? AND turn_id = ?", r.TurnID, r.SessionID, "msg_user_"+r.TurnID, r.SessionID, r.TurnID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (db *DB) GetRun(ctx context.Context, id string) (storage.Run, error) {
@@ -499,7 +510,7 @@ func (db *DB) LatestCheckpoint(ctx context.Context, runID string) ([]byte, error
 	var raw string
 	err := db.sql.QueryRowContext(ctx, `
 		SELECT snapshot_json FROM checkpoints WHERE run_id = ?
-		ORDER BY version DESC, created_at DESC LIMIT 1`, runID).Scan(&raw)
+		ORDER BY version DESC, created_at DESC, rowid DESC LIMIT 1`, runID).Scan(&raw)
 	if err != nil {
 		return nil, mapErr(err, runID)
 	}

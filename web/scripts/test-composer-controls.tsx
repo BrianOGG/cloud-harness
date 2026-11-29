@@ -94,6 +94,69 @@ try {
       assert.equal(container.querySelector('.composer-hint')?.textContent, hint);
     }
   });
+  await test('a busy composer retries the pinned follow-up and edits or revokes the pending item', async () => {
+    const { followUps } = await import('../src/followUpApi');
+    const { list, send, change } = followUps;
+    type Item = Awaited<ReturnType<typeof send>>;
+    const rows: Item[] = [];
+    const ids: string[] = [];
+    const clears: string[] = [];
+    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!;
+    const click = (label: string) => act(async () => { button(label).click(); });
+    const context = { session: 'session-1', targets: [{ id: 'root-1', running: true }], clearSentDraft: (s: string) => clears.push(s) };
+    try {
+      followUps.list = async session => { assert.equal(session, context.session); return [...rows]; };
+      followUps.send = async (session_id, run_id, id, mode, content) => {
+        assert.deepEqual([session_id, run_id], ['session-1', 'root-1']);
+        ids.push(id);
+        if (ids.length === 1) throw new Error('未收到确认');
+        const item = { session_id, run_id, id, mode, content, status: 'pending' as const, revision: 1 };
+        rows.push(item);
+        return item;
+      };
+      followUps.change = async (item, content) => {
+        assert.equal(item.revision, rows[0].revision);
+        rows[0] = { ...item, content: content ?? item.content, status: content === undefined ? 'cancelled' : 'pending', revision: item.revision + 1 };
+        return rows[0];
+      };
+      await mount(composer({ busy: true, skillsEnabled: false, onStop: () => {}, followUp: context, onSubmit: () => assert.fail('ordinary submit while running') }));
+      assert.ok(container.querySelector('button[aria-label="停止运行"]'));
+      await key('Enter', container.querySelector('textarea')!);
+      assert.match(container.textContent!, /未收到确认/);
+      assert.deepEqual(clears, []);
+      await click('补充本轮');
+      assert.deepEqual(clears, ['hello']);
+      assert.equal(ids[1], ids[0]);
+      assert.equal(rows[0].mode, 'steer');
+      await click('编辑');
+      const edit = container.querySelector<HTMLTextAreaElement>('[aria-label="编辑待发消息"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(edit, '新的补充');
+        edit.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await click('保存');
+      assert.equal(rows[0].content, '新的补充');
+      await click('撤回');
+      assert.equal(rows[0].status, 'cancelled');
+      await mount(composer({ followUp: context, busy: true }));
+      assert.match(container.querySelector('details')!.textContent!, /已撤回/);
+      await mount(composer({ busy: true, followUp: { ...context, targets: [...context.targets, { id: 'second', running: true }] } }));
+      assert.equal(button('补充本轮'), undefined);
+      const select = container.querySelector<HTMLSelectElement>('[aria-label="目标运行"]')!;
+      await act(async () => { select.value = 'root-1'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+      assert.ok(button('补充本轮'));
+      // At a user question the primary Enter still answers. Queue is explicit.
+      let answers = 0;
+      await mount(composer({ followUp: { ...context, targets: [{ id: 'root-1', running: false }] }, onSubmit: () => { answers++; } }));
+      assert.equal(button('补充本轮'), undefined);
+      await key('Enter', container.querySelector('textarea')!);
+      assert.equal(answers, 1);
+      await click('排入下一轮');
+      assert.equal(rows.at(-1)?.mode, 'next');
+      assert.equal(answers, 1);
+    } finally { Object.assign(followUps, { list, send, change }); }
+  });
+
   await test('Enter sends, Shift+Enter and IME Enter do not; busy or blank drafts cannot send', async () => {
     let submits = 0;
     const onSubmit = () => { submits++; };

@@ -294,6 +294,13 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 			messages = append(messages, provider.Message{Role: "user", Content: runtime.RepeatReminder})
 			st.reminded = true
 		}
+		steered, err := m.applySteering(ctx, run, leaseVersion, &messages, st)
+		if err != nil {
+			return storage.Run{}, err
+		}
+		if steered {
+			continuation, contProvider = nil, ""
+		}
 		beforePrefix := ""
 		if st.prefixN > 0 && st.prefixN <= len(messages) {
 			beforePrefix = contextpkg.PrefixHash(toContext(messages[:st.prefixN]))
@@ -389,6 +396,16 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		}
 		if err := m.event(ctx, run.ID, "model.completed", event); err != nil {
 			return storage.Run{}, err
+		}
+		// A correction typed while this request was streaming supersedes the
+		// proposed action before any invocation, grant or final answer commits.
+		steered, err = m.applySteering(ctx, run, leaseVersion, &messages, st)
+		if err != nil {
+			return storage.Run{}, err
+		}
+		if steered {
+			continuation, contProvider = nil, ""
+			continue
 		}
 		// Let the model see newly applicable instructions before the proposed
 		// batch can write files or enter an approval wait. No call was dispatched.

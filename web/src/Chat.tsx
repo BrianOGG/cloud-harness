@@ -9,6 +9,7 @@ import { pickerCommand } from './skills';
 import { approvalModeLabel, approvalOperation, approvalWaitReason, approvalWorkingDirectory } from './approval';
 import { MessageList } from './MessageList';
 import { ConfirmMemory } from './ProjectMemory';
+import { FollowUpPanel, type FollowUpContext, type FollowUpHandle } from './FollowUpPanel';
 import { SkillInput } from './SkillInput';
 import { turnSummary } from './transcript';
 import type { TranscriptTurn } from './transcript';
@@ -249,9 +250,10 @@ export function PendingTurn({ text }: { text: string }) {
   );
 }
 
-export function Composer({ mcpPicker, hasMCPInput, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+export function Composer({ followUp, mcpPicker, hasMCPInput, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
   mcpPicker?: ReactNode;
   hasMCPInput?: boolean;
+  followUp?: FollowUpContext;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   previousPrompt?: string;
   value: string;
@@ -278,9 +280,11 @@ export function Composer({ mcpPicker, hasMCPInput, inputRef, previousPrompt, val
   const localRef = useRef<HTMLTextAreaElement>(null);
   const ref = inputRef ?? localRef;
   const picker = useRef<ReasoningPickerHandle>(null);
+  const followUpHandle = useRef<FollowUpHandle>(null);
   const command = skillsEnabled ? pickerCommand(value) : null;
   const canSubmit = command ? !modelSelectionDisabled && models.length > 0 : !busy && Boolean(value.trim() || hasMCPInput);
   const submit = () => {
+    if (busy && followUp?.targets.length && !command) { followUpHandle.current?.submit(); return; }
     if (!canSubmit) return;
     if (!command) { onSubmit(); return; }
     if (picker.current?.open(command)) onChange('');
@@ -309,8 +313,9 @@ export function Composer({ mcpPicker, hasMCPInput, inputRef, previousPrompt, val
   };
   return (
     <div className="composer">
-      <SkillInput inputRef={ref} value={value} placeholder={placeholder} enabled={skillsEnabled} onChange={onChange} onKeyDown={onKeyDown} />
-      {mcpPicker}
+      {followUp && <FollowUpPanel key={followUp.session} context={followUp} draft={value} handle={followUpHandle} />}
+      <SkillInput inputRef={ref} value={value} placeholder={placeholder} enabled={skillsEnabled && !followUp?.targets.length} onChange={onChange} onKeyDown={onKeyDown} />
+      {!followUp?.targets.length && mcpPicker}
       <div className="composer-bar">
         <ApprovalModeMenu value={approvalMode} onChange={onApprovalModeChange} disabled={preferencesBusy} />
         {hint && <span className="composer-hint">{hint}</span>}
