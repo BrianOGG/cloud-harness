@@ -80,9 +80,8 @@ function ReplyLink({ href, children }: { href?: string; children?: ReactNode }) 
   if (url.protocol === 'mailto:' || (['https:', 'http:'].includes(url.protocol) && url.origin !== window.location.origin)) {
     return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
   }
-  return <span className="path-reference">{children}
+  return <span data-copy-path={href}>{children}
     {plainText(children) !== href && <> <code>{href}</code></>}
-    <CopyAction label="复制路径" choices={() => [{ label: '路径', text: href }]} />
   </span>;
 }
 
@@ -114,7 +113,8 @@ export function Markdown({ text, copyReply = false }: { text: string; copyReply?
     }));
     const standalone = markdown.querySelector(':scope > .code-block:only-child');
     if (standalone && Array.from(markdown.childNodes).every(node => node === standalone || !node.textContent?.trim())) return blocks;
-    return [{ label: '完整回复', text }, ...blocks];
+    const paths = new Set(Array.from(markdown.querySelectorAll<HTMLElement>('[data-copy-path]'), el => el.dataset.copyPath!));
+    return [{ label: '完整回复', text }, ...blocks, ...Array.from(paths, path => ({ label: '路径 · ' + path, text: path }))];
   };
   return (
     <><div className="markdown" ref={body}>

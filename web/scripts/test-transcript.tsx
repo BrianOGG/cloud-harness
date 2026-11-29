@@ -98,8 +98,10 @@ try {
       assert.deepEqual([...reply.querySelectorAll('a')].map(link => [link.href, link.target]), [
         ['https://example.com/help', '_blank'], ['mailto:hello@example.com', '_blank'],
       ]);
-      assert.equal(reply.querySelectorAll('.path-reference').length, 3);
-      await click('.turn-final [aria-label="复制路径"]');
+      assert.equal(reply.querySelectorAll('[data-copy-path]').length, 3);
+      assert.equal(reply.querySelectorAll('button').length, 1);
+      await click(copy);
+      await click('.turn-final .copy-options button:nth-child(2)');
       assert.deepEqual(clipboard.splice(0), ['docs/README.md#usage']);
       assert.equal(window.location.pathname, '/ui/');
       await show('**粗体**');
