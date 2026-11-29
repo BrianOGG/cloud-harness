@@ -18,7 +18,7 @@ func TestWorkspaceSnapshotCRUD(t *testing.T) {
 	created := time.Date(2026, 11, 18, 12, 30, 0, 0, time.UTC)
 	rec, err := db.CreateWorkspaceSnapshot(ctx, storage.WorkspaceSnapshot{
 		WorkspaceID: "workspace_a", TreeOID: "abc123", Label: "before", EventSeq: &seq,
-		FileCount: 3, TotalBytes: 17, CreatedAt: created,
+		FileCount: 3, TotalBytes: 17, CreatedAt: created, CaptureStartedAt: created.Add(-time.Second),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -27,6 +27,9 @@ func TestWorkspaceSnapshotCRUD(t *testing.T) {
 		t.Fatalf("snapshot ID %q does not use snap_ prefix", rec.ID)
 	}
 	loaded, err := db.GetWorkspaceSnapshot(ctx, rec.ID)
+	if !loaded.CaptureStartedAt.Equal(rec.CaptureStartedAt) {
+		t.Fatalf("capture start %s, want %s", loaded.CaptureStartedAt, rec.CaptureStartedAt)
+	}
 	if err != nil || loaded.ID != rec.ID || loaded.WorkspaceID != rec.WorkspaceID || loaded.TreeOID != rec.TreeOID || loaded.Label != rec.Label || loaded.EventSeq == nil || *loaded.EventSeq != seq || loaded.FileCount != 3 || loaded.TotalBytes != 17 || !loaded.CreatedAt.Equal(created) {
 		t.Fatalf("loaded snapshot %+v, error %v", loaded, err)
 	}
@@ -109,7 +112,7 @@ func TestMigration004FromExisting001To003Database(t *testing.T) {
 		t.Fatal(err)
 	}
 	version, err := db.SchemaVersion(ctx)
-	if err != nil || version != 14 {
+	if err != nil || version != 17 {
 		t.Fatalf("schema version %d, error %v", version, err)
 	}
 	if _, err := db.CreateWorkspaceSnapshot(ctx, storage.WorkspaceSnapshot{WorkspaceID: "old", TreeOID: "tree"}); err != nil {

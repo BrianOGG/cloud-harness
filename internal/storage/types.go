@@ -98,6 +98,7 @@ type Run struct {
 	SessionID       string
 	TurnID          string
 	WorkspaceID     string
+	ProjectID       string // Canonical project for explicitly confirmed memory.
 	WorktreeBaseSHA string
 	WorktreeBranch  string
 	WorktreePath    string
@@ -210,16 +211,20 @@ type TurnSummary struct {
 
 // WorkspaceSnapshot records one Git tree captured for a workspace.
 type WorkspaceSnapshot struct {
-	ID            string
-	RunID         string
-	WorkspaceID   string
-	WorkspacePath string
-	TreeOID       string
-	Label         string
-	EventSeq      *int64
-	FileCount     int64
-	TotalBytes    int64
-	CreatedAt     time.Time
+	ID               string
+	RunID            string
+	WorkspaceID      string
+	WorkspacePath    string
+	TreeOID          string
+	Label            string
+	EventSeq         *int64
+	FileCount        int64
+	TotalBytes       int64
+	CaptureStartedAt time.Time // Zero for trees captured before migration 016.
+	CreatedAt        time.Time
+
+	// RestoreFinishedAt is set once the rewind that took this safety snapshot has stopped writing.
+	RestoreFinishedAt time.Time
 }
 
 // HistoryCatalogEntry is a lightweight summary of one session history record.
@@ -244,6 +249,7 @@ type PruneRunsResult struct {
 
 // Store is the single persisted source of truth used by the run manager.
 type Store interface {
+	ProjectMemoryStore
 	Close() error
 	CreateSession(ctx context.Context, s Session) error
 	GetSession(ctx context.Context, id string) (Session, error)

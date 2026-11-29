@@ -188,6 +188,9 @@ func TestRewindModes(t *testing.T) {
 				if len(records) != 3 || !strings.HasPrefix(records[2].Label, "rewind-safety/"+f.run.ID+"/") {
 					t.Fatalf("missing safety snapshot: %+v", records)
 				}
+				if records[2].RestoreFinishedAt.Before(records[2].CreatedAt) {
+					t.Fatalf("missing rewind completion: %+v", records[2])
+				}
 				if records[2].EventSeq == nil || *records[2].EventSeq != 4 || !strings.Contains(out, "safety_snapshot="+records[2].ID) {
 					t.Fatalf("safety snapshot output/seq: %+v, output=%s", records[2], out)
 				}
@@ -399,8 +402,11 @@ func TestRewindAutomaticSnapshotHasCheckpoint(t *testing.T) {
 		t.Fatalf("run=%+v, err=%v", run, err)
 	}
 	records, err := db.ListWorkspaceSnapshots(ctx, run.WorkspaceID)
-	if err != nil || len(records) != 2 {
+	if err != nil || len(records) != 4 {
 		t.Fatalf("automatic snapshots=%+v, err=%v", records, err)
+	}
+	if records[0].EventSeq == nil || records[3].EventSeq == nil || records[1].EventSeq != nil || records[2].EventSeq != nil {
+		t.Fatalf("unexpected chat rewind boundaries: %+v", records)
 	}
 	var out, stderr bytes.Buffer
 	if code := MainWithIO([]string{"rewind", run.ID, "--to", records[0].ID, "--all", "--yes", "--db", dbPath, "--workspace", root}, nil, &out, &stderr); code != 0 {
