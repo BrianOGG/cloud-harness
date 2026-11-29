@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"image"
 	_ "image/jpeg"
-	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -69,7 +68,7 @@ func FindBinary(configured string) (string, error) {
 			return path, nil
 		}
 	}
-	return "", fmt.Errorf("Chromium or Chrome is not installed on the host; install chromium/google-chrome or set CLOUD_HARNESS_CHROMIUM")
+	return "", fmt.Errorf("chromium or chrome is not installed on the host; install chromium/google-chrome or set CLOUD_HARNESS_CHROMIUM")
 }
 
 func executableFile(path string) bool {
@@ -161,10 +160,15 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 		}
 	}
 	profile := filepath.Join(sessionDir, "profile")
+	port, err := allocateLoopbackPort()
+	if err != nil {
+		_ = os.RemoveAll(sessionDir)
+		return nil, err
+	}
 	args := []string{
 		"--headless=new",
 		"--remote-debugging-address=127.0.0.1",
-		"--remote-debugging-port=0",
+		"--remote-debugging-port=" + strconv.Itoa(port),
 		"--user-data-dir=" + profile,
 		"--crash-dumps-dir=" + filepath.Join(sessionDir, "crash-dumps"),
 		"--no-first-run",
@@ -172,7 +176,9 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 		"--disable-background-networking",
 		"--disable-component-update",
 		"--disable-default-apps",
+		"--disable-dev-shm-usage",
 		"--disable-extensions",
+		"--disable-gpu",
 		"--disable-session-crashed-bubble",
 		"--disable-sync",
 		"--hide-crash-restore-bubble",
@@ -182,8 +188,11 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 		"--use-mock-keychain",
 		"--force-device-scale-factor=1",
 		"--window-size=" + strconv.Itoa(browserViewportWidth) + "," + strconv.Itoa(browserViewportHeight),
-		"about:blank",
 	}
+	if chromiumNeedsNoSandbox() {
+		args = append(args, "--no-sandbox", "--disable-setuid-sandbox")
+	}
+	args = append(args, "about:blank")
 	cmd := exec.Command(binary, args...)
 	cmd.SysProcAttr = chromiumSysProcAttr()
 	cmd.Env = replaceEnv(os.Environ(), map[string]string{
@@ -201,11 +210,11 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 	go func() { waitCh <- cmd.Wait() }()
 
 	portFile := filepath.Join(profile, "DevToolsActivePort")
-	port, wsPath, err := waitForDevToolsPort(ctx, portFile, waitCh, stderr)
+	wsPath, err := waitForDevToolsReady(ctx, port, portFile, waitCh, stderr)
 	if err != nil {
 		if cmd.ProcessState == nil {
 			_ = cmd.Process.Kill()
-			<-waitCh
+			_ = <-waitCh
 		}
 		_ = os.RemoveAll(sessionDir)
 		return nil, err
@@ -218,7 +227,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 	conn, err := connectCDP(ctx, wsURL, rt.handleEvent)
 	if err != nil {
 		_ = cmd.Process.Kill()
-		<-waitCh
+		_ = <-waitCh
 		_ = os.RemoveAll(sessionDir)
 		return nil, fmt.Errorf("connect Chromium DevTools: %w", err)
 	}
@@ -227,7 +236,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 		rt.setIntentional()
 		conn.Close()
 		_ = cmd.Process.Kill()
-		<-waitCh
+		_ = <-waitCh
 		_ = os.RemoveAll(sessionDir)
 		return nil, err
 	}
@@ -282,44 +291,108 @@ func replaceEnv(env []string, values map[string]string) []string {
 	return out
 }
 
-func waitForDevToolsPort(ctx context.Context, file string, waitCh <-chan error, stderr *tailBuffer) (int, string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+func allocateLoopbackPort() (int, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, fmt.Errorf("reserve loopback DevTools port: %w", err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		return 0, fmt.Errorf("reserve loopback DevTools port: %w", err)
+	}
+	return port, nil
+}
+
+func chromiumNeedsNoSandbox() bool {
+	return os.Geteuid() == 0 || os.Getenv("CI") != ""
+}
+
+func waitForDevToolsReady(ctx context.Context, port int, file string, waitCh <-chan error, stderr *tailBuffer) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	ticker := time.NewTicker(10 * time.Millisecond)
+	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case err := <-waitCh:
-			return 0, "", chromiumStartError(err, stderr)
+			return "", chromiumStartError(err, stderr)
 		case <-ctx.Done():
-			return 0, "", fmt.Errorf("Chromium did not open its loopback DevTools port: %w", ctx.Err())
+			return "", fmt.Errorf("chromium did not open its loopback DevTools port: %w%s%s", ctx.Err(), formatChromiumTail(stderr), formatDevToolsPortState(port))
 		case <-ticker.C:
-			raw, err := os.ReadFile(file)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
+			if _, path, ok := readDevToolsActivePort(file); ok {
+				return path, nil
 			}
-			if err != nil {
-				return 0, "", fmt.Errorf("read DevTools port file: %w", err)
+			if path, ok := devToolsPathFromListeningLine(stderr, port); ok {
+				return path, nil
 			}
-			lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-			if len(lines) < 2 {
-				continue
-			}
-			port, err := strconv.Atoi(strings.TrimSpace(lines[0]))
-			if err != nil || port <= 0 || port > 65535 {
-				return 0, "", fmt.Errorf("Chromium wrote an invalid DevTools port")
-			}
-			path := strings.TrimSpace(lines[1])
-			if path == "" || !strings.HasPrefix(path, "/") {
-				return 0, "", fmt.Errorf("Chromium wrote an invalid DevTools websocket path")
-			}
-			return port, path, nil
 		}
 	}
 }
 
+func formatChromiumTail(stderr *tailBuffer) string {
+	if stderr == nil {
+		return ""
+	}
+	if tail := stderr.String(); tail != "" {
+		return ": " + tail
+	}
+	return ""
+}
+
+func formatDevToolsPortState(port int) string {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 200*time.Millisecond)
+	if err != nil {
+		return ": loopback port not accepting connections"
+	}
+	_ = conn.Close()
+	return ": loopback port is open but DevToolsActivePort was not written"
+}
+
+func devToolsPathFromListeningLine(stderr *tailBuffer, port int) (string, bool) {
+	if stderr == nil {
+		return "", false
+	}
+	hostport := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	prefix := "DevTools listening on ws://" + hostport
+	text := stderr.String()
+	start := strings.Index(text, prefix)
+	if start < 0 {
+		return "", false
+	}
+	line := text[start+len("DevTools listening on "):]
+	if i := strings.IndexAny(line, "\r\n"); i >= 0 {
+		line = line[:i]
+	}
+	line = strings.TrimSpace(line)
+	rest, ok := strings.CutPrefix(line, "ws://"+hostport)
+	if !ok || rest == "" || !strings.HasPrefix(rest, "/") {
+		return "", false
+	}
+	return rest, true
+}
+
+func readDevToolsActivePort(file string) (int, string, bool) {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return 0, "", false
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) < 2 {
+		return 0, "", false
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(lines[0]))
+	if err != nil || port <= 0 || port > 65535 {
+		return 0, "", false
+	}
+	path := strings.TrimSpace(lines[1])
+	if path == "" || !strings.HasPrefix(path, "/") {
+		return 0, "", false
+	}
+	return port, path, true
+}
+
 func chromiumStartError(err error, stderr *tailBuffer) error {
-	message := "Chromium exited during startup"
+	message := "chromium exited during startup"
 	if err != nil {
 		message += ": " + err.Error()
 	}

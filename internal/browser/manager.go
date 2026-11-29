@@ -152,12 +152,6 @@ func (e *sessionEntry) use(ctx context.Context, fn func(Runtime) error) error {
 	return fn(e.rt)
 }
 
-func (e *sessionEntry) subscriberCount() int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.subscribers
-}
-
 func (e *sessionEntry) close(ctx context.Context) {
 	e.mu.Lock()
 	if e.closed {

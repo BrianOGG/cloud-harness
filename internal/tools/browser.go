@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/browser"
@@ -164,19 +163,6 @@ func jsonStringField(raw json.RawMessage, key string) string {
 	return value
 }
 
-func browserToolNames() []string {
-	return []string{BrowserNavigateName, BrowserScreenshotName}
-}
-
 func IsBrowserTool(name string) bool {
 	return name == BrowserNavigateName || name == BrowserScreenshotName
-}
-
-func browserGrantTools() []string { return browserToolNames() }
-
-func browserScopeError(err error) error {
-	if err == nil {
-		return nil
-	}
-	return fmt.Errorf("browser origin scope: %w", err)
 }
