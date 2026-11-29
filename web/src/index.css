@@ -71,7 +71,7 @@ body {
 :where(input, textarea, [contenteditable='true'], .turn-final, .markdown, .user-bubble,
   .history-fact, .memory-text, .wait-text, .wait-operation, .wait-cwd,
   .approval-summary, .inspector-context dd, .provider-info dd, .failure-copy p,
-  .process-note, .rule-sources li, .doctor-copy, .settings-page [role='status'],
+  .process-note, .rule-sources li, .doctor-copy, .settings-page [role='status'], .run-changes [role='status'],
   [role='alert'], code, pre, samp, kbd) {
   -webkit-user-select: text;
   user-select: text;
