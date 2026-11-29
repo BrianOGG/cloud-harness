@@ -1,10 +1,11 @@
 import { Button } from './components/ui/button';
 import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent, RefObject } from 'react';
 import { api } from './api';
 import type { BudgetExtension, HarnessEvent, ModelOption, ReasoningEffort, RunView, TraceView } from './api';
 import { ApprovalModeMenu } from './ApprovalMode';
-import { ReasoningEffortPicker } from './ReasoningEffort';
+import { ReasoningEffortPicker, type ReasoningPickerHandle } from './ReasoningEffort';
+import { pickerCommand } from './skills';
 import { approvalModeLabel, approvalOperation, approvalWaitReason, approvalWorkingDirectory } from './approval';
 import { MessageList } from './MessageList';
 import { ConfirmMemory } from './ProjectMemory';
@@ -218,7 +219,9 @@ export function PendingTurn({ text }: { text: string }) {
   );
 }
 
-export function Composer({ value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+export function Composer({ inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
+  previousPrompt?: string;
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -240,22 +243,35 @@ export function Composer({ value, onChange, onSubmit, onStop, busy, stopping, pl
   reasoningEffort?: ReasoningEffort;
   onReasoningChange: (value: ReasoningEffort) => void;
 }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
+  const localRef = useRef<HTMLTextAreaElement>(null);
+  const ref = inputRef ?? localRef;
+  const picker = useRef<ReasoningPickerHandle>(null);
+  const submit = () => {
+    const view = skillsEnabled && pickerCommand(value);
+    if (!view) { onSubmit(); return; }
+    if (picker.current?.open(view)) onChange('');
+  };
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
     node.style.height = 'auto';
     node.style.height = `${Math.min(node.scrollHeight, 220)}px`;
     node.style.overflowY = node.scrollHeight > 220 ? 'auto' : 'hidden';
-  }, [value]);
+  }, [value, ref]);
   useEffect(() => {
     if (autoFocus) ref.current?.focus();
-  }, [autoFocus]);
+  }, [autoFocus, ref]);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === 'ArrowUp' && skillsEnabled && !value && previousPrompt
+      && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      onChange(previousPrompt);
+      return;
+    }
     // Enter confirms an IME candidate while composing; it must not send.
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    if (!busy && value.trim()) onSubmit();
+    if (!busy && value.trim()) submit();
   };
   return (
     <div className="composer">
@@ -264,10 +280,10 @@ export function Composer({ value, onChange, onSubmit, onStop, busy, stopping, pl
         <ApprovalModeMenu value={approvalMode} onChange={onApprovalModeChange} disabled={preferencesBusy} />
         {hint && <span className="composer-hint">{hint}</span>}
         <div className="composer-controls-right">
-          <ReasoningEffortPicker models={models} selectedModel={selectedModel} modelsLoading={modelsLoading} modelSelectionDisabled={modelSelectionDisabled} value={reasoningEffort} onModelChange={onModelChange} onChange={onReasoningChange} disabled={preferencesBusy} />
+          <ReasoningEffortPicker ref={picker} models={models} selectedModel={selectedModel} modelsLoading={modelsLoading} modelSelectionDisabled={modelSelectionDisabled} value={reasoningEffort} onModelChange={onModelChange} onChange={onReasoningChange} disabled={preferencesBusy} />
           {busy && onStop
             ? <button type="button" className="send stop" onClick={onStop} disabled={stopping} aria-label="停止运行" title="停止运行"><Icon name="stop" /></button>
-            : <button type="button" className="send" onClick={onSubmit} disabled={busy || !value.trim()} aria-label="发送" title="发送"><Icon name="up" /></button>}
+            : <button type="button" className="send" onClick={submit} disabled={busy || !value.trim()} aria-label="发送" title="发送"><Icon name="up" /></button>}
         </div>
       </div>
     </div>

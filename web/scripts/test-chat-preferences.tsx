@@ -125,6 +125,106 @@ function assertApprovalMode(mode: string, label: string) {
   assert.equal(button.title, label + ' · 下一轮生效');
 }
 try {
+  await test('failed sends restore only the submitting session and keep newer drafts and recalled prompts isolated', async () => {
+    await reset();
+    localStorage.setItem('cloud-harness.web-session', 'ses_a');
+    await mount();
+    const original = api.createRun;
+    const input = () => container.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    const send = async () => act(async () => container.querySelector<HTMLButtonElement>('.send')!.click());
+    const select = async (id: string) => act(async () => container.querySelector<HTMLButtonElement>(`[data-session-id="${id}"]`)!.click());
+    const up = async (init: KeyboardEventInit = {}) => act(async () => {
+      input().dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true, ...init }));
+    });
+    try {
+      for (const newerDraft of ['', 'A 新草稿']) {
+        const delayed = Promise.withResolvers<RunView>();
+        api.createRun = (id, text, options) => id === 'ses_a' ? delayed.promise : original(id, text, options);
+        await type('.composer textarea', 'A 请求失败');
+        await send();
+        if (newerDraft) await type('.composer textarea', newerDraft);
+        await select('ses_b');
+        assert.equal(input().value, '');
+        await type('.composer textarea', 'B 已提交');
+        await send();
+        await type('.composer textarea', 'B 草稿');
+        await act(async () => { delayed.reject(new Error('A 请求失败')); });
+        assert.equal(input().value, 'B 草稿');
+        assert.equal(container.querySelector('.flash'), null);
+        await up();
+        assert.equal(input().value, 'B 草稿');
+        await type('.composer textarea', '');
+        await up({ isComposing: true }); await up({ metaKey: true });
+        assert.equal(input().value, '');
+        await up();
+        assert.equal(input().value, 'B 已提交');
+        await type('.composer textarea', '');
+        await select('ses_a');
+        assert.equal(input().value, newerDraft || 'A 请求失败');
+        assert.match(container.querySelector('.flash')!.textContent!, /A 请求失败/);
+        await type('.composer textarea', '');
+        await up();
+        assert.equal(input().value, '');
+      }
+    } finally { api.createRun = original; }
+  });
+
+  await test('finishing new-session creation after switching cannot take focus or overwrite the selected draft', async () => {
+    await reset(); await mount();
+    const original = api.createSession;
+    const delayed = Promise.withResolvers<Awaited<ReturnType<typeof api.createSession>>>();
+    api.createSession = () => delayed.promise;
+    try {
+      await type('textarea', '为新会话发送');
+      await act(async () => container.querySelector<HTMLButtonElement>('.send')!.click());
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-session-id="ses_b"]')!.click());
+      await type('textarea', 'B 草稿');
+      await act(async () => delayed.resolve({ id: 'ses_created' }));
+      assert.equal(localStorage.getItem('cloud-harness.web-session'), 'ses_b');
+      assert.equal(container.querySelector('textarea')!.value, 'B 草稿');
+      assert.ok(seen.some(r => r.path === '/v1/sessions/ses_created/runs?wait=0'));
+    } finally { api.createSession = original; }
+  });
+
+  await test('answer focus targets the composer even when an older reply has a memory textarea', async () => {
+    await reset();
+    localStorage.setItem('cloud-harness.web-session', 'ses_a');
+    const original = api.listRuns;
+    api.listRuns = async () => [
+      { ...waiting, id: 'run_done', turn_id: 'turn_done', status: 'COMPLETED', final_answer: '旧答复' },
+      { ...waiting, wait_reason: 'USER', question: '继续？' },
+    ];
+    try {
+      await mount();
+      await clickText('存为项目记忆');
+      assert.equal(document.activeElement, container.querySelector('.memory-form textarea'));
+      await clickText('回答这个问题');
+      assert.equal(document.activeElement, container.querySelector('.composer textarea'));
+      await type('.composer textarea', '继续');
+      assert.equal(container.querySelector<HTMLTextAreaElement>('.memory-form textarea')!.value, '');
+    } finally { api.listRuns = original; }
+  });
+
+  await test('a delayed preference save disables reset until it settles', async () => {
+    await reset();
+    localStorage.setItem('cloud-harness.web-session', 'ses_a');
+    await mount();
+    const original = api.savePreferences;
+    const delayed = Promise.withResolvers<SessionPreferences>();
+    const writes: SessionPreferences[] = [];
+    api.savePreferences = (_id, value) => { writes.push(value); return delayed.promise; };
+    try {
+      await act(async () => container.querySelector<HTMLButtonElement>('.reasoning-trigger')!.click());
+      await act(async () => document.querySelector('[role="slider"]')!.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+      const reset = document.querySelector<HTMLButtonElement>('.reasoning-reset')!;
+      assert.equal(reset.disabled, true);
+      await act(async () => reset.click());
+      assert.deepEqual(writes.map(value => value.reasoning_effort), ['high']);
+      await act(async () => delayed.resolve(writes[0]));
+      assert.equal(reset.disabled, false);
+    } finally { api.savePreferences = original; }
+  });
+
   await test('host credentials are validated before replacing the saved credential and the chat draft survives', async () => {
     await reset(); await mount();
     await type('textarea', '继续当前对话');

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { KeyboardEvent, PointerEvent } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import type { KeyboardEvent, PointerEvent, Ref } from 'react';
 import { createPortal } from 'react-dom';
 import type { ModelOption, ReasoningEffort } from './api';
 import { Icon } from './Icon';
@@ -135,7 +135,10 @@ export function ReasoningEffortSlider({ value, onChange, disabled, model }: { mo
   </div>;
 }
 
-export function ReasoningEffortPicker({ models, selectedModel, modelsLoading, modelSelectionDisabled, value, onModelChange, onChange, disabled }: {
+export interface ReasoningPickerHandle { open: (view: 'slider' | 'models') => boolean }
+
+export function ReasoningEffortPicker({ ref, models, selectedModel, modelsLoading, modelSelectionDisabled, value, onModelChange, onChange, disabled }: {
+  ref?: Ref<ReasoningPickerHandle>;
   models: ModelOption[];
   selectedModel?: ModelOption;
   modelsLoading?: boolean;
@@ -154,6 +157,14 @@ export function ReasoningEffortPicker({ models, selectedModel, modelsLoading, mo
   const returnFocus = useRef(false);
   const { current, unsupported } = getEffortState(selectedModel, value);
   const triggerDisabled = Boolean(modelSelectionDisabled || (disabled && models.length === 0));
+  useImperativeHandle(ref, () => ({
+    open(nextView) {
+      if (triggerDisabled || (nextView === 'models' && !models.length)) return false;
+      setView(nextView);
+      setOpen(true);
+      return true;
+    },
+  }), [triggerDisabled, models.length]);
   const modelName = selectedModel?.name || (modelsLoading ? '加载中…' : '模型不可用');
   const label = selectedModel && !unsupported ? modelName + ' · ' + current.label : modelName;
 
@@ -171,11 +182,13 @@ export function ReasoningEffortPicker({ models, selectedModel, modelsLoading, mo
   };
   useLayoutEffect(() => { if (open) placePopover(); }, [open, view, models.length, modelsLoading]);
   useLayoutEffect(() => {
-    if (view === 'slider' && returnFocus.current) {
+    if (open && view === 'slider' && returnFocus.current) {
       returnFocus.current = false;
       modelLink.current?.focus();
+    } else if (open && view === 'slider') {
+      (popover.current?.querySelector<HTMLElement>('[role="slider"]:not([aria-disabled="true"])') ?? modelLink.current)?.focus();
     }
-  }, [view]);
+  }, [open, view]);
   useEffect(() => {
     if (!open) return;
     const outside = (event: globalThis.PointerEvent) => {
@@ -205,7 +218,7 @@ export function ReasoningEffortPicker({ models, selectedModel, modelsLoading, mo
     }} title={label}><span>{label}</span><Icon name="down" /></button>
     {open && createPortal(<div ref={popover} className="reasoning-popover" role="dialog" aria-label={view === 'slider' ? '思考强度' : '选择模型'} style={{ top: position.top, left: position.left }}>
       {view === 'slider' ? <>
-        <button type="button" className="reasoning-reset" aria-label="重置思考强度" title="重置为默认" onClick={() => onChange('default')}><Icon name="refresh" /></button>
+        <button type="button" className="reasoning-reset" aria-label="重置思考强度" title="重置为默认" disabled={disabled || unsupported} onClick={() => onChange('default')}><Icon name="refresh" /></button>
         <ReasoningEffortSlider model={selectedModel} value={value} disabled={disabled} onChange={onChange} />
         <button ref={modelLink} type="button" className="reasoning-model-link" disabled={modelSelectionDisabled || models.length === 0} onClick={() => setView('models')}><span>{selectedModel?.name || (modelsLoading ? '加载中…' : '未配置模型')}</span><Icon name="right" /></button>
       </> : <div className="reasoning-model-view">

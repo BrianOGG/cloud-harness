@@ -213,6 +213,7 @@
 .copy-action > .icon-button:hover, .copy-action > .icon-button[aria-expanded='true'] { color: var(--text); background: var(--selected); }
 .copy-feedback { color: var(--text-secondary); font: 12px/1.4 var(--sans); }
 .copy-feedback:empty { display: none; }
+.path-reference > .copy-action { display: inline-flex; vertical-align: middle; }
 .copy-options { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; max-height: 9rem; overflow-y: auto; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .copy-options button { min-height: 30px; padding: 4px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 13px; cursor: pointer; }
 .copy-options button:hover, .copy-options button:focus-visible { background: var(--hover); color: var(--text); }
@@ -222,6 +223,7 @@
 .dock { position: relative; flex: none; padding: 10px 24px max(18px, env(safe-area-inset-bottom)); }
 .jump-latest { position: absolute; z-index: 2; left: 50%; bottom: 100%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--text-secondary); box-shadow: var(--shadow); cursor: pointer; font-size: 12px; }
 .dock-inner { width: min(100%, 768px); margin: 0 auto; }
+.dock:has(.skill-popover) > .jump-latest { visibility: hidden; }
 .composer { position: relative; z-index: 1; padding: 12px 10px 8px; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--surface); box-shadow: var(--key-shadow); transition: border-color var(--speed) ease; }
 .composer:focus-within { border-color: var(--focus); }
 .composer textarea { display: block; width: 100%; min-height: 42px; max-height: 220px; padding: 2px 6px; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 15px; line-height: 1.55; resize: none; }

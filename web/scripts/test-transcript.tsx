@@ -92,6 +92,16 @@ try {
       await click(copy);
     }
     try {
+      const linked = '[说明](docs/README.md#usage) [本机](/v1/runs) [同源](http://fixture.invalid/ui/) [帮助](https://example.com/help) [邮件](mailto:hello@example.com)';
+      await render(history([{ ...base, final_answer: linked }], [input]));
+      const reply = container.querySelector('.turn-final')!;
+      assert.deepEqual([...reply.querySelectorAll('a')].map(link => [link.href, link.target]), [
+        ['https://example.com/help', '_blank'], ['mailto:hello@example.com', '_blank'],
+      ]);
+      assert.equal(reply.querySelectorAll('.path-reference').length, 3);
+      await click('.turn-final [aria-label="复制路径"]');
+      assert.deepEqual(clipboard.splice(0), ['docs/README.md#usage']);
+      assert.equal(window.location.pathname, '/ui/');
       await show('**粗体**');
       assert.deepEqual(clipboard, ['**粗体**']);
       await show('~~~js\nconst value = 1;\n~~~');

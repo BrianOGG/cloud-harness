@@ -144,7 +144,15 @@ export default function App() {
   const [runs, setRuns] = useState<Record<string, RunView[]>>({});
   const [titles, setTitles] = useStored<Record<string, string>>(TITLES_KEY, {});
   const [activeSession, setActiveSession] = useState<string | null>(() => new URLSearchParams(window.location.search).get('session') || localStorage.getItem(SESSION_KEY));
-  const [pending, setPending] = useState<{ sessionId: string; text: string; runId?: string } | null>(null);
+  // The empty key belongs to the new-conversation composer until a session exists.
+  const draftKey = activeSession ?? '';
+  const [pendingBySession, setPendingBySession] = useState<Record<string, { text: string; runId?: string }>>({});
+  const pending = pendingBySession[draftKey];
+  const clearPending = (key: string) => setPendingBySession(previous => {
+    const next = { ...previous };
+    delete next[key];
+    return next;
+  });
   const [events, setEvents] = useState<Record<string, HarnessEvent[]>>({});
   const [live, setLive] = useState<Record<string, string>>({});
   const [acting, setActing] = useState<Record<string, boolean>>({});
@@ -155,6 +163,7 @@ export default function App() {
   const [draftPreferences, setDraftPreferences] = useStored<SessionPreferences>(DRAFT_PREFERENCES_KEY, DEFAULT_PREFERENCES);
   const [loadedPreferences, setLoadedPreferences] = useState<{ sessionId: string; value: SessionPreferences } | null>(null);
   const [savingPreferences, setSavingPreferences] = useState(false);
+  const preferenceRequest = useRef(false);
   const preferences = activeSession ? (loadedPreferences?.sessionId === activeSession ? loadedPreferences.value : DEFAULT_PREFERENCES) : draftPreferences;
   const preferencesBusy = savingPreferences || Boolean(activeSession && loadedPreferences?.sessionId !== activeSession);
   const [inspected, setInspected] = useState<string | null>(null);
@@ -162,16 +171,29 @@ export default function App() {
   const [panel, setPanel] = useState<'trace' | 'events'>('trace');
   const [online, setOnline] = useState<boolean | null>(null);
   const [error, setError] = useState('');
-  const [draft, setDraft] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [submitErrors, setSubmitErrors] = useState<Record<string, string>>({});
+  const submitError = view === 'chat' ? submitErrors[draftKey] : '';
+  const setSubmitError = (key: string, message: string) => setSubmitErrors(previous => ({ ...previous, [key]: message }));
+  const [lastSubmitted, setLastSubmitted] = useState<Record<string, string>>({});
+  const draft = drafts[draftKey] ?? '';
+  const setSessionDraft = (key: string, text: string, onlyIfEmpty = false) => {
+    setDrafts(previous => onlyIfEmpty && previous[key] ? previous : { ...previous, [key]: text });
+  };
+  const setDraft = (text: string) => setSessionDraft(draftKey, text);
   const [answerRun, setAnswerRun] = useState<string | null>(null);
 
   const activeSessionRef = useRef(activeSession);
+  const selectionVersion = useRef(0);
   const selectSession = useCallback((sessionId: string | null) => {
     // Save inside the selection action: a reload must not beat a passive
     // effect, and an old effect must not overwrite a newer selection.
     if (sessionId) localStorage.setItem(SESSION_KEY, sessionId);
     else localStorage.removeItem(SESSION_KEY);
-    if (activeSessionRef.current !== sessionId) setLoadedPreferences(null);
+    if (activeSessionRef.current !== sessionId) {
+      selectionVersion.current++;
+      setLoadedPreferences(null);
+    }
     activeSessionRef.current = sessionId;
     setActiveSession(sessionId);
   }, []);
@@ -188,6 +210,7 @@ export default function App() {
   const liveNow = useRef<Record<string, string>>({});
   const liveFrame = useRef(0);
   const threadRef = useRef<HTMLDivElement>(null);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
   const stickToBottom = useRef(true);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   const focusRun = useRef<string | null>(null);
@@ -203,8 +226,14 @@ export default function App() {
   const followKey = useMemo(() => activeRuns.filter(isActive).map((run) => run.id).join(','), [activeRuns]);
   const historyRevision = `${connectionRevision}|${sessionRevision}|${activeRuns.map((run) => `${run.id}:${run.version}:${run.status}:${events[run.id]?.at(-1)?.seq || 0}`).join('|')}`;
   const history = useSessionMessages(activeSession, historyRevision, forgetMissingSession);
-  const sending = pending !== null;
-  const optimistic = pending && pending.sessionId === activeSession && !history.messages.some((message) => message.kind === 'input' && message.run_id === pending.runId) ? pending : null;
+  const previousPrompt = useMemo(() => {
+    if (lastSubmitted[draftKey]) return lastSubmitted[draftKey];
+    const roots = new Set(activeRuns.filter(run => !run.parent_id).map(run => run.id));
+    return history.messages.findLast(message => message.kind === 'input' && message.role === 'user'
+      && (!message.run_id || roots.has(message.run_id)))?.content;
+  }, [lastSubmitted, draftKey, history.messages, activeRuns]);
+  const sending = Boolean(pending);
+  const optimistic = activeSession && pending && !history.messages.some((message) => message.kind === 'input' && message.run_id === pending.runId) ? pending : null;
   // A question can also wait on a run that is no longer the newest of the session.
   const asking = useMemo(() => {
     const waiting = activeRuns.filter((run) => run.status === 'WAITING' && run.wait_reason === 'USER');
@@ -285,6 +314,8 @@ export default function App() {
   const changePreferences = async (value: SessionPreferences) => {
     const sessionId = activeSession;
     if (!sessionId) { setDraftPreferences(value); return; }
+    if (preferenceRequest.current) return;
+    preferenceRequest.current = true;
     setSavingPreferences(true);
     try {
       const saved = await api.savePreferences(sessionId, value);
@@ -292,7 +323,10 @@ export default function App() {
     } catch (reason) {
       setError('会话偏好保存失败：' + errorText(reason));
       throw reason;
-    } finally { setSavingPreferences(false); }
+    } finally {
+      preferenceRequest.current = false;
+      setSavingPreferences(false);
+    }
   };
 
   // Live text is drawn once per frame from what the stream has delivered so far.
@@ -510,36 +544,45 @@ export default function App() {
 
   const send = async (text: string) => {
     setError('');
+    setSubmitError(draftKey, '');
     setDraft('');
     const selectedPreferences = { ...preferences };
+    const originVersion = selectionVersion.current;
+    setPendingBySession(previous => ({ ...previous, [draftKey]: { text } }));
     let sessionId = activeSession;
     try {
       if (!sessionId) {
         sessionId = (await api.createSession()).id;
+        const saved = await api.savePreferences(sessionId, selectedPreferences);
         const now = new Date().toISOString();
         const created = { id: sessionId, created_at: now, updated_at: now, run_count: 0 };
         setSessions((previous) => [created, ...previous]);
         setRuns((previous) => ({ ...previous, [created.id]: [] }));
-        const saved = await api.savePreferences(sessionId, selectedPreferences);
-        setLoadedPreferences({ sessionId, value: saved });
-        selectSession(sessionId);
+        if (selectionVersion.current === originVersion) {
+          setDrafts(previous => ({ ...previous, [created.id]: previous[''] ?? '', '': '' }));
+          selectSession(sessionId);
+          setLoadedPreferences({ sessionId, value: saved });
+        }
+        clearPending(draftKey);
+        setPendingBySession(previous => ({ ...previous, [created.id]: { text } }));
       }
     } catch (reason) {
-      setDraft(text);
-      setError(`新建对话失败：${errorText(reason)}`);
+      clearPending(draftKey);
+      setSessionDraft(draftKey, text, true);
+      setSubmitError(draftKey, `新建对话失败：${errorText(reason)}`);
       return;
     }
     const target = sessionId;
     const known = new Set((runsRef.current[target] || []).map((run) => run.id));
     let adopted = false;
+    let finished = false;
     const adopt = (run: RunView) => {
       adopted = true;
       upsertRun(run);
-      setPending((current) => (current?.sessionId === target ? { ...current, runId: run.id } : current));
+      setPendingBySession(current => current[target] ? { ...current, [target]: { text, runId: run.id } } : current);
     };
     setTitles((previous) => (previous[target] ? previous : { ...previous, [target]: text.slice(0, 80) }));
-    setPending({ sessionId: target, text });
-    stickToBottom.current = true;
+    if (activeSessionRef.current === target) stickToBottom.current = true;
     // Runs this browser has not loaded yet, such as child runs, are not the new one.
     await api.listRuns(target).then((rows) => rows.forEach((run) => known.add(run.id))).catch(() => undefined);
     // serve may answer the POST only when the run stops. Until then the new
@@ -548,22 +591,24 @@ export default function App() {
       if (adopted) return;
       api.listRuns(target).then((rows) => {
         const fresh = rows.find((run) => !known.has(run.id) && !run.parent_id);
-        if (fresh && !adopted) adopt(fresh);
+        if (fresh && !adopted && !finished) adopt(fresh);
       }).catch(() => undefined);
     }, 500);
     try {
       const skill = skillInvocation(text);
       adopt(await api.createRun(target, skill?.task ?? text, { ...selectedPreferences, skill: skill?.name }));
+      setLastSubmitted(previous => ({ ...previous, [target]: text }));
     } catch (reason) {
       if (adopted) {
         refreshRuns(target).catch(() => undefined);
       } else {
-        setDraft(text);
-        setError(`发送失败：${errorText(reason)}`);
+        setSessionDraft(target, text, true);
+        setSubmitError(target, `发送失败：${errorText(reason)}`);
       }
     } finally {
+      finished = true;
       window.clearInterval(finder);
-      setPending(null);
+      clearPending(target);
       history.refresh();
       refreshSessions().catch(() => undefined);
     }
@@ -573,12 +618,13 @@ export default function App() {
     if (responding.current.has(runId)) return false;
     responding.current.add(runId);
     setError('');
+    setSubmitError(draftKey, '');
     setActing((previous) => ({ ...previous, [runId]: true }));
     try {
       upsertRun(await api.respond(runId, body));
       return true;
     } catch (reason) {
-      setError(`提交失败：${errorText(reason)}`);
+      setSubmitError(draftKey, `提交失败：${errorText(reason)}`);
       return false;
     } finally {
       responding.current.delete(runId);
@@ -604,7 +650,7 @@ export default function App() {
     setDraft('');
     stickToBottom.current = true;
     if (await respond(run.id, { answer: text })) return;
-    setDraft((current) => current || text);
+    setSessionDraft(run.session_id, text, true);
   };
 
   const cancel = async (runId: string) => {
@@ -668,7 +714,7 @@ export default function App() {
     },
     focusAnswer: (runId) => {
       setAnswerRun(runId);
-      threadRef.current?.parentElement?.querySelector('textarea')?.focus();
+      composerInput.current?.focus();
     },
     loadEvents,
   };
@@ -704,6 +750,8 @@ export default function App() {
       <button type="button" className="ghost-button" onClick={() => showPage('settings')}>去配置模型服务</button>
     </div>}
     <Composer
+      inputRef={composerInput}
+      previousPrompt={previousPrompt}
       value={draft}
       onChange={setDraft}
       onSubmit={() => {
@@ -786,7 +834,7 @@ export default function App() {
           {view === 'chat' && activeSession && <button type="button" className="icon-button" disabled={history.loading} onClick={refreshHistory} aria-label="刷新会话历史" title="刷新会话历史"><Icon name="refresh" /></button>}
         </header>
 
-        {error && <div className="flash" role="alert"><Icon name="alert" /><span>{error}</span><button type="button" className="icon-button" aria-label="关闭提示" onClick={() => setError('')}><Icon name="close" size={14} /></button></div>}
+        {(error || submitError) && <div className="flash" role="alert"><Icon name="alert" /><span>{error || submitError}</span><button type="button" className="icon-button" aria-label="关闭提示" onClick={() => error ? setError('') : setSubmitError(draftKey, '')}><Icon name="close" size={14} /></button></div>}
 
         {view === 'chat' && empty && (
           <div className="welcome">
