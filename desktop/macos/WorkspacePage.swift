@@ -143,6 +143,10 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate {
             guard let self, self.live else { return }
             let stage = result as? String
             if stage == "done" { self.smokeSuccess?(); return }
+            if let stage, stage.hasPrefix("mismatch:") {
+                self.failed("外观校验（预期 / 实际 / 侧栏 RGBA / 主区 RGBA）：" + stage.dropFirst("mismatch:".count))
+                return
+            }
             if let stage, stage.hasPrefix("capture:") {
                 let name = String(stage.dropFirst("capture:".count))
                 DesktopSmoke.capture(name, view: self.view) { [weak self] success in

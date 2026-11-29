@@ -25,6 +25,7 @@ enum DesktopSmoke {
             return Boolean(match);
         }
         let step = 0;
+        let appearanceAttempts = 0;
         window.__cloudHarnessSmokeCaptured = '';
         const capture = name => window.__cloudHarnessSmokeCaptured === name;
         const prompt = '云端 Mac 桌面验收：请确认聊天界面可以发送消息。';
@@ -33,17 +34,26 @@ enum DesktopSmoke {
             if (!main || !reads.has('/v1/sessions')) return 'chat';
             if (step === 0 && main.querySelector('.welcome .composer textarea')) {
                 const theme = document.documentElement.dataset.theme;
-                if (requestedTheme && requestedTheme !== theme) {
-                    // A saved Web preference or WebKit's system preference may differ
-                    // from the AppKit test window. Use the app's own theme control.
-                    navigate([requestedTheme === 'dark' ? '切换到深色' : '切换到浅色']);
-                    return 'appearance';
-                }
                 if (requestedTheme) {
                     const dark = requestedTheme === 'dark';
-                    const background = selector => getComputedStyle(document.querySelector(selector)).backgroundColor;
-                    if (background('.sidebar') !== (dark ? 'rgb(23, 23, 23)' : 'rgb(249, 249, 249)') ||
-                        background('.app') !== (dark ? 'rgb(33, 33, 33)' : 'rgb(255, 255, 255)')) return 'appearance';
+                    const background = selector => {
+                        const value = getComputedStyle(document.querySelector(selector)).backgroundColor;
+                        // Read sRGB bytes. WebKit may serialize a color as color(srgb …).
+                        const ctx = document.createElement('canvas').getContext('2d');
+                        ctx.fillStyle = value;
+                        ctx.fillRect(0, 0, 1, 1);
+                        return [...ctx.getImageData(0, 0, 1, 1).data].join(',');
+                    };
+                    const sidebar = background('.sidebar'), canvas = background('.app');
+                    if (requestedTheme !== theme || sidebar !== (dark ? '23,23,23,255' : '249,249,249,255') ||
+                        canvas !== (dark ? '33,33,33,255' : '255,255,255,255')) {
+                        if (++appearanceAttempts > 12) {
+                            if (!capture('appearance-mismatch')) return 'capture:appearance-mismatch';
+                            return 'mismatch:' + [requestedTheme, theme, sidebar, canvas].join(' / ');
+                        }
+                        if (theme && requestedTheme !== theme) navigate([dark ? '切换到深色' : '切换到浅色']);
+                        return 'appearance';
+                    }
                 }
                 if (!capture('01-new-chat')) return 'capture:01-new-chat';
                 const input = main.querySelector('.composer textarea');
@@ -99,7 +109,7 @@ enum DesktopSmoke {
     // require the explicitly labelled AppKit + WKWebView snapshot fallback.
     @MainActor
     static func capture(_ name: String, view: WKWebView, completion: @escaping (Bool) -> Void) {
-        let stages: Set<String> = ["01-new-chat", "02-chat-completed", "03-settings", "04-skills", "05-mcp"]
+        let stages: Set<String> = ["01-new-chat", "02-chat-completed", "03-settings", "04-skills", "05-mcp", "appearance-mismatch"]
         guard stages.contains(name) else { completion(false); return }
         // Existing command-line smoke callers need no screenshot directory.
         guard let directory = ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_EVIDENCE"],
