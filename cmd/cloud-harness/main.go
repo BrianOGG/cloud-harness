@@ -732,7 +732,7 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 				_, _ = fmt.Fprintln(stderr, "cannot combine --all-expired with a run id")
 				return 2
 			}
-			runs, err := mgr.RecoverExpired(ctx)
+			runs, err := mgr.RecoverExpiredIncludingLegacy(ctx)
 			if err != nil {
 				_, _ = fmt.Fprintln(stderr, err)
 				return 1

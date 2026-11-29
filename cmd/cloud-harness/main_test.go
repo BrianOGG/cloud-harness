@@ -157,9 +157,13 @@ func TestRunsRecoverCLI(t *testing.T) {
 	if err := db.CreateSession(ctx, storage.Session{ID: "ses_1", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	for _, runID := range []string{"run_exp_1", "run_exp_2"} {
+	for _, runID := range []string{"run_exp_1", "run_exp_2", "run_foreign"} {
+		workspaceID := ""
+		if runID == "run_foreign" {
+			workspaceID = "other-workspace"
+		}
 		if err := db.CreateRun(ctx, storage.Run{
-			ID: runID, SessionID: "ses_1", Status: domain.RunRunning,
+			ID: runID, SessionID: "ses_1", Status: domain.RunRunning, WorkspaceID: workspaceID,
 			Budget: domain.DefaultBudget(), Version: 1, CreatedAt: now, UpdatedAt: now,
 		}); err != nil {
 			t.Fatal(err)
@@ -193,7 +197,7 @@ func TestRunsRecoverCLI(t *testing.T) {
 	if code := Main([]string{"runs", "recover", "--all-expired", "--db", dbPath}, &out, &errBuf); code != 0 {
 		t.Fatalf("recover all-expired %d %s %s", code, out.String(), errBuf.String())
 	}
-	if !strings.Contains(out.String(), "run_exp_2") || !strings.Contains(out.String(), `"RECONCILIATION"`) {
+	if !strings.Contains(out.String(), "run_exp_2") || !strings.Contains(out.String(), `"RECONCILIATION"`) || strings.Contains(out.String(), "run_foreign") {
 		t.Fatalf("all-expired recover output: %s", out.String())
 	}
 }

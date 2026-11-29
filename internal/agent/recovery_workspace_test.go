@@ -61,6 +61,9 @@ func TestRecoverExpiredOnlyUsesOwnedWorkspaces(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if mode == "legacy" {
+			run.WorkspaceID = ""
+		}
 		if err := db.CreateRun(ctx, run); err != nil {
 			t.Fatal(err)
 		}
@@ -81,6 +84,7 @@ func TestRecoverExpiredOnlyUsesOwnedWorkspaces(t *testing.T) {
 		perRun := add(m, "run")
 		session := add(m, "session")
 		delegate := child(session)
+		add(m, "legacy")
 		if m != local {
 			continue
 		}

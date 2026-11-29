@@ -729,6 +729,14 @@ func (m *Manager) recoverBatches(ctx context.Context, run storage.Run) (storage.
 		return run, err
 	}
 	defer func() { _ = m.Store.ReleaseLease(ctx, run.ID, m.owner()) }()
+	current, err := m.Store.GetRun(ctx, run.ID)
+	if err != nil {
+		return run, err
+	}
+	if run.Status == domain.RunRunning && current.Status != domain.RunRunning {
+		return current, nil // Another worker finished before we acquired the lease.
+	}
+	run = current
 	batches, err := m.Store.LoadBatches(ctx, run.ID)
 	if err != nil {
 		return storage.Run{}, err
@@ -775,6 +783,16 @@ type expiredRunFinder interface {
 
 // RecoverExpired only probes expired runs owned by the configured checkout.
 func (m *Manager) RecoverExpired(ctx context.Context) ([]storage.Run, error) {
+	return m.recoverExpired(ctx, false)
+}
+
+// RecoverExpiredIncludingLegacy also processes pre-workspace-ID shared runs
+// when the operator explicitly requests a CLI sweep of the selected database.
+func (m *Manager) RecoverExpiredIncludingLegacy(ctx context.Context) ([]storage.Run, error) {
+	return m.recoverExpired(ctx, true)
+}
+
+func (m *Manager) recoverExpired(ctx context.Context, includeLegacy bool) ([]storage.Run, error) {
 	if m.Store == nil {
 		return nil, nil
 	}
@@ -810,7 +828,7 @@ func (m *Manager) RecoverExpired(ctx context.Context) ([]storage.Run, error) {
 	}
 	recovered := make([]storage.Run, 0, len(runs))
 	for _, r := range runs {
-		binding, owned, err := m.expiredRunBinding(ctx, r, root, scope)
+		binding, owned, err := m.expiredRunBinding(ctx, r, root, scope, includeLegacy)
 		if err != nil {
 			return recovered, err
 		}
@@ -831,7 +849,7 @@ func (m *Manager) RecoverExpired(ctx context.Context) ([]storage.Run, error) {
 
 // A delegated run inherits its parent's checkout without duplicating its
 // worktree metadata. Bind its probes to that same checkout after a restart.
-func (m *Manager) expiredRunBinding(ctx context.Context, run storage.Run, root, scope string) (storage.Run, bool, error) {
+func (m *Manager) expiredRunBinding(ctx context.Context, run storage.Run, root, scope string, includeLegacy bool) (storage.Run, bool, error) {
 	binding := run
 	if run.ParentRunID != "" {
 		parent, err := m.Store.GetRun(ctx, run.ParentRunID)
@@ -847,7 +865,8 @@ func (m *Manager) expiredRunBinding(ctx context.Context, run storage.Run, root, 
 		binding = parent
 	}
 	if binding.WorktreePath == "" {
-		return binding, binding.WorkspaceID == scope, nil
+		legacy := binding.WorkspaceID == "" && binding.ProjectID == ""
+		return binding, (scope != "" && binding.WorkspaceID == scope) || (includeLegacy && legacy), nil
 	}
 	owner := binding.WorktreeOwner()
 	if root == "" || filepath.Join(root, ".cloud-harness", "worktrees", owner) != binding.WorktreePath {
