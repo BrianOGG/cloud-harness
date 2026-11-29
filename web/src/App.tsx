@@ -1065,22 +1065,22 @@ export default function App() {
         {view === 'chat' && activeSession && <SessionWorkspace key={activeSession + connectionRevision} sessionId={activeSession} busy={sending || activeRuns.some(isActive)} onBlocked={onWorkspaceBlocked} />}
 
         {view === 'chat' && empty && (
-          <div className="welcome">
-            <div className="welcome-inner">
+          <div className="home welcome">
+            <div className="hero">
+              <Icon name="terminal" size={58} />
               <h2>今天想构建什么？</h2>
-              {composer}
-              {!activeSession && <WorkspaceChoice perRunDefault={perRunDefault} mode={workspaceMode} onChange={setWorkspaceMode} disabled={sending} />}
-              <details className="starters">
-                <summary><Icon name="plus" size={14} />示例任务</summary>
-                <div className="suggestions" role="group" aria-label="示例任务">
-                  {suggestions.map(({ label, icon, prompt }) => <button type="button" key={label} title={prompt} onClick={event => {
-                    setDraft(prompt);
-                    const details = event.currentTarget.closest('details');
-                    if (details) details.open = false;
-                    event.currentTarget.closest('.welcome')?.querySelector('textarea')?.focus();
-                  }}><Icon name={icon} /><span>{label}</span></button>)}
-                </div>
-              </details>
+            </div>
+            <div className="composer-wrap">
+              <div className="suggs" role="group" aria-label="示例任务">
+                {suggestions.map(({ label, icon, prompt }) => <button type="button" className="sugg" key={label} title={prompt} onClick={event => {
+                  setDraft(prompt);
+                  event.currentTarget.closest('.welcome')?.querySelector('textarea')?.focus();
+                }}><span className="app-ic"><Icon name={icon} size={15} /></span><span>{label}</span></button>)}
+              </div>
+              <div className="tray">
+                {!activeSession && <div className="tray-top"><WorkspaceChoice perRunDefault={perRunDefault} mode={workspaceMode} onChange={setWorkspaceMode} disabled={sending} /></div>}
+                {composer}
+              </div>
             </div>
           </div>
         )}
@@ -1103,7 +1103,7 @@ export default function App() {
               stickToBottom.current = true;
               setAwayFromBottom(false);
             }}><Icon name="down" size={14} />回到最新消息</button>}
-            <div className="dock-inner">{composer}</div>
+            <div className="composer-wrap dock-inner">{composer}</div>
           </div>
         </>}
 

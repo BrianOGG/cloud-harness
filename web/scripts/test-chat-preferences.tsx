@@ -114,7 +114,7 @@ async function type(selector: string, value: string) {
   });
 }
 async function clickText(text: string) {
-  const button = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text);
+  const button = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text || b.getAttribute('aria-label') === text);
   assert.ok(button, 'Missing button: ' + text); assert.equal(button.disabled, false);
   await act(async () => { button.click(); });
 }
@@ -343,12 +343,8 @@ try {
     assert.deepEqual(visible(), ['检查工作区']);
     await type('[aria-label="搜索对话"]', '');
     assert.equal(visible().length, 2);
-    const starters = container.querySelector<HTMLDetailsElement>('.starters')!;
-    assert.equal(starters.open, false);
-    await act(async () => starters.querySelector('summary')!.click());
-    assert.equal(starters.open, true);
+    assert.equal(container.querySelectorAll('.suggs .sugg').length, 4);
     await clickText('创建工作区文件');
-    assert.equal(starters.open, false);
     const draft = container.querySelector('textarea')!;
     assert.ok(draft.value.includes('hello.txt'));
     assert.equal(document.activeElement, draft);
@@ -359,8 +355,8 @@ try {
     assertApprovalMode('safe', '读取自动');
     assert.equal(container.querySelector('textarea')?.placeholder, '发消息…');
     assert.equal(container.querySelector<HTMLButtonElement>('.reasoning-trigger')!.dataset.modelId, 'profile:fast');
-    assert.equal([...container.querySelectorAll('.sidebar-nav button')].some((b) => b.textContent === '审批'), false);
-    assert.ok(container.textContent?.includes('观测'));
+    assert.equal([...container.querySelectorAll('.rail button')].some((b) => b.getAttribute('aria-label') === '审批'), false);
+    assert.ok(container.querySelector('.rail [aria-label="观测"]'));
     await choose('审批模式', 'workspace-write');
     assert.deepEqual(preferences.ses_a, { model_id: 'profile:fast', approval_mode: 'workspace-write' });
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-session-id="ses_b"]')!.click(); });
@@ -405,8 +401,8 @@ try {
     assert.ok(container.querySelector('button.brand > svg.lucide-terminal[aria-hidden="true"]'));
     for (const icon of container.querySelectorAll('button svg')) {
       assert.ok(icon.classList.contains('lucide'));
-      assert.equal(icon.getAttribute('width'), '14');
-      assert.equal(icon.getAttribute('height'), '14');
+      assert.ok([14, 15, 16, 18, 20].includes(Number(icon.getAttribute('width'))));
+      assert.equal(icon.getAttribute('height'), icon.getAttribute('width'));
       assert.equal(icon.getAttribute('stroke-width'), '1.75');
     }
     assert.equal(container.querySelector('.welcome h2')?.textContent, '今天想构建什么？');

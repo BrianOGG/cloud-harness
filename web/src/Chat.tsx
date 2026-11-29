@@ -231,12 +231,12 @@ export function Turn({ turn, events, live, acting, actions, approvalMode }: {
     <article className="turn run-turn" data-run-id={root?.id} data-turn-id={turn.id} data-status={root?.status} aria-label="对话轮次">
       <MessageList messages={turn.conversation} />
       <div className="assistant">
+        <WorkBlock turn={turn} events={events} live={live} acting={acting} actions={actions} approvalMode={approvalMode} />
         {turn.finalAnswer && <div className="turn-final" aria-label="Harness 最终答复"><Markdown text={turn.finalAnswer} copyReply /></div>}
         {root?.plan_mode && <div className="wait-actions"><span className="process-note">只读计划</span>
           {root.status === 'COMPLETED' && turn.finalAnswer && <Button type="button" disabled={!actions.implementPlan} onClick={() => actions.implementPlan?.(root)}>开始实施</Button>}
         </div>}
         {turn.finalAnswer && root && <ConfirmMemory sessionId={root.session_id} runId={root.id} />}
-        <WorkBlock turn={turn} events={events} live={live} acting={acting} actions={actions} approvalMode={approvalMode} />
         {root?.status === 'FAILED' && <p className="run-error" role="alert">{root.error?.message || root.error?.code || '未生成最终答复，请查看运行详情。'}</p>}
         {turn.runs.filter((run) => run.status === 'WAITING' && ['APPROVAL', 'USER', 'BUDGET', 'RECONCILIATION'].includes(run.wait_reason || '')).map((run) => <section key={run.id} className="current-run" data-run-id={run.id} aria-label={(run.parent_id ? '子任务' : '本轮') + '当前操作'}>
           <WaitCard run={run} acting={Boolean(acting[run.id])} actions={actions} questionVisible={turn.conversation.some((message) => message.run_id === run.id && message.kind === 'question' && message.content === run.question)} />
@@ -332,7 +332,7 @@ export function Composer({ session, context, onContext, followUp, mcpPicker, has
         {imageMismatch && <p className="context-notice" role="alert">当前模型不支持图片，请切换模型或移除图片。</p>}
       </> : <SkillInput inputRef={ref} value={value} placeholder={placeholder} enabled={skillsEnabled && !followUp?.targets.length} onChange={onChange} onKeyDown={onKeyDown} />}
       {!followUp?.targets.length && mcpPicker}
-      <div className="composer-bar">
+      <div className="c-bar composer-bar">
         <ApprovalModeMenu value={approvalMode} onChange={onApprovalModeChange} disabled={preferencesBusy} />
         {contextProps && <ContextMenu {...contextProps} mention={() => {
           const next = value + (value && !/\s$/.test(value) ? ' @' : '@');
@@ -344,8 +344,8 @@ export function Composer({ session, context, onContext, followUp, mcpPicker, has
         <div className="composer-controls-right">
           <ReasoningEffortPicker ref={picker} models={models} selectedModel={selectedModel} modelsLoading={modelsLoading} modelSelectionDisabled={modelSelectionDisabled} value={reasoningEffort} onModelChange={onModelChange} onChange={onReasoningChange} disabled={preferencesBusy} />
           {busy && onStop
-            ? <button type="button" className="send stop" onClick={onStop} disabled={stopping} aria-label="停止运行" title="停止运行"><Icon name="stop" /></button>
-            : <button type="button" className="send" onClick={submit} disabled={!canSubmit} aria-label="发送" title="发送"><Icon name="up" /></button>}
+            ? <button type="button" className="send stop" onClick={onStop} disabled={stopping} aria-label="停止运行" title="停止运行"><Icon name="stop" size={16} /></button>
+            : <button type="button" className="send" onClick={submit} disabled={!canSubmit} aria-label="发送" title="发送"><Icon name="up" size={20} /></button>}
         </div>
       </div>
     </div>

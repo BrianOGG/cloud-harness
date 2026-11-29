@@ -420,7 +420,7 @@ try {
         budget: { model_used: 1, model_max: 10, tool_used: 1, tool_max: 10 }, policy: { allow: 1, ask: 0, deny: 0 },
         hooks: { total: 0, warnings: 0, blocked: 0 }, recent_errors: [],
       });
-      await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('.nav-item')).find(b => b.textContent === '观测')!.click(); });
+      await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('.rail-btn')).find(b => b.getAttribute('aria-label') === '观测')!.click(); });
       assert.match(container.querySelector('.stat-grid')!.textContent!, /费用未知未报告缓存命中率/);
       const doctorLink = container.querySelector<HTMLButtonElement>('.doctor-row button')!;
       await act(async () => doctorLink.click());

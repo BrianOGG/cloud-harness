@@ -59,9 +59,9 @@ enum DesktopSmoke {
                 if (requestedTheme) {
                     const dark = requestedTheme === 'dark';
                     const background = selector => srgb(getComputedStyle(document.querySelector(selector)).backgroundColor);
-                    const sidebar = background('.sidebar'), canvas = background('.app');
-                    if (requestedTheme !== theme || sidebar !== (dark ? '23,23,23,255' : '249,249,249,255') ||
-                        canvas !== (dark ? '33,33,33,255' : '255,255,255,255')) {
+                    const sidebar = background('.app'), canvas = background('.main');
+                    if (requestedTheme !== theme || sidebar !== (dark ? '18,18,18,255' : '249,249,249,255') ||
+                        canvas !== (dark ? '24,24,24,255' : '255,255,255,255')) {
                         if (++appearanceAttempts > 12) {
                             if (!capture('appearance-mismatch')) return 'capture:appearance-mismatch';
                             return 'mismatch:' + [requestedTheme, theme, sidebar, canvas].join(' / ');
