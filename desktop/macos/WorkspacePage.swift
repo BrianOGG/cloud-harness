@@ -139,8 +139,12 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func checkSmoke() {
         guard live, running(), origin.owns(view.url) else { return }
-        view.evaluateJavaScript("window.__cloudHarnessSmokeStep?.()") { [weak self] result, _ in
+        view.evaluateJavaScript("window.__cloudHarnessSmokeStep?.()") { [weak self] result, error in
             guard let self, self.live else { return }
+            if let error {
+                self.failed("桌面验收脚本失败（" + self.smokeStage + "）：" + error.localizedDescription)
+                return
+            }
             let stage = result as? String
             if stage == "done" { self.smokeSuccess?(); return }
             if let stage, stage.hasPrefix("mismatch:") {
@@ -158,8 +162,7 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 }
                 return
             }
-            self.smokeStage = ["appearance": "Web 外观及背景色", "chat": "会话列表和输入框", "settings": "设置入口",
-                               "mcp": "MCP 服务列表", "skills": "技能列表和文件导入"][stage ?? ""] ?? "加载页面"
+            self.smokeStage = stage ?? "加载页面"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.checkSmoke() }
         }
     }
