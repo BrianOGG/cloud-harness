@@ -214,7 +214,9 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 	if err != nil {
 		if cmd.ProcessState == nil {
 			_ = cmd.Process.Kill()
-			<-waitCh
+			if waitErr := <-waitCh; waitErr != nil {
+				err = errors.Join(err, fmt.Errorf("wait for Chromium exit: %w", waitErr))
+			}
 		}
 		_ = os.RemoveAll(sessionDir)
 		return nil, err
@@ -227,7 +229,9 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 	conn, err := connectCDP(ctx, wsURL, rt.handleEvent)
 	if err != nil {
 		_ = cmd.Process.Kill()
-		<-waitCh
+		if waitErr := <-waitCh; waitErr != nil {
+			err = errors.Join(err, fmt.Errorf("wait for Chromium exit: %w", waitErr))
+		}
 		_ = os.RemoveAll(sessionDir)
 		return nil, fmt.Errorf("connect Chromium DevTools: %w", err)
 	}
@@ -236,7 +240,9 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 		rt.setIntentional()
 		conn.Close()
 		_ = cmd.Process.Kill()
-		<-waitCh
+		if waitErr := <-waitCh; waitErr != nil {
+			err = errors.Join(err, fmt.Errorf("wait for Chromium exit: %w", waitErr))
+		}
 		_ = os.RemoveAll(sessionDir)
 		return nil, err
 	}
