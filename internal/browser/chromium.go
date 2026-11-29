@@ -214,7 +214,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 	if err != nil {
 		if cmd.ProcessState == nil {
 			_ = cmd.Process.Kill()
-			_ = <-waitCh
+			<-waitCh
 		}
 		_ = os.RemoveAll(sessionDir)
 		return nil, err
@@ -227,7 +227,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 	conn, err := connectCDP(ctx, wsURL, rt.handleEvent)
 	if err != nil {
 		_ = cmd.Process.Kill()
-		_ = <-waitCh
+		<-waitCh
 		_ = os.RemoveAll(sessionDir)
 		return nil, fmt.Errorf("connect Chromium DevTools: %w", err)
 	}
@@ -236,7 +236,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 		rt.setIntentional()
 		conn.Close()
 		_ = cmd.Process.Kill()
-		_ = <-waitCh
+		<-waitCh
 		_ = os.RemoveAll(sessionDir)
 		return nil, err
 	}
@@ -418,7 +418,7 @@ func (r *chromiumRuntime) monitor() {
 	}
 	r.statusMu.Unlock()
 	if r.conn != nil {
-		r.conn.closeWithError(fmt.Errorf("Chromium process exited"))
+		r.conn.closeWithError(fmt.Errorf("chromium process exited"))
 	}
 	r.closeFrames()
 	r.closeDone()
@@ -648,14 +648,14 @@ func (r *chromiumRuntime) Screenshot(ctx context.Context, fullPage bool) (Screen
 		}
 		decoded, err := base64.StdEncoding.DecodeString(capture.Data)
 		if err != nil || len(decoded) == 0 {
-			return Screenshot{}, fmt.Errorf("Chromium returned an invalid screenshot")
+			return Screenshot{}, fmt.Errorf("chromium returned an invalid screenshot")
 		}
 		if len(decoded) > maxScreenshotBytes {
 			continue
 		}
 		cfg, _, err := image.DecodeConfig(bytes.NewReader(decoded))
 		if err != nil {
-			return Screenshot{}, fmt.Errorf("Chromium returned an unreadable screenshot: %w", err)
+			return Screenshot{}, fmt.Errorf("chromium returned an unreadable screenshot: %w", err)
 		}
 		data, width, height = decoded, cfg.Width, cfg.Height
 		break
