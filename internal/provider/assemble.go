@@ -18,23 +18,50 @@ type partialCall struct {
 }
 
 type assembler struct {
-	id        string
-	text      strings.Builder
-	reasoning strings.Builder
-	calls     map[int]*partialCall
-	order     []int
-	finish    string
-	sawDone   bool
-	usage     domain.Usage
-	onDelta   func(string)
-	deltas    []string
+	id             string
+	reasoning      strings.Builder
+	calls          map[int]*partialCall
+	order          []int
+	finish         string
+	sawDone        bool
+	usage          domain.Usage
+	onDelta        func(string)
+	stream         *thinkingStream
+	batch          bool
+	batchPublished bool
+	batchText      string
+	batchReasoning string
 }
 
 func newAssembler() *assembler {
-	return &assembler{calls: map[int]*partialCall{}}
+	return newAssemblerWithImplicitReasoning(true)
+}
+
+func newAssemblerWithImplicitReasoning(implicit bool) *assembler {
+	a := &assembler{calls: map[int]*partialCall{}}
+	a.initStream(implicit)
+	return a
+}
+
+func (a *assembler) initStream(implicit bool) {
+	a.stream = newThinkingStream(implicit, func(d string) {
+		if a.onDelta != nil {
+			a.onDelta(d)
+		}
+	})
+}
+
+func (a *assembler) ensureStream() {
+	if a.stream == nil {
+		a.initStream(true)
+	}
+	if a.calls == nil {
+		a.calls = map[int]*partialCall{}
+	}
 }
 
 func (a *assembler) consumeData(line []byte) error {
+	a.ensureStream()
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 || bytes.Equal(line, []byte("[DONE]")) {
 		if bytes.Equal(line, []byte("[DONE]")) {
@@ -80,11 +107,13 @@ func (a *assembler) consumeData(line []byte) error {
 		if ch.FinishReason != "" {
 			a.finish = ch.FinishReason
 		}
-		if ch.Delta.Content != "" && a.onDelta != nil {
-			a.deltas = append(a.deltas, ch.Delta.Content)
+		if ch.Delta.Content != "" {
+			a.stream.write(ch.Delta.Content)
 		}
-		a.text.WriteString(ch.Delta.Content)
-		a.reasoning.WriteString(ch.Delta.ReasoningContent)
+		if ch.Delta.ReasoningContent != "" {
+			a.reasoning.WriteString(ch.Delta.ReasoningContent)
+			a.stream.structuredReasoning()
+		}
 		for _, tc := range ch.Delta.ToolCalls {
 			call := a.calls[tc.Index]
 			if call == nil {
@@ -105,7 +134,16 @@ func (a *assembler) consumeData(line []byte) error {
 }
 
 func (a *assembler) response() domain.ModelResponse {
-	text, inlineReasoning, tagged := splitThinkingContent(a.text.String())
+	a.ensureStream()
+	text, inlineReasoning := a.batchText, a.batchReasoning
+	if !a.batch {
+		text, inlineReasoning, _ = a.stream.finish()
+	} else if !a.batchPublished {
+		a.batchPublished = true
+		if text != "" && a.onDelta != nil {
+			a.onDelta(text)
+		}
+	}
 	items := make([]domain.ResponseItem, 0, 2+len(a.order))
 	add := func(it domain.ResponseItem) {
 		it.Ordinal = len(items)
@@ -149,21 +187,6 @@ func (a *assembler) response() domain.ModelResponse {
 		add(domain.ResponseItem{Kind: domain.ItemUsage, Usage: &u})
 	}
 	complete := a.finish != ""
-	// Until the complete content is known, a later orphan </think> can turn
-	// any prefix into private reasoning. Do not publish it through OnDelta
-	// first: trace streams cannot retract leaked text. Preserve plain-content
-	// chunk boundaries, but release them only after classification.
-	if complete && a.onDelta != nil {
-		if tagged {
-			if text != "" {
-				a.onDelta(text)
-			}
-		} else {
-			for _, delta := range a.deltas {
-				a.onDelta(delta)
-			}
-		}
-	}
 	return domain.ModelResponse{
 		Provider:           "openai",
 		ProviderResponseID: a.id,
@@ -173,7 +196,11 @@ func (a *assembler) response() domain.ModelResponse {
 }
 
 func parseSSE(r io.Reader, scrubber func(string) string, onDelta ...func(string)) (domain.ModelResponse, error) {
-	a := newAssembler()
+	return parseSSEWithImplicitReasoning(r, scrubber, true, onDelta...)
+}
+
+func parseSSEWithImplicitReasoning(r io.Reader, scrubber func(string) string, implicit bool, onDelta ...func(string)) (domain.ModelResponse, error) {
+	a := newAssemblerWithImplicitReasoning(implicit)
 	if len(onDelta) > 0 {
 		a.onDelta = onDelta[0]
 	}
@@ -237,11 +264,13 @@ func parseChatJSON(body []byte, onDelta ...func(string)) (domain.ModelResponse, 
 	if parsed.Usage != nil {
 		a.usage = parsed.Usage.domain()
 	}
-	if msg.Content != "" && a.onDelta != nil {
-		a.deltas = append(a.deltas, msg.Content)
+	if msg.ReasoningContent != "" {
+		a.reasoning.WriteString(msg.ReasoningContent)
 	}
-	a.text.WriteString(msg.Content)
-	a.reasoning.WriteString(msg.ReasoningContent)
+	if msg.Content != "" {
+		a.batch = true
+		a.batchText, a.batchReasoning, _ = splitThinkingContent(msg.Content)
+	}
 	for i, tc := range msg.ToolCalls {
 		idx := i
 		if tc.Index != nil {

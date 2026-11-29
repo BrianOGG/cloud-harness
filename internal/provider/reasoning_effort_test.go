@@ -340,3 +340,30 @@ func TestCatalogAnthropicToggleAndMissingEffortWire(t *testing.T) {
 		})
 	}
 }
+
+func TestImplicitInlineReasoningRiskScope(t *testing.T) {
+	toggleOn := ReasoningParameters{ChatTemplateKwargs: &ChatTemplateKwargs{EnableThinking: true}}
+	toggleOff := ReasoningParameters{ChatTemplateKwargs: &ChatTemplateKwargs{EnableThinking: false}}
+	for _, tc := range []struct {
+		name     string
+		base     string
+		model    string
+		effort   string
+		metadata modelconfig.Model
+		params   ReasoningParameters
+		want     bool
+	}{
+		{name: "ordinary compatible stream", model: "gpt-test", want: false},
+		{name: "Agnes model defaults conservatively", model: "agnes-3.0-flash", want: true},
+		{name: "Agnes endpoint defaults conservatively", base: "https://apihub.agnes-ai.com/v1", model: "custom", want: true},
+		{name: "thinking toggle on", model: "custom", params: toggleOn, want: true},
+		{name: "thinking toggle off", model: "agnes-3.0-flash", effort: "off", params: toggleOff, want: false},
+		{name: "toggle metadata", model: "custom", metadata: modelconfig.Model{ReasoningType: "toggle"}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := implicitInlineReasoningRisk(tc.base, tc.model, tc.effort, tc.metadata, tc.params); got != tc.want {
+				t.Fatalf("implicit risk=%v, want %v", got, tc.want)
+			}
+		})
+	}
+}

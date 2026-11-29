@@ -129,8 +129,8 @@ func TestServeCancelsExecutingRunOnSIGTERM(t *testing.T) {
 		t.Fatalf("run is %s right after creation", run.Status)
 	}
 
-	// The upstream has started a response, but its content is unclassified
-	// until completion and must not be published as a visible delta.
+	// The upstream has started a response. Visible content may already be
+	// streaming to subscribers while the run is still in progress.
 	streamCtx, stopStream := context.WithTimeout(context.Background(), 20*time.Second)
 	defer stopStream()
 	select {
@@ -172,9 +172,6 @@ func TestServeCancelsExecutingRunOnSIGTERM(t *testing.T) {
 	sawCancelled := false
 	for lines.Scan() {
 		sawCancelled = sawCancelled || lines.Text() == "event: run.cancelled"
-		if lines.Text() == "event: stream.delta" {
-			t.Error("unclassified content was sent to the subscriber")
-		}
 	}
 	if !sawCancelled {
 		t.Error("the subscriber was not sent run.cancelled")

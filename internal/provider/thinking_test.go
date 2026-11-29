@@ -93,3 +93,195 @@ func TestChatDoesNotPublishAmbiguousPrefix(t *testing.T) {
 		t.Fatal("cut-off reasoning was visible or marked complete")
 	}
 }
+
+func consumeStreamDelta(t *testing.T, a *assembler, delta map[string]string) {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": delta}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.consumeData(data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func consumeStreamFinish(t *testing.T, a *assembler) {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "delta": map[string]string{}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.consumeData(data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIncrementalVisibleDeltasAfterThinkBlock(t *testing.T) {
+	a := newAssembler()
+	var deltas []string
+	a.onDelta = func(d string) { deltas = append(deltas, d) }
+
+	consumeStreamDelta(t, a, map[string]string{"content": "<think>private draft</think>"})
+	if len(deltas) != 0 {
+		t.Fatalf("think block leaked before visible text: %q", deltas)
+	}
+	consumeStreamDelta(t, a, map[string]string{"content": "Hi"})
+	if len(deltas) != 1 || deltas[0] != "Hi" {
+		t.Fatalf("first visible token was not published during the stream: %q", deltas)
+	}
+	consumeStreamDelta(t, a, map[string]string{"content": " there"})
+	if len(deltas) != 2 || deltas[1] != " there" {
+		t.Fatalf("second visible token was not published during the stream: %q", deltas)
+	}
+	consumeStreamFinish(t, a)
+	resp := a.response()
+	if got := strings.Join(deltas, ""); !resp.Complete || resp.Text() != "Hi there" || got != resp.Text() {
+		t.Fatalf("complete=%v text=%q deltas=%q", resp.Complete, resp.Text(), got)
+	}
+	if strings.Contains(strings.Join(deltas, ""), "private") {
+		t.Fatal("think body leaked through OnDelta")
+	}
+}
+
+func TestAgnesOrphanCloseStreamsOnlyLaterVisibleText(t *testing.T) {
+	a := newAssembler()
+	var deltas []string
+	a.onDelta = func(d string) { deltas = append(deltas, d) }
+
+	consumeStreamDelta(t, a, map[string]string{"content": "可以回答问题和草稿"})
+	consumeStreamDelta(t, a, map[string]string{"content": "\n</thi"})
+	consumeStreamDelta(t, a, map[string]string{"content": "nk>\n\n"})
+	if len(deltas) != 0 {
+		t.Fatalf("implicit reasoning leaked before the orphan close resolved: %q", deltas)
+	}
+	consumeStreamDelta(t, a, map[string]string{"content": "可以回答问题、"})
+	if len(deltas) != 1 || deltas[0] != "可以回答问题、" {
+		t.Fatalf("visible text after the orphan close was not incremental: %q", deltas)
+	}
+	consumeStreamDelta(t, a, map[string]string{"content": "最终答复"})
+	if len(deltas) != 2 || deltas[1] != "最终答复" {
+		t.Fatalf("second visible token after the orphan close was not incremental: %q", deltas)
+	}
+	consumeStreamFinish(t, a)
+	resp := a.response()
+	got := strings.Join(deltas, "")
+	if !resp.Complete || resp.Text() != "可以回答问题、最终答复" || got != resp.Text() {
+		t.Fatalf("complete=%v text=%q deltas=%q", resp.Complete, resp.Text(), got)
+	}
+	if strings.Contains(got, "草稿") {
+		t.Fatal("implicit reasoning prefix leaked through OnDelta")
+	}
+}
+
+func TestReasoningContentAllowsContentToStreamLive(t *testing.T) {
+	a := newAssembler()
+	var deltas []string
+	a.onDelta = func(d string) { deltas = append(deltas, d) }
+
+	consumeStreamDelta(t, a, map[string]string{"reasoning_content": "private structured draft"})
+	consumeStreamDelta(t, a, map[string]string{"content": "Final"})
+	if len(deltas) != 1 || deltas[0] != "Final" {
+		t.Fatalf("content beside reasoning_content was not published during the stream: %q", deltas)
+	}
+	consumeStreamDelta(t, a, map[string]string{"content": " answer"})
+	if len(deltas) != 2 || deltas[1] != " answer" {
+		t.Fatalf("second content delta beside reasoning_content was not published: %q", deltas)
+	}
+	consumeStreamFinish(t, a)
+	resp := a.response()
+	got := strings.Join(deltas, "")
+	if !resp.Complete || resp.Text() != "Final answer" || got != resp.Text() {
+		t.Fatalf("complete=%v text=%q deltas=%q", resp.Complete, resp.Text(), got)
+	}
+	if strings.Contains(got, "private") {
+		t.Fatal("structured reasoning leaked through OnDelta")
+	}
+}
+
+func TestPlainUntaggedContentStreamsIncrementally(t *testing.T) {
+	a := newAssemblerWithImplicitReasoning(false)
+	var deltas []string
+	a.onDelta = func(d string) { deltas = append(deltas, d) }
+	for i, chunk := range []string{"Hello", ", ", "streaming", " world!"} {
+		consumeStreamDelta(t, a, map[string]string{"content": chunk})
+		if len(deltas) != i+1 || deltas[i] != chunk {
+			t.Fatalf("chunk %d was not published during the stream: %q", i, deltas)
+		}
+	}
+	consumeStreamFinish(t, a)
+	resp := a.response()
+	if got := strings.Join(deltas, ""); !resp.Complete || resp.Text() != "Hello, streaming world!" || got != resp.Text() {
+		t.Fatalf("complete=%v text=%q deltas=%q", resp.Complete, resp.Text(), got)
+	}
+}
+
+func TestThinkTagsSplitAcrossDeltas(t *testing.T) {
+	a := newAssembler()
+	var deltas []string
+	a.onDelta = func(d string) { deltas = append(deltas, d) }
+	for _, chunk := range []string{"<th", "ink>private draft</th", "ink>"} {
+		consumeStreamDelta(t, a, map[string]string{"content": chunk})
+	}
+	if len(deltas) != 0 {
+		t.Fatalf("split think block leaked: %q", deltas)
+	}
+	consumeStreamDelta(t, a, map[string]string{"content": "Hi"})
+	if len(deltas) != 1 || deltas[0] != "Hi" {
+		t.Fatalf("visible text after split think tags was not incremental: %q", deltas)
+	}
+	consumeStreamFinish(t, a)
+	resp := a.response()
+	if got := strings.Join(deltas, ""); resp.Text() != "Hi" || got != "Hi" {
+		t.Fatalf("text=%q deltas=%q", resp.Text(), got)
+	}
+}
+
+func TestPartialThinkTagSuffixIsHeldUntilResolved(t *testing.T) {
+	a := newAssemblerWithImplicitReasoning(false)
+	var deltas strings.Builder
+	a.onDelta = func(d string) { deltas.WriteString(d) }
+	consumeStreamDelta(t, a, map[string]string{"content": "Hi</thi"})
+	if got := deltas.String(); got != "Hi" {
+		t.Fatalf("partial tag suffix was published too early: %q", got)
+	}
+	consumeStreamDelta(t, a, map[string]string{"content": "x"})
+	consumeStreamFinish(t, a)
+	resp := a.response()
+	if resp.Text() != "Hi</thix" || deltas.String() != resp.Text() {
+		t.Fatalf("text=%q deltas=%q", resp.Text(), deltas.String())
+	}
+}
+
+func TestOrphanCloseCannotRetractPublishedVisibleText(t *testing.T) {
+	a := newAssembler()
+	var deltas strings.Builder
+	a.onDelta = func(d string) { deltas.WriteString(d) }
+	for _, chunk := range []string{"draft", "</think>", "Answer", "</think>", " more"} {
+		consumeStreamDelta(t, a, map[string]string{"content": chunk})
+	}
+	consumeStreamFinish(t, a)
+	resp := a.response()
+	if resp.Text() != "Answer more" || deltas.String() != resp.Text() {
+		t.Fatalf("orphan close reclassified published text: text=%q deltas=%q", resp.Text(), deltas.String())
+	}
+	if strings.Contains(deltas.String(), "draft") {
+		t.Fatal("initial implicit reasoning leaked through OnDelta")
+	}
+}
+
+func TestChatJSONPublishesOneClassifiedDelta(t *testing.T) {
+	body, err := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{
+		"finish_reason": "stop", "message": map[string]any{"content": "<think>private draft</think>\n\nFinal answer"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deltas []string
+	resp, err := parseChatJSON(body, func(d string) { deltas = append(deltas, d) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Text() != "Final answer" || len(deltas) != 1 || deltas[0] != "Final answer" {
+		t.Fatalf("text=%q deltas=%q", resp.Text(), deltas)
+	}
+}
