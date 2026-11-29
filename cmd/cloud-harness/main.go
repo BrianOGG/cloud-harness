@@ -22,6 +22,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/eval"
+
 	"github.com/BrianOGG/cloud-harness/internal/hooks"
 	"github.com/BrianOGG/cloud-harness/internal/imageinput"
 	"github.com/BrianOGG/cloud-harness/internal/modelconfig"
@@ -409,6 +410,10 @@ func buildProvider(cfg config.Config) (provider.Provider, error) {
 }
 
 func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	// Keep this optional credential out of child process environments,
+	// including worktree setup, hooks and connector startup.
+	githubClient := transport.NewGitHubClient(os.Getenv("CLOUD_HARNESS_GITHUB_TOKEN"))
+	_ = os.Unsetenv("CLOUD_HARNESS_GITHUB_TOKEN")
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	c := addCommon(fs)
@@ -491,6 +496,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		catalog = provider.NewModelsDev(providerStore.Directory)
 	}
 	apiServer := &transport.Server{
+		GitHub:        githubClient,
 		WorktreeMerge: sessionMergeOptions(mgr.Provider, db),
 		ModelsDev:     catalog,
 		Manager:       mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Doctor: diagnostics.doctor,
@@ -517,13 +523,18 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		safe, _ := json.Marshal(cfg.Redacted())
 		_, _ = fmt.Fprintf(stdout, "listening on http://%s %s\n", cfg.ListenAddr, safe)
 	}
+	stopScheduler := apiServer.StartSkillScheduler(ctx, stderr)
+	defer stopScheduler()
 	go func() { errCh <- srv.Serve(listener) }()
 	select {
 	case <-ctx.Done():
+		stopScheduler()
 		stopRuns(mgr, stderr)
 		shutdownServe(srv)
 		return 0
 	case err := <-errCh:
+		stopScheduler()
+		stopRuns(mgr, stderr)
 		if err != nil && err != http.ErrServerClosed {
 			_, _ = fmt.Fprintln(stderr, err)
 			return 1

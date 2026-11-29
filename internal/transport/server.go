@@ -18,6 +18,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
@@ -48,6 +49,7 @@ const (
 // Server serves the HTTP API. The default bind is loopback.
 type Server struct {
 	WorktreeMerge     worktree.MergeOptions
+	GitHub            *GitHubClient
 	Manager           *agent.Manager
 	Models            []ModelOption
 	ProviderSettings  config.CustomProviderStore
@@ -166,6 +168,7 @@ func (s *Server) Handler() http.Handler {
 		}
 	}
 	mux := http.NewServeMux()
+	s.taskRoutes(mux)
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /v1/models", s.models)
 	mux.HandleFunc("GET /v1/project-files", s.projectFiles)
@@ -353,33 +356,55 @@ func (s *Server) listSessionRuns(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+type runRequest struct {
+	Plan            bool             `json:"plan"`
+	PlanRunID       string           `json:"plan_run_id"`
+	Files           []string         `json:"files"`
+	ImageIDs        []string         `json:"image_ids"`
+	Skill           string           `json:"skill"`
+	Message         string           `json:"message"`
+	ModelID         string           `json:"model_id"`
+	ReasoningEffort string           `json:"reasoning_effort"`
+	ApprovalMode    string           `json:"approval_mode"`
+	MCPContext      []tools.MCPInput `json:"mcp_context"`
+}
+
 func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Plan            bool             `json:"plan"`
-		PlanRunID       string           `json:"plan_run_id"`
-		Files           []string         `json:"files"`
-		ImageIDs        []string         `json:"image_ids"`
-		Skill           string           `json:"skill"`
-		Message         string           `json:"message"`
-		ModelID         string           `json:"model_id"`
-		ReasoningEffort string           `json:"reasoning_effort"`
-		ApprovalMode    string           `json:"approval_mode"`
-		MCPContext      []tools.MCPInput `json:"mcp_context"`
-	}
+	var body runRequest
 	if err := decode(r, &body); err != nil {
 		writeErr(w, err)
 		return
 	}
-	if stringsTrim(body.Message) == "" && body.Skill == "" && len(body.ImageIDs) == 0 && len(body.Files) == 0 && body.PlanRunID == "" {
-		writeErr(w, domain.E(domain.CodeInvalidArgument, "message is required"))
-		return
-	}
 	sessionID := r.PathValue("id")
-	settings := s.Manager.Store
-	prefs, err := settings.GetSessionPreferences(r.Context(), sessionID)
+	message, opts, err := s.prepareRunRequest(r.Context(), sessionID, body)
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	s.execute(w, r, http.StatusCreated, func(ctx context.Context) (*agent.Execution, error) {
+		if len(body.ImageIDs) == 0 {
+			return s.Manager.StartMessage(ctx, sessionID, message, opts)
+		}
+		images, release, err := s.uploads.reserve(sessionID, body.ImageIDs)
+		if err != nil {
+			return nil, err
+		}
+		opts.Images = images
+		execution, err := s.Manager.StartMessage(ctx, sessionID, message, opts)
+		release(err == nil)
+		return execution, err
+	})
+}
+
+func (s *Server) prepareRunRequest(ctx context.Context, sessionID string, body runRequest) (string, agent.RunOptions, error) {
+	if stringsTrim(body.Message) == "" && body.Skill == "" && len(body.ImageIDs) == 0 && len(body.Files) == 0 && len(body.MCPContext) == 0 && body.PlanRunID == "" {
+		return "", agent.RunOptions{}, domain.E(domain.CodeInvalidArgument, "message is required")
+	}
+
+	settings := s.Manager.Store
+	prefs, err := settings.GetSessionPreferences(ctx, sessionID)
+	if err != nil {
+		return "", agent.RunOptions{}, err
 	}
 	if body.ModelID == "" {
 		if prefs.ModelID == "" {
@@ -395,8 +420,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if body.ApprovalMode != "ask" && body.ApprovalMode != "safe" && body.ApprovalMode != "workspace-write" && body.ApprovalMode != "full-auto" {
-		writeErr(w, domain.E(domain.CodeInvalidArgument, "invalid approval mode"))
-		return
+		return "", agent.RunOptions{}, domain.E(domain.CodeInvalidArgument, "invalid approval mode")
 	}
 	if body.ReasoningEffort == "" {
 		body.ReasoningEffort = prefs.ReasoningEffort
@@ -405,13 +429,11 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		body.ReasoningEffort = "default"
 	}
 	if !provider.ValidReasoningEffort(body.ReasoningEffort) {
-		writeErr(w, domain.E(domain.CodeInvalidArgument, "无效的思考强度"))
-		return
+		return "", agent.RunOptions{}, domain.E(domain.CodeInvalidArgument, "无效的思考强度")
 	}
 	selected, ok := s.modelOption(body.ModelID)
 	if !ok {
-		writeErr(w, domain.E(domain.CodeInvalidArgument, "selected model is not configured"))
-		return
+		return "", agent.RunOptions{}, domain.E(domain.CodeInvalidArgument, "selected model is not configured")
 	}
 	opts := agent.RunOptions{
 		MCPContext: body.MCPContext,
@@ -421,8 +443,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 	if body.Skill != "" {
 		opts.ExplicitSkill, body.Message, err = s.loadRequestedSkill(body.Skill, body.Message)
 		if err != nil {
-			writeErr(w, err)
-			return
+			return "", agent.RunOptions{}, err
 		}
 	}
 	next := prefs
@@ -430,19 +451,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 	if next != prefs {
 		opts.PreferencesUpdate = &storage.SessionPreferencesUpdate{Previous: prefs, Next: next}
 	}
-	s.execute(w, r, http.StatusCreated, func(ctx context.Context) (*agent.Execution, error) {
-		if len(body.ImageIDs) == 0 {
-			return s.Manager.StartMessage(ctx, sessionID, body.Message, opts)
-		}
-		images, release, err := s.uploads.reserve(sessionID, body.ImageIDs)
-		if err != nil {
-			return nil, err
-		}
-		opts.Images = images
-		execution, err := s.Manager.StartMessage(ctx, sessionID, body.Message, opts)
-		release(err == nil)
-		return execution, err
-	})
+	return body.Message, opts, nil
 }
 
 // defaultWait is the behavior of a request that executes a run when it does

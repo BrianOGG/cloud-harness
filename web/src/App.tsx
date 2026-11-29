@@ -23,16 +23,17 @@ import { syncSessionMessages, type TranscriptSnapshot } from './history';
 import { SessionHistory } from './SessionHistory';
 import { Settings } from './Settings';
 import { SettingsPanel } from './SettingsPanel';
+import { Tasks } from './tasks/Tasks';
 import { SkillSettings } from './SkillSettings';
 import { MCPSettings } from './MCPSettings';
 import { SegmentedControl } from './components/ui/segmented-control';
 import { approvalModeLabel } from './approval';
 import { liveText, mergeEvents } from './timeline';
 
-type View = 'chat' | 'observability' | 'settings' | 'skills' | 'mcp';
+type View = 'chat' | 'observability' | 'settings' | 'skills' | 'mcp' | 'tasks';
 function currentView(): View {
   const value = window.location.hash.slice(1);
-  return value === 'skills' || value === 'mcp' || value === 'settings' || value === 'observability' ? value : 'chat';
+  return value === 'tasks' || value === 'skills' || value === 'mcp' || value === 'settings' || value === 'observability' ? value : 'chat';
 }
 const TITLES_KEY = 'cloud-harness.web-titles';
 const SESSION_KEY = 'cloud-harness.web-session';
@@ -978,6 +979,7 @@ export default function App() {
         <nav className="sidebar-nav" aria-label="工作区">
           <button type="button" aria-current={view === 'chat' && !activeSession ? 'page' : undefined} className={`nav-item new-chat ${view === 'chat' && !activeSession ? 'current' : ''}`} onClick={() => openSession(null)}><Icon name="compose" />新对话</button>
           <button type="button" className={`nav-item ${inExtensions ? 'current' : ''}`} aria-current={inExtensions ? 'page' : undefined} title="管理 Skills 和 MCP 服务" onClick={() => showPage(view === 'mcp' ? 'mcp' : 'skills')}><Icon name="extensions" />扩展</button>
+          <button type="button" className={`nav-item ${view === 'tasks' ? 'current' : ''}`} aria-current={view === 'tasks' ? 'page' : undefined} onClick={() => showPage('tasks')}><Icon name="refresh" />任务</button>
           <button type="button" className={`nav-item ${view === 'observability' ? 'current' : ''}`} aria-current={view === 'observability' ? 'page' : undefined} onClick={() => showPage('observability')}><Icon name="activity" />观测</button>
         </nav>
         <label className="session-search">
@@ -1022,7 +1024,7 @@ export default function App() {
             <button type="button" ref={openSidebarButton} className="icon-button" aria-controls="workspace-sidebar" aria-expanded={false} aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar" /></button>
             <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" /></button>
           </>}
-          <h1>{inExtensions ? '扩展' : view === 'settings' ? '设置' : view === 'observability' ? '观测' : activeSession ? sessionTitle(sessionSummary, titles[activeSession]) : '新对话'}</h1>
+          <h1>{view === 'tasks' ? '任务' : inExtensions ? '扩展' : view === 'settings' ? '设置' : view === 'observability' ? '观测' : activeSession ? sessionTitle(sessionSummary, titles[activeSession]) : '新对话'}</h1>
           {view === 'chat' && activeSession && <button type="button" className="icon-button" disabled={history.loading} onClick={refreshHistory} aria-label="刷新会话历史" title="刷新会话历史"><Icon name="refresh" /></button>}
           <BrowserEntry />
         </header>
@@ -1094,6 +1096,7 @@ export default function App() {
           void refreshModels();
           void refreshSessions();
         }} /></div>}
+        {view === 'tasks' && <Tasks />}
         {inExtensions && <div className="page-scroll"><div className="page-inner settings-page extensions-page">
           <div className="extension-bar">
             <nav aria-label="扩展类型">

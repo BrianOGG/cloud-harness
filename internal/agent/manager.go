@@ -196,11 +196,13 @@ func (m *Manager) RunMessageWithImages(ctx context.Context, sessionID, message s
 
 // RunOptions applies to one run. Plan restricts the model to read-only tools.
 type RunOptions struct {
-	MCPContext        []tools.MCPInput
-	queued            *storage.FollowUpClaim
-	PlanSourceRunID   string
-	approvedPlan      approvedPlan
-	Files             []string
+	MCPContext      []tools.MCPInput
+	queued          *storage.FollowUpClaim
+	PlanSourceRunID string
+	approvedPlan    approvedPlan
+	Files           []string
+	// ReservedRunID links a previously claimed local task to its ordinary root run.
+	ReservedRunID     string
 	ExplicitSkill     *contextpkg.LoadedSkill
 	PreferencesUpdate *storage.SessionPreferencesUpdate
 	Images            []provider.Image
@@ -276,6 +278,9 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 		PlanMode: opts.Plan, PlanSourceRunID: opts.PlanSourceRunID, ID: domain.NewID("run_"), SessionID: sessionID, TurnID: turn.ID,
 		Status: domain.RunRunning, Budget: m.budget(), Version: 1,
 		CreatedAt: now, UpdatedAt: now,
+	}
+	if opts.ReservedRunID != "" {
+		run.ID = opts.ReservedRunID
 	}
 	unlock, err := m.lockSessionTurn(ctx, session)
 	if err != nil {
