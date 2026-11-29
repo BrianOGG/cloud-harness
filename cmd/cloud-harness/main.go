@@ -419,8 +419,17 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	c := addCommon(fs)
 	desktop := fs.Bool("desktop", false, "use the desktop parent's private startup pipe")
 	useWorktree := fs.Bool("worktree", false, "run HTTP-created runs in retained isolated Git worktrees")
+	defaultGate := os.Getenv("CLOUD_HARNESS_WORKTREE_TEST_COMMAND")
+	if defaultGate == "" {
+		defaultGate = "go test ./..."
+	}
+	mergeGate := fs.String("worktree-test-command", defaultGate, "required test command for session worktree merges (arguments separated by spaces; no shell)")
 	allowedHosts := fs.String("http-allowed-hosts", "", "comma-separated extra Host header values accepted by the HTTP API")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if len(strings.Fields(*mergeGate)) == 0 {
+		_, _ = fmt.Fprintln(stderr, "--worktree-test-command requires a test command")
 		return 2
 	}
 	if *desktop && c.addr == "" {
@@ -497,7 +506,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	apiServer := &transport.Server{
 		GitHub:        githubClient,
-		WorktreeMerge: sessionMergeOptions(mgr.Provider, db),
+		WorktreeMerge: sessionMergeOptions(mgr.Provider, db, *mergeGate),
 		ModelsDev:     catalog,
 		Manager:       mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Doctor: diagnostics.doctor,
 		MCP:          mcpSet,

@@ -327,10 +327,10 @@ func cmdWorktrees(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func sessionMergeOptions(prov provider.Provider, db *sqlite.DB) worktree.MergeOptions {
+func sessionMergeOptions(prov provider.Provider, db *sqlite.DB, testCommand string) worktree.MergeOptions {
 	return worktree.MergeOptions{
 		Test: func(ctx context.Context, path string) error {
-			return runWorktreeTests(ctx, path, "go test ./...", io.Discard)
+			return runWorktreeTests(ctx, path, testCommand, io.Discard)
 		},
 		Resolve: worktreeResolverForProvider(prov, db),
 	}
