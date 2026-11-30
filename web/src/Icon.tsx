@@ -2,7 +2,7 @@ import {
   Activity, ArrowRight, Bookmark, File, ArrowUp, Blocks, Check, ChevronDown, ChevronLeft, ChevronRight,
   CircleHelp, Copy, Cpu, DollarSign, Eye, FileText, Folder, FolderPen, GitBranch, ImagePlus, ListChecks, Paperclip, LoaderCircle, Moon, PanelLeft, Plug,
   PanelRight, Plus, RefreshCw, Search, Settings, ShieldCheck, Sigma, Sparkles, Square,
-  SquarePen, Sun, Terminal, TriangleAlert, Wrench, X, Zap,
+  SquarePen, Sun, Target, Terminal, TriangleAlert, Wrench, X, Zap,
 } from 'lucide-react';
 
 const icons = {
@@ -46,6 +46,7 @@ const icons = {
   refresh: RefreshCw,
   loading: LoaderCircle,
   terminal: Terminal,
+  goal: Target,
   tokens: Sigma,
   cost: DollarSign,
 };

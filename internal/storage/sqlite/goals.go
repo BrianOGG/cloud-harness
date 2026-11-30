@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -191,18 +192,35 @@ func (db *DB) PauseActiveGoals(ctx context.Context, reason string, now time.Time
 }
 
 const goalRunColumns = `run_id, goal_id, session_id, seq, trigger, goal_version, objective_hash, accounted, outcome,
+ report_status, report_summary, report_blocker, report_evidence, verdict, verdict_reason, verdict_missing,
+ verifier_model, verifier_tokens, created_at`
+
+// goalRunInsertColumns omits verification/report fields added by later
+// migrations so their database defaults apply to a newly reserved turn.
+const goalRunInsertColumns = `run_id, goal_id, session_id, seq, trigger, goal_version, objective_hash, accounted, outcome,
  report_status, report_summary, report_blocker, created_at`
 
 func scanGoalRun(sc scanner) (storage.GoalRun, error) {
 	var gr storage.GoalRun
-	var created string
+	var created, evidenceJSON, missingJSON string
 	var accounted int
 	err := sc.Scan(&gr.RunID, &gr.GoalID, &gr.SessionID, &gr.Seq, &gr.Trigger, &gr.GoalVersion, &gr.ObjectiveHash, &accounted,
-		&gr.Outcome, &gr.ReportStatus, &gr.ReportSummary, &gr.ReportBlocker, &created)
+		&gr.Outcome, &gr.ReportStatus, &gr.ReportSummary, &gr.ReportBlocker, &evidenceJSON, &gr.Verdict, &gr.VerdictReason,
+		&missingJSON, &gr.VerifierModel, &gr.VerifierTokens, &created)
 	if err != nil {
 		return storage.GoalRun{}, err
 	}
 	gr.Accounted = accounted != 0
+	if evidenceJSON != "" {
+		if err := json.Unmarshal([]byte(evidenceJSON), &gr.ReportEvidence); err != nil {
+			return storage.GoalRun{}, err
+		}
+	}
+	if missingJSON != "" {
+		if err := json.Unmarshal([]byte(missingJSON), &gr.VerdictMissing); err != nil {
+			return storage.GoalRun{}, err
+		}
+	}
 	if gr.CreatedAt, err = parseTime(created); err != nil {
 		return storage.GoalRun{}, err
 	}
@@ -308,7 +326,7 @@ func (db *DB) ReserveGoalTurn(ctx context.Context, in storage.GoalTurnReservatio
 		return storage.GoalTurnReservation{}, nil
 	}
 	hash := storage.GoalSpecHash(goal.Objective, goal.SuccessCriteria, storage.GoalLimits{MaxTurns: goal.MaxTurns, MaxSeconds: goal.MaxSeconds, MaxTokens: goal.MaxTokens})
-	if _, err := tx.ExecContext(ctx, `INSERT INTO goal_runs(`+goalRunColumns+`) VALUES(?,?,?,?,?,?,?,0,'','','','',?)`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO goal_runs(`+goalRunInsertColumns+`) VALUES(?,?,?,?,?,?,?,0,'','','','',?)`,
 		in.RunID, goal.ID, goal.SessionID, seq, in.Trigger, goal.Version, hash, formatTime(in.Now)); err != nil {
 		if isSQLiteConstraint(err) {
 			return storage.GoalTurnReservation{}, nil
@@ -407,7 +425,7 @@ func linkGoalUserRunTx(ctx context.Context, tx *sql.Tx, run storage.Run, now tim
 		now = time.Now().UTC()
 	}
 	hash := storage.GoalSpecHash(objective, criteria, storage.GoalLimits{MaxTurns: maxTurns, MaxSeconds: maxSeconds, MaxTokens: maxTokens})
-	_, err = tx.ExecContext(ctx, `INSERT INTO goal_runs(`+goalRunColumns+`) VALUES(?,?,?,?,?,?,?,0,'','','','',?)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO goal_runs(`+goalRunInsertColumns+`) VALUES(?,?,?,?,?,?,?,0,'','','','',?)`,
 		run.ID, goalID, run.SessionID, seq, storage.GoalTriggerUser, version, hash, formatTime(now))
 	return err == nil, err
 }
@@ -425,12 +443,23 @@ func (db *DB) LinkGoalUserRun(ctx context.Context, run storage.Run, now time.Tim
 	return true, tx.Commit()
 }
 
-func (db *DB) RecordGoalReport(ctx context.Context, runID, status, summary, blocker string) (storage.GoalRun, error) {
+func (db *DB) RecordGoalReport(ctx context.Context, runID, status, summary, blocker string, evidence []storage.GoalEvidenceItem) (storage.GoalRun, error) {
 	if status != "complete" && status != "blocked" {
 		return storage.GoalRun{}, domain.E(domain.CodeInvalidArgument, "update_goal status must be complete or blocked")
 	}
 	if len(summary) > 8192 || len(blocker) > 2048 {
 		return storage.GoalRun{}, domain.E(domain.CodeInvalidArgument, "目标报告过长")
+	}
+	evidenceJSON := ""
+	if len(evidence) > 0 {
+		raw, err := json.Marshal(evidence)
+		if err != nil {
+			return storage.GoalRun{}, err
+		}
+		if len(raw) > 32768 {
+			return storage.GoalRun{}, domain.E(domain.CodeInvalidArgument, "目标证据过长")
+		}
+		evidenceJSON = string(raw)
 	}
 	tx, err := db.sql.BeginTx(ctx, nil)
 	if err != nil {
@@ -440,10 +469,114 @@ func (db *DB) RecordGoalReport(ctx context.Context, runID, status, summary, bloc
 	if _, err := readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", runID); err != nil {
 		return storage.GoalRun{}, mapErr(err, runID)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE goal_runs SET report_status=?,report_summary=?,report_blocker=? WHERE run_id=?`, status, summary, blocker, runID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE goal_runs SET report_status=?,report_summary=?,report_blocker=?,report_evidence=? WHERE run_id=?`, status, summary, blocker, evidenceJSON, runID); err != nil {
 		return storage.GoalRun{}, err
 	}
 	gr, err := readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", runID)
+	if err != nil {
+		return storage.GoalRun{}, err
+	}
+	return gr, tx.Commit()
+}
+
+func validGoalVerdict(verdict string) bool {
+	switch verdict {
+	case "met", "not_met", "impossible":
+		return true
+	}
+	return false
+}
+
+// BeginGoalVerification reserves verification before the model call. The
+// pending marker survives crashes; the runner turns an orphaned pending marker
+// into a fail-closed not_met verdict instead of calling the verifier again.
+func (db *DB) BeginGoalVerification(ctx context.Context, runID string) (storage.GoalRun, bool, error) {
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return storage.GoalRun{}, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	gr, err := readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", runID)
+	if err != nil {
+		return storage.GoalRun{}, false, mapErr(err, runID)
+	}
+	if gr.Verdict != "" {
+		return gr, false, tx.Commit()
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE goal_runs SET verdict='pending' WHERE run_id=? AND verdict=''`, runID)
+	if err != nil {
+		return storage.GoalRun{}, false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return storage.GoalRun{}, false, err
+	}
+	gr, err = readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", runID)
+	if err != nil {
+		return storage.GoalRun{}, false, err
+	}
+	return gr, n == 1, tx.Commit()
+}
+
+func (db *DB) RecordGoalVerdict(ctx context.Context, runID string, verdict storage.GoalVerdictRecord) (storage.GoalRun, error) {
+	if !validGoalVerdict(verdict.Verdict) {
+		return storage.GoalRun{}, domain.E(domain.CodeInvalidArgument, "目标核验结论无效")
+	}
+	if len(verdict.Reason) > 8192 || len(verdict.Model) > 256 {
+		return storage.GoalRun{}, domain.E(domain.CodeInvalidArgument, "目标核验结果过长")
+	}
+	missingJSON, err := json.Marshal(verdict.Missing)
+	if err != nil {
+		return storage.GoalRun{}, err
+	}
+	if len(missingJSON) > 8192 {
+		return storage.GoalRun{}, domain.E(domain.CodeInvalidArgument, "目标核验缺失项过长")
+	}
+	tokens := int64(verdict.VerifierUsage.InputTokens + verdict.VerifierUsage.OutputTokens)
+	if tokens < 0 {
+		tokens = 0
+	}
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return storage.GoalRun{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	gr, err := readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", runID)
+	if err != nil {
+		return storage.GoalRun{}, mapErr(err, runID)
+	}
+	if validGoalVerdict(gr.Verdict) {
+		return gr, tx.Commit()
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE goal_runs SET verdict=?,verdict_reason=?,verdict_missing=?,verifier_model=?,verifier_tokens=? WHERE run_id=? AND verdict IN ('','pending')`,
+		verdict.Verdict, verdict.Reason, string(missingJSON), verdict.Model, tokens, runID)
+	if err != nil {
+		return storage.GoalRun{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return storage.GoalRun{}, err
+	}
+	if n == 1 && (verdict.VerifierUsage.InputTokens != 0 || verdict.VerifierUsage.OutputTokens != 0 || verdict.VerifierUsage.CostUSD != 0) {
+		var parentID string
+		if err := tx.QueryRowContext(ctx, `SELECT parent_run_id FROM runs WHERE id=?`, runID).Scan(&parentID); err != nil {
+			return storage.GoalRun{}, mapErr(err, runID)
+		}
+		when := formatTime(db.now())
+		for _, id := range []string{runID, parentID} {
+			if id == "" {
+				continue
+			}
+			budget, err := loadBudget(ctx, tx, id)
+			if err != nil {
+				return storage.GoalRun{}, err
+			}
+			if err := saveBudget(ctx, tx, id, budget.AddUsage(verdict.VerifierUsage), when); err != nil {
+				return storage.GoalRun{}, err
+			}
+		}
+	}
+	gr, err = readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", runID)
 	if err != nil {
 		return storage.GoalRun{}, err
 	}
