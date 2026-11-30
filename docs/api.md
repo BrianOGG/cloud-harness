@@ -118,6 +118,101 @@ the longest a run can hold shutdown.
 `serve` then stops accepting connections, waits up to 1 second for requests in
 flight, closes the remaining connections, and closes the store.
 
+## Workspace directory browsing
+
+`GET /v1/workspace-roots` and `GET /v1/workspace-dirs` are ordinary `/v1/` API
+routes: the bearer token, Host, and Origin checks described above apply without
+any additional authorization surface. They are read-only directory browsing
+routes for the workspace picker. In this version they do not change where a
+session or run executes.
+
+### GET /v1/workspace-roots
+
+Returns the canonical allowed roots in configured order. The server workspace
+is always present first when it exists as a directory, followed by either the
+service user's home directory (the default) or the directories configured with
+`serve --workspace-root` / `CLOUD_HARNESS_WORKSPACE_ROOTS`. See
+[workspace roots](config.md#workspace-roots) for configuration and startup
+validation.
+
+```json
+{
+  "roots": [
+    {"path": "/home/brian/cloud-harness", "label": "cloud-harness"},
+    {"path": "/home/brian", "label": "brian"}
+  ],
+  "default": "/home/brian/cloud-harness",
+  "recent": []
+}
+```
+
+`default` is the canonical server `--workspace` directory. `recent` is always
+an empty array in this API version; it is reserved for recently selected
+workspaces.
+
+### GET /v1/workspace-dirs?path=/absolute/directory
+
+Lists one directory level. When `path` is absent, the server lists `default`.
+An explicit `path` must be absolute and at most 4096 bytes after trimming
+surrounding whitespace. The response contains only directories, never files,
+file sizes, modes, owners, or modification times. In this example `/home` is
+an allowed root:
+
+```json
+{
+  "path": "/home/brian",
+  "parent": "/home",
+  "crumbs": [
+    {"name": "home", "path": "/home"},
+    {"name": "brian", "path": "/home/brian"}
+  ],
+  "entries": [
+    {"name": "proj", "path": "/home/brian/proj", "hidden": false, "git": true, "symlink": false, "selectable": true}
+  ],
+  "truncated": false,
+  "selectable": false
+}
+```
+
+- `path` is the canonical directory after symbolic-link resolution.
+- `parent` is present only when the canonical parent remains inside an allowed
+  root, so the response never navigates above every allowed root.
+- `crumbs` starts at the containing allowed root. When roots nest, the longest
+  containing root is used.
+- `entries` is sorted by name in byte order. `hidden` means the name starts
+  with `.`; hidden directories are returned and count toward the cap. `git`
+  means the directory contains a `.git` file or directory. For a child that is
+  itself a symlink, `symlink` is true and `path` is the canonical target. The
+  target must be a directory inside an allowed root and outside every denied
+  directory; broken, cyclic, inaccessible, and escaping symlinks are omitted.
+- At most 1000 entries are returned. If more directory entries existed,
+  `truncated` is true. Scanning is streaming and bounded by the cap rather than
+  loading the whole directory into memory.
+- `selectable` is whether `path` (or an entry) may be chosen as a workspace.
+  `/`, the service user's home directory itself, and denied directories are not
+  selectable. Home subdirectories can be selectable. Workspace selection is
+  implemented by a later API change; this browsing response only exposes the
+  decision.
+
+One request has a two-second context deadline and stops scanning when the
+client disconnects. Errors use the normal error object: HTTP 400
+`invalid_argument` for a relative, empty, NUL-containing, or overlong path;
+HTTP 403 `auth_denied` for a path outside the roots, a denied path, or an
+access denial; and HTTP 404 `not_found` for a missing path or a file. The 403
+message is deliberately the same whether the path exists, so the response does
+not reveal the existence of a denied or out-of-roots path.
+
+Browsing never enters these locations, even when an allowed root contains
+them: `/proc`, `/sys`, `/dev`, `/boot`, `/etc`, `/root`, `/var/lib`; the home
+directories `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`,
+`.password-store`, `.netrc`, `.config`, and `.local/share/keyrings`; the Cloud
+Harness configuration directory and the directory containing the database; and
+any path with a `.git` or `.cloud-harness` segment. The whole home `.config`
+directory is denied because many applications store credentials there. If the
+configuration or database directory is itself an allowed root or contains one,
+it is not hidden (that would hide the root); it is only reported with
+`selectable: false`. The server `--workspace` directory is always selectable.
+
 ## Running a run: POST /v1/sessions/{id}/runs
 
 Optional `model_id`, `approval_mode` and `reasoning_effort` select this run's model, approval behavior and thinking level. Omitted values use the saved

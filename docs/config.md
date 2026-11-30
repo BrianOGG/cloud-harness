@@ -172,6 +172,7 @@ omitted, the notification contains no approval link.
 | --- | --- | --- |
 | `CLOUD_HARNESS_ADDR` | `127.0.0.1:19421` | HTTP listen address |
 | `CLOUD_HARNESS_DB` | `.cloud-harness/harness.db` | SQLite file |
+| `CLOUD_HARNESS_WORKSPACE_ROOTS` | unset | Comma-separated absolute directories `serve` may expose to the workspace browser; see [Workspace roots](#workspace-roots) |
 | `CLOUD_HARNESS_PROVIDER` | `mock` | `mock`, `openai`, `openai-responses`, or `anthropic` |
 | `CLOUD_HARNESS_HTTP_TOKEN` | `""` | Bearer token required on `/v1/` endpoints (minimum 16 characters when set) |
 | `CLOUD_HARNESS_HTTP_ALLOWED_HOSTS` | unset | Comma-separated extra `Host` header values `serve` accepts, replacing `http_allowed_hosts` from the file |
@@ -193,6 +194,66 @@ omitted, the notification contains no approval link.
 | `ANTHROPIC_API_KEY` | unset | required only when the provider is `anthropic` |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Messages API origin, without `/v1/messages` |
 | `ANTHROPIC_MODEL` | `claude-sonnet-4-5` | default Anthropic model id for roles without a profile |
+
+## Workspace roots
+
+`serve` exposes only configured directory roots to `GET /v1/workspace-roots`
+and `GET /v1/workspace-dirs`. This is a browsing boundary for the workspace
+picker; selecting a workspace for a session is a separate later change.
+
+By default the roots are the canonical server `--workspace` directory and the
+service user's home directory from `os.UserHomeDir`, deduplicated in that
+order. Use the repeatable serve flag or the environment to replace the home
+part of that default:
+
+```bash
+cloud-harness serve \
+  --workspace /srv/harness/project \
+  --workspace-root /srv/projects \
+  --workspace-root /home/brian/experiments
+
+CLOUD_HARNESS_WORKSPACE_ROOTS=/srv/projects,/home/brian/experiments \
+  cloud-harness serve --workspace /srv/harness/project
+```
+
+`--workspace-root` values take precedence over
+`CLOUD_HARNESS_WORKSPACE_ROOTS` when both are present. The environment format
+is comma-separated; whitespace around entries is ignored, blank entries are
+dropped, and there is no escaping for a comma in a path. Use repeated flags for
+such a path. Flag and environment entries must be absolute. Even when either
+source is configured, the server `--workspace` directory is still included so
+the current default remains selectable; it appears first when valid, followed
+by the configured directories in their configured order. There is no separate
+JSON configuration-file field for roots in this version.
+
+Every root is canonicalized with symbolic links resolved and duplicates are
+removed. A configured root that is missing, is not a directory, or is not
+absolute is dropped with a startup warning on stderr. The same warning and
+dropping rule applies to the default home and workspace candidates. A root
+that resolves to `/` is never accepted: an explicit `/` (or a workspace that
+resolves to `/`) is a startup error, while a merely implicit service home of
+`/` is dropped with a warning.
+
+Even inside an allowed root, the browser hides and refuses sensitive
+directories and everything under them: `/proc`, `/sys`, `/dev`, `/boot`,
+`/etc`, `/root`, `/var/lib`; home `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`,
+`.docker`, `.password-store`, `.netrc`, `.config`, and
+`.local/share/keyrings`; the Cloud Harness configuration directory; the
+directory containing the SQLite database; and any `.git` or `.cloud-harness`
+path segment. The whole home `.config` directory is hidden because application
+credentials commonly live there; `.config/gcloud` and `.config/gh` are also
+named explicitly in the internal deny rules. Selecting `/` or the home
+directory itself as a workspace is refused, although an otherwise allowed home
+subdirectory can be selected. The server `--workspace` directory itself always
+stays selectable, because it is today's default.
+
+The configuration and database directories are hidden only when they do not
+contain an allowed root. When one of them is a root or an ancestor of a root
+(for example `--workspace /srv/x/workspace --db /srv/x/preview.db`, or a
+database kept directly in the service home), hiding it would hide the whole
+root, so the root stays browsable and only that directory is refused as a
+selection. Listings never include files, so the database file itself is not
+exposed.
 
 ## Command resource limits
 

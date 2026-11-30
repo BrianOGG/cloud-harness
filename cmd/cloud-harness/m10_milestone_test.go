@@ -384,6 +384,7 @@ func setDiagnosticEnv(t *testing.T, configPath, apiKey string) {
 	t.Setenv("CLOUD_HARNESS_PROVIDER", "")
 	t.Setenv("CLOUD_HARNESS_ADDR", "")
 	t.Setenv("CLOUD_HARNESS_HTTP_TOKEN", "")
+	t.Setenv("CLOUD_HARNESS_WORKSPACE_ROOTS", "")
 	t.Setenv("OPENAI_API_KEY", apiKey)
 	t.Setenv("OPENAI_BASE_URL", "")
 	t.Setenv("OPENAI_MODEL", "")
