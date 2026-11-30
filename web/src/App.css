@@ -606,7 +606,6 @@
 .work-caret { transition: transform 220ms var(--ease-out); }
 .turn-actions .icon-button { width: 30px; height: 30px; border-radius: 8px; }
 .jump-latest { border: 0; border-radius: 16px; background: var(--bg-pop); box-shadow: var(--shadow-card); }
-.workspace-current { margin: 0 16px; color: var(--text-3); font-size: 13.5px; }
 
 /* Run details reuse the reference changes panel: same width, head and drawer easing. */
 .inspector { width: min(46vw, 640px); border-left: 1px solid var(--line); background: var(--bg); }

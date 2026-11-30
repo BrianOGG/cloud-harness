@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { req } from './api';
-import { Select } from './components/ui/select';
 
-export type WorkspaceMode = 'shared' | 'isolated';
+type WorkspaceMode = 'shared' | 'isolated';
 type Action = 'merge' | 'retain' | 'discard';
 interface WorkspaceStatus {
   mode: WorkspaceMode | 'per_run';
@@ -18,15 +17,6 @@ interface Diff { diff: string; truncated: boolean }
 const states = { ready: '可继续使用', retained: '已保留', merged: '已合并', discarded: '已丢弃' };
 const message = (reason: unknown) => reason instanceof Error ? reason.message : '工作树请求失败';
 
-export function WorkspaceChoice({ mode, disabled, onChange, perRunDefault }: { perRunDefault?: boolean; mode: WorkspaceMode; disabled: boolean; onChange: (mode: WorkspaceMode) => void }) {
-  return <label className="workspace-choice">工作区
-    <Select compact menuLabel="工作区" value={mode} disabled={disabled} onChange={value => onChange(value === 'isolated' ? 'isolated' : 'shared')} options={[
-      { value: 'shared', label: perRunDefault ? '每次运行独立工作树' : '当前工作区' },
-      { value: 'isolated', label: '隔离工作树' },
-    ]} />
-    {mode === 'isolated' && <span>从当前提交创建，后续对话沿用此工作树。</span>}
-  </label>;
-}
 
 export function SessionWorkspace({ sessionId, busy, onBlocked }: {
   sessionId: string; busy: boolean; onBlocked: (sessionId: string, blocked: boolean) => void;
@@ -79,9 +69,7 @@ export function SessionWorkspace({ sessionId, busy, onBlocked }: {
     }
   }
 
-  if (!status && !error) return null;
-  if (status?.mode === 'shared') return <span className="workspace-current">当前工作区</span>;
-  if (status?.mode === 'per_run') return <span className="workspace-current">每次运行使用独立工作树</span>;
+  if (!status || status.mode !== 'isolated') return null;
   return <details className="session-workspace" onToggle={event => {
     if (event.currentTarget.open) setRevision(n => n + 1);
     else { setConfirm(undefined); setPatch(undefined); }

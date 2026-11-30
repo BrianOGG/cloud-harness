@@ -1,7 +1,7 @@
 import { MCPContextPicker } from './MCPContextPicker';
 import { useMCPDraft, mcpTrigger } from './mcpDraft';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { api, isNotFound } from './api';
+import { ApiError, api, isNotFound } from './api';
 import type { ModelOption, SessionPreferences, BudgetExtension, HarnessEvent, RunView, SessionMessage, SessionView, TraceView } from './api';
 import { emptyContext, hasReferences, withUploadedImages, type DraftContext } from './composerAttachments';
 import { Composer, PendingTurn } from './Chat';
@@ -13,7 +13,10 @@ import { BrowserEntry } from './BrowserEntry';
 import { useWorkspaceAppearance } from './WorkspaceAppearance';
 import { RuleSources } from './RuleSources';
 import { Observability } from './Observability';
-import { SessionWorkspace, WorkspaceChoice, type WorkspaceMode } from './SessionWorkspace';
+import { SessionWorkspace } from './SessionWorkspace';
+import { WorkspacePicker } from './WorkspacePicker';
+import { SessionDirectory } from './SessionDirectory';
+import { preferredWorkspace } from './workspacePaths';
 import { RunChanges } from './RunChanges';
 import { RunBudget } from './RunBudget';
 import { RunEventStatus } from './RunEventStatus';
@@ -73,6 +76,25 @@ function useStored<T>(key: string, fallback: T) {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+function createSessionError(reason: unknown) {
+  const message = errorText(reason);
+  if (reason instanceof ApiError) {
+    if (reason.status === 400) return message.includes('路径') ? message : `工作区路径无效：${message}`;
+    if (reason.status === 403) return message.includes('允许') ? message : `此目录不在允许范围内，不能作为工作区：${message}`;
+    if (reason.status === 404) return message.includes('不存在') ? message : `工作区目录不存在或不是目录：${message}`;
+    if (reason.status === 409) return message.includes('工作区') || message.includes('工作树') ? message : `此目录当前不能作为工作区：${message}`;
+  }
+  return message;
+}
+
+function sendRunError(reason: unknown) {
+  const message = errorText(reason);
+  if (reason instanceof ApiError && reason.status === 409 && message.includes('工作区目录不存在')) {
+    return `${message}。请新建对话并选择其他文件夹`;
+  }
+  return `发送失败：${message}`;
+}
 
 // Coalesce updates while a sync is in flight. Each selected session owns its cursor.
 function useSessionMessages(sessionId: string | null, revision: string, onMissing: (sessionId: string) => void) {
@@ -173,7 +195,7 @@ export default function App() {
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
   const [connectionRevision, setConnectionRevision] = useState(0);
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('shared');
+  const [workspaceSelection, setWorkspaceSelection] = useState('');
   const [workspaceBlocked, setWorkspaceBlocked] = useState('');
   const onWorkspaceBlocked = useCallback((id: string, blocked: boolean) => {
     setWorkspaceBlocked(current => blocked ? id : current === id ? '' : current);
@@ -686,10 +708,16 @@ export default function App() {
     let sessionId = activeSession;
     try {
       if (!sessionId) {
-        sessionId = (await api.createSession(workspaceMode)).id;
+        let workspace = workspaceSelection || undefined;
+        if (!workspace && !perRunDefault) {
+          const roots = await api.workspaceRoots().catch(() => undefined);
+          workspace = roots ? preferredWorkspace(roots) || undefined : undefined;
+          if (workspace) setWorkspaceSelection(workspace);
+        }
+        sessionId = (await api.createSession(workspace)).id;
         const saved = await api.savePreferences(sessionId, selectedPreferences);
         const now = new Date().toISOString();
-        const created = { id: sessionId, created_at: now, updated_at: now, run_count: 0 };
+        const created = { id: sessionId, workspace, workspace_exists: true, created_at: now, updated_at: now, run_count: 0 };
         setSessions((previous) => [created, ...previous.filter(item => item.id !== created.id)]);
         setRuns((previous) => ({ ...previous, [created.id]: [] }));
         if (selectionVersion.current === originVersion) {
@@ -704,7 +732,7 @@ export default function App() {
       clearPending(draftKey);
       mcpDraft.restore(draftKey, mcpInputs);
       if (!planRunId) { setSessionDraft(draftKey, text, true); setSessionContext(draftKey, context); }
-      setSubmitError(draftKey, `新建对话失败：${errorText(reason)}`);
+      setSubmitError(draftKey, `新建对话失败：${createSessionError(reason)}`);
       return;
     }
     const target = sessionId;
@@ -742,7 +770,7 @@ export default function App() {
       } else {
         mcpDraft.restore(target, mcpInputs);
         if (!planRunId) { setSessionDraft(target, text, true); setSessionContext(target, context); }
-        setSubmitError(target, `发送失败：${errorText(reason)}`);
+        setSubmitError(target, sendRunError(reason));
       }
     } finally {
       finished = true;
@@ -1047,6 +1075,7 @@ export default function App() {
             <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" /></button>
           </>}
           <h1>{view === 'tasks' ? '任务' : inExtensions ? '扩展' : view === 'settings' ? '设置' : view === 'observability' ? '观测' : activeSession ? sessionTitle(sessionSummary, titles[activeSession]) : '新对话'}</h1>
+          {view === 'chat' && activeSession && sessionSummary?.workspace && <SessionDirectory path={sessionSummary.workspace} missing={sessionSummary.workspace_exists === false} />}
           {view === 'chat' && activeSession && <button type="button" className="icon-button" disabled={history.loading} onClick={refreshHistory} aria-label="刷新会话历史" title="刷新会话历史"><Icon name="refresh" /></button>}
           <BrowserEntry sessionId={activeSession || undefined} />
         </header>
@@ -1080,7 +1109,10 @@ export default function App() {
                 }}><span className="app-ic"><Icon name={icon} size={15} /></span><span>{label}</span></button>)}
               </div>
               <div className="tray">
-                {!activeSession && <div className="tray-top"><WorkspaceChoice perRunDefault={perRunDefault} mode={workspaceMode} onChange={setWorkspaceMode} disabled={sending} /></div>}
+                {!activeSession && <div className="tray-top session-context-row">
+                  <WorkspacePicker value={workspaceSelection} onChange={setWorkspaceSelection} disabled={sending} perRun={perRunDefault} />
+                  <span className="work-mode-slot" aria-hidden="true" />
+                </div>}
                 {composer}
               </div>
             </div>

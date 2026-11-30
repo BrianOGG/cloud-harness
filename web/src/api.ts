@@ -81,11 +81,53 @@ export interface BrowserPage { url: string; title: string; ok: boolean; }
 export interface SessionView {
   id: string;
   title?: string;
+  workspace?: string;
+  workspace_exists?: boolean;
   created_at: string;
   updated_at: string;
   run_count: number;
   latest_run_status?: string;
   latest_run_at?: string;
+}
+
+export interface WorkspaceRoot {
+  path: string;
+  label: string;
+}
+
+export interface WorkspaceRecent {
+  path: string;
+  last_used_at: string;
+  exists: boolean;
+}
+
+export interface WorkspaceRootsResponse {
+  roots: WorkspaceRoot[];
+  default: string;
+  recent: WorkspaceRecent[];
+}
+
+export interface WorkspaceCrumb {
+  name: string;
+  path: string;
+}
+
+export interface WorkspaceDirEntry {
+  name: string;
+  path: string;
+  hidden: boolean;
+  git: boolean;
+  symlink: boolean;
+  selectable: boolean;
+}
+
+export interface WorkspaceDirsResponse {
+  path: string;
+  parent?: string;
+  crumbs: WorkspaceCrumb[];
+  entries: WorkspaceDirEntry[];
+  truncated: boolean;
+  selectable: boolean;
 }
 
 export type ReasoningEffort = 'default' | 'off' | 'low' | 'medium' | 'high';
@@ -257,7 +299,15 @@ export async function req<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => req<{ status: string; provider: string; workspace_mode?: 'per_run' }>('/healthz'),
   listSessions: () => req<SessionView[]>('/v1/sessions'),
-  createSession: (mode: 'shared' | 'isolated' = 'shared') => req<{ id: string }>(mode === 'isolated' ? '/v1/sessions?workspace_mode=isolated' : '/v1/sessions', { method: 'POST' }),
+  createSession: (workspace?: string) => req<{ id: string }>('/v1/sessions', {
+    method: 'POST',
+    body: workspace ? JSON.stringify({ workspace }) : undefined,
+  }),
+  workspaceRoots: (signal?: AbortSignal) => req<WorkspaceRootsResponse>('/v1/workspace-roots', { signal }),
+  workspaceDirs: (path?: string, signal?: AbortSignal) => {
+    const query = path === undefined ? '' : `?path=${encodeURIComponent(path)}`;
+    return req<WorkspaceDirsResponse>(`/v1/workspace-dirs${query}`, { signal });
+  },
   getPreferences: (sessionId: string) => req<SessionPreferences>('/v1/sessions/' + encodeURIComponent(sessionId) + '/preferences'),
   savePreferences: (sessionId: string, value: SessionPreferences) => req<SessionPreferences>('/v1/sessions/' + encodeURIComponent(sessionId) + '/preferences', { method: 'PUT', body: JSON.stringify(value) }),
   listModels: () => req<ModelOption[]>('/v1/models'),
