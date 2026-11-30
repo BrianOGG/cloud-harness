@@ -108,14 +108,72 @@ export function deltaText(data: string): string {
   return text(value.text) || text(value.delta) || text(value.content);
 }
 
-// The text of a run's model response in progress after one more event. A
-// reset says the text so far will not be stored. A response that ends in a
-// tool call hands its text to that step. Either way the next delta starts over.
-export function liveText(current: string, event: HarnessEvent): string {
-  if (event.type === 'stream.delta') return current + deltaText(event.data);
-  if (event.type === 'stream.reset') return '';
-  if (event.type === 'model.completed' && !event.data.includes('"ANSWER"')) return '';
+export interface LiveSegment {
+  key: string;
+  text: string;
+  state: 'streaming' | 'awaiting-commit';
+  responseId?: string;
+  action?: string;
+  // Set when a new SSE connection is about to send the response-so-far again.
+  restart?: boolean;
+}
+
+export interface LiveReply {
+  segments: LiveSegment[];
+  nextKey: number;
+}
+
+export function responseMessageId(responseId: string): string {
+  return responseId ? 'msg_response_' + responseId : '';
+}
+
+export function messageResponseId(messageId: string): string {
+  return messageId.startsWith('msg_response_') ? messageId.slice('msg_response_'.length) : '';
+}
+
+// The visible text of a run's in-flight model responses after one more event.
+// A completed response stays on screen while its durable message catches up;
+// only a reset/failure of the response still streaming removes uncommitted text.
+export function updateLiveReply(current: LiveReply | undefined, event: HarnessEvent): LiveReply | undefined {
+  if (event.type === 'stream.delta') {
+    const piece = deltaText(event.data);
+    if (!piece) return current;
+    const state = current || { segments: [], nextKey: 0 };
+    const segments = [...state.segments];
+    const last = segments.at(-1);
+    if (last?.state === 'streaming') {
+      segments[segments.length - 1] = { ...last, text: (last.restart ? '' : last.text) + piece, restart: undefined };
+      return { ...state, segments };
+    }
+    segments.push({ key: 'live-' + state.nextKey, text: piece, state: 'streaming' });
+    return { segments, nextKey: state.nextKey + 1 };
+  }
+  if (!current) return current;
+  if (event.type === 'stream.reset' || /^run\.(failed|cancelled)$/i.test(event.type)) {
+    const last = current.segments.at(-1);
+    if (last?.state !== 'streaming') return current;
+    return { ...current, segments: current.segments.slice(0, -1) };
+  }
+  if (event.type === 'model.completed') {
+    const last = current.segments.at(-1);
+    if (last?.state !== 'streaming') return current;
+    const data = eventPayload(event.data);
+    const completed: LiveSegment = { key: last.key, text: last.text, state: 'awaiting-commit' };
+    const responseId = text(data.response_id);
+    const action = text(data.action);
+    if (responseId) completed.responseId = responseId;
+    if (action) completed.action = action;
+    return { ...current, segments: [...current.segments.slice(0, -1), completed] };
+  }
   return current;
+}
+
+// A reconnecting subscription starts with the text-so-far of the response in
+// progress. Keep the segment identity, but make its first delta replacement text.
+export function prepareLiveReconnect(current: LiveReply | undefined): LiveReply | undefined {
+  const last = current?.segments.at(-1);
+  if (!current || last?.state !== 'streaming' || last.restart) return current;
+  return { ...current, segments: [...current.segments.slice(0, -1), { ...last, restart: true }] };
 }
 
 // Merges fresh events into a sorted list, keeping one entry per sequence number.

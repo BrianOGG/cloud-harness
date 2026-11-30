@@ -6,6 +6,8 @@ import React, { act, StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import type { HarnessEvent, RunView, SessionMessage } from '../src/api';
 import { projectTranscript, turnSummary } from '../src/transcript';
+import { updateLiveReply } from '../src/timeline';
+import type { LiveReply } from '../src/timeline';
 
 const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://fixture.invalid/ui/' });
 installRadixTestGlobals(dom);
@@ -46,6 +48,16 @@ const log: HarnessEvent[] = [
   { seq: 1, type: 'policy.decided', data: '{"tool":"run_command","effect":"ask","source":"default","rule":"default"}' },
   { seq: 2, type: 'invocation.SUCCEEDED', data: '{"status":"SUCCEEDED","tool":"run_command","provider_call_id":"diagnostic"}' },
 ];
+const streamDelta = (text: string): HarnessEvent => ({ seq: 0, type: 'stream.delta', data: JSON.stringify({ text }) });
+const modelCompleted = (seq: number, action: string, responseId: string): HarnessEvent => ({ seq, type: 'model.completed', data: JSON.stringify({ action, response_id: responseId }) });
+function liveFixture(runId: string, events: HarnessEvent[]): Record<string, LiveReply> {
+  let state: LiveReply | undefined;
+  for (const event of events) state = updateLiveReply(state, event);
+  return state ? { [runId]: state } : {};
+}
+function streamingFixture(runId: string, text: string): Record<string, LiveReply> {
+  return liveFixture(runId, [streamDelta(text)]);
+}
 // Same fields as the read-only trace contract; persistent invocation events
 // deliberately carry only status metadata, not command arguments or results.
 api.getTrace = async (id) => {
@@ -68,6 +80,9 @@ async function click(selector: string) {
   const button = container.querySelector<HTMLButtonElement>(selector)!;
   assert.ok(button, 'missing ' + selector);
   await act(async () => { button.click(); });
+}
+function occurrences(text: string): number {
+  return (container.textContent || '').split(text).length - 1;
 }
 
 try {
@@ -155,6 +170,21 @@ try {
     assert.match(turnSummary(noFinal), /无最终答复/);
   });
 
+  await test('projection correlates the final response by response_id and keeps intermediate replies out of audit facts', () => {
+    const intermediateSegment = fact('msg_response_rsp_intermediate', 'response', '中间说明');
+    const finalSegment = fact('msg_response_rsp_answer', 'response', base.final_answer!);
+    const events = { [base.id]: [modelCompleted(8, 'ANSWER', 'rsp_answer')] };
+    const [turn] = projectTranscript([input, intermediateSegment, finalSegment], [base], events);
+    assert.equal(turn.finalResponseId, finalSegment.id);
+    assert.deepEqual(turn.intermediateReplies.map((message) => message.id), [intermediateSegment.id]);
+    assert.deepEqual(turn.replyMessages.map((message) => message.id), [intermediateSegment.id, finalSegment.id]);
+    assert.equal(turn.process.some((message) => message.kind === 'response'), false);
+    const fallback = fact('msg_answer_' + base.id, 'response', base.final_answer!);
+    const [finishTurn] = projectTranscript([input, intermediateSegment, finalSegment, fallback], [base], events);
+    assert.equal(finishTurn.finalResponseId, fallback.id, 'finish_turn fallback is canonical even when an ANSWER response stored visible text');
+    assert.deepEqual(finishTurn.intermediateReplies.map((message) => message.id), [intermediateSegment.id, finalSegment.id]);
+  });
+
   await test('completed default body has input, authoritative final and one expandable process, no approval wall or child final', async () => {
     await reset(); await render(history([base, child], [...audit, childRecord]));
     assert.equal(container.querySelectorAll('.turn').length, 1);
@@ -163,13 +193,17 @@ try {
     assert.equal(container.querySelector('.turn-final')?.textContent?.includes(base.final_answer!), true);
     assert.equal(container.querySelectorAll('.history-fact, .turn-process, .wait-card, .past-runs').length, 0);
     assert.equal(container.textContent?.includes(intermediate.content), false);
+    assert.equal(occurrences(base.final_answer!), 1, 'restored history renders the final reply once');
     assert.equal(container.textContent?.includes(child.final_answer!), false);
     assert.equal(container.querySelector('.work-toggle')?.textContent, '已工作 1s');
     assert.equal(container.querySelector('.work-summary')?.getAttribute('title'), '工作已完成 · 2 次工具调用');
     assert.equal(opened.length, 0, 'a collapsed finished turn must not load events');
     assert.equal(traced.length, 0, 'a collapsed finished turn must not load traces');
     await click('.work-toggle');
-    assert.deepEqual([...container.querySelectorAll('.turn-process [data-message-id]')].map((node) => node.getAttribute('data-message-id')), [...audit.slice(1), childRecord].map((row) => row.id));
+    assert.deepEqual([...container.querySelectorAll('.turn-process [data-message-id]')].map((node) => node.getAttribute('data-message-id')), [intermediate, request, decision, childRecord].map((row) => row.id));
+    assert.equal(container.querySelector('.turn-process [data-message-id="stored_final"]'), null, 'the durable final copy is represented by the canonical reply, not duplicated in process');
+    assert.equal(occurrences(base.final_answer!), 1, 'expanding the process does not duplicate the final reply');
+    assert.equal(occurrences(intermediate.content), 1, 'the restored intermediate reply is in the process exactly once');
     assert.match(container.textContent!, /policy.decided/);
     assert.match(container.textContent!, /Linux fixture/);
     assert.ok(opened.includes(child.id) && opened.includes(base.id));
@@ -178,16 +212,23 @@ try {
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'true', 'refresh must retain manual expansion');
   });
 
-  await test('running process, events and live drafts are visible without a click and load their details automatically', async () => {
+  await test('running turn streams reply segments outside the process block and collapse never hides them', async () => {
     await reset();
     const running: RunView = { ...base, status: 'RUNNING', final_answer: '' };
-    await render(history([running], [input, intermediate], { events: {}, live: { [base.id]: '第一段直播草稿' } }));
+    await render(history([running], [input, intermediate], { events: {}, live: streamingFixture(base.id, '第一段直播草稿') }));
     const turn = container.querySelector('.turn');
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'true');
     assert.ok(container.querySelector('.work.open'));
     assert.ok(container.querySelector('.turn-process'));
-    assert.ok(container.querySelector('.turn-process')?.textContent?.includes(intermediate.content));
-    assert.ok(container.querySelector('.turn-process .live-draft')?.textContent?.includes('第一段直播草稿'));
+    const lane = container.querySelector('.reply-lane')!;
+    assert.equal(lane.getAttribute('aria-live'), 'polite');
+    assert.ok(lane.textContent?.includes(intermediate.content), 'committed intermediate text is expanded during the run');
+    assert.ok(lane.textContent?.includes('第一段直播草稿'));
+    assert.equal(container.querySelector('.reply-lane .reply-segment.streaming')?.closest('.turn-process'), null);
+    assert.equal(container.querySelector('.turn-process')?.textContent?.includes(intermediate.content), false, 'reply prose is not owned by the process audit while running');
+    assert.equal(container.querySelector('.turn-process')?.textContent?.includes('第一段直播草稿'), false);
+    assert.equal(container.querySelector('.reply-lane .sr-only')?.textContent, '正在回复');
+    assert.doesNotMatch(container.textContent!, /实时草稿（非最终答复）/);
     assert.equal(container.querySelector('.turn-final'), null);
     assert.ok(opened.includes(base.id), 'automatic expansion must load events');
     assert.ok(traced.includes(base.id), 'automatic expansion must load tool traces');
@@ -196,17 +237,17 @@ try {
     const traceLoads = traced.length;
     assert.ok(eventLoads > 0);
     assert.ok(traceLoads > 0);
-    await render(history([{ ...running }], [input, intermediate], { events: {}, live: { [base.id]: '同一版本的新草稿' } }));
+    await render(history([{ ...running }], [input, intermediate], { events: {}, live: streamingFixture(base.id, '同一版本的新草稿') }));
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'true');
-    assert.ok(container.querySelector('.turn-process .live-draft')?.textContent?.includes('同一版本的新草稿'));
+    assert.ok(container.querySelector('.reply-lane .reply-segment.streaming')?.textContent?.includes('同一版本的新草稿'));
     assert.equal(opened.length, eventLoads, 'polling/live refreshes must not reload unchanged event logs');
     assert.equal(traced.length, traceLoads, 'polling/live refreshes must not reload unchanged traces');
     const next = fact('next_response', 'response', '目录已检查，正在生成页面');
-    await render(history([{ ...running, version: 2 }], [input, intermediate, next], { live: { [base.id]: '更新后的直播草稿' } }));
+    await render(history([{ ...running, version: 2 }], [input, intermediate, next], { live: streamingFixture(base.id, '更新后的直播草稿') }));
     assert.equal(container.querySelector('.turn'), turn, 'message/event updates must retain turn identity');
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'true');
-    assert.ok(container.querySelector('.turn-process')?.textContent?.includes(next.content));
-    assert.ok(container.querySelector('.turn-process .live-draft')?.textContent?.includes('更新后的直播草稿'));
+    assert.deepEqual([...container.querySelectorAll('.reply-lane .reply-segment')].map((node) => node.textContent), [intermediate.content, next.content, '更新后的直播草稿']);
+    assert.equal(container.querySelector('.turn-process')?.textContent?.includes(next.content), false);
     assert.equal(container.textContent?.includes('第一段直播草稿'), false);
     assert.match(container.querySelector('.turn-process .work-list')!.textContent!, /run_command/);
     assert.ok(opened.length > eventLoads, 'a newer version refreshes the process events');
@@ -215,10 +256,114 @@ try {
     const tracesBeforeReopen = traced.length;
     await click('.work-toggle');
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'false');
+    assert.equal(container.querySelector('.turn-process'), null);
+    assert.ok(container.querySelector('.reply-lane')?.textContent?.includes('更新后的直播草稿'), 'manual process collapse does not hide the reply');
+    assert.ok(container.querySelector('.reply-lane')?.textContent?.includes(next.content), 'manual process collapse does not hide committed intermediate text');
     await click('.work-toggle');
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'true');
     assert.ok(opened.length > beforeReopen, 'closing clears the version cache so reopening reloads events');
     assert.ok(traced.length > tracesBeforeReopen, 'reopening refreshes the process traces');
+  });
+
+  await test('text-tool-text completion reconciles in place, collapses intermediates and leaves one final copy', async () => {
+    await reset();
+    const first = fact('msg_response_rsp_one', 'response', '先检查文件。');
+    const finalText = '最终答复。';
+    const finalRecord = fact('msg_response_rsp_final', 'response', finalText);
+    const executeDone = modelCompleted(3, 'EXECUTE', 'rsp_one');
+    const answerDone = modelCompleted(5, 'ANSWER', 'rsp_final');
+    const eventState = { [base.id]: [executeDone, answerDone] };
+    const running: RunView = { ...base, status: 'RUNNING', final_answer: '' };
+    const streamingWire = [streamDelta(first.content), executeDone, streamDelta(finalText)];
+    await render(history([running], [input], { events: eventState, live: liveFixture(base.id, streamingWire) }));
+    assert.deepEqual([...container.querySelectorAll('.reply-lane .reply-segment')].map((node) => node.textContent), [first.content, finalText]);
+    assert.equal(container.querySelector('[data-segment-id="live-0"]')?.closest('.turn-process'), null, 'intermediate text is expanded outside the process disclosure while running');
+    const streamingNode = container.querySelector('[data-segment-id="live-1"]')!;
+    assert.ok(streamingNode.classList.contains('streaming'));
+
+    const awaitingLive = liveFixture(base.id, [...streamingWire, answerDone]);
+    await render(history([running], [input], { events: eventState, live: awaitingLive }));
+    assert.equal(container.querySelector('[data-segment-id="live-1"]'), streamingNode, 'model.completed keeps the same reply element');
+    assert.ok(container.querySelector('[data-segment-id="live-1"]')?.textContent?.includes(finalText), 'awaiting-commit text is never blanked');
+    assert.equal(container.querySelector('[data-segment-id="live-1"]')?.classList.contains('streaming'), false);
+
+    await render(history([running], [input, first], { events: eventState, live: awaitingLive }));
+    assert.equal(container.querySelector('[data-segment-id="live-0"]')?.textContent, first.content, 'the durable response replaces the ephemeral segment under the same key');
+    assert.equal(occurrences(first.content), 1, 'response_id correlation prevents an ephemeral/durable duplicate');
+
+    const completedRun: RunView = { ...base, status: 'COMPLETED', version: 2, final_answer: finalText };
+    await render(history([completedRun], [input, first], { events: eventState, live: awaitingLive }));
+    assert.equal(container.querySelector('.turn-final'), streamingNode, 'the final reply continues in the same DOM node after the terminal run');
+    assert.equal(container.querySelector('.turn-final')?.textContent?.includes(finalText), true);
+    assert.equal(occurrences(finalText), 1, 'terminal canonicalization does not append another final bubble');
+    assert.equal(container.textContent?.includes(first.content), false, 'the intermediate segment collapses with the process summary');
+    assert.equal(container.querySelector('.reply-lane')?.textContent?.includes(first.content), false);
+
+    await render(history([{ ...completedRun, version: 3 }], [input, first, finalRecord], { events: eventState, live: awaitingLive }));
+    assert.equal(container.querySelector('.turn-final'), streamingNode, 'message sync does not remount the final reply');
+    assert.equal(occurrences(finalText), 1, 'the synced durable final is represented in place exactly once');
+    await click('.work-toggle');
+    assert.equal(container.querySelectorAll('.turn-process .process-reply-segment[data-message-id="msg_response_rsp_one"]').length, 1);
+    assert.ok(container.querySelector('.turn-process .process-reply-segment')?.textContent?.includes(first.content));
+    assert.equal(container.querySelector('.reply-lane')?.textContent?.includes(first.content), false);
+    assert.equal(container.querySelector('.turn-process [data-message-id="msg_response_rsp_final"]'), null, 'the final response is not duplicated inside the process');
+    assert.equal(occurrences(finalText), 1);
+  });
+
+  await test('finish_turn fallback uses the canonical answer once and treats visible response text as intermediate', async () => {
+    await reset();
+    const visiblePrefix = fact('msg_response_rsp_finish', 'response', '整理完毕，正在提交最终结果。');
+    const canonical = '来自 finish_turn 参数的权威答复。';
+    const fallback = fact('msg_answer_' + base.id, 'response', canonical);
+    const answerDone = modelCompleted(4, 'ANSWER', 'rsp_finish');
+    const completedRun: RunView = { ...base, final_answer: canonical };
+    await render(history([completedRun], [input], { events: { [base.id]: [answerDone] } }));
+    const canonicalNode = container.querySelector('.turn-final');
+    await render(history([completedRun], [input, visiblePrefix, fallback], { events: { [base.id]: [answerDone] } }));
+    assert.equal(container.querySelector('.turn-final'), canonicalNode, 'fallback message sync does not remount the canonical finish_turn reply');
+    assert.equal(container.querySelector('.turn-final')?.textContent?.includes(canonical), true);
+    assert.equal(occurrences(canonical), 1);
+    assert.equal(container.textContent?.includes(visiblePrefix.content), false);
+    await click('.work-toggle');
+    assert.ok(container.querySelector('.turn-process .process-reply-segment[data-message-id="msg_response_rsp_finish"]')?.textContent?.includes(visiblePrefix.content));
+    assert.equal(container.querySelector('.turn-process [data-message-id="msg_answer_' + base.id + '"]'), null, 'the fallback answer is represented only by the canonical final reply');
+    assert.equal(occurrences(canonical), 1);
+    assert.equal(occurrences(visiblePrefix.content), 1);
+  });
+
+  await test('reset and failure remove only uncommitted streaming text while committed segments survive in process', async () => {
+    await reset();
+    const committedText = '这段已经完成并保存。';
+    const executeDone = modelCompleted(3, 'EXECUTE', 'rsp_committed');
+    const wire = [
+      streamDelta(committedText),
+      executeDone,
+      streamDelta('这段 provider 失败后不会保存。'),
+      { seq: 0, type: 'stream.reset', data: 'null' } as HarnessEvent,
+    ];
+    const live = liveFixture(base.id, wire);
+    const running: RunView = { ...base, status: 'RUNNING', final_answer: '' };
+    await render(history([running], [input], { events: { [base.id]: [executeDone] }, live }));
+    assert.ok(container.querySelector('.reply-lane')?.textContent?.includes(committedText));
+    assert.equal(container.textContent?.includes('这段 provider 失败后不会保存。'), false);
+
+    const failed: RunView = { ...base, status: 'FAILED', version: 2, final_answer: '', error: { message: 'fixture provider failed' } };
+    await render(history([failed], [input], { events: { [base.id]: [executeDone] }, live }));
+    assert.equal(container.querySelector('.reply-lane')?.textContent?.includes(committedText), false, 'terminal failure collapses committed intermediate text into process');
+    await click('.work-toggle');
+    assert.ok(container.querySelector('.turn-process .process-reply-segment')?.textContent?.includes(committedText), 'committed but unsynced text survives failure in the process summary');
+    assert.equal(container.textContent?.includes('这段 provider 失败后不会保存。'), false);
+  });
+
+  await test('reasoning fixture fields never enter the reply lane', async () => {
+    await reset();
+    const hidden = { seq: 0, type: 'stream.delta', data: JSON.stringify({ reasoning_content: '隐藏推理', thinking: '隐藏 thinking' }) } as HarnessEvent;
+    const visible = { seq: 0, type: 'stream.delta', data: JSON.stringify({ text: '只渲染可见答复。', reasoning_content: '隐藏推理', thinking: '隐藏 thinking' }) } as HarnessEvent;
+    const running: RunView = { ...base, status: 'RUNNING', final_answer: '' };
+    await render(history([running], [input], { live: liveFixture(base.id, [hidden, visible]) }));
+    assert.ok(container.querySelector('.reply-lane')?.textContent?.includes('只渲染可见答复。'));
+    assert.equal(container.textContent?.includes('隐藏推理'), false);
+    assert.equal(container.textContent?.includes('隐藏 thinking'), false);
   });
 
   for (const sourceStatus of ['RUNNING', 'WAITING']) {
@@ -283,21 +428,23 @@ try {
   await test('manual collapse survives live and version updates while running, then finishing collapses; a fresh active mount opens', async () => {
     await reset();
     const running: RunView = { ...base, status: 'RUNNING', final_answer: '' };
-    await render(history([running], [input, intermediate], { live: { [base.id]: '初始草稿' } }));
+    await render(history([running], [input, intermediate], { live: streamingFixture(base.id, '初始草稿') }));
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'true');
     await click('.work-toggle');
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'false');
-    await render(history([{ ...running }], [input, intermediate], { live: { [base.id]: '同版本更新' } }));
+    await render(history([{ ...running }], [input, intermediate], { live: streamingFixture(base.id, '同版本更新') }));
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'false');
-    await render(history([{ ...running, version: 2 }], [input, intermediate], { live: { [base.id]: '收起后的更新' } }));
+    await render(history([{ ...running, version: 2 }], [input, intermediate], { live: streamingFixture(base.id, '收起后的更新') }));
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'false');
     assert.equal(container.querySelector('.turn-process'), null);
-    assert.equal(container.textContent?.includes('收起后的更新'), false);
+    assert.ok(container.querySelector('.reply-lane .reply-segment.streaming')?.textContent?.includes('收起后的更新'), 'the reply remains visible while the process is collapsed');
+    assert.equal(container.querySelector('.reply-lane .reply-segment.streaming')?.closest('.turn-process'), null);
     await click('.work-toggle');
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'true');
-    await render(history([{ ...running, version: 3 }], [input, intermediate], { live: { [base.id]: '重新展开后的更新' } }));
+    await render(history([{ ...running, version: 3 }], [input, intermediate], { live: streamingFixture(base.id, '重新展开后的更新') }));
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'true');
-    assert.ok(container.querySelector('.turn-process .live-draft')?.textContent?.includes('重新展开后的更新'));
+    assert.ok(container.querySelector('.reply-lane .reply-segment.streaming')?.textContent?.includes('重新展开后的更新'));
+    assert.equal(container.querySelector('.turn-process')?.textContent?.includes('重新展开后的更新'), false);
     await render(history([{ ...base, version: 4 }]));
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'false');
     assert.ok(container.querySelector('.turn-final'));
@@ -327,13 +474,13 @@ try {
     for (const status of ['RUNNING', 'WAITING', 'PENDING']) {
       await reset();
       const activeChild: RunView = { ...child, status, wait_reason: status === 'WAITING' ? 'CHILD' : '', final_answer: '' };
-      await render(history([base, activeChild], [...audit, childRecord], { live: { [child.id]: '子任务实时草稿' } }));
+      await render(history([base, activeChild], [...audit, childRecord], { live: streamingFixture(child.id, '子任务实时草稿') }));
       const turn = container.querySelector('.turn');
       assert.equal(container.querySelectorAll('.turn').length, 1);
       assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'true', status);
       assert.equal(container.querySelector('.turn-final .markdown')?.textContent, base.final_answer);
       assert.ok(opened.includes(base.id) && opened.includes(child.id), status);
-      if (status === 'RUNNING') assert.ok(container.querySelector('.turn-process .live-draft')?.textContent?.includes('子任务实时草稿'));
+      if (status === 'RUNNING') assert.equal(container.textContent?.includes('子任务实时草稿'), false, 'child-run streaming text stays out of the root reply and process lane');
       await render(history([{ ...base, version: 2 }, { ...child, version: 2 }], [...audit, childRecord]));
       assert.equal(container.querySelector('.turn'), turn);
       assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'false', status);
@@ -447,12 +594,12 @@ try {
   await test('automatic expansion follows live updates, collapses after denial and allows manual audit reopening', async () => {
     await reset();
     const running = { ...pending, status: 'RUNNING', wait_reason: '' };
-    await render(history([running], audit.slice(0, 3), { live: { [base.id]: '尚未提交的流式草稿' } }));
+    await render(history([running], audit.slice(0, 3), { live: streamingFixture(base.id, '尚未提交的流式草稿') }));
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'true');
-    assert.ok(container.querySelector('.turn-process .live-draft')?.textContent?.includes('尚未提交的流式草稿'));
-    await render(history([{ ...running, version: 2 }], audit.slice(0, 3), { live: { [base.id]: '更新中的草稿' } }));
+    assert.ok(container.querySelector('.reply-lane .reply-segment.streaming')?.textContent?.includes('尚未提交的流式草稿'));
+    await render(history([{ ...running, version: 2 }], audit.slice(0, 3), { live: streamingFixture(base.id, '更新中的草稿') }));
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'true');
-    assert.ok(container.querySelector('.turn-process .live-draft')?.textContent?.includes('更新中的草稿'));
+    assert.ok(container.querySelector('.reply-lane .reply-segment.streaming')?.textContent?.includes('更新中的草稿'));
     const denied = { ...decision, content: 'deny' };
     await render(history([base], [input, request, denied, finalRecord]));
     assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'false');

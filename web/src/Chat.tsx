@@ -11,15 +11,15 @@ import { MessageList } from './MessageList';
 import { ConfirmMemory } from './ProjectMemory';
 import { FollowUpPanel, type FollowUpContext, type FollowUpHandle } from './FollowUpPanel';
 import { SkillInput } from './SkillInput';
-import { turnSummary, workedLabel } from './transcript';
-import type { TranscriptTurn } from './transcript';
+import { processReplySegments, replyLaneSegments, turnSummary, workedLabel } from './transcript';
+import type { ReplySegment, TranscriptTurn } from './transcript';
 import { budgetExtension } from './budget';
 import { actionLabels, errorText, isActive, statusName, statusTone } from './format';
 import { Icon } from './Icon';
 import { RunEventStatus } from './RunEventStatus';
 import { Markdown } from './Markdown';
 import { buildWork } from './timeline';
-import type { WorkItem } from './timeline';
+import type { LiveReply, WorkItem } from './timeline';
 import { runChanges } from './runChangesApi';
 
 import { ContextInput, ContextMenu, ReferenceChips } from './ComposerContext';
@@ -131,7 +131,7 @@ function ChangesCard({ runId, onOpen }: { runId: string; onOpen: () => void }) {
   </button>;
 }
 
-function WorkBlock({ turn, events, live, acting, actions, approvalMode }: { turn: TranscriptTurn; events: Record<string, HarnessEvent[]>; live: Record<string, string>; acting: Record<string, boolean>; actions: TurnActions; approvalMode?: string }) {
+function WorkBlock({ turn, events, processReplies, acting, actions, approvalMode }: { turn: TranscriptTurn; events: Record<string, HarnessEvent[]>; processReplies: ReplySegment[]; acting: Record<string, boolean>; actions: TurnActions; approvalMode?: string }) {
   const inProgress = turn.runs.some((run) => !['COMPLETED', 'FAILED', 'CANCELLED'].includes(run.status));
   const [expansion, setExpansion] = useState({ inProgress, open: inProgress });
   // Only a lifecycle transition resets the toggle. Live/version refreshes keep
@@ -207,7 +207,6 @@ function WorkBlock({ turn, events, live, acting, actions, approvalMode }: { turn
           return <section className="process-run" key={run.id}>
             <h3>{run.parent_id ? '子任务 ' + (index + 1) : '本轮'} · {statusName(run.status)}</h3>
             {work.items.length > 0 && <ol className="work-list">{work.items.map((item) => <WorkRow key={item.kind + '-' + item.seq + '-' + (item.kind === 'tool' ? item.key : '')} item={item} call={item.kind === 'tool' ? matchCall(item.callId, item.name, item.status) : undefined} />)}</ol>}
-            {run.status === 'RUNNING' && live[run.id] && <div className="live-draft"><strong>实时草稿（非最终答复）</strong><div className="streaming"><Markdown text={live[run.id]} /></div></div>}
             {trace?.error && <p className="history-error" role="alert">工具明细加载失败：{trace.error}<Button type="button" variant="ghost" onClick={() => setRetry((value) => value + 1)}>重试工具明细</Button></p>}
             {!trace && !work.items.length && <p className="process-note" role="status">正在加载工具参数与结果…</p>}
             {hasAudit && <details className="process-audit">
@@ -219,6 +218,9 @@ function WorkBlock({ turn, events, live, acting, actions, approvalMode }: { turn
             {run.id !== primary?.id && <Button type="button" variant="ghost" onClick={() => actions.inspect(run.id)}><Icon name="panel" size={14} /><span>子任务详情</span></Button>}
           </section>;
         })}
+        {processReplies.length > 0 && <div className="process-replies" aria-label="本轮中间回复">
+          {processReplies.map((segment) => <div key={segment.key} className="process-reply-segment" data-segment-id={segment.key} data-message-id={segment.messageId}><Markdown text={segment.text} /></div>)}
+        </div>}
         {turn.process.length > 0 && <details className="process-audit">
           <summary>过程记录 · {turn.process.length} 条</summary>
           <MessageList messages={turn.process} />
@@ -316,28 +318,37 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
 export function Turn({ turn, events, live, acting, actions, approvalMode }: {
   turn: TranscriptTurn;
   events: Record<string, HarnessEvent[]>;
-  live: Record<string, string>;
+  live: Record<string, LiveReply>;
   acting: Record<string, boolean>;
   actions: TurnActions;
   approvalMode?: string;
 }) {
   const root = turn.root;
+  const liveReply = root ? live[root.id] : undefined;
+  const replies = replyLaneSegments(turn, liveReply);
+  const processReplies = processReplySegments(turn, liveReply);
+  const streaming = replies.some((segment) => segment.streaming);
   return (
     <article className="turn run-turn" data-run-id={root?.id} data-turn-id={turn.id} data-status={root?.status} aria-label="对话轮次">
       <MessageList messages={turn.conversation} />
       <div className="assistant">
-        <WorkBlock turn={turn} events={events} live={live} acting={acting} actions={actions} approvalMode={approvalMode} />
-        {turn.finalAnswer && <div className="turn-final" aria-label="Harness 最终答复"><Markdown text={turn.finalAnswer} copyReply
-          beforeActions={<>
-            {root?.plan_mode && <div className="wait-actions"><span className="process-note">只读计划</span>
-              {root.status === 'COMPLETED' && <Button type="button" disabled={!actions.implementPlan} onClick={() => actions.implementPlan?.(root)}>开始实施</Button>}
-            </div>}
-            {root?.status === 'COMPLETED' && !root.plan_mode && <ChangesCard runId={root.id} onOpen={() => actions.inspect(root.id)} />}
-          </>}
-          actions={<>
-            {root && !isActive(root) && <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id)}><Icon name="panel" size={17} /></button>}
-            {root && <ConfirmMemory sessionId={root.session_id} runId={root.id} />}
-          </>} /></div>}
+        <WorkBlock turn={turn} events={events} processReplies={processReplies} acting={acting} actions={actions} approvalMode={approvalMode} />
+        <div className="reply-lane" aria-live="polite">
+          {streaming && <span className="sr-only">正在回复</span>}
+          {replies.map((segment) => <div key={segment.key} className={['reply-segment', segment.final ? 'turn-final' : '', segment.streaming ? 'streaming' : ''].filter(Boolean).join(' ')} data-segment-id={segment.key} data-message-id={segment.messageId} aria-label={segment.final ? 'Harness 最终答复' : undefined}>
+            <Markdown text={segment.text} copyReply={segment.final}
+              beforeActions={segment.final ? <>
+                {root?.plan_mode && <div className="wait-actions"><span className="process-note">只读计划</span>
+                  {root.status === 'COMPLETED' && <Button type="button" disabled={!actions.implementPlan} onClick={() => actions.implementPlan?.(root)}>开始实施</Button>}
+                </div>}
+                {root?.status === 'COMPLETED' && !root.plan_mode && <ChangesCard runId={root.id} onOpen={() => actions.inspect(root.id)} />}
+              </> : undefined}
+              actions={segment.final ? <>
+                {root && !isActive(root) && <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id)}><Icon name="panel" size={17} /></button>}
+                {root && <ConfirmMemory sessionId={root.session_id} runId={root.id} />}
+              </> : undefined} />
+          </div>)}
+        </div>
         {!turn.finalAnswer && root?.plan_mode && <div className="wait-actions"><span className="process-note">只读计划</span></div>}
         {!turn.finalAnswer && root && !isActive(root) && <div className="actions"><button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id)}><Icon name="panel" size={17} /></button></div>}
         {root?.status === 'FAILED' && <p className="run-error" role="alert">{root.error?.message || root.error?.code || '未生成最终答复，请查看运行详情。'}</p>}
