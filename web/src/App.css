@@ -97,6 +97,11 @@
 .history-empty { margin: 32px 0; color: var(--text-secondary); text-align: center; font-size: 13px; }
 .run-turn .assistant { margin-top: 12px; }
 .turn-final { line-height: 1.65; font-size: 15px; min-width: 0; overflow-wrap: anywhere; }
+.reply-lane { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.reply-lane:empty { display: none; }
+.reply-segment { min-width: 0; overflow-wrap: anywhere; font-size: 15px; line-height: 1.65; }
+.process-replies { display: grid; gap: 12px; margin: 10px 0; color: var(--text); }
+.process-reply-segment { padding-inline-start: 10px; border-inline-start: 1px solid var(--line); overflow-wrap: anywhere; }
 .turn-process { margin: 8px 0; padding: 8px 0 8px 14px; border-inline-start: 1px solid var(--line); }
 .turn-process .history-list { gap: 12px; }
 .turn-process .history-fact { padding: 6px 10px; }
@@ -400,8 +405,6 @@
 .work-toggle { max-width: 100%; }
 .work-toggle > span:nth-child(2) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .work-state, .work-caret { flex-shrink: 0; }
-.live-draft { margin: 8px 0; color: var(--text-secondary); }
-.live-draft > summary { cursor: pointer; font-size: 13px; }
 
 
 /* Session choices and connection settings follow the existing chat scale. */
@@ -546,7 +549,7 @@
 
 .rule-sources { margin: 8px 0; font-size: 12px; color: var(--text); }
 .rule-sources summary { min-height: 28px; padding-block: 4px; cursor: pointer; font: 500 13px/20px var(--sans); }
-.rule-sources summary:hover, .wait-details > summary:hover, .live-draft > summary:hover,
+.rule-sources summary:hover, .wait-details > summary:hover,
 .process-call > summary:hover, .process-event-log > summary:hover { color: var(--text); text-decoration: underline; }
 .rule-sources ul { margin: 6px 0; padding-left: 16px; }
 .rule-sources li { margin: 4px 0; overflow-wrap: anywhere; }

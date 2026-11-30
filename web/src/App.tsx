@@ -28,7 +28,8 @@ import { SkillSettings } from './SkillSettings';
 import { MCPSettings } from './MCPSettings';
 import { SegmentedControl } from './components/ui/segmented-control';
 import { approvalModeLabel } from './approval';
-import { liveText, mergeEvents } from './timeline';
+import { mergeEvents, prepareLiveReconnect, updateLiveReply } from './timeline';
+import type { LiveReply } from './timeline';
 
 type View = 'chat' | 'observability' | 'settings' | 'skills' | 'mcp' | 'tasks';
 function currentView(): View {
@@ -166,7 +167,7 @@ export default function App() {
   const [events, setEvents] = useState<Record<string, HarnessEvent[]>>({});
   const [eventReads, setEventReads] = useState<Record<string, EventRead>>({});
   const replayRequests = useRef(new Map<string, AbortController>());
-  const [live, setLive] = useState<Record<string, string>>({});
+  const [live, setLive] = useState<Record<string, LiveReply>>({});
   const [acting, setActing] = useState<Record<string, boolean>>({});
   const [models, setModels] = useState<ModelOption[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
@@ -253,7 +254,7 @@ export default function App() {
   const streamedAt = useRef<Record<string, number>>({});
   const responding = useRef(new Set<string>());
   const seenVersion = useRef<Record<string, number>>({});
-  const liveNow = useRef<Record<string, string>>({});
+  const liveNow = useRef<Record<string, LiveReply>>({});
   const liveFrame = useRef(0);
   const threadRef = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
@@ -419,32 +420,32 @@ export default function App() {
     }
   };
 
-  // Live text is drawn once per frame from what the stream has delivered so far.
+  // Live reply segments are drawn once per frame from what the stream has delivered so far.
   const flushLive = useCallback(() => {
     liveFrame.current = 0;
     const latest = { ...liveNow.current };
     setLive((previous) => {
       let next = previous;
-      for (const [runId, text] of Object.entries(latest)) {
-        if ((previous[runId] || '') === text) continue;
+      for (const [runId, reply] of Object.entries(latest)) {
+        if (previous[runId] === reply) continue;
         if (next === previous) next = { ...previous };
-        next[runId] = text;
+        next[runId] = reply;
       }
       return next;
     });
   }, []);
 
-  const setLiveText = useCallback((runId: string, text: string) => {
-    if ((liveNow.current[runId] || '') === text) return;
-    liveNow.current[runId] = text;
+  const setLiveReply = useCallback((runId: string, reply: LiveReply | undefined) => {
+    if (!reply || liveNow.current[runId] === reply) return;
+    liveNow.current[runId] = reply;
     if (!liveFrame.current) liveFrame.current = window.requestAnimationFrame(flushLive);
   }, [flushLive]);
 
   const onEvent = useCallback((runId: string, event: HarnessEvent) => {
     streamedAt.current[runId] = Date.now();
-    // Committed response text belongs to messages, even if the run continues
-    // with another model call. Stream text is only a temporary in-flight view.
-    setLiveText(runId, event.type === 'model.completed' || /^run\.(completed|failed|cancelled)$/i.test(event.type) ? '' : liveText(liveNow.current[runId] || '', event));
+    // A completed model response remains visible while the durable message and
+    // terminal run catch up; only the response still streaming is resettable.
+    setLiveReply(runId, updateLiveReply(liveNow.current[runId], event));
     // Stream deltas and resets are not stored and carry no id.
     if (event.seq <= 0) return;
     lastSeq.current[runId] = Math.max(lastSeq.current[runId] || 0, event.seq);
@@ -453,7 +454,7 @@ export default function App() {
       const merged = mergeEvents(current, [event]);
       return merged === current ? previous : { ...previous, [runId]: merged };
     });
-  }, [setLiveText]);
+  }, [setLiveReply]);
 
   const pullEvents = useCallback(async (runId: string) => {
     const fresh = await api.fetchEvents(runId, lastSeq.current[runId] || 0);
@@ -572,8 +573,9 @@ export default function App() {
     const follow = async (runId: string) => {
       while (!controller.signal.aborted) {
         // A new connection starts with the text so far of the response in
-        // progress, so what an earlier connection showed is dropped first.
-        setLiveText(runId, '');
+        // progress. Keep its segment identity and replace, rather than append,
+        // the first replayed delta.
+        setLiveReply(runId, prepareLiveReconnect(liveNow.current[runId]));
         try {
           await api.streamEvents(runId, lastSeq.current[runId] || 0, (event) => onEvent(runId, event), controller.signal, {
             onOpen: () => { if (!controller.signal.aborted) setEventRead(runId, { phase: 'live' }); },
@@ -603,7 +605,7 @@ export default function App() {
       window.clearInterval(timer);
       void refreshSessions();
     };
-  }, [followKey, onEvent, pullEvents, refreshRun, refreshSessions, setLiveText, setEventRead]);
+  }, [followKey, onEvent, pullEvents, refreshRun, refreshSessions, setLiveReply, setEventRead]);
 
   // Titles are a UI preference; turn output uses the authoritative root run final_answer.
   useEffect(() => {
