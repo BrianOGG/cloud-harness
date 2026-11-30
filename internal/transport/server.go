@@ -3,6 +3,7 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -304,12 +305,49 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
-	if err := drainEmptyBody(r); err != nil {
-		writeErr(w, err)
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "请求体无效或过大"))
 		return
 	}
-	create := s.Manager.CreateSession
-	switch r.URL.Query().Get("workspace_mode") {
+	var body struct {
+		Workspace *string `json:"workspace"`
+	}
+	if len(bytes.TrimSpace(raw)) != 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&body); err != nil {
+			writeErr(w, domain.E(domain.CodeInvalidArgument, "请求 JSON 无效"))
+			return
+		}
+		var extra any
+		if err := dec.Decode(&extra); err != io.EOF {
+			writeErr(w, domain.E(domain.CodeInvalidArgument, "请求 JSON 无效"))
+			return
+		}
+	}
+	mode := r.URL.Query().Get("workspace_mode")
+	if body.Workspace != nil && mode == "isolated" {
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "workspace 不能与会话隔离工作区模式同时使用"))
+		return
+	}
+	workspace := s.defaultWorkspace()
+	if body.Workspace != nil {
+		workspace, err = s.validateSessionWorkspace(*body.Workspace)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	if s.Manager.Worktree && workspace != "" && workspace != s.defaultWorkspace() {
+		writeErr(w, domain.E(domain.CodeConflict, "每次运行独立工作树模式与服务 Git 根绑定，不能选择其他工作区目录"))
+		return
+	}
+	create := func(ctx context.Context) (storage.Session, error) {
+		return s.Manager.CreateSessionInWorkspace(ctx, workspace)
+	}
+	switch mode {
 	case "", "shared":
 	case "isolated":
 		create = s.Manager.CreateIsolatedSession
@@ -328,6 +366,8 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 type sessionView struct {
 	ID              string           `json:"id"`
 	Title           string           `json:"title,omitempty"`
+	Workspace       string           `json:"workspace"`
+	WorkspaceExists bool             `json:"workspace_exists"`
 	CreatedAt       time.Time        `json:"created_at"`
 	UpdatedAt       time.Time        `json:"updated_at"`
 	RunCount        int              `json:"run_count"`
@@ -343,8 +383,10 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]sessionView, 0, len(sessions))
 	for _, session := range sessions {
+		workspace := s.workspaceForSessionRecord(session.WorkspacePath, session.WorktreePath)
 		out = append(out, sessionView{
-			ID: session.ID, Title: session.Title, CreatedAt: session.CreatedAt, UpdatedAt: session.UpdatedAt,
+			ID: session.ID, Title: session.Title, Workspace: workspace, WorkspaceExists: workspaceDirExists(workspace),
+			CreatedAt: session.CreatedAt, UpdatedAt: session.UpdatedAt,
 			RunCount: session.RunCount, LatestRunStatus: session.LatestRunStatus, LatestRunAt: session.LatestRunAt,
 		})
 	}
@@ -924,6 +966,7 @@ type view struct {
 	ApprovalMode       string                    `json:"approval_mode,omitempty"`
 	ReasoningEffort    string                    `json:"reasoning_effort,omitempty"`
 	Workspace          string                    `json:"workspace,omitempty"`
+	WorkspaceExists    bool                      `json:"workspace_exists"`
 	Status             domain.RunStatus          `json:"status"`
 	WaitReason         domain.WaitReason         `json:"wait_reason,omitempty"`
 	WaitKind           domain.WaitReason         `json:"wait_kind,omitempty"`
@@ -964,6 +1007,10 @@ func (s *Server) runView(ctx context.Context, run storage.Run) view {
 			}
 		}
 	}
+	if v.Workspace == "" {
+		v.Workspace = s.workspaceForRun(run)
+	}
+	v.WorkspaceExists = workspaceDirExists(v.Workspace)
 	if run.Status == domain.RunWaiting && s.Manager != nil {
 		if info, err := s.Manager.WaitInfo(ctx, run); err == nil {
 			v.Question = info.Question

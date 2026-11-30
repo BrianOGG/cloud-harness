@@ -68,12 +68,14 @@ func (m *Manager) WaitInfo(ctx context.Context, run storage.Run) (WaitInfo, erro
 	if m == nil || m.Store == nil {
 		return info, nil
 	}
-	if run.WorktreePath != "" && run.WorktreePath != m.Workspace {
-		scoped, err := m.worktreeManager(run)
+	if (run.WorktreePath != "" && run.WorktreePath != m.Workspace) || (run.WorkspacePath != "" && !sameWorkspacePath(run.WorkspacePath, m.Workspace)) {
+		scoped, err := m.workspaceManagerForRun(run)
 		if err != nil {
 			return info, err
 		}
-		return scoped.WaitInfo(ctx, run)
+		if scoped != m {
+			return scoped.WaitInfo(ctx, run)
+		}
 	}
 	batches, err := m.Store.LoadBatches(ctx, run.ID)
 	if err != nil {
@@ -224,7 +226,7 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 		}
 		defer unlock()
 	}
-	executor, err := m.worktreeManager(run)
+	executor, err := m.workspaceManagerForRun(run)
 	if err != nil {
 		return run, err
 	}
@@ -730,7 +732,7 @@ func (m *Manager) recoverBoundRun(ctx context.Context, run, binding storage.Run)
 		}
 		defer unlock()
 	}
-	executor, err := m.worktreeManager(binding)
+	executor, err := m.workspaceManagerForRun(binding)
 	if err != nil {
 		return run, err
 	}

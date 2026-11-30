@@ -66,7 +66,8 @@ func (s *Server) openReview(ctx context.Context, id string) (*changeReview, erro
 		}
 		binding = parent
 	}
-	path := s.Manager.Workspace
+	controlRoot := s.Manager.Workspace
+	path := s.workspaceForRun(binding)
 	if path == "" {
 		return nil, domain.E(domain.CodeConflict, "服务未绑定工作区")
 	}
@@ -75,11 +76,8 @@ func (s *Server) openReview(ctx context.Context, id string) (*changeReview, erro
 			return nil, err
 		}
 	}
-	if err := retainedBinding(ctx, path, binding); err != nil {
+	if err := retainedBinding(ctx, controlRoot, binding); err != nil {
 		return nil, err
-	}
-	if binding.WorktreePath != "" {
-		path = binding.WorktreePath
 	}
 	idForPath, err := snapshot.WorkspaceIDForPath(path)
 	if err != nil || idForPath != run.WorkspaceID {
@@ -236,7 +234,7 @@ func (s *Server) restoreRunFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.E(domain.CodeConflict, "运行结束后才能还原文件"))
 		return
 	}
-	unlock, err := worktree.LockCheckout(rv.binding.WorktreePathOr(s.Manager.Workspace), true)
+	unlock, err := worktree.LockCheckout(rv.binding.WorktreePathOr(s.workspaceForRun(rv.binding)), true)
 	if err != nil {
 		writeErr(w, err)
 		return

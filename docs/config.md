@@ -198,8 +198,10 @@ omitted, the notification contains no approval link.
 ## Workspace roots
 
 `serve` exposes only configured directory roots to `GET /v1/workspace-roots`
-and `GET /v1/workspace-dirs`. This is a browsing boundary for the workspace
-picker; selecting a workspace for a session is a separate later change.
+and `GET /v1/workspace-dirs`. The same boundary validates the optional
+`workspace` directory supplied when creating a session. A session workspace is
+immutable once created; omitting it selects the canonical server `--workspace`
+default.
 
 By default the roots are the canonical server `--workspace` directory and the
 service user's home directory from `os.UserHomeDir`, deduplicated in that

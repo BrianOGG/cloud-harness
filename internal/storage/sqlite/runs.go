@@ -17,16 +17,20 @@ func (db *DB) CreateSession(ctx context.Context, s storage.Session) error {
 		return db.createIsolatedSession(ctx, s)
 	}
 	_, err := db.sql.ExecContext(ctx, `INSERT INTO sessions(id, created_at, updated_at) VALUES(?, ?, ?)`, s.ID, formatTime(s.CreatedAt), formatTime(s.UpdatedAt))
+	if err == nil && s.WorkspacePath != "" {
+		_, err = db.sql.ExecContext(ctx, `UPDATE sessions SET workspace_path=? WHERE id=?`, s.WorkspacePath, s.ID)
+	}
 	return err
 }
 
 func (db *DB) ListSessions(ctx context.Context) ([]storage.SessionSummary, error) {
 	rows, err := db.sql.QueryContext(ctx, `
-		SELECT s.id, s.created_at, s.updated_at, COUNT(r.id), latest.status, latest.created_at,
+		SELECT s.id, s.created_at, s.updated_at, s.workspace_path, COALESCE(w.path, ''), COUNT(r.id), latest.status, latest.created_at,
 		       COALESCE((SELECT substr(m.content, 1, 80) FROM messages m
 		                 WHERE m.session_id = s.id AND m.kind = 'input'
 		                 ORDER BY m.created_at, m.id LIMIT 1), '')
 		FROM sessions s
+		LEFT JOIN session_worktrees w ON w.session_id = s.id
 		LEFT JOIN runs r ON r.session_id = s.id
 		LEFT JOIN runs latest ON latest.id = (
 			SELECT r2.id FROM runs r2
@@ -34,7 +38,7 @@ func (db *DB) ListSessions(ctx context.Context) ([]storage.SessionSummary, error
 			ORDER BY r2.created_at DESC, r2.id DESC
 			LIMIT 1
 		)
-		GROUP BY s.id, s.created_at, s.updated_at, latest.status, latest.created_at
+		GROUP BY s.id, s.created_at, s.updated_at, s.workspace_path, w.path, latest.status, latest.created_at
 		ORDER BY s.updated_at DESC, s.id ASC`)
 	if err != nil {
 		return nil, err
@@ -45,9 +49,12 @@ func (db *DB) ListSessions(ctx context.Context) ([]storage.SessionSummary, error
 	for rows.Next() {
 		var session storage.SessionSummary
 		var created, updated string
-		var latestStatus, latestAt sql.NullString
-		if err := rows.Scan(&session.ID, &created, &updated, &session.RunCount, &latestStatus, &latestAt, &session.Title); err != nil {
+		var latestStatus, latestAt, workspacePath sql.NullString
+		if err := rows.Scan(&session.ID, &created, &updated, &workspacePath, &session.WorktreePath, &session.RunCount, &latestStatus, &latestAt, &session.Title); err != nil {
 			return nil, err
+		}
+		if workspacePath.Valid {
+			session.WorkspacePath = workspacePath.String
 		}
 		session.CreatedAt, err = parseTime(created)
 		if err != nil {
@@ -155,6 +162,11 @@ func insertRun(ctx context.Context, tx *sql.Tx, r storage.Run) error {
 		r.ID, r.ParentRunID, r.SessionID, r.TurnID, r.WorkspaceID, r.ProjectID, r.Status, r.WaitReason, string(budget), r.Version, r.FinalAnswer, errJSON, formatTime(r.CreatedAt), formatTime(r.UpdatedAt), r.WorktreeBaseSHA, r.WorktreeBranch, r.WorktreePath, r.PlanMode, r.PlanSourceRunID, r.WorktreeState); err != nil {
 		return err
 	}
+	if r.WorkspacePath != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE runs SET workspace_path=? WHERE id=?`, r.WorkspacePath, r.ID); err != nil {
+			return err
+		}
+	}
 	if r.ParentRunID == "" && r.TurnID != "" {
 		if _, err := tx.ExecContext(ctx, "UPDATE messages SET run_id = COALESCE((SELECT root.id FROM runs root WHERE root.turn_id = ? AND root.session_id = ? AND root.parent_run_id = '' ORDER BY root.created_at, root.id LIMIT 1), '') WHERE id = ? AND session_id = ? AND turn_id = ?", r.TurnID, r.SessionID, "msg_user_"+r.TurnID, r.SessionID, r.TurnID); err != nil {
 			return err
@@ -166,13 +178,13 @@ func insertRun(ctx context.Context, tx *sql.Tx, r storage.Run) error {
 
 func (db *DB) GetRun(ctx context.Context, id string) (storage.Run, error) {
 	row := db.sql.QueryRowContext(ctx, `
-		SELECT id, parent_run_id, session_id, turn_id, workspace_id, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, plan_mode, plan_source_run_id, worktree_state
+		SELECT id, parent_run_id, session_id, turn_id, workspace_id, workspace_path, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, plan_mode, plan_source_run_id, worktree_state
 		FROM runs WHERE id = ?`, id)
 	return scanRun(row, id)
 }
 
 func (db *DB) ListRuns(ctx context.Context, sessionID string) ([]storage.Run, error) {
-	q := `SELECT id, parent_run_id, session_id, turn_id, workspace_id, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, plan_mode, plan_source_run_id, worktree_state FROM runs`
+	q := `SELECT id, parent_run_id, session_id, turn_id, workspace_id, workspace_path, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, plan_mode, plan_source_run_id, worktree_state FROM runs`
 	var (
 		rows *sql.Rows
 		err  error
@@ -201,7 +213,7 @@ func (db *DB) ListRuns(ctx context.Context, sessionID string) ([]storage.Run, er
 // ListRuns limit. It does not change run state or acquire leases.
 func (db *DB) ListRunsByStatus(ctx context.Context, status domain.RunStatus) ([]storage.Run, error) {
 	rows, err := db.sql.QueryContext(ctx, `
-		SELECT id, parent_run_id, session_id, turn_id, workspace_id, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, plan_mode, plan_source_run_id, worktree_state
+		SELECT id, parent_run_id, session_id, turn_id, workspace_id, workspace_path, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, plan_mode, plan_source_run_id, worktree_state
 		FROM runs WHERE status = ? ORDER BY created_at ASC, id ASC`, status)
 	if err != nil {
 		return nil, err
@@ -220,7 +232,7 @@ func (db *DB) ListRunsByStatus(ctx context.Context, status domain.RunStatus) ([]
 
 func (db *DB) ListExpiredRunningRuns(ctx context.Context, now time.Time) ([]storage.Run, error) {
 	rows, err := db.sql.QueryContext(ctx, `
-		SELECT r.id, r.parent_run_id, r.session_id, r.turn_id, r.workspace_id, r.project_id, r.status, r.wait_reason, r.budget_json, r.version, r.final_answer, r.error_json, r.created_at, r.updated_at, r.worktree_base_sha, r.worktree_branch, r.worktree_path, r.plan_mode, r.plan_source_run_id, r.worktree_state
+		SELECT r.id, r.parent_run_id, r.session_id, r.turn_id, r.workspace_id, r.workspace_path, r.project_id, r.status, r.wait_reason, r.budget_json, r.version, r.final_answer, r.error_json, r.created_at, r.updated_at, r.worktree_base_sha, r.worktree_branch, r.worktree_path, r.plan_mode, r.plan_source_run_id, r.worktree_state
 		FROM runs r
 		LEFT JOIN run_leases l ON l.run_id = r.id
 		WHERE r.status = ? AND (l.run_id IS NULL OR l.expires_at <= ?)
@@ -815,9 +827,13 @@ func scanRun(sc scanner, id string) (storage.Run, error) {
 	var r storage.Run
 	var budget, errJSON, created, updated string
 	var status, reason string
-	err := sc.Scan(&r.ID, &r.ParentRunID, &r.SessionID, &r.TurnID, &r.WorkspaceID, &r.ProjectID, &status, &reason, &budget, &r.Version, &r.FinalAnswer, &errJSON, &created, &updated, &r.WorktreeBaseSHA, &r.WorktreeBranch, &r.WorktreePath, &r.PlanMode, &r.PlanSourceRunID, &r.WorktreeState)
+	var workspacePath sql.NullString
+	err := sc.Scan(&r.ID, &r.ParentRunID, &r.SessionID, &r.TurnID, &r.WorkspaceID, &workspacePath, &r.ProjectID, &status, &reason, &budget, &r.Version, &r.FinalAnswer, &errJSON, &created, &updated, &r.WorktreeBaseSHA, &r.WorktreeBranch, &r.WorktreePath, &r.PlanMode, &r.PlanSourceRunID, &r.WorktreeState)
 	if err != nil {
 		return storage.Run{}, mapErr(err, id)
+	}
+	if workspacePath.Valid {
+		r.WorkspacePath = workspacePath.String
 	}
 	r.Status = domain.RunStatus(status)
 	r.WaitReason = domain.WaitReason(reason)

@@ -17,6 +17,11 @@ func (db *DB) createIsolatedSession(ctx context.Context, s storage.Session) erro
 	if _, err := tx.ExecContext(ctx, "INSERT INTO sessions(id, created_at, updated_at) VALUES(?,?,?)", s.ID, formatTime(s.CreatedAt), formatTime(s.UpdatedAt)); err != nil {
 		return err
 	}
+	if s.WorkspacePath != "" {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET workspace_path=? WHERE id=?", s.WorkspacePath, s.ID); err != nil {
+			return err
+		}
+	}
 	w := s.Worktree
 	if _, err := tx.ExecContext(ctx, "INSERT INTO session_worktrees(session_id,base_sha,branch,path,state) VALUES(?,?,?,?,?)", s.ID, w.BaseSHA, w.Branch, w.Path, w.State); err != nil {
 		return err
@@ -62,11 +67,14 @@ func (db *DB) SetSessionWorktreeTest(ctx context.Context, id, result string) err
 func (db *DB) GetSession(ctx context.Context, id string) (storage.Session, error) {
 	var s storage.Session
 	var created, updated string
-	var base, branch, path, state, result sql.NullString
-	err := db.sql.QueryRowContext(ctx, `SELECT s.id,s.created_at,s.updated_at,w.base_sha,w.branch,w.path,w.state,w.test_result
-		FROM sessions s LEFT JOIN session_worktrees w ON w.session_id = s.id WHERE s.id = ?`, id).Scan(&s.ID, &created, &updated, &base, &branch, &path, &state, &result)
+	var workspacePath, base, branch, path, state, result sql.NullString
+	err := db.sql.QueryRowContext(ctx, `SELECT s.id,s.created_at,s.updated_at,s.workspace_path,w.base_sha,w.branch,w.path,w.state,w.test_result
+		FROM sessions s LEFT JOIN session_worktrees w ON w.session_id = s.id WHERE s.id = ?`, id).Scan(&s.ID, &created, &updated, &workspacePath, &base, &branch, &path, &state, &result)
 	if err != nil {
 		return s, mapErr(err, id)
+	}
+	if workspacePath.Valid {
+		s.WorkspacePath = workspacePath.String
 	}
 	s.CreatedAt, _ = parseTime(created)
 	s.UpdatedAt, _ = parseTime(updated)
