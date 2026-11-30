@@ -138,6 +138,57 @@ export interface SessionPreferences { approval_mode: string; model_id: string; r
 export interface ModelOption { supports_images?: boolean; id: string; name: string; model: string; fallback_model?: string; provider: string; provider_id?: string; provider_name?: string; legacy_id?: string; thinking?: CatalogModel['thinking']; reasoning_type?: CatalogModel['reasoning_type']; reasoning_values?: string[]; category?: CatalogModel['category']; display_name?: string; }
 export interface CustomProvider { id: string; name: string; base_url: string; model: string; has_api_key: boolean; protocol?: ProviderProtocol; protocol_source?: 'auto' | 'manual'; models?: string[]; catalog?: CatalogModel[]; catalog_fetched_at?: string; }
 
+
+export type GoalStatus = 'active' | 'waiting' | 'paused' | 'blocked' | 'budget_limited' | 'complete' | 'cleared';
+export interface SessionGoal {
+  id: string;
+  session_id: string;
+  objective: string;
+  success_criteria: string;
+  status: GoalStatus;
+  max_turns: number;
+  max_seconds: number;
+  max_tokens: number;
+  turns_used: number;
+  seconds_used: number;
+  tokens_used: number;
+  blocker_streak: number;
+  last_blocker: string;
+  last_run_id: string;
+  last_verdict: string;
+  pause_reason: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+export interface GoalRunLink {
+  run_id: string;
+  goal_id: string;
+  session_id: string;
+  seq: number;
+  trigger: 'start' | 'continue' | 'user' | 'wrap_up' | string;
+  goal_version: number;
+  objective_hash: string;
+  accounted: boolean;
+  outcome: string;
+  report_status?: string;
+  report_summary?: string;
+  report_blocker?: string;
+  verdict?: string;
+  verdict_reason?: string;
+  verdict_missing?: string[];
+  verifier_model?: string;
+  verifier_tokens?: number;
+  created_at: string;
+}
+export interface GoalInput {
+  objective: string;
+  success_criteria?: string;
+  max_turns?: number;
+  max_seconds?: number;
+  max_tokens?: number;
+}
+
 export interface SessionMessage {
   id: string;
   session_id: string;
@@ -329,6 +380,14 @@ export const api = {
     req<MessageSyncPage | SessionMessagesPage>(`/v1/sessions/${encodeURIComponent(sessionId)}/messages?sync=${encodeURIComponent(cursor)}&limit=200`, { signal }),
   browserStatus: (sessionId: string) => req<BrowserStatus>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser`),
   browserNavigate: (sessionId: string, url: string) => req<BrowserPage>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/navigate`, { method: 'POST', body: JSON.stringify({ url }) }),
+
+  getGoal: (sessionId: string, signal?: AbortSignal) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { signal }),
+  createGoal: (sessionId: string, value: GoalInput) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { method: 'POST', body: JSON.stringify(value) }),
+  patchGoal: (sessionId: string, value: Partial<GoalInput> & { version: number }) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { method: 'PATCH', body: JSON.stringify(value) }),
+  pauseGoal: (sessionId: string, version?: number) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal/pause`, { method: 'POST', body: JSON.stringify(version ? { version } : {}) }),
+  resumeGoal: (sessionId: string, version?: number) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal/resume`, { method: 'POST', body: JSON.stringify(version ? { version } : {}) }),
+  clearGoal: (sessionId: string) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { method: 'DELETE' }),
+  listGoalRuns: (sessionId: string, signal?: AbortSignal) => req<GoalRunLink[]>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal/runs`, { signal }),
   listRuns: (sessionId: string) => req<RunView[]>(`/v1/sessions/${encodeURIComponent(sessionId)}/runs`),
   createRun: (sessionId: string, message: string, options?: { model_id?: string; approval_mode?: string; reasoning_effort?: ReasoningEffort; skill?: string; mcp_context?: MCPInput[]; plan?: boolean; plan_run_id?: string; files?: string[]; image_ids?: string[] }) =>
     req<RunView>(`/v1/sessions/${encodeURIComponent(sessionId)}/runs?wait=0`, {

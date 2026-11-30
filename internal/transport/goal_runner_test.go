@@ -868,3 +868,33 @@ func TestGoalRunnerUsesSessionWorkspaceRoot(t *testing.T) {
 		t.Fatalf("goal = %+v", goal)
 	}
 }
+
+func TestGoalSessionTitleUsesObjectiveNotContinuationPrompt(t *testing.T) {
+	mock := &provider.Mock{Responses: []domain.ModelResponse{textResponse("progress")}}
+	fx := newGoalRunnerFixture(t, mock)
+	createRunnerGoal(t, fx.db, fx.ses.ID, 20)
+	goalTick(t, fx)
+	waitTerminalRun(t, fx.db, goalRuns(t, fx.db, fx.ses.ID)[0].RunID)
+	title := func() string {
+		sessions, err := fx.db.ListSessions(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range sessions {
+			if s.ID == fx.ses.ID {
+				return s.Title
+			}
+		}
+		t.Fatal("session missing")
+		return ""
+	}
+	if got := title(); got != "finish the durable objective" {
+		t.Fatalf("goal session title = %q", got)
+	}
+	if _, err := fx.mgr.RunMessage(context.Background(), fx.ses.ID, "a real user question"); err != nil {
+		t.Fatal(err)
+	}
+	if got := title(); got != "a real user question" {
+		t.Fatalf("user message should name the session: %q", got)
+	}
+}

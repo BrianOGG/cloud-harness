@@ -236,12 +236,12 @@ enum DesktopSmoke {
             }
             if (step === 'isolated-plan') {
                 const mode = main.querySelector('.workspace-choice select');
-                if (!mode || !navigate(['添加上下文或设置计划'])) return step;
+                if (!mode || !navigate(['工作模式：普通'])) return step;
                 mode.value = 'isolated';
                 mode.dispatchEvent(new Event('change', { bubbles: true }));
                 step = 'choose-plan';
             }
-            if (step === 'choose-plan' && navigate(['只读计划'])) {
+            if (step === 'choose-plan' && navigate(['计划'])) {
                 inputText('@mcp');
                 step = 'read-resources';
             }

@@ -16,6 +16,8 @@ import './SessionWorkspace.css';
 import './tasks/tasks.css';
 import './controls.css';
 import './FollowUpPanel.css';
+import './WorkModeSelector.css';
+import './GoalMode.css';
 import App from './App.tsx';
 
 createRoot(document.getElementById('root')!).render(

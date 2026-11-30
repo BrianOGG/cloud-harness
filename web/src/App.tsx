@@ -15,6 +15,10 @@ import { RuleSources } from './RuleSources';
 import { Observability } from './Observability';
 import { SessionWorkspace } from './SessionWorkspace';
 import { WorkspacePicker } from './WorkspacePicker';
+import { WorkModeSelector } from './WorkModeSelector';
+import { GoalEditor } from './GoalEditor';
+import { GoalCard } from './GoalCard';
+import { emptyGoalDraft, goalPayload, openGoalStatus, useSessionGoal, type GoalDraft, type WorkMode } from './goalUtils';
 import { SessionDirectory } from './SessionDirectory';
 import { preferredWorkspace } from './workspacePaths';
 import { RunChanges } from './RunChanges';
@@ -228,6 +232,12 @@ export default function App() {
   };
   const setDraft = (text: string) => setSessionDraft(draftKey, text);
   const [answerRun, setAnswerRun] = useState<string | null>(null);
+  const [workModes, setWorkModes] = useState<Record<string, WorkMode>>({});
+  const workMode = workModes[draftKey] ?? 'normal';
+  const [goalDrafts, setGoalDrafts] = useState<Record<string, GoalDraft>>({});
+  const goalDraft = goalDrafts[draftKey] ?? emptyGoalDraft;
+  const [goalStarting, setGoalStarting] = useState(false);
+  const setGoalDraft = (key: string, value: GoalDraft) => setGoalDrafts(previous => ({ ...previous, [key]: value }));
 
   const routeURL = useRef(window.location.href);
   const writeLocation = useCallback((session: string | null, page: View, run: string | null, replace = false) => {
@@ -323,6 +333,10 @@ export default function App() {
   const followKey = useMemo(() => activeRuns.filter(isActive).map((run) => run.id).join(','), [activeRuns]);
   const historyRevision = `${connectionRevision}|${sessionRevision}|${activeRuns.map((run) => `${run.id}:${run.version}:${run.status}:${events[run.id]?.at(-1)?.seq || 0}`).join('|')}`;
   const history = useSessionMessages(activeSession, historyRevision, forgetMissingSession);
+  const goalActivityKey = activeRuns.map((run) => `${run.id}:${run.version}:${run.status}:${events[run.id]?.at(-1)?.seq || 0}`).join('|');
+  const sessionGoal = useSessionGoal(activeSession, goalActivityKey);
+  const openGoal = Boolean(sessionGoal.goal && openGoalStatus(sessionGoal.goal.status));
+  const goalBlocksPlan = sessionGoal.goal?.status === 'active' || sessionGoal.goal?.status === 'waiting';
   const previousPrompt = useMemo(() => {
     if (lastSubmitted[draftKey]) return lastSubmitted[draftKey];
     const roots = new Set(activeRuns.filter(run => !run.parent_id).map(run => run.id));
@@ -340,7 +354,7 @@ export default function App() {
     return waiting.length === 1 ? waiting[0] : null;
   }, [activeRuns, answerRun, routedRunId]);
   const answering = sending ? null : asking;
-  const busy = Boolean(activeSession && activeSession === workspaceBlocked) || Boolean(linkedRun || (answerRun && !asking)) || preferencesBusy || sending || (answering ? Boolean(acting[answering.id]) : activeRuns.some(isActive));
+  const busy = Boolean(activeSession && activeSession === workspaceBlocked) || Boolean(linkedRun || (answerRun && !asking)) || preferencesBusy || sending || goalStarting || (answering ? Boolean(acting[answering.id]) : activeRuns.some(isActive));
 
   const upsertRun = useCallback((run: RunView) => {
     setRuns((previous) => {
@@ -696,6 +710,85 @@ export default function App() {
     return () => window.removeEventListener('workspace-command', onCommand);
   }, [openSession, showPage, sidebarOpen, toggleSidebar]);
 
+  const focusGoalCard = () => {
+    const node = document.querySelector<HTMLElement>('.goal-card');
+    node?.scrollIntoView({ block: 'nearest' });
+    node?.focus({ preventScroll: true });
+  };
+  const changeWorkMode = (mode: WorkMode) => {
+    if (mode === 'goal' && openGoal) {
+      focusGoalCard();
+      return;
+    }
+    setWorkModes(previous => ({ ...previous, [draftKey]: mode }));
+    setSessionContext(draftKey, { ...draftContext, plan: mode === 'plan' });
+    if (mode === 'goal') window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('.goal-editor textarea')?.focus(), 0);
+  };
+  const startNewGoal = () => {
+    setWorkModes(previous => ({ ...previous, [draftKey]: 'goal' }));
+    window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('.goal-editor textarea')?.focus(), 0);
+  };
+  const goalCreateError = (reason: unknown) => {
+    const message = errorText(reason);
+    if (reason instanceof ApiError) {
+      if (reason.status === 400) return `目标内容或上限无效：${message}`;
+      if (reason.status === 404) return '会话不存在，无法创建目标';
+      if (reason.status === 409) return `已有未结束的目标；请查看目标状态卡。${message}`;
+    }
+    return `创建目标失败：${message}`;
+  };
+  const startGoal = async () => {
+    const sourceKey = draftKey;
+    const draftForGoal = goalDraft;
+    setError('');
+    setSubmitError(sourceKey, '');
+    setGoalStarting(true);
+    const originVersion = selectionVersion.current;
+    let sessionId = activeSession;
+    let created = false;
+    try {
+      if (!sessionId) {
+        let workspace = workspaceSelection || undefined;
+        if (!workspace && !perRunDefault) {
+          const roots = await api.workspaceRoots().catch(() => undefined);
+          workspace = roots ? preferredWorkspace(roots) || undefined : undefined;
+          if (workspace) setWorkspaceSelection(workspace);
+        }
+        sessionId = (await api.createSession(workspace)).id;
+        created = true;
+        const saved = await api.savePreferences(sessionId, { ...preferences });
+        const now = new Date().toISOString();
+        const row = { id: sessionId, workspace, workspace_exists: true, created_at: now, updated_at: now, run_count: 0 };
+        setSessions((previous) => [row, ...previous.filter(item => item.id !== row.id)]);
+        setRuns((previous) => ({ ...previous, [sessionId as string]: [] }));
+        if (selectionVersion.current === originVersion) {
+          setDrafts(previous => ({ ...previous, [sessionId as string]: previous[''] ?? '', '': '' }));
+          setGoalDrafts(previous => ({ ...previous, [sessionId as string]: previous[''] ?? emptyGoalDraft, '': emptyGoalDraft }));
+          setWorkModes(previous => ({ ...previous, [sessionId as string]: previous[''] ?? 'normal' }));
+          selectSession(sessionId);
+          setLoadedPreferences({ sessionId, value: saved });
+        }
+      }
+      await api.createGoal(sessionId, goalPayload(draftForGoal));
+      const target = sessionId;
+      setGoalDrafts(previous => ({ ...previous, [target]: emptyGoalDraft, '': emptyGoalDraft }));
+      setWorkModes(previous => ({ ...previous, [target]: 'normal', '': 'normal' }));
+      setTitles((previous) => (previous[target] ? previous : { ...previous, [target]: draftForGoal.objective.slice(0, 80) }));
+      if (activeSessionRef.current === target) {
+        void sessionGoal.refresh();
+        void refreshRuns(target).catch(() => undefined);
+      }
+      void refreshSessions();
+    } catch (reason) {
+      const key = sessionId ?? sourceKey;
+      if (created && sessionId) setGoalDrafts(previous => ({ ...previous, [sessionId as string]: draftForGoal }));
+      else setGoalDrafts(previous => ({ ...previous, [key]: draftForGoal }));
+      setSubmitError(key, created ? `新建对话后创建目标失败：${goalCreateError(reason)}` : goalCreateError(reason));
+    } finally {
+      setGoalStarting(false);
+    }
+  };
+
   const send = async (text: string, planRunId?: string) => {
     setError('');
     setSubmitError(draftKey, '');
@@ -946,7 +1039,7 @@ export default function App() {
       {modelsError && <button type="button" className="ghost-button" onClick={() => void refreshModels()}>重试</button>}
       <button type="button" className="ghost-button" onClick={() => showPage('settings')}>去配置模型服务</button>
     </div>}
-    <Composer
+    {workMode === 'goal' && !openGoal ? <GoalEditor draft={goalDraft} onChange={(value) => setGoalDraft(draftKey, value)} onSubmit={() => void startGoal()} busy={goalStarting} error={submitError} /> : <Composer
       followUp={activeSession && activeRuns.length ? {
         session: activeSession,
         targets: followUpTargets,
@@ -987,7 +1080,7 @@ export default function App() {
       approvalMode={preferences.approval_mode}
       onApprovalModeChange={(approval_mode) => { void changePreferences({ ...preferences, approval_mode }).catch(() => undefined); }}
       preferencesBusy={preferencesBusy || modelBlocked}
-    />
+    />}
     </>
   );
 
@@ -1111,7 +1204,7 @@ export default function App() {
               <div className="tray">
                 {!activeSession && <div className="tray-top session-context-row">
                   <WorkspacePicker value={workspaceSelection} onChange={setWorkspaceSelection} disabled={sending} perRun={perRunDefault} />
-                  <span className="work-mode-slot" aria-hidden="true" />
+                  <WorkModeSelector value={workMode} onChange={changeWorkMode} disabled={sending || goalStarting} planDisabledReason={goalBlocksPlan ? '目标进行中，不能进入计划模式；请先暂停目标' : undefined} />
                 </div>}
                 {composer}
               </div>
@@ -1126,7 +1219,7 @@ export default function App() {
             setAwayFromBottom(!stickToBottom.current);
           }}>
             <div className="thread-inner">
-              <SessionHistory messages={history.messages} runs={activeRuns} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} loading={history.loading} error={history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />
+              <SessionHistory messages={history.messages} runs={activeRuns} goalRuns={sessionGoal.runs} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} loading={history.loading} error={history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />
               {optimistic && <PendingTurn text={optimistic.text} />}
             </div>
           </div>
@@ -1137,7 +1230,11 @@ export default function App() {
               stickToBottom.current = true;
               setAwayFromBottom(false);
             }}><Icon name="down" size={14} />回到最新消息</button>}
-            <div className="composer-wrap dock-inner">{composer}</div>
+            <div className="composer-wrap dock-inner">
+              {sessionGoal.goal && <GoalCard goal={sessionGoal.goal} runs={sessionGoal.runs} error={sessionGoal.error} onRefresh={() => void sessionGoal.refresh()} onOpenRun={(id) => actions.inspect(id)} onNewGoal={startNewGoal} />}
+              <div className="session-mode-row"><WorkModeSelector value={workMode} onChange={changeWorkMode} disabled={busy} planDisabledReason={goalBlocksPlan ? '目标进行中，不能进入计划模式；请先暂停目标' : undefined} /></div>
+              {composer}
+            </div>
           </div>
         </>}
 

@@ -1,0 +1,7 @@
+.work-mode-chip { flex: none; width: auto; max-width: 120px; margin-left: auto; }
+.work-mode-item .workspace-menu-name { max-width: 44px; }
+.work-mode-item .workspace-menu-path { max-width: 190px; white-space: normal; line-height: 1.35; }
+@media (max-width: 560px) {
+  .work-mode-chip { width: 44px; min-width: 44px; justify-content: center; padding-inline: 3px; }
+  .work-mode-chip .work-mode-label, .work-mode-chip > .icon:last-child { display: none; }
+}
