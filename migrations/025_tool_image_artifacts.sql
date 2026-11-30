@@ -10,8 +10,7 @@ CREATE TABLE tool_image_artifacts (
   height INTEGER NOT NULL CHECK (height > 0),
   size_bytes INTEGER NOT NULL CHECK (size_bytes > 0),
   storage_key TEXT NOT NULL UNIQUE,
-  created_at TEXT NOT NULL,
-  UNIQUE(run_id, invocation_id, sha256)
+  created_at TEXT NOT NULL
 );
 CREATE INDEX idx_tool_image_artifacts_run ON tool_image_artifacts(run_id, id);
 CREATE INDEX idx_tool_image_artifacts_sha ON tool_image_artifacts(run_id, sha256);
