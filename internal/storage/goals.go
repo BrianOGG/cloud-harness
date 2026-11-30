@@ -114,22 +114,45 @@ func GoalSpecHash(objective, successCriteria string, limits GoalLimits) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// GoalEvidenceItem is the model's structured evidence that one success
+// criterion is satisfied. Both fields are model-supplied data, not instructions.
+type GoalEvidenceItem struct {
+	Criterion string `json:"criterion"`
+	Evidence  string `json:"evidence"`
+}
+
 // GoalRun links one root run to a goal. run_id is deliberately not a foreign
 // key: continuation rows reserve their id before the run row is inserted.
 type GoalRun struct {
-	CreatedAt     time.Time `json:"created_at"`
-	RunID         string    `json:"run_id"`
-	GoalID        string    `json:"goal_id"`
-	SessionID     string    `json:"session_id"`
-	Seq           int64     `json:"seq"`
-	Trigger       string    `json:"trigger"`
-	GoalVersion   int64     `json:"goal_version"`
-	ObjectiveHash string    `json:"objective_hash"`
-	Accounted     bool      `json:"accounted"`
-	Outcome       string    `json:"outcome"`
-	ReportStatus  string    `json:"report_status,omitempty"`
-	ReportSummary string    `json:"report_summary,omitempty"`
-	ReportBlocker string    `json:"report_blocker,omitempty"`
+	CreatedAt      time.Time          `json:"created_at"`
+	RunID          string             `json:"run_id"`
+	GoalID         string             `json:"goal_id"`
+	SessionID      string             `json:"session_id"`
+	Seq            int64              `json:"seq"`
+	Trigger        string             `json:"trigger"`
+	GoalVersion    int64              `json:"goal_version"`
+	ObjectiveHash  string             `json:"objective_hash"`
+	Accounted      bool               `json:"accounted"`
+	Outcome        string             `json:"outcome"`
+	ReportStatus   string             `json:"report_status,omitempty"`
+	ReportSummary  string             `json:"report_summary,omitempty"`
+	ReportBlocker  string             `json:"report_blocker,omitempty"`
+	ReportEvidence []GoalEvidenceItem `json:"report_evidence,omitempty"`
+	Verdict        string             `json:"verdict,omitempty"`
+	VerdictReason  string             `json:"verdict_reason,omitempty"`
+	VerdictMissing []string           `json:"verdict_missing,omitempty"`
+	VerifierModel  string             `json:"verifier_model,omitempty"`
+	VerifierTokens int64              `json:"verifier_tokens,omitempty"`
+}
+
+// GoalVerdictRecord is the final independent verification outcome. Verdict
+// must be met, not_met, or impossible; missing contains criterion gaps.
+type GoalVerdictRecord struct {
+	Verdict       string
+	Reason        string
+	Missing       []string
+	Model         string
+	VerifierUsage domain.UsageCharge
 }
 
 // GoalTurnReservationRequest atomically reserves one turn for a goal.
@@ -298,7 +321,15 @@ type GoalStore interface {
 	LinkGoalUserRun(ctx context.Context, run Run, now time.Time) (bool, error)
 	// RecordGoalReport stores the model's terminal-status report for a linked
 	// run without changing goal status. Re-reporting replaces the draft report.
-	RecordGoalReport(ctx context.Context, runID, status, summary, blocker string) (GoalRun, error)
+	RecordGoalReport(ctx context.Context, runID, status, summary, blocker string, evidence []GoalEvidenceItem) (GoalRun, error)
+	// BeginGoalVerification atomically marks a run's verification pending. It
+	// returns started=false when a final verdict or an existing reservation is
+	// already present, which makes verifier calls single-consumer and retry-safe.
+	BeginGoalVerification(ctx context.Context, runID string) (GoalRun, bool, error)
+	// RecordGoalVerdict replaces a pending verification marker with the final
+	// verdict and charges verifier usage to the run budget atomically. A call
+	// after a final verdict is a no-op so verifier tokens cannot be charged twice.
+	RecordGoalVerdict(ctx context.Context, runID string, verdict GoalVerdictRecord) (GoalRun, error)
 	// ApplyGoalRunOutcome folds a terminal run into usage and applies patch in
 	// one transaction. It is exactly-once: a repeated call returns Applied false.
 	ApplyGoalRunOutcome(ctx context.Context, patch GoalRunOutcomePatch) (GoalRunAccounting, error)

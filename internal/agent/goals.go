@@ -50,6 +50,83 @@ func remainingLimit(used, max int64) int64 {
 	return max - used
 }
 
+// goalCriteriaItems treats every non-empty line of success_criteria as one
+// criterion. Bullets and simple numeric prefixes are formatting, not content.
+// The rule is deliberately deterministic and line-based.
+func goalCriteriaItems(criteria string) []string {
+	var out []string
+	for _, line := range strings.Split(criteria, "\n") {
+		line = normalizeGoalCriterion(line)
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func normalizeGoalCriterion(text string) string {
+	text = strings.ToLower(strings.Join(strings.Fields(text), " "))
+	for {
+		trimmed := strings.TrimSpace(text)
+		if trimmed == "" {
+			return ""
+		}
+		if strings.HasPrefix(trimmed, "-") || strings.HasPrefix(trimmed, "*") || strings.HasPrefix(trimmed, "•") {
+			text = strings.TrimSpace(trimmed[1:])
+			continue
+		}
+		i := 0
+		for i < len(trimmed) && trimmed[i] >= '0' && trimmed[i] <= '9' {
+			i++
+		}
+		if i > 0 && i+1 < len(trimmed) && (trimmed[i] == '.' || trimmed[i] == ')') && trimmed[i+1] == ' ' {
+			text = strings.TrimSpace(trimmed[i+1:])
+			continue
+		}
+		return strings.TrimRight(trimmed, " .;:")
+	}
+}
+
+func validateGoalCompletionEvidence(goal storage.Goal, evidence []storage.GoalEvidenceItem) error {
+	if len(evidence) == 0 {
+		return domain.E(domain.CodeToolError, "complete requires a non-empty evidence list with one {criterion,evidence} item for each success criterion")
+	}
+	if len(evidence) > 100 {
+		return domain.E(domain.CodeToolError, "complete evidence is limited to 100 items")
+	}
+	covered := map[string]bool{}
+	for _, item := range evidence {
+		criterion := normalizeGoalCriterion(item.Criterion)
+		if criterion == "" {
+			return domain.E(domain.CodeToolError, "complete evidence item has a blank criterion")
+		}
+		if strings.TrimSpace(item.Evidence) == "" {
+			return domain.E(domain.CodeToolError, "complete evidence item has blank evidence")
+		}
+		if len(item.Criterion) > 2048 || len(item.Evidence) > 8192 {
+			return domain.E(domain.CodeToolError, "complete evidence item is too long")
+		}
+		for _, required := range goalCriteriaItems(goal.SuccessCriteria) {
+			// The item must contain the complete normalized criterion line. This
+			// conservative substring rule avoids fuzzy matching while allowing the
+			// model to prefix labels such as "criterion:".
+			if strings.Contains(criterion, required) {
+				covered[required] = true
+			}
+		}
+	}
+	var missing []string
+	for _, required := range goalCriteriaItems(goal.SuccessCriteria) {
+		if !covered[required] {
+			missing = append(missing, required)
+		}
+	}
+	if len(missing) > 0 {
+		return domain.E(domain.CodeToolError, "complete evidence does not cover every success criterion; missing: "+strings.Join(missing, "; "))
+	}
+	return nil
+}
+
 func (m *Manager) executeGetGoal(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
 	runID, _ := ctx.Value(runKey).(string)
 	gr, err := m.goalLink(ctx, runID)
@@ -81,9 +158,10 @@ func (m *Manager) executeUpdateGoal(ctx context.Context, args json.RawMessage) (
 		return nil, domain.E(domain.CodeToolError, "unknown tool "+GoalToolUpdate)
 	}
 	var body struct {
-		Status  string `json:"status"`
-		Summary string `json:"summary"`
-		Blocker string `json:"blocker"`
+		Status   string                     `json:"status"`
+		Summary  string                     `json:"summary"`
+		Blocker  string                     `json:"blocker"`
+		Evidence []storage.GoalEvidenceItem `json:"evidence"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(args))
 	dec.DisallowUnknownFields()
@@ -99,11 +177,20 @@ func (m *Manager) executeUpdateGoal(ctx context.Context, args json.RawMessage) (
 	if body.Status == "blocked" && strings.TrimSpace(body.Blocker) == "" {
 		return nil, domain.E(domain.CodeInvalidArgument, "blocked requires a blocker")
 	}
-	gr, err = m.Store.RecordGoalReport(ctx, runID, body.Status, strings.TrimSpace(body.Summary), strings.TrimSpace(body.Blocker))
+	if body.Status == "complete" {
+		goal, err := m.Store.CurrentGoal(ctx, gr.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateGoalCompletionEvidence(goal, body.Evidence); err != nil {
+			return nil, err
+		}
+	}
+	gr, err = m.Store.RecordGoalReport(ctx, runID, body.Status, strings.TrimSpace(body.Summary), strings.TrimSpace(body.Blocker), body.Evidence)
 	if err != nil {
 		return nil, err
 	}
-	payload := map[string]any{"goal_id": gr.GoalID, "seq": gr.Seq, "status": body.Status}
+	payload := map[string]any{"goal_id": gr.GoalID, "seq": gr.Seq, "status": body.Status, "evidence": body.Evidence}
 	if body.Blocker != "" {
 		payload["blocker"] = strings.TrimSpace(body.Blocker)
 	}
@@ -130,7 +217,7 @@ func (m *Manager) registerGoalTools() {
 		m.Broker.Register(tools.Spec{
 			Name: GoalToolUpdate, Description: "Record this goal run's completion or blocked report. Complete needs evidence for every success criterion. Blocked needs the repeated blocker. The runner applies the report only after the run completes; the model cannot pause, resume, or change limits.",
 			Required: []string{"status", "summary"}, Readonly: true, Idempotent: false, SideEffectClass: "none",
-			Parameters: json.RawMessage(`{"type":"object","properties":{"status":{"type":"string","enum":["complete","blocked"]},"summary":{"type":"string"},"blocker":{"type":"string"}},"required":["status","summary"],"additionalProperties":false}`),
+			Parameters: json.RawMessage(`{"type":"object","properties":{"status":{"type":"string","enum":["complete","blocked"]},"summary":{"type":"string"},"blocker":{"type":"string"},"evidence":{"type":"array","description":"Required with complete. Use one item for every success-criterion line; copy the criterion into criterion and give concrete observed evidence in evidence.","items":{"type":"object","properties":{"criterion":{"type":"string"},"evidence":{"type":"string"}},"required":["criterion","evidence"],"additionalProperties":false}}},"required":["status","summary"],"additionalProperties":false}`),
 			Execute:    m.executeUpdateGoal,
 		})
 	}
