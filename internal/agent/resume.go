@@ -116,7 +116,7 @@ func (m *Manager) WaitInfo(ctx context.Context, run storage.Run) (WaitInfo, erro
 		approvals, _ := m.Store.ListApprovals(ctx, run.ID)
 		if waiting != nil {
 			m.ensureTools()
-			resources, _ := m.approvalResources(*waiting)
+			resources, _ := m.approvalResources(run.SessionID, *waiting)
 			scope := strings.Join(resources, ",")
 			for _, a := range approvals {
 				if a.InvocationID == waiting.ID || a.State == "pending" {
@@ -418,7 +418,7 @@ func (m *Manager) resumeUser(ctx context.Context, run storage.Run, leaseVersion 
 	}
 	messages := append([]provider.Message(nil), snap.Messages...)
 	messages = append(messages, assistantFromBatch(batch))
-	messages = append(messages, toolResultMessages(batch)...)
+	messages = append(messages, toolResultMessages(batch, st, provider.SupportsModelImages(providerFromContext(ctx, m.Provider), st.model))...)
 	messages = append(messages, provider.Message{Role: "user", Content: "User reply: " + answer, Images: cloneImages(images)})
 	if len(images) > 0 {
 		if err := m.saveCheckpoint(ctx, run, messages, snap.Continuation, snap.ContProvider, st); err != nil {
@@ -538,7 +538,7 @@ func (m *Manager) resumeApproval(ctx context.Context, run storage.Run, leaseVers
 		return storage.Run{}, err
 	}
 	messages := append(snap.Messages, assistantFromBatch(batch))
-	messages = append(messages, toolResultMessages(batch)...)
+	messages = append(messages, toolResultMessages(batch, st, provider.SupportsModelImages(providerFromContext(ctx, m.Provider), st.model))...)
 	if batch.Status == domain.BatchWaitingApproval || batch.Status == domain.BatchNeedsReconciliation {
 		_ = m.saveCheckpoint(ctx, run, snap.Messages, snap.Continuation, snap.ContProvider, st)
 		if batch.Status == domain.BatchWaitingApproval {
@@ -566,7 +566,7 @@ func (m *Manager) recordPendingApproval(ctx context.Context, run storage.Run, ba
 	if waiting == nil {
 		return nil
 	}
-	resources, _ := m.approvalResources(*waiting)
+	resources, _ := m.approvalResources(run.SessionID, *waiting)
 	return m.Store.SaveApproval(ctx, domain.Approval{
 		ID:            domain.NewID("apr_"),
 		RunID:         run.ID,
@@ -583,7 +583,7 @@ func (m *Manager) grantApprovedInvocation(ctx context.Context, run storage.Run, 
 		return nil, nil
 	}
 	now := m.now()
-	resources, resourceErr := m.approvalResources(inv, mode)
+	resources, resourceErr := m.approvalResources(run.SessionID, inv, mode)
 	scope := strings.Join(resources, ",")
 	approvals, err := m.Store.ListApprovals(ctx, run.ID)
 	if err != nil {
@@ -620,6 +620,18 @@ func (m *Manager) grantApprovedInvocation(ctx context.Context, run storage.Run, 
 		resources = []string{""}
 	}
 	for _, r := range resources {
+		if tools.IsBrowserTool(inv.Name) && r != "" {
+			// Browser approval is origin authorization for this Cloud Harness
+			// session. It covers observation after navigation and is not scoped
+			// to one invocation or run; child runs exclude browser tools entirely.
+			for _, tool := range []string{tools.BrowserNavigateName, tools.BrowserScreenshotName} {
+				g := domain.Grant{ID: domain.NewID("grd_"), Subject: "approval", SessionID: run.SessionID, Tool: tool, Op: "call", ResourceScope: r, State: "active"}
+				if err := m.Store.SaveGrant(ctx, g, now); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
 		g := domain.Grant{
 			ID:            domain.NewID("grd_"),
 			Subject:       "approval",
@@ -638,11 +650,11 @@ func (m *Manager) grantApprovedInvocation(ctx context.Context, run storage.Run, 
 	return nil, nil
 }
 
-func (m *Manager) approvalResources(inv domain.Invocation, mode ...string) ([]string, error) {
+func (m *Manager) approvalResources(sessionID string, inv domain.Invocation, mode ...string) ([]string, error) {
 	if m.Broker == nil {
 		return nil, nil
 	}
-	req := tools.Request{Tool: inv.Name, Args: inv.Arguments}
+	req := tools.Request{Tool: inv.Name, Args: inv.Arguments, SessionID: sessionID}
 	if len(mode) > 0 {
 		req.ApprovalMode = mode[0]
 	}
@@ -695,7 +707,7 @@ func (m *Manager) resumeReconcile(ctx context.Context, run storage.Run, leaseVer
 		return m.finish(ctx, run, domain.EventNeedsReconcile, "", domain.E(domain.CodeConflict, "still unknown"))
 	}
 	messages := append(snap.Messages, assistantFromBatch(batch))
-	messages = append(messages, toolResultMessages(batch)...)
+	messages = append(messages, toolResultMessages(batch, st, provider.SupportsModelImages(providerFromContext(ctx, m.Provider), st.model))...)
 	return m.loopFrom(ctx, run, leaseVersion, messages, snap.Continuation, snap.ContProvider, st)
 }
 

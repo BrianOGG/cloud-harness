@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
+	"github.com/BrianOGG/cloud-harness/internal/browser"
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/eval"
@@ -29,12 +30,14 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/notify"
 	"github.com/BrianOGG/cloud-harness/internal/program"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 	workspacesnapshot "github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 	"github.com/BrianOGG/cloud-harness/internal/trace"
 	"github.com/BrianOGG/cloud-harness/internal/transport"
+	"github.com/BrianOGG/cloud-harness/internal/workspaceroot"
 )
 
 var version = "0.5.0-m5"
@@ -124,7 +127,7 @@ func MainWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 const usage = `Cloud Harness M5
 
   cloud-harness version
-  cloud-harness serve [--worktree] [--addr 127.0.0.1:19421] [--http-token TOKEN] [--http-allowed-hosts HOST[,HOST]] [--db path] [--workspace dir] [--provider mock|openai|openai-responses|anthropic]
+  cloud-harness serve [--worktree] [--addr 127.0.0.1:19421] [--http-token TOKEN] [--http-allowed-hosts HOST[,HOST]] [--db path] [--workspace dir] [--workspace-root DIR]... [--provider mock|openai|openai-responses|anthropic]
   cloud-harness run --message TEXT [--plan] [--stream] [--worktree] [--no-repomap] [--db path] [--workspace dir] [--provider mock|openai|openai-responses|anthropic]
   cloud-harness chat [--message TEXT] [--session ID] [--stream=false] [--worktree] [--db path] [--workspace dir] [--provider mock|openai|openai-responses|anthropic]
   cloud-harness compact --session ID [--db path] [--workspace dir] [--provider mock|openai|openai-responses|anthropic]
@@ -163,6 +166,33 @@ type commonFlags struct {
 	workspace         string
 	httpToken         string
 	httpAllowInsecure bool
+}
+
+type multiStringFlag []string
+
+func (m *multiStringFlag) String() string {
+	if m == nil {
+		return ""
+	}
+	return strings.Join(*m, ",")
+}
+
+func (m *multiStringFlag) Set(value string) error {
+	*m = append(*m, value)
+	return nil
+}
+
+// workspaceRootConfiguration gives command-line roots precedence over the
+// environment. Either source replaces the default home root; serve adds the
+// server workspace separately when constructing workspaceroot.Roots.
+func workspaceRootConfiguration(flagValues multiStringFlag, env string) ([]string, bool) {
+	if len(flagValues) > 0 {
+		return append([]string(nil), flagValues...), true
+	}
+	if strings.TrimSpace(env) == "" {
+		return nil, false
+	}
+	return workspaceroot.ParseList(env), true
 }
 
 func cmdCompact(args []string, stdout, stderr io.Writer) int {
@@ -297,7 +327,15 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 		provider.SetModelCatalog(p, catalog)
 		return p, nil
 	}
-	return &agent.Manager{Store: db, Provider: prov, ProviderResolver: providerResolver, Notifier: notifier, ApprovalBaseURL: cfg.Notify.ApprovalBaseURL, OwnerID: cfg.OwnerID, Broker: broker, Workspace: abs, DisableSnapshots: cfg.DisableSnapshots,
+	var browserManager *browser.Manager
+	baseDir, baseErr := browser.DefaultBaseDir()
+	if baseErr == nil {
+		browserManager = browser.NewManager(browser.Options{
+			BinaryPath: cfg.Browser.Binary, BaseDir: baseDir, Disabled: !cfg.Browser.EnabledValue(),
+			IdleTimeout: time.Duration(cfg.Browser.IdleTimeoutMS) * time.Millisecond,
+		})
+	}
+	return &agent.Manager{Store: db, Provider: prov, ProviderResolver: providerResolver, Notifier: notifier, ApprovalBaseURL: cfg.Notify.ApprovalBaseURL, OwnerID: cfg.OwnerID, Broker: broker, Browser: browserManager, Workspace: abs, DisableSnapshots: cfg.DisableSnapshots,
 		MaxRunTokens: cfg.MaxRunTokens, MaxRunCostUSD: cfg.MaxRunCostUSD, ModelPrices: prices}, db, nil
 }
 
@@ -425,6 +463,8 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	mergeGate := fs.String("worktree-test-command", defaultGate, "required test command for session worktree merges (arguments separated by spaces; no shell)")
 	allowedHosts := fs.String("http-allowed-hosts", "", "comma-separated extra Host header values accepted by the HTTP API")
+	var workspaceRootFlags multiStringFlag
+	fs.Var(&workspaceRootFlags, "workspace-root", "absolute directory users may browse and select as a workspace (repeatable; replaces the default home root)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -462,6 +502,38 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
+	configuredRoots, useConfiguredRoots := workspaceRootConfiguration(workspaceRootFlags, os.Getenv("CLOUD_HARNESS_WORKSPACE_ROOTS"))
+	home, err := os.UserHomeDir()
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "workspace roots: home directory:", err)
+		return 1
+	}
+	configDir, err := security.ConfigDirectory()
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	workspaceInput := c.workspaceOrDot()
+	dbPathForRoots := cfg.DBPath
+	if *useWorktree {
+		absWorkspace, absErr := filepath.Abs(workspaceInput)
+		if absErr != nil {
+			_, _ = fmt.Fprintln(stderr, absErr)
+			return 1
+		}
+		dbPathForRoots = worktreeDBPath(cfg, absWorkspace)
+	}
+	workspaceRoots, workspaceRootWarnings, err := workspaceroot.New(workspaceroot.Options{
+		Workspace: workspaceInput, Home: home, ConfigDir: configDir, DBPath: dbPathForRoots,
+		Configured: configuredRoots, UseConfigured: useConfiguredRoots,
+	})
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	for _, warning := range workspaceRootWarnings {
+		_, _ = fmt.Fprintln(stderr, "warning:", warning)
+	}
 	loopback, err := config.IsLoopback(cfg.ListenAddr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -491,6 +563,14 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
+	pausedGoals, err := mgr.PauseGoalsOnStart(ctx)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if pausedGoals > 0 {
+		_, _ = fmt.Fprintf(stderr, "paused %d session goal(s) after server restart\n", pausedGoals)
+	}
 	if *useWorktree {
 		cfg.DBPath = worktreeDBPath(cfg, mgr.Workspace)
 	}
@@ -508,7 +588,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		GitHub:        githubClient,
 		WorktreeMerge: sessionMergeOptions(mgr.Provider, db, *mergeGate),
 		ModelsDev:     catalog,
-		Manager:       mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Doctor: diagnostics.doctor,
+		Manager:       mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Doctor: diagnostics.doctor, WorkspaceRoots: &workspaceRoots,
 		MCP:          mcpSet,
 		MCPFile:      config.ActiveMCPFile(providerStore.Directory),
 		DesktopAddr:  desktopAddr,

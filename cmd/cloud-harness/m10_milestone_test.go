@@ -126,7 +126,7 @@ func TestDoctorReportsSchemaAndForeignKeyFailuresReadOnly(t *testing.T) {
 		mutate string
 		want   string
 	}{
-		{name: "schema", mutate: `UPDATE schema_migrations SET version=999 WHERE version=(SELECT MAX(version) FROM schema_migrations)`, want: "expected 23"},
+		{name: "schema", mutate: `UPDATE schema_migrations SET version=999 WHERE version=(SELECT MAX(version) FROM schema_migrations)`, want: "expected 24"},
 		{name: "foreign-key", mutate: `INSERT INTO turns(id,session_id,user_input,status,created_at) VALUES('orphan','missing','x','completed','2026-11-19T00:00:00.000000000Z')`, want: "foreign_key_check found 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -384,6 +384,7 @@ func setDiagnosticEnv(t *testing.T, configPath, apiKey string) {
 	t.Setenv("CLOUD_HARNESS_PROVIDER", "")
 	t.Setenv("CLOUD_HARNESS_ADDR", "")
 	t.Setenv("CLOUD_HARNESS_HTTP_TOKEN", "")
+	t.Setenv("CLOUD_HARNESS_WORKSPACE_ROOTS", "")
 	t.Setenv("OPENAI_API_KEY", apiKey)
 	t.Setenv("OPENAI_BASE_URL", "")
 	t.Setenv("OPENAI_MODEL", "")

@@ -21,6 +21,7 @@ type Until struct {
 type PollRequest struct {
 	RunID       string
 	SessionID   string
+	ChildRun    bool
 	TargetTool  string
 	TargetArgs  json.RawMessage
 	Until       Until
@@ -70,7 +71,7 @@ func Poll(ctx context.Context, b *Broker, req PollRequest) (PollResult, error) {
 			return PollResult{Stopped: "cancelled", Attempts: attempt - 1, Last: last}, err
 		}
 		res, err := b.Invoke(ctx, Request{
-			RunID: req.RunID, SessionID: req.SessionID, Tool: req.TargetTool, Args: req.TargetArgs, Now: req.Now,
+			RunID: req.RunID, SessionID: req.SessionID, ChildRun: req.ChildRun, Tool: req.TargetTool, Args: req.TargetArgs, Now: req.Now,
 		})
 		if err != nil {
 			return PollResult{Stopped: "error", Attempts: attempt, Last: last}, err

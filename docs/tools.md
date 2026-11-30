@@ -103,6 +103,14 @@ the last model called, reported token counts, and elapsed milliseconds. A
 failed consultation records `oracle.failed` with `budget_exhausted`, `budget`,
 `upstream_error`, or `timeout`. These event payloads contain no prompt text.
 
+## Browser
+
+`browser_navigate(url)` drives the session-scoped, server-side Chromium browser. Only absolute HTTP and HTTPS URLs are accepted; credentials and schemes such as `file:`, `javascript:`, and `about:` are rejected before launch. Navigation is a reversible side effect and egress to the destination origin. The browser is started on demand, reused across turns of the same Cloud Harness session, and exits after an idle timeout. It uses a non-persistent profile under the harness configuration directory (`<config>/browser/<session-id>/`), never workspace storage.
+
+`browser_screenshot` observes the current page. `full_page` defaults to `false`. Its JSON result is only `ok`, `url`, and `title`; image bytes are never encoded into tool text. For a vision-capable model the harness attaches the bounded JPEG as image input subject to the normal image limits; a text-only model receives only the JSON metadata. The screenshot is read-only on the target but is still origin-scoped egress because page content returns to the model.
+
+Both browser tools go through the Broker. After a sensitive-file read they obey the same sensitive-egress denial as `run_command` and `http_fetch` unless an explicit egress grant exists. Plan mode exposes neither tool, and child runs do not inherit the parent browser session or browser grants.
+
 ## MCP
 
 Local stdio MCP servers listed under `servers` in the configuration file (see

@@ -23,6 +23,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 	"github.com/BrianOGG/cloud-harness/internal/trace"
+	"github.com/BrianOGG/cloud-harness/internal/workspaceroot"
 	"github.com/BrianOGG/cloud-harness/internal/worktree"
 )
 
@@ -63,6 +64,7 @@ type Server struct {
 	Stats             http.HandlerFunc
 	Doctor            http.HandlerFunc
 	MCP               *tools.MCPSet
+	WorkspaceRoots    *workspaceroot.Roots
 	MCPFile           config.MCPFile
 	// DesktopAddr is the bound native helper socket, supplied after Listen.
 	DesktopAddr string
@@ -172,6 +174,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /v1/models", s.models)
 	mux.HandleFunc("GET /v1/project-files", s.projectFiles)
+	mux.HandleFunc("GET /v1/workspace-roots", s.workspaceRoots)
+	mux.HandleFunc("GET /v1/workspace-dirs", s.workspaceDirs)
 	mux.HandleFunc("GET /v1/skills", s.skills)
 	mux.HandleFunc("GET /v1/skill-definitions", s.skillDefinitions)
 	mux.HandleFunc("POST /v1/skill-definitions/{scope}", s.skillDefinitions)
@@ -196,10 +200,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sessions/{id}/runs", s.listSessionRuns)
 	mux.HandleFunc("GET /v1/sessions/{id}/preferences", s.sessionSettings)
 	mux.HandleFunc("PUT /v1/sessions/{id}/preferences", s.sessionSettings)
+	mux.HandleFunc("GET /v1/sessions/{id}/goal", s.sessionGoal)
+	mux.HandleFunc("POST /v1/sessions/{id}/goal", s.sessionGoal)
+	mux.HandleFunc("PATCH /v1/sessions/{id}/goal", s.sessionGoal)
+	mux.HandleFunc("DELETE /v1/sessions/{id}/goal", s.sessionGoal)
+	mux.HandleFunc("POST /v1/sessions/{id}/goal/pause", s.pauseGoal)
+	mux.HandleFunc("POST /v1/sessions/{id}/goal/resume", s.resumeGoal)
 	mux.HandleFunc("GET /v1/sessions/{id}/messages", s.listSessionMessages)
 	mux.HandleFunc("POST /v1/sessions/{id}/images", s.imageChunk)
 	mux.HandleFunc("DELETE /v1/sessions/{id}/images/{image}", s.discardImage)
 	mux.HandleFunc("POST /v1/sessions/{id}/runs", s.createRun)
+	mux.HandleFunc("GET /v1/sessions/{id}/browser", s.browserStatus)
+	mux.HandleFunc("POST /v1/sessions/{id}/browser/navigate", s.browserNavigate)
+	mux.HandleFunc("GET /v1/sessions/{id}/browser/frames", s.browserFrames)
 	mux.HandleFunc("GET /v1/approvals", s.approvals)
 	if s.Stats != nil {
 		mux.HandleFunc("GET /v1/stats", s.Stats)

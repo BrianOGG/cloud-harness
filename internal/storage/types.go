@@ -259,6 +259,7 @@ type Store interface {
 	SetSessionWorktreeTest(context.Context, string, string) error
 	FollowUpStore
 	ProjectMemoryStore
+	GoalStore
 	Close() error
 	CreateSession(ctx context.Context, s Session) error
 	GetSession(ctx context.Context, id string) (Session, error)

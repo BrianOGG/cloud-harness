@@ -80,6 +80,14 @@ a cross-site request or DNS rebinding.
 }
 ```
 
+## Session browser
+
+The built-in web preview uses the same session-scoped Chromium runtime as the agent. All routes use the normal `/v1` bearer authentication and request checks.
+
+- `GET /v1/sessions/{id}/browser` returns `{enabled, available, active, starting, ready, url, title, error}`. It does not start Chromium. When `available` is false the host needs Chromium/Chrome installed or `CLOUD_HARNESS_CHROMIUM`/`browser.binary` configured.
+- `POST /v1/sessions/{id}/browser/navigate` accepts JSON `{"url":"https://example.test"}` from the operator and drives the same browser. It returns `{ok,url,title}`. The address validation is the same as `browser_navigate`.
+- `GET /v1/sessions/{id}/browser/frames` is a live SSE stream of `browser.frame` events. Each event data object contains base64 JPEG `data`, `media_type`, dimensions, and `at`. These events deliberately have no SSE id and are never written to SQLite; reconnecting clients receive future frames, not a replay. Frame writes use the same per-write deadline model as run event streams.
+
 ## Timeouts and shutdown
 
 `serve` allows 10 seconds to read request headers, 30 seconds to read a whole
@@ -109,6 +117,101 @@ Cancelling a run executes its `Stop` hooks before the run is recorded, as
 the longest a run can hold shutdown.
 `serve` then stops accepting connections, waits up to 1 second for requests in
 flight, closes the remaining connections, and closes the store.
+
+## Workspace directory browsing
+
+`GET /v1/workspace-roots` and `GET /v1/workspace-dirs` are ordinary `/v1/` API
+routes: the bearer token, Host, and Origin checks described above apply without
+any additional authorization surface. They are read-only directory browsing
+routes for the workspace picker. In this version they do not change where a
+session or run executes.
+
+### GET /v1/workspace-roots
+
+Returns the canonical allowed roots in configured order. The server workspace
+is always present first when it exists as a directory, followed by either the
+service user's home directory (the default) or the directories configured with
+`serve --workspace-root` / `CLOUD_HARNESS_WORKSPACE_ROOTS`. See
+[workspace roots](config.md#workspace-roots) for configuration and startup
+validation.
+
+```json
+{
+  "roots": [
+    {"path": "/home/brian/cloud-harness", "label": "cloud-harness"},
+    {"path": "/home/brian", "label": "brian"}
+  ],
+  "default": "/home/brian/cloud-harness",
+  "recent": []
+}
+```
+
+`default` is the canonical server `--workspace` directory. `recent` is always
+an empty array in this API version; it is reserved for recently selected
+workspaces.
+
+### GET /v1/workspace-dirs?path=/absolute/directory
+
+Lists one directory level. When `path` is absent, the server lists `default`.
+An explicit `path` must be absolute and at most 4096 bytes after trimming
+surrounding whitespace. The response contains only directories, never files,
+file sizes, modes, owners, or modification times. In this example `/home` is
+an allowed root:
+
+```json
+{
+  "path": "/home/brian",
+  "parent": "/home",
+  "crumbs": [
+    {"name": "home", "path": "/home"},
+    {"name": "brian", "path": "/home/brian"}
+  ],
+  "entries": [
+    {"name": "proj", "path": "/home/brian/proj", "hidden": false, "git": true, "symlink": false, "selectable": true}
+  ],
+  "truncated": false,
+  "selectable": false
+}
+```
+
+- `path` is the canonical directory after symbolic-link resolution.
+- `parent` is present only when the canonical parent remains inside an allowed
+  root, so the response never navigates above every allowed root.
+- `crumbs` starts at the containing allowed root. When roots nest, the longest
+  containing root is used.
+- `entries` is sorted by name in byte order. `hidden` means the name starts
+  with `.`; hidden directories are returned and count toward the cap. `git`
+  means the directory contains a `.git` file or directory. For a child that is
+  itself a symlink, `symlink` is true and `path` is the canonical target. The
+  target must be a directory inside an allowed root and outside every denied
+  directory; broken, cyclic, inaccessible, and escaping symlinks are omitted.
+- At most 1000 entries are returned. If more directory entries existed,
+  `truncated` is true. Scanning is streaming and bounded by the cap rather than
+  loading the whole directory into memory.
+- `selectable` is whether `path` (or an entry) may be chosen as a workspace.
+  `/`, the service user's home directory itself, and denied directories are not
+  selectable. Home subdirectories can be selectable. Workspace selection is
+  implemented by a later API change; this browsing response only exposes the
+  decision.
+
+One request has a two-second context deadline and stops scanning when the
+client disconnects. Errors use the normal error object: HTTP 400
+`invalid_argument` for a relative, empty, NUL-containing, or overlong path;
+HTTP 403 `auth_denied` for a path outside the roots, a denied path, or an
+access denial; and HTTP 404 `not_found` for a missing path or a file. The 403
+message is deliberately the same whether the path exists, so the response does
+not reveal the existence of a denied or out-of-roots path.
+
+Browsing never enters these locations, even when an allowed root contains
+them: `/proc`, `/sys`, `/dev`, `/boot`, `/etc`, `/root`, `/var/lib`; the home
+directories `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`,
+`.password-store`, `.netrc`, `.config`, and `.local/share/keyrings`; the Cloud
+Harness configuration directory and the directory containing the database; and
+any path with a `.git` or `.cloud-harness` segment. The whole home `.config`
+directory is denied because many applications store credentials there. If the
+configuration or database directory is itself an allowed root or contains one,
+it is not hidden (that would hide the root); it is only reported with
+`selectable: false`. The server `--workspace` directory is always selectable.
 
 ## Running a run: POST /v1/sessions/{id}/runs
 
@@ -992,6 +1095,156 @@ Invalid settings return 400; unknown sessions return 404. Migration 013 adds
 `reasoning_effort` to `session_preferences` while preserving prior choices.
 Changes apply only to the next turn, including after waiting/resuming an
 older run. The run view reports its frozen choices separately.
+
+## Session goals
+
+A session goal stores a long-running objective, optional completion criteria,
+resource limits, usage counters, and its control state. **This release only
+persists goals and exposes the control API: creating a goal does not start a
+run, and no continuation loop, goal tools, completion verifier, or SSE goal
+events exist yet.** A later goal runner will consume these records.
+
+Each session has at most one open goal. `active`, `paused`, `waiting`,
+`blocked`, and `budget_limited` are open; `complete` and `cleared` are
+terminal. Creating another open goal returns 409. After the open goal becomes
+terminal, a new goal can be created.
+
+### Goal object
+
+```json
+{
+  "id": "goal_9f2c1f0d8a6c4f4d9d31e0b7f2d75d70",
+  "session_id": "ses_2",
+  "objective": "Fix the flaky integration test",
+  "success_criteria": "The integration test passes three times",
+  "status": "active",
+  "max_turns": 20,
+  "max_seconds": 7200,
+  "max_tokens": 2000000,
+  "turns_used": 0,
+  "seconds_used": 0,
+  "tokens_used": 0,
+  "blocker_streak": 0,
+  "last_blocker": "",
+  "last_run_id": "",
+  "last_verdict": "",
+  "pause_reason": "",
+  "version": 1,
+  "created_at": "2026-11-30T12:00:00.000000000Z",
+  "updated_at": "2026-11-30T12:00:00.000000000Z"
+}
+```
+
+`objective` is required after trimming Unicode whitespace and may contain at
+most 4000 Unicode characters (runes, not bytes). `success_criteria` is
+optional and has the same 4000-character limit. Limits have these defaults and
+inclusive bounds:
+
+| Field | Default | Minimum | Maximum |
+| --- | ---: | ---: | ---: |
+| `max_turns` | 20 | 1 | 200 |
+| `max_seconds` | 7200 (2 hours) | 60 | 86400 (24 hours) |
+| `max_tokens` | 2000000 | 10000 | 50000000 |
+
+Usage and diagnosis fields (`turns_used`, `seconds_used`, `tokens_used`,
+`blocker_streak`, `last_blocker`, `last_run_id`, and `last_verdict`) are
+read-only through this API and are for the later runner. `version` is the
+optimistic-concurrency token described below. Times are UTC RFC 3339 strings.
+
+| Status | Meaning |
+| --- | --- |
+| `active` | Open and eligible to run. In this release it remains inert because no runner exists yet. |
+| `waiting` | Open while a goal run waits for approval or user input. Set by the goal runner in a later release. |
+| `paused` | Open but stopped by the user or by server startup. |
+| `blocked` | Open but unable to make progress. Set by the goal runner in a later release. |
+| `budget_limited` | Open after reaching a turn, time, or token cap. Set by the goal runner in a later release. |
+| `complete` | Terminal successful result. Set by the goal runner in a later release. |
+| `cleared` | Terminal state after the user clears the goal. |
+
+When `serve` starts, every `active` or `waiting` goal is changed to `paused`
+with `pause_reason: "server_restart"`; startup logs only the number paused.
+An explicit API pause leaves `pause_reason` empty. Resuming or clearing a goal
+also clears it.
+
+### GET /v1/sessions/{id}/goal
+
+Returns the open goal with HTTP 200. If no goal is open, it returns the most
+recently updated terminal goal (`complete` or `cleared`) so a client can still
+show the last outcome. It returns 404 when the session does not exist or has
+never had a goal.
+
+```bash
+curl -s -H "Authorization: Bearer $CLOUD_HARNESS_HTTP_TOKEN" \
+  http://127.0.0.1:19421/v1/sessions/ses_2/goal
+```
+
+### POST /v1/sessions/{id}/goal
+
+Creates a goal with status `active` and returns HTTP 201 with the stored
+object. Omitted limits use their defaults. This endpoint only stores the goal;
+it does not start a run in this release.
+
+```bash
+curl -s -X POST -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $CLOUD_HARNESS_HTTP_TOKEN" \
+  -d '{"objective":"Fix the flaky integration test","success_criteria":"The integration test passes three times","max_turns":30}' \
+  http://127.0.0.1:19421/v1/sessions/ses_2/goal
+```
+
+Errors: 400 for empty/oversized text or limits outside their bounds; 404 for an
+unknown session; 409 when the session already has an open goal.
+
+### PATCH /v1/sessions/{id}/goal
+
+Edits `objective`, `success_criteria`, `max_turns`, `max_seconds`, or
+`max_tokens` on an open goal. `version` is required and must equal the current
+goal version. A successful edit increments `version` and `updated_at` and
+returns HTTP 200 with the goal. Omitted fields are unchanged. Lowering a limit
+below current usage is allowed and does not by itself change `status`; in
+particular, raising limits on a `budget_limited` goal does not implicitly
+resume it.
+
+```bash
+curl -s -X PATCH -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $CLOUD_HARNESS_HTTP_TOKEN" \
+  -d '{"version":1,"max_turns":40,"max_tokens":4000000}' \
+  http://127.0.0.1:19421/v1/sessions/ses_2/goal
+```
+
+Errors: 400 when `version` is missing/invalid or edited values violate the
+bounds; 404 for an unknown session or a session with no goal; 409 when the
+version is stale or the latest goal is terminal.
+
+### POST /v1/sessions/{id}/goal/pause
+### POST /v1/sessions/{id}/goal/resume
+
+Both endpoints take an empty body or `{"version":2}`. When supplied, the
+version must match. They return HTTP 200 with the updated goal.
+
+Pause is valid from `active` or `waiting`.
+Resume is valid from `paused`, `blocked`, or `budget_limited` and returns the
+goal to `active`. A `budget_limited` goal can resume only after its limits are
+strictly above all three usage counters; otherwise resume returns 409 with the
+message `目标已达上限，请先提高上限`. Use PATCH to raise the limits first.
+
+Errors: 404 for an unknown session or no goal; 409 for a stale version or a
+status for which the action is not valid.
+
+### DELETE /v1/sessions/{id}/goal
+
+Clears the latest goal and returns HTTP 200 with that goal in status
+`cleared`. Clearing is valid for any open status and also for a `complete`
+terminal goal. If the latest goal is already `cleared`, DELETE returns 409.
+If the session does not exist or has never had a goal, DELETE returns 404.
+
+```bash
+curl -s -X DELETE -H "Authorization: Bearer $CLOUD_HARNESS_HTTP_TOKEN" \
+  http://127.0.0.1:19421/v1/sessions/ses_2/goal
+```
+
+Because GET falls back to the latest terminal goal, a successful GET after
+DELETE returns the cleared object rather than 404. POST can then create a new
+goal for the same session.
 
 ## GET /v1/providers
 ## PUT /v1/providers

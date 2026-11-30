@@ -32,6 +32,14 @@ jobs:
           fi
       - run: go build ./...
       - run: go vet ./...
+      - name: Install Chromium for browser integration tests
+        run: |
+          if command -v chromium >/dev/null || command -v chromium-browser >/dev/null || command -v google-chrome >/dev/null; then
+            exit 0
+          fi
+          curl -fsSL -o /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          sudo apt-get update
+          sudo apt-get install -y /tmp/google-chrome.deb
       - name: Allow unprivileged user namespaces for command sandbox tests
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
       - run: go test ./... -count=1

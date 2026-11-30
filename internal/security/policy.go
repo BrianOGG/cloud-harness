@@ -29,6 +29,8 @@ type Rule struct {
 	Tool          string `json:"tool"`
 	PathGlob      string `json:"path_glob,omitempty"`
 	CommandPrefix string `json:"command_prefix,omitempty"`
+	Origin        string `json:"origin,omitempty"`
+	OriginGlob    string `json:"origin_glob,omitempty"`
 	Effect        Effect `json:"effect"`
 }
 
@@ -50,6 +52,7 @@ type PolicyRequest struct {
 	Tool      string
 	Paths     []string
 	Command   string
+	Origin    string
 	FileRead  bool
 	FileWrite bool
 }
@@ -74,6 +77,15 @@ func ApplyApprovalMode(mode string, policy *Policy, req PolicyRequest, decision 
 	}
 	if mode == "full-auto" {
 		decision.Effect, decision.Source, decision.Rule = EffectAllow, "session_mode", "full-auto session mode"
+		return decision
+	}
+	if req.Tool == "browser_navigate" || req.Tool == "browser_screenshot" {
+		// Browser network access is never implied by safe mode. workspace-write
+		// adds only literal loopback origins; approvals for a non-loopback origin
+		// are grants evaluated by the broker, not a blanket mode promotion.
+		if mode == "workspace-write" && IsLoopbackOrigin(req.Origin) {
+			decision.Effect, decision.Source, decision.Rule = EffectAllow, "session_mode", "literal loopback browser origin"
+		}
 		return decision
 	}
 	if mode != "safe" && mode != "workspace-write" {
@@ -223,6 +235,8 @@ func parseRules(file string, raw []byte) ([]Rule, error) {
 			Tool          json.RawMessage `json:"tool"`
 			PathGlob      json.RawMessage `json:"path_glob"`
 			CommandPrefix json.RawMessage `json:"command_prefix"`
+			Origin        json.RawMessage `json:"origin"`
+			OriginGlob    json.RawMessage `json:"origin_glob"`
 			Effect        json.RawMessage `json:"effect"`
 		}
 		fail := func(err error) ([]Rule, error) {
@@ -266,6 +280,25 @@ func parseRules(file string, raw []byte) ([]Rule, error) {
 		}
 		if rule.CommandPrefix != "" && rule.Tool != "*" && !commandTool(rule.Tool) {
 			return fail(fmt.Errorf("command_prefix requires a command tool or *"))
+		}
+		if rule.Origin, err = stringValue("origin", fields.Origin, false); err != nil {
+			return fail(err)
+		}
+		if rule.Origin != "" {
+			if rule.Origin, err = NormalizeOrigin(rule.Origin); err != nil {
+				return fail(err)
+			}
+		}
+		if rule.OriginGlob, err = stringValue("origin_glob", fields.OriginGlob, false); err != nil {
+			return fail(err)
+		}
+		if rule.OriginGlob != "" {
+			if _, _, _, ok := splitOriginGlob(rule.OriginGlob); !ok {
+				return fail(fmt.Errorf("invalid origin_glob"))
+			}
+		}
+		if rule.Origin != "" && rule.OriginGlob != "" {
+			return fail(fmt.Errorf("origin and origin_glob are mutually exclusive"))
 		}
 		effect, err := stringValue("effect", fields.Effect, true)
 		if err != nil {
@@ -374,6 +407,12 @@ func (p *Policy) matches(rule Rule, req PolicyRequest, targets []policyTarget) b
 		if !commandTool(req.Tool) || !matchesCommandPrefix(rule, req.Command) {
 			return false
 		}
+	}
+	if rule.Origin != "" && rule.Origin != req.Origin {
+		return false
+	}
+	if rule.OriginGlob != "" && (req.Origin == "" || !MatchOriginGlob(rule.OriginGlob, req.Origin)) {
+		return false
 	}
 	if rule.PathGlob == "" {
 		return true
@@ -526,6 +565,12 @@ func ruleSummary(rule Rule) string {
 	}
 	if rule.CommandPrefix != "" {
 		s += " command_prefix_sha256=" + policyHash(rule.CommandPrefix)
+	}
+	if rule.Origin != "" {
+		s += " origin=" + rule.Origin
+	}
+	if rule.OriginGlob != "" {
+		s += " origin_glob=" + rule.OriginGlob
 	}
 	return s
 }
