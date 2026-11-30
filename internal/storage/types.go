@@ -239,6 +239,32 @@ type HistoryCatalogEntry struct {
 	Summary   string    `json:"summary"`
 }
 
+// ToolImageInput is one validated image produced by a tool invocation.
+// Data is transient and is never serialized into result JSON or events.
+type ToolImageInput struct {
+	MediaType string
+	Data      []byte
+	Width     int
+	Height    int
+}
+
+// ToolImageArtifact is the metadata for one staged image file. Path and
+// StorageKey are implementation details; API and model JSON expose only the
+// public id, digest, media type, dimensions, and byte size.
+type ToolImageArtifact struct {
+	ID           string
+	RunID        string
+	InvocationID string
+	SHA256       string
+	MediaType    string
+	Width        int
+	Height       int
+	SizeBytes    int
+	StorageKey   string
+	Path         string
+	CreatedAt    time.Time
+}
+
 // PruneRunsResult details the rows removed by a run pruning operation.
 type PruneRunsResult struct {
 	RunsDeleted        int                 `json:"runs_deleted"`
@@ -297,7 +323,10 @@ type Store interface {
 	SaveTurnSummary(ctx context.Context, turnID, summary, sourceRefs string) error
 	GetTurnSummary(ctx context.Context, turnID string) (string, error)
 	SaveMemory(ctx context.Context, sessionID, stateJSON, sourceRefs string) error
-	CommitInvocation(ctx context.Context, runID string, inv domain.Invocation, expectedVersion int64, ev Event) error
+	StageToolImage(ctx context.Context, runID, invocationID string, image ToolImageInput) (ToolImageArtifact, error)
+	RemoveStagedToolImage(ctx context.Context, artifact ToolImageArtifact) error
+	ReadToolImage(ctx context.Context, runID, artifactRef string) (ToolImageArtifact, []byte, error)
+	CommitInvocation(ctx context.Context, runID string, inv domain.Invocation, expectedVersion int64, ev Event, artifacts ...ToolImageArtifact) error
 	CommitRunTransition(ctx context.Context, next Run, expectedVersion int64, ev Event) error
 	SaveCheckpoint(ctx context.Context, runID string, version int64, snapshot []byte, now time.Time) error
 	LatestCheckpoint(ctx context.Context, runID string) ([]byte, error)

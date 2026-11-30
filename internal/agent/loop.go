@@ -731,17 +731,43 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 			}
 			return nil, res.Error
 		}
+		data := res.Data
+		var stagedImages []storage.ToolImageArtifact
 		if len(res.Attachments) > 0 {
 			images := make([]provider.Image, 0, len(res.Attachments))
+			persisted := true
 			for _, attachment := range res.Attachments {
 				if len(attachment.Data) == 0 {
 					continue
 				}
+				artifactPath := ""
+				artifact, stageErr := m.Store.StageToolImage(ctx, run.ID, inv.ID, storage.ToolImageInput{
+					MediaType: attachment.MediaType, Data: attachment.Data, Width: attachment.Width, Height: attachment.Height,
+				})
+				if stageErr != nil {
+					persisted = false
+				} else {
+					artifactPath = artifact.Path
+					stagedImages = append(stagedImages, artifact)
+				}
 				images = append(images, provider.Image{
-					MediaType: attachment.MediaType, SizeBytes: len(attachment.Data), Width: attachment.Width, Height: attachment.Height,
+					Path: artifactPath, MediaType: attachment.MediaType, SizeBytes: len(attachment.Data), Width: attachment.Width, Height: attachment.Height,
 					SHA256: fmt.Sprintf("%x", sha256.Sum256(attachment.Data)), Data: attachment.Data,
 				})
+				if !persisted {
+					break
+				}
 			}
+			if !persisted {
+				for _, artifact := range stagedImages {
+					_ = m.Store.RemoveStagedToolImage(context.WithoutCancel(ctx), artifact)
+				}
+				stagedImages = nil
+				for i := range images {
+					images[i].Path = ""
+				}
+			}
+			data = toolDataWithImages(data, stagedImages, len(stagedImages) > 0)
 			if len(images) > 0 {
 				if st.toolImages == nil {
 					st.toolImages = map[string][]provider.Image{}
@@ -749,7 +775,6 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 				st.toolImages[inv.ID] = images
 			}
 		}
-		data := res.Data
 		if inv.Name == searchMCPName {
 			var page mcpPage
 			if json.Unmarshal(data, &page) == nil {
@@ -769,8 +794,11 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 		done.Status = domain.InvSucceeded
 		done.Dispatched = true
 		done.Result = &domain.CallResult{OK: true, Data: data}
-		nextVer, err = m.commitInv(ctx, run.ID, done, st.version(inv.ID))
+		nextVer, err = m.commitInv(ctx, run.ID, done, st.version(inv.ID), stagedImages...)
 		if err != nil {
+			for _, artifact := range stagedImages {
+				_ = m.Store.RemoveStagedToolImage(context.WithoutCancel(ctx), artifact)
+			}
 			return nil, err
 		}
 		st.setVersion(inv.ID, nextVer)
@@ -792,10 +820,10 @@ func (m *Manager) finishCancelled(ctx context.Context, run storage.Run) (storage
 	return m.finish(ctx, run, domain.EventCancel, "", domain.E(domain.CodeCancelled, "run cancelled"))
 }
 
-func (m *Manager) commitInv(ctx context.Context, runID string, inv domain.Invocation, expected int) (int, error) {
+func (m *Manager) commitInv(ctx context.Context, runID string, inv domain.Invocation, expected int, artifacts ...storage.ToolImageArtifact) (int, error) {
 	payload, _ := json.Marshal(map[string]any{"status": inv.Status, "tool": inv.Name, "provider_call_id": inv.ProviderCallID})
 	ev := storage.Event{Type: "invocation." + string(inv.Status), Payload: payload, Persistent: true, CreatedAt: m.now()}
-	if err := m.Store.CommitInvocation(ctx, runID, inv, int64(expected), ev); err != nil {
+	if err := m.Store.CommitInvocation(ctx, runID, inv, int64(expected), ev, artifacts...); err != nil {
 		return expected, err
 	}
 	return expected + 1, nil
