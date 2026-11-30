@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/pathutil"
 	"github.com/BrianOGG/cloud-harness/internal/security"
 )
 
@@ -1312,61 +1313,7 @@ func resolveInside(root, p string) (string, error) {
 }
 
 func evalPath(p string) (string, error) {
-	return evalPathHop(filepath.Clean(p), 0)
-}
-
-func evalPathHop(p string, hops int) (string, error) {
-	if hops > 40 {
-		return "", os.ErrInvalid
-	}
-	if resolved, err := filepath.EvalSymlinks(p); err == nil {
-		return filepath.Clean(resolved), nil
-	}
-	var tail []string
-	cur := p
-	for {
-		fi, lerr := os.Lstat(cur)
-		if lerr == nil {
-			if fi.Mode()&os.ModeSymlink != 0 {
-				target, rerr := os.Readlink(cur)
-				if rerr != nil {
-					return "", rerr
-				}
-				if !filepath.IsAbs(target) {
-					parentDir, perr := evalPathHop(filepath.Dir(cur), hops+1)
-					if perr != nil {
-						return "", perr
-					}
-					target = filepath.Join(parentDir, target)
-				}
-				resolvedTarget, err := evalPathHop(filepath.Clean(target), hops+1)
-				if err != nil {
-					return "", err
-				}
-				for i := len(tail) - 1; i >= 0; i-- {
-					resolvedTarget = filepath.Join(resolvedTarget, tail[i])
-				}
-				return filepath.Clean(resolvedTarget), nil
-			}
-			resolvedCur, err := filepath.EvalSymlinks(cur)
-			if err != nil {
-				return "", err
-			}
-			for i := len(tail) - 1; i >= 0; i-- {
-				resolvedCur = filepath.Join(resolvedCur, tail[i])
-			}
-			return filepath.Clean(resolvedCur), nil
-		}
-		if !os.IsNotExist(lerr) {
-			return "", lerr
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return "", lerr
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-	}
+	return pathutil.EvalPath(p)
 }
 
 func resolveFilterScope(root, filter string) (string, error) {

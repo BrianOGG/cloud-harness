@@ -14,7 +14,7 @@ for a run; project rules and the remaining context are assembled as usual.
 ## serve
 
 ```bash
-cloud-harness serve [--addr 127.0.0.1:19421] [--http-token TOKEN] [--http-allowed-hosts HOST[,HOST]] [--workspace dir] [--db path] [--provider mock|openai] [--worktree]
+cloud-harness serve [--addr 127.0.0.1:19421] [--http-token TOKEN] [--http-allowed-hosts HOST[,HOST]] [--workspace dir] [--workspace-root DIR]... [--db path] [--provider mock|openai] [--worktree]
 CLOUD_HARNESS_HTTP_TOKEN='replace-with-a-long-random-token' cloud-harness serve --addr 0.0.0.0:19421
 ```
 
@@ -34,6 +34,18 @@ reverse proxy, list that name with `--http-allowed-hosts HOST[,HOST]`,
 Every listener refuses a request whose `Origin` differs from its `Host`, and
 a write request with a body must send `Content-Type: application/json`. See
 [request checks](api.md#request-checks).
+
+`--workspace-root DIR` is repeatable and adds absolute directories that the
+authenticated workspace browsing API may expose. Without it the browser can
+use the canonical `--workspace` directory and the service user's home
+directory. Setting at least one flag, or setting
+`CLOUD_HARNESS_WORKSPACE_ROOTS` to a comma-separated list, replaces the home
+part of that default; the server workspace remains included. Flags take
+precedence over the environment variable. Roots are canonicalized and
+deduplicated, missing or invalid directories are dropped with a startup
+warning, and a root resolving to `/` is a startup error. See
+[workspace roots](config.md#workspace-roots) and the
+[workspace browsing API](api.md#workspace-directory-browsing).
 
 `serve` stops gracefully on `SIGINT` (Ctrl+C) and `SIGTERM`; see
 [timeouts and shutdown](api.md#timeouts-and-shutdown).
