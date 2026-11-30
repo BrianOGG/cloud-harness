@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act, StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import type { RunView } from '../src/api';
 
 // Mount the actual App and effects, without a browser or the acceptance DB.
 const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://fixture.invalid/ui/' });
+installRadixTestGlobals(dom);
 for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event', 'MouseEvent']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }
@@ -83,6 +85,19 @@ async function enter(selector: string, value: string) {
 }
 
 try {
+  await test('restored completed history renders the durable final reply exactly once', async () => {
+    await reset();
+    localStorage.setItem(key, id);
+    await mount();
+    const count = () => (container.textContent || '').split(message.content).length - 1;
+    assert.equal(container.querySelectorAll('.turn-final').length, 1);
+    assert.equal(count(), 1);
+    await click('.work-toggle');
+    assert.equal(count(), 1, 'expanding the restored process must not duplicate the final reply');
+    assert.equal(container.querySelector('.turn-process [data-message-id="msg_saved"]'), null);
+    await unmount();
+  });
+
   await test('sessions distinguish first load, failure, retry, stored title search and selected route', async t => {
     await reset();
     const list = t.mock.method(api, 'listSessions', () => new Promise(() => {}));
@@ -240,8 +255,8 @@ try {
     assert.equal(localStorage.getItem('cloud-harness.web-theme'), 'system');
     await act(async () => { dark = true; changes.dispatchEvent(new Event('change')); });
     assert.equal(document.documentElement.dataset.theme, 'dark');
-    const select = container.querySelector<HTMLSelectElement>('select[aria-label="外观"]')!;
-    await act(async () => { select.value = 'light'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => container.querySelector<HTMLButtonElement>('.theme-toggle')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.select-option[data-value="light"]')!.click());
     assert.equal(document.documentElement.dataset.theme, 'light');
     assert.equal(choices.at(-1), 'light');
     await unmount();

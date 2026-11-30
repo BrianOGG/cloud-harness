@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act, StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import type { CustomProvider, ModelDetection, ModelOption, SessionPreferences } from '../src/api';
 import type { MCPForm } from '../src/mcpApi';
 
 const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://fixture.invalid/ui/' });
+installRadixTestGlobals(dom);
 for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event', 'MouseEvent', 'FocusEvent']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }
@@ -86,8 +88,11 @@ async function type(selector: string, value: string) {
   });
 }
 async function choose(selector: string, value: string) {
-  const select = container.querySelector<HTMLSelectElement>(selector)!; assert.ok(select && !select.disabled);
-  await act(async () => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  const trigger = container.querySelector<HTMLButtonElement>(selector)!; assert.ok(trigger && !trigger.disabled);
+  await act(async () => { trigger.click(); });
+  const option = [...document.querySelectorAll<HTMLButtonElement>('.select-popover [role="option"]')].find((item) => item.dataset.value === value);
+  assert.ok(option, 'Missing option: ' + value);
+  await act(async () => { option.click(); });
 }
 async function selectModel(id: string) {
   await openModelList();
@@ -129,7 +134,7 @@ async function add() {
 try {
   await test('blur detects protocol, fills searchable models, and enables multiple models', async () => {
     await reset(); await add(); await blur('#provider-key');
-    assert.equal(container.querySelector<HTMLSelectElement>('#provider-protocol')!.value, 'anthropic');
+    assert.equal(container.querySelector<HTMLButtonElement>('#provider-protocol')!.dataset.value, 'anthropic');
     assert.ok(container.textContent?.includes('已识别：Anthropic'));
     assert.equal(container.querySelector('datalist'), null);
     assert.equal(container.querySelector<HTMLInputElement>('[aria-label="默认模型 sonnet"]')!.checked, true);
@@ -148,8 +153,8 @@ try {
     await type('#provider-url', 'https://example.invalid/v1');
     await type('#provider-key', 'secret-key');
     await blur('#provider-key');
-    const select = container.querySelector<HTMLSelectElement>('#provider-protocol')!;
-    assert.equal(select.value, 'openai');
+    const select = container.querySelector<HTMLButtonElement>('#provider-protocol')!;
+    assert.equal(select.dataset.value, 'openai');
     assert.equal(select.title, '该服务也兼容 Anthropic；可手动更改');
   });
 
@@ -157,7 +162,7 @@ try {
     await reset(); await add(); await click('识别');
     await choose('#provider-protocol', 'gemini'); await click('识别');
     assert.equal(seen.filter((r) => r.path === '/v1/providers/detect').at(-1)?.body?.protocol, 'gemini');
-    assert.equal(container.querySelector<HTMLSelectElement>('#provider-protocol')!.value, 'gemini');
+    assert.equal(container.querySelector<HTMLButtonElement>('#provider-protocol')!.dataset.value, 'gemini');
     await submit(); assert.equal(providers[0].protocol_source, 'manual'); assert.equal(providers[0].protocol, 'gemini');
   });
   await test('failed catalog fetch still allows a manual model and save', async () => {
@@ -176,12 +181,12 @@ try {
     failDetection = true; await click('刷新模型列表'); assert.ok(container.querySelector('.provider-card [role="alert"]'));
     await click('编辑'); assert.equal(container.querySelectorAll('.provider-model-row').length, 2);
   });
-  await test('late automatic discovery cannot overwrite a manual protocol', async () => {
+  await test('re-selecting the current protocol does not block late automatic discovery', async () => {
     await reset(); await add(); holdDetection = true; await blur('#provider-key');
     assert.ok(deferred); await choose('#provider-protocol', 'openai');
     await act(async () => { deferred!(new Response(JSON.stringify(detection))); });
-    assert.equal(container.querySelector<HTMLSelectElement>('#provider-protocol')!.value, 'openai');
-    assert.equal(container.querySelectorAll('.provider-model-row').length, 0);
+    assert.equal(container.querySelector<HTMLButtonElement>('#provider-protocol')!.dataset.value, 'anthropic');
+    assert.equal(container.querySelectorAll('.provider-model-row').length, 2);
   });
   await test('an edited provider draft survives switching sections and stays locked during save', async () => {
     await reset();
@@ -373,16 +378,16 @@ try {
     };
     try {
       await mount(<MCPSettings />);
-      await click('添加 MCP 服务'); await choose('.mcp-form select', 'stdio');
+      await click('添加 MCP 服务'); await choose('#mcp-connection', 'stdio');
       assert.match(container.textContent!, /由运维批准本地命令/);
       assert.equal(container.querySelector('.mcp-form input[name="command"]'), null);
-      await choose('.mcp-form select', 'http');
+      await choose('#mcp-connection', 'http');
       await type('.mcp-form [name="name"]', 'demo'); await type('.mcp-form [name="url"]', 'https://demo.invalid/mcp');
       await click('保存配置'); assert.match(container.textContent!, /配置未保存/);
       assert.equal(container.querySelector<HTMLInputElement>('.mcp-form [name="name"]')!.value, 'demo');
       failSave = false; await click('保存配置'); assert.match(container.textContent!, /已断开/);
       await click('编辑配置'); assert.ok(container.querySelector<HTMLInputElement>('.mcp-form [name="name"]')!.disabled);
-      await choose('.mcp-form [name="auth"]', 'oauth');
+      await choose('#mcp-auth', 'oauth');
       assert.equal(container.querySelector<HTMLInputElement>('.mcp-form input[readonly]')?.value, window.location.origin + '/v1/mcp/oauth/callback');
       await type('.mcp-form [name="issuer"]', 'https://id.invalid'); await type('.mcp-form [name="client_id"]', 'public');
       await click('保存配置'); assert.equal(saved?.oauth?.client_id, 'public');
@@ -403,11 +408,11 @@ try {
     await act(async () => container.querySelector<HTMLInputElement>('.mcp-form input[type="checkbox"]')!.click());
     await click('保存配置');
     assert.deepEqual(saved.at(-1), { ...initial, readonly: true });
-    await choose('.mcp-form [name="auth"]', 'none');
+    await choose('#mcp-auth', 'none');
     assert.equal(callback(), undefined);
     await click('保存配置');
     assert.equal(saved.at(-1)?.oauth, undefined);
-    await choose('.mcp-form [name="auth"]', 'oauth');
+    await choose('#mcp-auth', 'oauth');
     assert.equal(callback(), oauth.redirect_uri);
     await click('使用当前 Web 地址');
     const current = window.location.origin + '/v1/mcp/oauth/callback';
@@ -432,7 +437,8 @@ try {
       assert.deepEqual(saved.at(-1)?.oauth, { ...oauth, client_id: 'updated', scopes: [] });
       await reset();
       await render({ name: '', readonly: false }, false);
-      assert.equal(container.querySelector<HTMLOptionElement>('option[value="oauth"]')?.disabled, true);
+      await act(async () => container.querySelector<HTMLButtonElement>('#mcp-auth')!.click());
+      assert.equal(document.querySelector<HTMLButtonElement>('.select-option[data-value="oauth"]')?.getAttribute('aria-disabled'), 'true');
     } finally { dom.reconfigure({ url: originalURL }); }
   });
   await test('MCP settings refresh status, search the inventory and disconnect a server', async () => {

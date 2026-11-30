@@ -9,6 +9,7 @@ import { SettingsEmpty } from './SettingsEmpty';
 import { ClawHubReview } from './ClawHubReview';
 import { ExtensionDiscovery } from './ExtensionDiscovery';
 import { Icon } from './Icon';
+import { Select } from './components/ui/select';
 
 const scopeLabel = { project: '项目', global: '全局' };
 type Editor = { kind: 'new' } | { kind: 'import'; content: string } | { kind: 'edit'; doc: SkillDocument };
@@ -81,9 +82,9 @@ function SkillEditor({ editor, onDone, onCancel }: {
         {editor.kind !== 'import' && !doc?.truncated &&
           <label>名称<input value={name} readOnly={!!doc} required pattern="[A-Za-z0-9_\-]+" placeholder="review-code"
             onChange={e => setName(e.target.value)} /></label>}
-        <label>作用域<select value={scope} disabled={!!doc} onChange={e => setScope(e.target.value as SkillScope)}>
-          <option value="project">项目 · 当前工作区</option><option value="global">全局 · 所有项目</option>
-        </select></label>
+        <label>作用域<Select menuLabel="作用域" value={scope} disabled={!!doc} onChange={value => setScope(value as SkillScope)} options={[
+          { value: 'project', label: '项目 · 当前工作区' }, { value: 'global', label: '全局 · 所有项目' },
+        ]} /></label>
       </div>
       {doc?.truncated ? <>
         <p>文件超过 64 KiB，以下为只读预览。请在磁盘上编辑或删除。</p>

@@ -3,6 +3,7 @@ import { req } from './api';
 import { Button } from './components/ui/button';
 import { errorText } from './format';
 import { skillSettingsApi, type SkillOrigin, type SkillScope } from './skillSettingsApi';
+import { Select } from './components/ui/select';
 
 type Change = { path: string; kind: 'added' | 'modified' | 'removed'; before?: string; after?: string; old_sha256?: string; sha256?: string };
 type Preview = {
@@ -79,9 +80,9 @@ export function ClawHubReview({ origin, lockedScope, installedName, onDone }: {
   const query = new URLSearchParams({ owner: origin.owner, slug: origin.slug, version, scope }).toString();
   return <section className="skill-settings-form" aria-label="审核版本">
     <div className="skill-identity">
-      <label>作用域<select value={scope} disabled={!!lockedScope} onChange={e => setScope(e.target.value as SkillScope)}>
-        <option value="project">项目 · 当前工作区</option><option value="global">全局 · 所有项目</option>
-      </select></label>
+      <label>作用域<Select menuLabel="作用域" value={scope} disabled={!!lockedScope} onChange={value => setScope(value as SkillScope)} options={[
+        { value: 'project', label: '项目 · 当前工作区' }, { value: 'global', label: '全局 · 所有项目' },
+      ]} /></label>
       <form onSubmit={e => { e.preventDefault(); setVersion(draft.trim()); setDraft(draft.trim()); setNotice(''); }}>
         <label>确切版本<input value={draft} maxLength={128} disabled={checking} onChange={e => setDraft(e.target.value)} /></label>
         {draft !== version && <Button type="submit" disabled={!draft.trim()}>预览版本</Button>}

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act, StrictMode, useState } from 'react';
 import type { Root } from 'react-dom/client';
 import type { ModelOption, ReasoningEffort } from '../src/api';
 
 const dom = new JSDOM('<!doctype html><div id="root"></div><button id="outside">外部</button>', { url: 'http://fixture.invalid/ui/' });
+installRadixTestGlobals(dom);
 for (const key of ['window', 'document', 'HTMLElement', 'Event', 'MouseEvent']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }
@@ -142,8 +144,8 @@ try {
       assert.match(container.querySelector('details')!.textContent!, /已撤回/);
       await mount(composer({ busy: true, followUp: { ...context, targets: [...context.targets, { id: 'second', running: true }] } }));
       assert.equal(button('补充本轮'), undefined);
-      const select = container.querySelector<HTMLSelectElement>('[aria-label="目标运行"]')!;
-      await act(async () => { select.value = 'root-1'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="目标运行"]')!.click());
+      await act(async () => document.querySelector<HTMLButtonElement>('.select-option[data-value="root-1"]')!.click());
       assert.ok(button('补充本轮'));
       // At a user question the primary Enter still answers. Queue is explicit.
       let answers = 0;

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act, useRef, useState } from 'react';
 import { editDocument, newDocument } from '../src/skillDocument';
 import type { SkillDocument } from '../src/skillSettingsApi';
 
 const dom = new JSDOM('<main id="root"></main>', { url: 'http://fixture.invalid/ui/' });
+installRadixTestGlobals(dom);
 for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }
@@ -85,13 +87,20 @@ test('author, preview/import, edit and confirmed delete use scoped revisions and
   const field = (label: string) => {
     const element = [...container.querySelectorAll('label')].find(node => node.textContent?.startsWith(label));
     assert.ok(element, label);
-    return element.querySelector('input, select, textarea') as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+    return element.querySelector('input, textarea, .select-trigger') as HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement;
   };
   const type = async (label: string, value: string) => {
     const input = field(label);
+    if (input.classList.contains('select-trigger')) {
+      await act(async () => (input as HTMLButtonElement).click());
+      const option = document.querySelector<HTMLButtonElement>(`.select-option[data-value="${value}"]`);
+      assert.ok(option, value);
+      await act(async () => option.click());
+      return;
+    }
     await act(async () => {
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value);
-      input.dispatchEvent(new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+      input.dispatchEvent(new Event('input', { bubbles: true }));
     });
   };
   try {
@@ -109,6 +118,7 @@ test('author, preview/import, edit and confirmed delete use scoped revisions and
     await type('Markdown 指令', 'instructions');
     await click('保存');
     assert.deepEqual(writes.at(-1), { method: 'POST', path: base + '/global', body: { content: newDocument('review', 'global review', 'instructions') } });
+    await act(async () => draft.focus());
     assert.match(container.querySelector('[role="option"]')!.textContent!, /global review/);
     const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     Object.defineProperty(fileInput, 'files', { configurable: true, value: [new File([imported], 'SKILL.md')] });
@@ -118,6 +128,7 @@ test('author, preview/import, edit and confirmed delete use scoped revisions and
     await click('保存');
     assert.deepEqual(writes.at(-1), { method: 'POST', path: base + '/project', body: { content: imported } });
     assert.match(container.textContent!, /全局 · 被项目覆盖/);
+    await act(async () => draft.focus());
     assert.match(container.querySelector('[role="option"]')!.textContent!, /Review: API/);
     await click('打开项目技能 review');
     assert.ok(field('作用域').disabled);
@@ -131,6 +142,7 @@ test('author, preview/import, edit and confirmed delete use scoped revisions and
     await type('简介', 'updated');
     await click('保存');
     assert.equal(writes.at(-1)!.body.content, imported.replace("'Review: API'", 'updated'));
+    await act(async () => draft.focus());
     assert.match(container.querySelector('[role="option"]')!.textContent!, /updated/);
     await click('打开项目技能 review');
     await click('删除');

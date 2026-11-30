@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { ReviewedPath } from './runChangesApi';
+import { Select } from './components/ui/select';
 
 type Row = { text: string; old?: number; next?: number; hunk: number };
 
@@ -113,18 +114,16 @@ export function ReviewPatch({ diff, file, runId, submit, blocked }: {
         <fieldset disabled={saving}>
           <legend>差异行评</legend>
           <div className="line-review-range">
-            <label>起始行<select value={selection[0]} onChange={event => {
-              const start = Number(event.target.value);
+            <label>起始行<Select menuLabel="起始行" popoverClassName="line-review-popover" value={String(selection[0])} onChange={value => {
+              const start = Number(value);
               setInvalidSelection(false);
               setRange([start, rows[start].hunk === rows[selection[1]].hunk ? Math.max(start, selection[1]) : start]);
-            }}>{numbered.map(({ row, index }) => <option key={index} value={index}>{lineLabel(row)}</option>)}</select></label>
-            <label>结束行<select value={selection[1]} onChange={event => {
+            }} options={numbered.map(({ row, index }) => ({ value: String(index), label: lineLabel(row) }))} /></label>
+            <label>结束行<Select menuLabel="结束行" popoverClassName="line-review-popover" value={String(selection[1])} onChange={value => {
               setInvalidSelection(false);
-              setRange([selection[0], Number(event.target.value)]);
-            }}>
-              {numbered.filter(({ row, index }) => index >= selection[0] && row.hunk === rows[selection[0]].hunk)
-                .map(({ row, index }) => <option key={index} value={index}>{lineLabel(row)}</option>)}
-            </select></label>
+              setRange([selection[0], Number(value)]);
+            }} options={numbered.filter(({ row, index }) => index >= selection[0] && row.hunk === rows[selection[0]].hunk)
+              .map(({ row, index }) => ({ value: String(index), label: lineLabel(row) }))} /></label>
           </div>
           <label>修改意见<textarea autoFocus rows={3} required maxLength={4000} value={comment} onChange={event => setComment(event.target.value)} /></label>
           {blocked && <p>{blocked}</p>}

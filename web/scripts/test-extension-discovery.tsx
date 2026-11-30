@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act } from 'react';
 
 const dom = new JSDOM('<main></main>', { url: 'http://localhost/ui' });
+installRadixTestGlobals(dom);
 for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }
@@ -58,11 +60,8 @@ test('discover and import an exact skill version, preserving publisher, scope an
     assert.ok(Array.from(main.querySelectorAll('pre')).some(node => node.textContent === content));
     assert.match(main.textContent!, /新增 · refs\/a.txt/);
     assert.equal(imported, false);
-    await act(async () => {
-      const scope = main.querySelector('select')!;
-      scope.value = 'global';
-      scope.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await act(async () => main.querySelector<HTMLButtonElement>('.select-trigger')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.select-option[data-value="global"]')!.click());
     await click('导入技能');
     assert.ok(imported);
     assert.match(main.textContent!, /已保存全局技能 clean/);

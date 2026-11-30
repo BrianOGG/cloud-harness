@@ -3,12 +3,13 @@ import type { HarnessEvent, RunView, SessionMessage } from './api';
 import { Turn } from './Chat';
 import type { TurnActions } from './Chat';
 import { projectTranscript } from './transcript';
+import type { LiveReply } from './timeline';
 
 export function SessionHistory({ messages, runs = [], events = {}, live = {}, acting = {}, actions, approvalMode, loading, error, onRefresh, onInspect }: {
   messages: readonly SessionMessage[];
   runs?: readonly RunView[];
   events?: Record<string, HarnessEvent[]>;
-  live?: Record<string, string>;
+  live?: Record<string, LiveReply>;
   acting?: Record<string, boolean>;
   actions?: TurnActions;
   approvalMode?: string;
@@ -17,7 +18,7 @@ export function SessionHistory({ messages, runs = [], events = {}, live = {}, ac
   onRefresh: () => void;
   onInspect: (runId: string) => void;
 }) {
-  const turns = useMemo(() => projectTranscript(messages, runs), [messages, runs]);
+  const turns = useMemo(() => projectTranscript(messages, runs, events), [messages, runs, events]);
   const turnActions = actions || { respond() {}, addBudget() {}, cancel() {}, inspect: onInspect, focusAnswer() {}, loadEvents() {} };
   return (
     <section className="session-history" aria-label="会话历史" aria-busy={loading}>

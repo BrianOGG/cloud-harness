@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { req } from './api';
+import { Select } from './components/ui/select';
 
 export type WorkspaceMode = 'shared' | 'isolated';
 type Action = 'merge' | 'retain' | 'discard';
@@ -19,10 +20,10 @@ const message = (reason: unknown) => reason instanceof Error ? reason.message : 
 
 export function WorkspaceChoice({ mode, disabled, onChange, perRunDefault }: { perRunDefault?: boolean; mode: WorkspaceMode; disabled: boolean; onChange: (mode: WorkspaceMode) => void }) {
   return <label className="workspace-choice">工作区
-    <select value={mode} disabled={disabled} onChange={event => onChange(event.target.value === 'isolated' ? 'isolated' : 'shared')}>
-      <option value="shared">{perRunDefault ? '每次运行独立工作树' : '当前工作区'}</option>
-      <option value="isolated">隔离工作树</option>
-    </select>
+    <Select compact menuLabel="工作区" value={mode} disabled={disabled} onChange={value => onChange(value === 'isolated' ? 'isolated' : 'shared')} options={[
+      { value: 'shared', label: perRunDefault ? '每次运行独立工作树' : '当前工作区' },
+      { value: 'isolated', label: '隔离工作树' },
+    ]} />
     {mode === 'isolated' && <span>从当前提交创建，后续对话沿用此工作树。</span>}
   </label>;
 }
