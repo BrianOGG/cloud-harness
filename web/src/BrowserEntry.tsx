@@ -28,15 +28,54 @@ export function BrowserEntry({ sessionId }: { sessionId?: string }) {
   </>;
 }
 
-interface FrameMessage { data: string; media_type?: string }
+interface FrameMessage {
+  data: string;
+  media_type?: string;
+  viewport_width?: number;
+  viewport_height?: number;
+  image_width?: number;
+  image_height?: number;
+}
+
+interface LiveFrame {
+  src: string;
+  viewportWidth: number;
+  viewportHeight: number;
+  imageWidth: number;
+  imageHeight: number;
+}
+
+interface FrameBox {
+  width: number;
+  height: number;
+  devicePixelRatio: number;
+}
+
+function readFrameBox(element: HTMLDivElement | null): FrameBox {
+  return {
+    width: element?.clientWidth || 0,
+    height: element?.clientHeight || 0,
+    devicePixelRatio: window.devicePixelRatio || 1,
+  };
+}
+
+function crispFrameSize(frame: LiveFrame, box: FrameBox) {
+  const ratio = Number.isFinite(box.devicePixelRatio) && box.devicePixelRatio > 0 ? box.devicePixelRatio : 1;
+  let scale = Math.min(1, 1 / ratio);
+  if (box.width > 0) scale = Math.min(scale, box.width / frame.imageWidth);
+  if (box.height > 0) scale = Math.min(scale, box.height / frame.imageHeight);
+  return { width: frame.imageWidth * scale, height: frame.imageHeight * scale };
+}
 
 function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; opener: RefObject<HTMLButtonElement | null>; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const frameBox = useRef<HTMLDivElement>(null);
   const [address, setAddress] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [index, setIndex] = useState(-1);
-  const [frame, setFrame] = useState('');
+  const [frame, setFrame] = useState<LiveFrame>();
+  const [box, setBox] = useState<FrameBox>(() => readFrameBox(null));
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('正在连接浏览器。');
   const current = history[index];
@@ -48,6 +87,21 @@ function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; open
     field.current?.focus();
     return () => { element.close(); returnTarget?.focus(); };
   }, [opener]);
+
+  useLayoutEffect(() => {
+    const measure = () => setBox(readFrameBox(frameBox.current));
+    measure();
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined' && frameBox.current) {
+      observer = new ResizeObserver(measure);
+      observer.observe(frameBox.current);
+    }
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
 
   useEffect(() => {
     if (!sessionId) {
@@ -68,7 +122,7 @@ function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; open
     return () => controller.abort();
   }, [sessionId]);
 
-  async function streamFrames(id: string, signal: AbortSignal, show: (frame: string) => void, problem: (message: string) => void) {
+  async function streamFrames(id: string, signal: AbortSignal, show: (frame: LiveFrame) => void, problem: (message: string) => void) {
     try {
       const response = await fetchWithToken(`/v1/sessions/${encodeURIComponent(id)}/browser/frames`, { signal });
       if (!response.ok || !response.body) {
@@ -84,7 +138,16 @@ function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; open
           if (event.type !== 'browser.frame') continue;
           try {
             const frame = JSON.parse(event.data) as FrameMessage;
-            show(`data:${frame.media_type || 'image/jpeg'};base64,${frame.data}`);
+            const imageWidth = frame.image_width || 0;
+            const imageHeight = frame.image_height || 0;
+            if (!Number.isFinite(imageWidth) || !Number.isFinite(imageHeight) || imageWidth <= 0 || imageHeight <= 0) continue;
+            show({
+              src: `data:${frame.media_type || 'image/jpeg'};base64,${frame.data}`,
+              viewportWidth: frame.viewport_width || 0,
+              viewportHeight: frame.viewport_height || 0,
+              imageWidth,
+              imageHeight,
+            });
             problem('');
           } catch { /* Ignore malformed live frames. */ }
         }
@@ -148,8 +211,11 @@ function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; open
         <span title={current}>页面来源 <bdi>{new URL(current).origin}</bdi></span>
         <a href={current} target="_blank" rel="noopener noreferrer">外部打开 <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" /></a>
       </div>}
-      <div className="browser-frame" data-testid="browser-frame">
-        {frame ? <img alt="会话浏览器画面" src={frame} /> : <p className="browser-preview-empty">{notice || '等待浏览器画面。'}</p>}
+      <div ref={frameBox} className="browser-frame" data-testid="browser-frame">
+        {frame ? <img alt="会话浏览器画面" src={frame.src} style={crispFrameSize(frame, box)}
+          data-viewport-width={frame.viewportWidth} data-viewport-height={frame.viewportHeight}
+          data-image-width={frame.imageWidth} data-image-height={frame.imageHeight} /> :
+          <p className="browser-preview-empty">{notice || '等待浏览器画面。'}</p>}
       </div>
       {notice && frame && <p className="browser-preview-note" role="status">{notice}</p>}
     </div>

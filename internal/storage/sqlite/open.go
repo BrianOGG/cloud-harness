@@ -28,6 +28,10 @@ type DB struct {
 	sql *sql.DB
 	now func() time.Time
 
+	toolImageMu   sync.Mutex
+	toolImageRoot string
+	toolImageErr  error
+
 	hookMu     sync.RWMutex
 	eventHooks []func(runID string, seq int64)
 }
@@ -58,7 +62,8 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		return nil, err
 	}
 	sqlDB.SetMaxOpenConns(1)
-	db := &DB{sql: sqlDB, now: time.Now}
+	imageRoot, imageErr := defaultToolImageRoot()
+	db := &DB{sql: sqlDB, now: time.Now, toolImageRoot: imageRoot, toolImageErr: imageErr}
 	if err := db.configure(ctx); err != nil {
 		_ = sqlDB.Close()
 		return nil, err

@@ -97,7 +97,9 @@ func (s *Server) browserFrames(w http.ResponseWriter, r *http.Request) {
 			}
 			payload, err := json.Marshal(map[string]any{
 				"data": base64.StdEncoding.EncodeToString(frame.Data), "media_type": frame.MediaType,
-				"width": frame.Width, "height": frame.Height, "at": frame.At.UTC().Format(time.RFC3339Nano),
+				"viewport_width": frame.ViewportWidth, "viewport_height": frame.ViewportHeight,
+				"image_width": frame.ImageWidth, "image_height": frame.ImageHeight,
+				"at": frame.At.UTC().Format(time.RFC3339Nano),
 			})
 			if err != nil {
 				continue

@@ -682,3 +682,16 @@ dialog:not(.sidebar, .inspector)::backdrop { background: rgb(0 0 0 / 28%); }
 .process-audit > summary::-webkit-details-marker { display: none; }
 .process-audit > summary:hover { color: var(--text-2); }
 .process-audit[open] > summary { margin-bottom: 6px; }
+
+.image-cue { flex: none; padding: 0 5px; border-radius: 5px; background: var(--surface-muted); color: var(--text-2); font-style: normal; font-size: 11.5px; }
+.tool-image { display: grid; justify-items: start; gap: 5px; margin: 8px 0; }
+.tool-image-thumb { display: grid; place-items: center; max-width: 280px; max-height: 280px; min-width: 96px; min-height: 42px; padding: 4px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-muted); color: var(--text-3); cursor: zoom-in; }
+.tool-image-thumb:disabled { cursor: wait; }
+.tool-image-thumb img { display: block; max-width: 272px; max-height: 272px; object-fit: contain; border-radius: 6px; }
+.tool-image-loading { display: inline-flex; align-items: center; gap: 6px; padding: 8px; font-size: 12px; }
+.tool-image-meta { color: var(--text-3); font-family: var(--mono); font-size: 11.5px; }
+.tool-image-error { margin: 8px 0; color: var(--red); font-size: 12.5px; }
+.tool-image-overlay { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 28px; background: rgb(0 0 0 / 58%); }
+.tool-image-dialog { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; max-width: min(1180px, 94vw); max-height: 92dvh; padding: 12px; border-radius: 14px; background: var(--bg-pop); box-shadow: var(--shadow-pop); }
+.tool-image-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 180px; font-size: 13px; }
+.tool-image-full { display: block; max-width: calc(94vw - 48px); max-height: calc(92dvh - 70px); object-fit: contain; margin: 0 auto; border-radius: 8px; background: #111; }

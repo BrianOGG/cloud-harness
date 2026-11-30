@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { installRadixTestGlobals } from './radix-test-shims';
@@ -14,6 +15,16 @@ Object.assign(dom.window.HTMLDialogElement.prototype, {
   showModal(this: HTMLDialogElement) { this.open = true; },
   close(this: HTMLDialogElement) { this.open = false; },
 });
+let frameBoxWidth = 900;
+let frameBoxHeight = 560;
+Object.defineProperties(dom.window.HTMLElement.prototype, {
+  clientWidth: { configurable: true, get(this: HTMLElement) { return this.classList.contains('browser-frame') ? frameBoxWidth : 0; } },
+  clientHeight: { configurable: true, get(this: HTMLElement) { return this.classList.contains('browser-frame') ? frameBoxHeight : 0; } },
+});
+Object.defineProperty(dom.window, 'devicePixelRatio', { configurable: true, value: 2 });
+const previewStyles = dom.window.document.createElement('style');
+previewStyles.textContent = readFileSync(new URL('../src/BrowserPreview.css', import.meta.url), 'utf8');
+dom.window.document.head.append(previewStyles);
 const { createRoot } = await import('react-dom/client');
 const { BrowserEntry } = await import('../src/BrowserEntry');
 const root = createRoot(document.getElementById('root')!);
@@ -37,7 +48,7 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 function frames() {
-  const event = 'event: browser.frame\ndata: {"data":"/9j/4AAQSkZJRg==","media_type":"image/jpeg","width":2,"height":1}\n\n';
+  const event = 'event: browser.frame\ndata: {"data":"/9j/4AAQSkZJRg==","media_type":"image/jpeg","viewport_width":1280,"viewport_height":800,"image_width":1280,"image_height":800}\n\n';
   let sent = false;
   return new Response(new ReadableStream({
     start(controller) {
@@ -82,6 +93,18 @@ try {
     await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
     assert.equal(frame(), null);
     assert.match(image()?.src || '', /^data:image\/jpeg;base64,/);
+    assert.equal(image()?.dataset.viewportWidth, '1280');
+    assert.equal(image()?.dataset.viewportHeight, '800');
+    assert.equal(image()?.dataset.imageWidth, '1280');
+    assert.equal(image()?.dataset.imageHeight, '800');
+    assert.equal(image()?.style.width, '640px');
+    assert.equal(image()?.style.height, '400px');
+    assert.equal(window.getComputedStyle(image()!).objectFit, 'contain');
+    frameBoxWidth = 500;
+    frameBoxHeight = 300;
+    await act(async () => { window.dispatchEvent(new Event('resize')); });
+    assert.equal(image()?.style.width, '480px');
+    assert.equal(image()?.style.height, '300px');
     await enter('localhost:4310/start?tab=1');
     assert.deepEqual(posts, ['http://localhost:4310/start?tab=1']);
     assert.equal(document.querySelector('bdi')?.textContent, 'http://localhost:4310');

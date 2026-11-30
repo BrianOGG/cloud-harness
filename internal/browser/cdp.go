@@ -35,6 +35,14 @@ type cdpCallResult struct {
 	err    error
 }
 
+// cdpConnection is the portion of the CDP transport used by the browser
+// runtime. Tests substitute a fake instead of opening a websocket.
+type cdpConnection interface {
+	call(ctx context.Context, sessionID, method string, params any, out any) error
+	closeWithError(err error)
+	Close()
+}
+
 // cdpConn multiplexes flattened browser/target sessions over one DevTools
 // websocket. It is intentionally internal: model-facing tools never see raw CDP.
 type cdpConn struct {

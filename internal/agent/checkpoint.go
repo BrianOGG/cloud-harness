@@ -34,6 +34,7 @@ type snapshot struct {
 	Policy             *security.Policy       `json:"policy,omitempty"`
 	MCPSelected        []string               `json:"mcp_selected,omitempty"`
 	PlanMode           bool                   `json:"plan_mode,omitempty"`
+	GoalID             string                 `json:"goal_id,omitempty"`
 	Hooks              *hooks.Config          `json:"hooks,omitempty"`
 }
 
@@ -95,6 +96,7 @@ func marshalCheckpoint(messages []provider.Message, continuation []domain.Respon
 		snap.Policy = st.policy
 		snap.MCPSelected = st.mcpSelected
 		snap.PlanMode = st.planTools != nil
+		snap.GoalID = st.goalID
 		if st.hooks != nil {
 			snap.Hooks = st.hooks.Config
 		}
