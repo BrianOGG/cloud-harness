@@ -500,6 +500,14 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
+	pausedGoals, err := mgr.PauseGoalsOnStart(ctx)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if pausedGoals > 0 {
+		_, _ = fmt.Fprintf(stderr, "paused %d session goal(s) after server restart\n", pausedGoals)
+	}
 	if *useWorktree {
 		cfg.DBPath = worktreeDBPath(cfg, mgr.Workspace)
 	}
