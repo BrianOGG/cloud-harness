@@ -37,10 +37,10 @@
 .goal-card-body { display: grid; gap: 10px; margin-top: 9px; }
 .goal-card-text { margin: 0; color: var(--text-2); font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .goal-card-reason { margin: -3px 0 0; color: var(--text-3); font-size: 12px; }
-.goal-usage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.goal-usage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 22px; row-gap: 8px; }
 .goal-usage-item { min-width: 0; }
-.goal-usage-line { display: flex; justify-content: space-between; gap: 6px; color: var(--text-3); font-size: 11px; }
-.goal-usage-line strong { color: var(--text-2); font-weight: 500; }
+.goal-usage-line { display: grid; gap: 2px; color: var(--text-3); font-size: 11px; }
+.goal-usage-line strong { min-width: 0; overflow-wrap: anywhere; color: var(--text-2); font-size: 12px; font-weight: 500; line-height: 1.25; }
 .goal-meter { height: 4px; margin-top: 4px; overflow: hidden; border-radius: 2px; background: var(--bg-hover); }
 .goal-meter span { display: block; height: 100%; border-radius: inherit; background: var(--blue); }
 .goal-usage-item[data-warning='true'] .goal-usage-line strong { color: var(--status-wait); }

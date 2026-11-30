@@ -25,6 +25,7 @@ type SessionPreferences struct {
 	ApprovalMode    string
 	ModelID         string
 	ReasoningEffort string
+	WorkMode        string
 	UpdatedAt       time.Time
 }
 

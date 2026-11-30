@@ -16,6 +16,7 @@ dom.window.HTMLElement.prototype.scrollIntoView = function () {};
 const { createRoot } = await import('react-dom/client');
 const { default: App } = await import('../src/App');
 const { GoalCard } = await import('../src/GoalCard');
+const { WorkModeSelector } = await import('../src/WorkModeSelector');
 const { useSessionGoal } = await import('../src/goalUtils');
 const { api } = await import('../src/api');
 api.streamEvents = async (_id, _after, _cb, signal) => { if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true })); };
@@ -76,6 +77,13 @@ try {
     (document.activeElement || menu).dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     await flush();
     assert.ok(container.querySelector('.goal-editor'), 'goal editor opens');
+    assert.equal(requests.some((item) => item.method === 'PUT' && item.path.endsWith('/preferences') && item.body?.work_mode === 'goal'), false, 'goal is not persisted as work_mode');
+    await click(textButton('取消', container));
+    assert.equal(container.querySelector('.goal-editor'), null, 'cancel closes the goal editor');
+    assert.ok(container.querySelector('button[aria-label="工作模式：普通"]'), 'cancel restores the persisted normal mode');
+    await click(container.querySelector('button[aria-label="工作模式：普通"]'));
+    await click([...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((item) => item.textContent?.includes('目标')));
+    assert.ok(container.querySelector('.goal-editor'), 'goal editor reopens');
     await act(async () => { container.querySelector('.goal-editor')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     await flush();
     assert.match(container.querySelector('.goal-editor')!.textContent!, /请填写目标/);
@@ -151,6 +159,18 @@ try {
     assert.match(dialog.textContent!, /清除目标/);
     await click(textButton('确认清除', dialog));
     assert.deepEqual(calls.at(-1), ['clear', 'ses_a']);
+  });
+
+  await test('persisted plan is disabled with the goal conflict reason', async () => {
+    await mount(<WorkModeSelector value="plan" onChange={() => {}} planDisabledReason="目标进行中，不能进入计划模式；请先暂停目标" />);
+    const trigger = container.querySelector<HTMLButtonElement>('.work-mode-chip')!;
+    assert.equal(trigger.disabled, false, 'the selector stays operable so the user can leave plan mode');
+    assert.equal(trigger.title, '目标进行中，不能进入计划模式；请先暂停目标');
+    assert.equal(trigger.getAttribute('aria-label'), '工作模式：计划');
+    await click(trigger);
+    const planItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((item) => item.textContent?.includes('计划'))!;
+    assert.equal(planItem.disabled, true);
+    assert.match(planItem.textContent!, /目标进行中，不能进入计划模式；请先暂停目标/);
   });
 
   await test('polling stops for terminal goals and is cleaned up when the session changes', async () => {
