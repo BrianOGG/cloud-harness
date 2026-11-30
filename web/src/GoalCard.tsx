@@ -158,7 +158,7 @@ export function GoalCard({ goal, runs, error, onRefresh, onOpenRun, onNewGoal }:
         {(open || goal.status === 'complete') && <Button type="button" size="small" onClick={() => setDialog('clear')}>清除目标</Button>}
         {(goal.status === 'complete' || goal.status === 'cleared') && <Button type="button" size="small" variant="primary" onClick={onNewGoal}>新目标</Button>}
         {goal.last_run_id && <Button type="button" size="small" variant="ghost" onClick={() => onOpenRun(goal.last_run_id)}>查看最近运行</Button>}
-        {open && <p className="goal-card-note">暂停不会停止正在运行的目标回合；普通停止按钮仍可结束当前运行。</p>}
+        {(goal.status === 'active' || goal.status === 'waiting') && <p className="goal-card-note">暂停不会停止正在运行的目标回合；普通停止按钮仍可结束当前运行。</p>}
       </div>
     </div>}
     <GoalDialog goal={goal} mode={dialog} onClose={() => setDialog(null)} onSaved={() => onRefresh()} />

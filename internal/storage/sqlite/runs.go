@@ -29,7 +29,12 @@ func (db *DB) ListSessions(ctx context.Context) ([]storage.SessionSummary, error
 		SELECT s.id, s.created_at, s.updated_at, s.workspace_path, COALESCE(w.path, ''), COUNT(r.id), latest.status, latest.created_at,
 		       COALESCE((SELECT substr(m.content, 1, 80) FROM messages m
 		                 WHERE m.session_id = s.id AND m.kind = 'input'
-		                 ORDER BY m.created_at, m.id LIMIT 1), '')
+		                   AND NOT EXISTS (SELECT 1 FROM goal_runs gr
+		                                   WHERE gr.run_id = m.run_id AND gr.trigger IN ('start', 'continue', 'wrap_up'))
+		                 ORDER BY m.created_at, m.id LIMIT 1),
+		                (SELECT substr(g.objective, 1, 80) FROM session_goals g
+		                 WHERE g.session_id = s.id
+		                 ORDER BY g.created_at, g.id LIMIT 1), '')
 		FROM sessions s
 		LEFT JOIN session_worktrees w ON w.session_id = s.id
 		LEFT JOIN runs r ON r.session_id = s.id
