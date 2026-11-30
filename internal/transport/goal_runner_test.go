@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -567,5 +568,47 @@ func TestGoalRunnerFailedRunBlocksGoal(t *testing.T) {
 	goalTick(t, fx)
 	if len(goalRuns(t, fx.db, fx.ses.ID)) != before {
 		t.Fatal("blocked goal started work")
+	}
+}
+
+func TestGoalRunnerUsesSessionWorkspaceRoot(t *testing.T) {
+	mock := &provider.Mock{Responses: []domain.ModelResponse{
+		toolResponse("read_marker", "read_file", `{"path":"marker.txt"}`),
+		updateGoalToolCall("goal_complete", "complete", "criterion: evidence is recorded; evidence: marker read", ""),
+		textResponse("done"),
+	}}
+	fx := newGoalRunnerFixture(t, mock)
+	ctx := context.Background()
+	chosen := t.TempDir()
+	if err := os.WriteFile(filepath.Join(chosen, "marker.txt"), []byte("session-workspace-marker"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ses, err := fx.mgr.CreateSessionInWorkspace(ctx, chosen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	createRunnerGoal(t, fx.db, ses.ID, 20)
+
+	goalTick(t, fx)
+	runs := goalRuns(t, fx.db, ses.ID)
+	if len(runs) != 1 {
+		t.Fatalf("links = %+v", runs)
+	}
+	run := waitTerminalRun(t, fx.db, runs[0].RunID)
+	if run.Status != domain.RunCompleted || filepath.Clean(run.WorkspacePath) != filepath.Clean(chosen) {
+		t.Fatalf("goal run did not use the session workspace: status=%s workspace=%q want %q", run.Status, run.WorkspacePath, chosen)
+	}
+	seen := false
+	for _, req := range mock.Requests {
+		for _, msg := range req.Messages {
+			seen = seen || strings.Contains(msg.Content, "session-workspace-marker")
+		}
+	}
+	if !seen {
+		t.Fatal("read_file in the goal turn did not resolve inside the session workspace")
+	}
+	goalTick(t, fx)
+	if goal := currentGoal(t, fx.db, ses.ID); goal.Status != storage.GoalStatusComplete {
+		t.Fatalf("goal = %+v", goal)
 	}
 }

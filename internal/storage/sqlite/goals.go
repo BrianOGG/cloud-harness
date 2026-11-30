@@ -470,7 +470,7 @@ func (db *DB) ApplyGoalRunOutcome(ctx context.Context, patch storage.GoalRunOutc
 	if gr.Accounted {
 		return storage.GoalRunAccounting{Goal: goal, Run: gr, Applied: false}, nil
 	}
-	run, err := scanRun(tx.QueryRowContext(ctx, `SELECT id, parent_run_id, session_id, turn_id, workspace_id, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, plan_mode, plan_source_run_id, worktree_state FROM runs WHERE id=?`, patch.RunID), patch.RunID)
+	run, err := scanRun(tx.QueryRowContext(ctx, `SELECT id, parent_run_id, session_id, turn_id, workspace_id, workspace_path, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, plan_mode, plan_source_run_id, worktree_state FROM runs WHERE id=?`, patch.RunID), patch.RunID)
 	if err != nil {
 		return storage.GoalRunAccounting{}, err
 	}
