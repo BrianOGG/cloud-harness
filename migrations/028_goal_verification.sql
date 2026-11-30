@@ -1,0 +1,6 @@
+ALTER TABLE goal_runs ADD COLUMN report_evidence TEXT NOT NULL DEFAULT '';
+ALTER TABLE goal_runs ADD COLUMN verdict TEXT NOT NULL DEFAULT '';
+ALTER TABLE goal_runs ADD COLUMN verdict_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE goal_runs ADD COLUMN verdict_missing TEXT NOT NULL DEFAULT '';
+ALTER TABLE goal_runs ADD COLUMN verifier_model TEXT NOT NULL DEFAULT '';
+ALTER TABLE goal_runs ADD COLUMN verifier_tokens INTEGER NOT NULL DEFAULT 0;

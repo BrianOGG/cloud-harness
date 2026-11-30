@@ -335,7 +335,7 @@ The stream carries two kinds of event:
 
 | Kind | `id:` line | Stored | Examples |
 | --- | --- | --- | --- |
-| Persisted event | the event's sequence number | yes | `run.created`, `model.completed`, `tool.batch`, `goal.turn`, `goal.report`, `run.completed` |
+| Persisted event | the event's sequence number | yes | `run.created`, `model.completed`, `tool.batch`, `goal.turn`, `goal.report`, `goal.verdict`, `run.completed` |
 | Live text | none | no | `stream.delta`, `stream.reset` |
 
 **Persisted events** are the record of what the run did. Send the last `id`
@@ -1202,7 +1202,7 @@ inclusive bounds:
 
 Usage and diagnosis fields (`turns_used`, `seconds_used`, `tokens_used`,
 `blocker_streak`, `last_blocker`, `last_run_id`, and `last_verdict`) are
-read-only through this API and are for the later runner. `version` is the
+read-only through this API and are maintained by the goal runner. `version` is the
 optimistic-concurrency token described below. Times are UTC RFC 3339 strings.
 
 | Status | Meaning |
@@ -1254,9 +1254,38 @@ approval/answer API and the run resumes, the runner returns the goal to
 goal with `pause_reason:"user_stop"`. A failed run accounts it and blocks the
 goal with the failure in `last_blocker`.
 
-A completed autonomous turn can record a model report. Completion is accepted
-through the backend `acceptGoalCompletion` seam only when the model supplied a
-non-empty evidence summary. A blocked report is normalized (trimmed,
+A completed autonomous turn can record a model report. A completion claim is
+never accepted directly. The runner first stores a verification reservation on
+that goal run, then makes one independent model call in a fresh context. The
+verifier receives the objective, success criteria, structured evidence, summary,
+and bounded excerpts of the run's tool results and final answer. Those inputs
+are explicitly wrapped as data, not instructions. The verifier has no tools and
+receives no prior conversation. When a run has read sensitive data, verification
+stays on that run's own model rather than widening the data to a separate
+consultation backend. Its verdict is stored before goal state is applied; a repeated tick, restart, or version conflict reuses the stored verdict
+instead of calling the verifier again. If verification is interrupted, the
+stored reservation fails closed as `not_met` rather than making a second call.
+
+The verifier must return strict JSON shaped as
+`{"verdict":"met"|"not_met"|"impossible","reason":"...","missing":["..."]}`.
+Malformed JSON, an invalid verdict, or a provider error is treated as `not_met`;
+verification errors can never complete a goal. Verdicts map to goal state as
+follows:
+
+| Verdict | Goal state | Stored feedback |
+| --- | --- | --- |
+| `met` | `complete` | `last_verdict` contains the verifier reason. |
+| `not_met` | normally `active`; a wrap-up turn stays `budget_limited` | `last_verdict` contains the reason and missing items, and the next continuation prompt includes that feedback as data. It is not a blocker and does not change `blocker_streak`. |
+| `impossible` | `blocked` | `last_blocker` and `last_verdict` contain the reason. |
+
+If verifier token usage pushes the goal to a configured cap, the normal
+`budget_limited` and single-wrap-up rules apply. Verification tokens are charged
+atomically with the stored verdict, are included in the run budget and therefore
+in goal `tokens_used`, and are also exposed on the run's `goal.verdict` event.
+The event payload contains `goal_id`, `verdict`, `reason`, `missing`,
+`verifier_tokens`, and `model`.
+
+A blocked report is normalized (trimmed,
 lower-cased, whitespace-collapsed). Repeating the same blocker on three
 consecutive goal turns sets `blocked`; a different blocker restarts the streak
 at one, and a clean completed turn resets it to zero. An empty response with
@@ -1270,8 +1299,16 @@ Plan runs are never linked to or driven by a goal. Child runs are never linked.
 Goal-linked root runs offer two additional read-only/no-side-effect model
 tools. `get_goal` returns objective, criteria, status, limits, usage,
 remaining budget, and blocker streak. `update_goal` accepts only
-`{status:"complete"|"blocked", summary, blocker?}`; `complete` requires the
-evidence summary and `blocked` requires a blocker. The model cannot pause,
+`{status:"complete"|"blocked", summary, blocker?, evidence?}`. `blocked`
+requires a blocker. `complete` requires `evidence`: a non-empty list of
+`{"criterion":"...","evidence":"..."}` items. Every item must have non-blank
+`criterion` and `evidence` text. Success criteria are interpreted line by line;
+bullets and simple numeric prefixes are ignored. Each non-empty criterion line
+must be covered by an item whose normalized criterion text contains the complete
+normalized criterion line. This deliberately simple deterministic rule is
+checked before any verification call. An empty list, a blank field, or an
+uncovered criterion is a tool error that tells the model what is missing, so it
+can retry during the same run; the goal remains active. The model cannot pause,
 resume, activate, or change limits; unknown fields and other statuses are tool
 errors. The tool only records a report for that run, emitted as `goal.report`;
 the runner applies it only if the run completes. Non-goal runs, plan runs, and
@@ -1289,8 +1326,12 @@ completion audit.
 Returns the current goal's linked runs as a JSON array ordered by `seq`. Each
 entry contains `run_id`, `goal_id`, `session_id`, `seq`, `trigger`,
 `goal_version`, `objective_hash`, `accounted`, `outcome`, optional model report
-fields, and `created_at`. `outcome` is empty while the run is open or reserved
-and is the terminal run status after accounting. This endpoint shares the
+fields, and `created_at`. Report fields include `report_evidence`, the stored
+structured evidence list. Verification fields are `verdict`, `verdict_reason`,
+`verdict_missing`, `verifier_model`, and `verifier_tokens`; `verdict` is empty
+before verification and one of `met`, `not_met`, or `impossible` after it.
+`outcome` is empty while the run is open or reserved and is the terminal run
+status after accounting. This endpoint shares the
 session goal lookup semantics of GET: after completion it lists the latest
 terminal goal's links.
 
