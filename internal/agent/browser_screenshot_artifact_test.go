@@ -37,6 +37,9 @@ func (f *screenshotArtifactBrowser) SubscribeFrames(context.Context) (<-chan bro
 	close(ch)
 	return ch, nil
 }
+func (f *screenshotArtifactBrowser) DispatchInput(context.Context, []browser.InputEvent) error {
+	return nil
+}
 func (f *screenshotArtifactBrowser) Status(context.Context) (browser.Status, error) {
 	return browser.Status{Ready: true, URL: f.url, Title: "fixture"}, nil
 }

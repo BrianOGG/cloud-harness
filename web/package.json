@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint src",
-    "test": "tsx scripts/test-sse.ts && tsx scripts/test-sse-http.ts && tsx scripts/test-events.ts && tsx scripts/test-timeline.ts && tsx scripts/test-observability.ts && tsx scripts/test-proxy.ts && tsx scripts/test-session-history.ts && tsx scripts/test-session-history-http.ts && npm run test:session-restore && npm run test:chat-preferences && npm run test:transcript && npm run test:approval-mode && npm run test:select && npm run test:model-config && npm run test:composer-controls && npm run test:skills && npm run test:run-changes && npm run test:browser-preview && npm run test:tool-images && npm run test:session-workspace && npm run test:workspace-picker && npm run test:periodic-tasks",
+    "test": "tsx scripts/test-sse.ts && tsx scripts/test-sse-http.ts && tsx scripts/test-events.ts && tsx scripts/test-timeline.ts && tsx scripts/test-observability.ts && tsx scripts/test-proxy.ts && tsx scripts/test-session-history.ts && tsx scripts/test-session-history-http.ts && npm run test:session-restore && npm run test:chat-preferences && npm run test:transcript && npm run test:approval-mode && npm run test:select && npm run test:model-config && npm run test:composer-controls && npm run test:skills && npm run test:run-changes && npm run test:browser-input && npm run test:browser-preview && npm run test:tool-images && npm run test:session-workspace && npm run test:workspace-picker && npm run test:periodic-tasks",
     "test:periodic-tasks": "tsx --tsconfig tsconfig.app.json scripts/test-periodic-tasks.tsx",
     "test:sse-http": "tsx scripts/test-sse-http.ts",
     "test:session-history": "tsx scripts/test-session-history.ts",
@@ -26,7 +26,8 @@
     "test:composer-controls": "tsx --tsconfig tsconfig.app.json scripts/test-composer-controls.tsx",
     "test:browser-preview": "tsx --tsconfig tsconfig.app.json scripts/test-browser-preview.tsx",
     "test:tool-images": "tsx --tsconfig tsconfig.app.json scripts/test-tool-images.tsx",
-    "test:select": "tsx --tsconfig tsconfig.app.json scripts/test-select.tsx"
+    "test:select": "tsx --tsconfig tsconfig.app.json scripts/test-select.tsx",
+    "test:browser-input": "tsx --tsconfig tsconfig.app.json scripts/test-browser-input.ts"
   },
   "dependencies": {
     "@radix-ui/react-radio-group": "1.3.8",

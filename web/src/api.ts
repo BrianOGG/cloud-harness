@@ -1,6 +1,7 @@
 // Same-origin API client. Requests carry the optional bearer token used by serve.
 
 import { EventStreamDecoder, parseEventStream } from './sse';
+import type { BrowserInputEvent } from './browserInput';
 import type { MCPInput } from './mcpDraft';
 import type { SkillSummary } from './skills';
 import type { HarnessEvent } from './sse';
@@ -75,7 +76,8 @@ export interface RunView {
   message?: string;
 }
 
-export interface BrowserStatus { enabled: boolean; available: boolean; active: boolean; starting?: boolean; ready: boolean; url?: string; title?: string; error?: string; }
+export interface BrowserControlState { owner: 'agent' | 'user' | string; control_token?: string; expires_at?: string; }
+export interface BrowserStatus { enabled: boolean; available: boolean; active: boolean; starting?: boolean; ready: boolean; url?: string; title?: string; error?: string; control?: BrowserControlState; }
 export interface BrowserPage { url: string; title: string; ok: boolean; }
 
 export interface SessionView {
@@ -328,7 +330,11 @@ export const api = {
   syncMessages: (sessionId: string, cursor: string, signal: AbortSignal) =>
     req<MessageSyncPage | SessionMessagesPage>(`/v1/sessions/${encodeURIComponent(sessionId)}/messages?sync=${encodeURIComponent(cursor)}&limit=200`, { signal }),
   browserStatus: (sessionId: string) => req<BrowserStatus>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser`),
-  browserNavigate: (sessionId: string, url: string) => req<BrowserPage>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/navigate`, { method: 'POST', body: JSON.stringify({ url }) }),
+  browserNavigate: (sessionId: string, url: string, controlToken?: string) => req<BrowserPage>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/navigate`, { method: 'POST', body: JSON.stringify({ url, control_token: controlToken || undefined }) }),
+  browserControlAcquire: (sessionId: string) => req<BrowserControlState>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/control/acquire`, { method: 'POST' }),
+  browserControlHeartbeat: (sessionId: string, controlToken: string) => req<BrowserControlState>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/control/heartbeat`, { method: 'POST', body: JSON.stringify({ control_token: controlToken }) }),
+  browserControlRelease: (sessionId: string, controlToken: string) => req<BrowserControlState>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/control/release`, { method: 'POST', body: JSON.stringify({ control_token: controlToken }) }),
+  browserInput: (sessionId: string, controlToken: string, events: BrowserInputEvent[]) => req<{ accepted: number }>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/input`, { method: 'POST', body: JSON.stringify({ control_token: controlToken, events }) }),
   listRuns: (sessionId: string) => req<RunView[]>(`/v1/sessions/${encodeURIComponent(sessionId)}/runs`),
   createRun: (sessionId: string, message: string, options?: { model_id?: string; approval_mode?: string; reasoning_effort?: ReasoningEffort; skill?: string; mcp_context?: MCPInput[]; plan?: boolean; plan_run_id?: string; files?: string[]; image_ids?: string[] }) =>
     req<RunView>(`/v1/sessions/${encodeURIComponent(sessionId)}/runs?wait=0`, {

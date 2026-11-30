@@ -178,3 +178,74 @@ func TestScreencastFrameDropsInvalidImage(t *testing.T) {
 	}
 	conn.waitForCall(t, "Page.screencastFrameAck")
 }
+
+func TestDispatchInputUsesOnlyWhitelistedCDPInputCommands(t *testing.T) {
+	conn := &fakeCDPConnection{}
+	rt := newScreencastTestRuntime(conn)
+	events := []InputEvent{
+		{Type: InputMouseMove, X: 10.5, Y: 20, Button: "none", Buttons: 1, Modifiers: 8},
+		{Type: InputMouseDown, X: 10.5, Y: 20, Button: "left", Buttons: 1, ClickCount: 2, Modifiers: 8},
+		{Type: InputWheel, X: 100, Y: 120, DeltaX: -12.5, DeltaY: 240, Modifiers: 2},
+		{Type: InputKeyDown, Key: "a", Code: "KeyA"},
+		{Type: InputKeyUp, Key: "Enter", Code: "Enter"},
+		{Type: InputText, Text: "你好"},
+	}
+	if err := rt.DispatchInput(context.Background(), events); err != nil {
+		t.Fatal(err)
+	}
+	conn.mu.Lock()
+	calls := append([]fakeCDPCall(nil), conn.calls...)
+	conn.mu.Unlock()
+	if len(calls) != len(events) {
+		t.Fatalf("CDP calls = %d, want %d: %#v", len(calls), len(events), calls)
+	}
+	for i, method := range []string{
+		"Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchMouseEvent",
+		"Input.dispatchKeyEvent", "Input.dispatchKeyEvent", "Input.insertText",
+	} {
+		if calls[i].method != method || calls[i].sessionID != "page-session" {
+			t.Fatalf("call %d = %s session %q", i, calls[i].method, calls[i].sessionID)
+		}
+	}
+	move := calls[0].params.(map[string]any)
+	if move["type"] != "mouseMoved" || move["x"] != 10.5 || move["y"] != 20.0 || move["button"] != "none" || move["buttons"] != 1 || move["modifiers"] != 8 {
+		t.Fatalf("mouse move params = %#v", move)
+	}
+	down := calls[1].params.(map[string]any)
+	if down["type"] != "mousePressed" || down["clickCount"] != 2 || down["button"] != "left" {
+		t.Fatalf("mouse down params = %#v", down)
+	}
+	wheel := calls[2].params.(map[string]any)
+	if wheel["type"] != "mouseWheel" || wheel["deltaX"] != -12.5 || wheel["deltaY"] != 240.0 {
+		t.Fatalf("wheel deltas were not dispatched exactly: %#v", wheel)
+	}
+	keyDown := calls[3].params.(map[string]any)
+	if keyDown["type"] != "rawKeyDown" || keyDown["key"] != "a" || keyDown["code"] != "KeyA" || keyDown["windowsVirtualKeyCode"] != 65 {
+		t.Fatalf("key down params = %#v", keyDown)
+	}
+	keyUp := calls[4].params.(map[string]any)
+	if keyUp["type"] != "keyUp" || keyUp["key"] != "Enter" || keyUp["windowsVirtualKeyCode"] != 13 {
+		t.Fatalf("key up params = %#v", keyUp)
+	}
+	text := calls[5].params.(map[string]any)
+	if len(text) != 1 || text["text"] != "你好" {
+		t.Fatalf("insertText params = %#v", text)
+	}
+}
+
+func TestDispatchInputValidatesWholeBatchBeforeSending(t *testing.T) {
+	conn := &fakeCDPConnection{}
+	rt := newScreencastTestRuntime(conn)
+	err := rt.DispatchInput(context.Background(), []InputEvent{
+		{Type: InputMouseMove, X: 1, Y: 1, Button: "none"},
+		{Type: InputMouseMove, X: browserViewportWidth + 1, Y: 1, Button: "none"},
+	})
+	if err == nil {
+		t.Fatal("accepted invalid coordinates")
+	}
+	conn.mu.Lock()
+	defer conn.mu.Unlock()
+	if len(conn.calls) != 0 {
+		t.Fatalf("invalid batch was partially dispatched: %#v", conn.calls)
+	}
+}
