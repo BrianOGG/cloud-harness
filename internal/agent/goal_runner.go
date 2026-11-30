@@ -414,8 +414,8 @@ func goalContinuationPrompt(goal storage.Goal, trigger string, objectiveUpdated 
 - Inspect the current workspace and other authoritative state before relying on memory or earlier conversation.
 - Make concrete progress. Restating status or writing an unexecuted plan is not progress.
 - Before reporting completion, derive the concrete requirements from the objective and success criteria, look for authoritative current evidence for each one, and treat missing or weak evidence as incomplete.
-- If you are blocked, continue only while a useful safe action remains. Report blocked only when the same genuine blocker has repeated on at least three consecutive goal turns; equivalent blockers count as the same blocker even if worded differently.
-- Use get_goal to inspect the goal. Call update_goal with complete only when every requirement is proven complete; the summary must list each success criterion and its evidence. Call update_goal with blocked only when the three-turn blocker audit is satisfied and include the blocker.
+- If a genuine blocker stops all useful safe progress in this turn, call update_goal with blocked and describe the blocker in the same words each time it recurs. One report does not stop the goal: the system marks it blocked only after the same blocker is reported on three consecutive goal turns. Do not report blocked merely because the work is hard, slow, or incomplete.
+- Use get_goal to inspect the goal. Call update_goal with complete only when every requirement is proven complete; the summary must list each success criterion and its evidence. Call update_goal with blocked only for a genuine blocker as described above, and include the blocker.
 - You cannot pause or resume the goal and cannot change its limits. Approval waits are for the user; never approve or answer them yourself.
 `)
 	return b.String()
