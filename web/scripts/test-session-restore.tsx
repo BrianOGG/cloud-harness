@@ -85,6 +85,19 @@ async function enter(selector: string, value: string) {
 }
 
 try {
+  await test('restored completed history renders the durable final reply exactly once', async () => {
+    await reset();
+    localStorage.setItem(key, id);
+    await mount();
+    const count = () => (container.textContent || '').split(message.content).length - 1;
+    assert.equal(container.querySelectorAll('.turn-final').length, 1);
+    assert.equal(count(), 1);
+    await click('.work-toggle');
+    assert.equal(count(), 1, 'expanding the restored process must not duplicate the final reply');
+    assert.equal(container.querySelector('.turn-process [data-message-id="msg_saved"]'), null);
+    await unmount();
+  });
+
   await test('sessions distinguish first load, failure, retry, stored title search and selected route', async t => {
     await reset();
     const list = t.mock.method(api, 'listSessions', () => new Promise(() => {}));

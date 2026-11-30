@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { api, parseEventStream } from '../src/api';
 import type { HarnessEvent } from '../src/api';
 import { dayGroup } from '../src/format';
-import { buildWork, deltaText, liveText, mergeEvents } from '../src/timeline';
+import { buildWork, deltaText, mergeEvents, messageResponseId, prepareLiveReconnect, responseMessageId, updateLiveReply } from '../src/timeline';
 
 // The event log of a run that waits for approval, runs two tools, delegates a child, and answers.
 const log = parseEventStream([
@@ -85,28 +85,42 @@ assert.equal(request?.headers.has('Authorization'), false);
 assert.deepEqual(seen.map((event) => `${event.seq}:${event.type}`), ['3:run.resumed', '0:stream.delta', '0:stream.delta', '4:run.completed']);
 assert.equal(seen.filter((event) => event.seq === 0).map((event) => deltaText(event.data)).join(''), 'hello');
 
-// Live text follows one response: deltas append, a reset or a response that
-// ends in a tool call starts over, and stored events otherwise leave it alone.
-const wire: HarnessEvent[] = [
-  { seq: 1, type: 'run.created', data: '{}' },
-  { seq: 0, type: 'stream.delta', data: '{"text":"Hel"}' },
-  { seq: 0, type: 'stream.delta', data: '{"text":"lo"}' },
-  { seq: 0, type: 'stream.reset', data: 'null' },
-  { seq: 0, type: 'stream.delta', data: '{"text":"Let me look. "}' },
-  { seq: 2, type: 'model.completed', data: '{"action":"TOOLS"}' },
-  { seq: 3, type: 'tool.batch', data: '{}' },
-  { seq: 0, type: 'stream.delta', data: '{"text":"Hi 世界"}' },
-  { seq: 4, type: 'model.completed', data: '{"action":"ANSWER"}' },
-  { seq: 5, type: 'run.completed', data: '{}' },
-];
-const shown: string[] = [];
-wire.reduce((text, event) => {
-  const next = liveText(text, event);
-  shown.push(next);
-  return next;
-}, '');
-assert.deepEqual(shown, ['', 'Hel', 'Hello', '', 'Let me look. ', '', '', 'Hi 世界', 'Hi 世界', 'Hi 世界']);
-// A reconnect resends the response so far as one delta; the caller starts from empty.
-assert.equal(liveText('', { seq: 0, type: 'stream.delta', data: '{"text":"Hello wor"}' }), 'Hello wor');
+// Live reply segments: deltas append in place, completion keeps the segment on
+// screen for durable-message reconciliation, and only uncommitted text resets.
+const delta = (text: string): HarnessEvent => ({ seq: 0, type: 'stream.delta', data: JSON.stringify({ text }) });
+const completed = (action: string, responseId: string): HarnessEvent => ({ seq: 2, type: 'model.completed', data: JSON.stringify({ action, response_id: responseId }) });
+let reply = updateLiveReply(undefined, delta('Hel'));
+reply = updateLiveReply(reply, delta('lo'));
+assert.deepEqual(reply?.segments.map((segment) => [segment.key, segment.text, segment.state]), [['live-0', 'Hello', 'streaming']]);
+
+reply = updateLiveReply(reply, completed('EXECUTE', 'rsp_first'));
+assert.deepEqual(reply?.segments.map((segment) => [segment.text, segment.state, segment.responseId, segment.action]), [
+  ['Hello', 'awaiting-commit', 'rsp_first', 'EXECUTE'],
+]);
+reply = updateLiveReply(reply, delta('下一 response'));
+assert.deepEqual(reply?.segments.map((segment) => [segment.key, segment.state]), [['live-0', 'awaiting-commit'], ['live-1', 'streaming']], 'the next delta starts a new segment after a non-ANSWER completion');
+
+reply = updateLiveReply(reply, { seq: 0, type: 'stream.reset', data: 'null' });
+assert.deepEqual(reply?.segments.map((segment) => segment.text), ['Hello'], 'reset removes only the uncommitted streaming segment');
+reply = updateLiveReply(reply, delta('最终'));
+reply = updateLiveReply(reply, completed('ANSWER', 'rsp_final'));
+assert.deepEqual(reply?.segments.at(-1), { key: 'live-2', text: '最终', state: 'awaiting-commit', responseId: 'rsp_final', action: 'ANSWER' }, 'ANSWER completion is final-capable and remains visible');
+const beforeTerminal = reply;
+reply = updateLiveReply(reply, { seq: 3, type: 'run.completed', data: '{}' });
+assert.equal(reply, beforeTerminal, 'terminal completion never blanks an awaiting segment');
+
+reply = updateLiveReply(reply, delta('不会被保存'));
+reply = updateLiveReply(reply, { seq: 4, type: 'run.failed', data: '{}' });
+assert.deepEqual(reply?.segments.map((segment) => segment.text), ['Hello', '最终'], 'provider failure removes only the uncommitted segment');
+
+assert.equal(responseMessageId('rsp_123'), 'msg_response_rsp_123');
+assert.equal(messageResponseId('msg_response_rsp_123'), 'rsp_123');
+assert.equal(messageResponseId('msg_answer_run_1'), '');
+
+let reconnect = updateLiveReply(undefined, delta('Hello'));
+reconnect = updateLiveReply(reconnect, delta(' world'));
+reconnect = prepareLiveReconnect(reconnect);
+reconnect = updateLiveReply(reconnect, delta('Hello world!'));
+assert.deepEqual(reconnect?.segments, [{ key: 'live-0', text: 'Hello world!', state: 'streaming', restart: undefined }], 'a reconnect replaces the replayed response-so-far without changing segment identity');
 
 console.log('work timeline, event merge, session groups, and live event stream: ok');
