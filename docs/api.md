@@ -80,6 +80,14 @@ a cross-site request or DNS rebinding.
 }
 ```
 
+## Session browser
+
+The built-in web preview uses the same session-scoped Chromium runtime as the agent. All routes use the normal `/v1` bearer authentication and request checks.
+
+- `GET /v1/sessions/{id}/browser` returns `{enabled, available, active, starting, ready, url, title, error}`. It does not start Chromium. When `available` is false the host needs Chromium/Chrome installed or `CLOUD_HARNESS_CHROMIUM`/`browser.binary` configured.
+- `POST /v1/sessions/{id}/browser/navigate` accepts JSON `{"url":"https://example.test"}` from the operator and drives the same browser. It returns `{ok,url,title}`. The address validation is the same as `browser_navigate`.
+- `GET /v1/sessions/{id}/browser/frames` is a live SSE stream of `browser.frame` events. Each event data object contains base64 JPEG `data`, `media_type`, dimensions, and `at`. These events deliberately have no SSE id and are never written to SQLite; reconnecting clients receive future frames, not a replay. Frame writes use the same per-write deadline model as run event streams.
+
 ## Timeouts and shutdown
 
 `serve` allows 10 seconds to read request headers, 30 seconds to read a whole

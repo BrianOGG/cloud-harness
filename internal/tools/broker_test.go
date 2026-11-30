@@ -77,6 +77,40 @@ func TestBrokerDenyAndBudgetDoNotExecute(t *testing.T) {
 	}
 }
 
+func TestBrokerChildRunDoesNotUseSessionBrowserGrant(t *testing.T) {
+	for _, tool := range []string{BrowserNavigateName, BrowserScreenshotName} {
+		t.Run(tool, func(t *testing.T) {
+			charge := &memCharge{b: domain.Budget{MaxToolCalls: 2}}
+			grant := domain.Grant{SessionID: "ses", Tool: tool, Op: "call", ResourceScope: "https://example.com", State: "active"}
+			b := NewBroker(charge, memGrants{grants: []domain.Grant{grant}})
+			calls := 0
+			b.Register(Spec{
+				Name: tool, SideEffectClass: "reversible",
+				ExtractResources: func(json.RawMessage) ([]string, error) { return []string{"https://example.com"}, nil },
+				Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+					calls++
+					return json.RawMessage(`{"ok":true}`), nil
+				},
+			})
+			child, err := b.Invoke(context.Background(), Request{
+				RunID: "run_child", SessionID: "ses", ChildRun: true, Tool: tool, Args: json.RawMessage(`{}`),
+			})
+			if err != nil || child.OK || child.Dispatched || child.Error == nil || child.Error.Code != domain.CodeAuthDenied {
+				t.Fatalf("child browser invocation = %+v, err = %v", child, err)
+			}
+			root, err := b.Invoke(context.Background(), Request{
+				RunID: "run_root", SessionID: "ses", Tool: tool, Args: json.RawMessage(`{}`),
+			})
+			if err != nil || !root.OK || !root.Dispatched || calls != 1 {
+				t.Fatalf("root browser invocation = %+v, calls = %d, err = %v", root, calls, err)
+			}
+			if charge.b.UsedToolCalls != 1 {
+				t.Fatalf("used tool calls = %d, want only the root dispatch", charge.b.UsedToolCalls)
+			}
+		})
+	}
+}
+
 type stubMCP struct{}
 
 func (stubMCP) Protocol() string    { return "mcp" }

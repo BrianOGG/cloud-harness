@@ -42,6 +42,8 @@ glob 或未知字段有误时，run 启动失败，错误指出文件路径和�
 | `path_glob` | 否 | 目标路径模式；相对模式以执行工作区为根，绝对模式匹配绝对路径。 |
 | `command_prefix` | 否 | 命令或脚本前缀，`tool` 须为 `*` 或命令工具：`run_command`、`execute_program`、`shell`、`bash`、`exec_command`。当前 `execute_program` 的命令内容是 `script` 参数。 |
 | `effect` | 是 | `allow`、`ask`、`deny` 之一，区分大小写。 |
+| `origin` | 否 | 浏览器工具的精确源，例如 `https://example.com` 或 `http://localhost:3000`；不得包含凭据、路径、查询或 fragment。 |
+| `origin_glob` | 否 | 浏览器源通配；`*`/`?` 不跨 DNS label，完整 label `**` 匹配零个或多个 label。不能与 `origin` 同用。 |
 
 同一条规则中的选择条件必须同时满足。路径分隔符使用 `/`；`*`、`?`、`[abc]`
 遵循标准库 `path.Match` 语义，不跨目录。独立路径段 `**` 匹配零个或多个目录，
@@ -65,6 +67,11 @@ shell 管道、重定向及通配符展开；其他模式仍要求既有命令�
 相对路径越界不放宽。所有危险命令仍经过资源限制和控制文件隐藏沙箱，沙箱不可用时不启动。
 文件工具的工作区边界保持不变：`write_file`/`edit_file` 不能借此写工作区外文件。
 人工批准后若资源仍无法解析，该调用返回 `auth_denied`，回合把结果交给模型继续处理。
+
+
+## 浏览器源审批
+
+`browser_navigate` 和 `browser_screenshot` 使用 `origin`/`origin_glob` 选择器；URL 不会塞进 `path_glob`。审批后的源 Grant 属于当前 Cloud Harness session，并覆盖该源上的导航与截图，但不会授予子任务。四种模式语义为：`ask` 对新源询问；`safe` 不自动允许导航或截图，只接受已有源 Grant；`workspace-write` 只自动允许字面 loopback（`localhost`、`127.0.0.1`、`[::1]`）上的浏览器访问，不通过 DNS 判断，`localhost.attacker.test` 和重绑定域名不符合；`full-auto` 自动允许未被策略 `deny` 的源，但仍受敏感读取后的外发限制。
 
 ## 效果与内置基线
 

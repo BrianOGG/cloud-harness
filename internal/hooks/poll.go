@@ -43,7 +43,7 @@ func Poll(ctx context.Context, broker *tools.Broker, req tools.PollRequest, invo
 			return tools.PollResult{Stopped: "cancelled", Attempts: attempt - 1, Last: last}, err
 		}
 		res, err := invoke(ctx, tools.Request{
-			RunID: req.RunID, SessionID: req.SessionID, Tool: req.TargetTool, Args: req.TargetArgs, Now: req.Now,
+			RunID: req.RunID, SessionID: req.SessionID, ChildRun: req.ChildRun, Tool: req.TargetTool, Args: req.TargetArgs, Now: req.Now,
 		})
 		if err != nil {
 			return tools.PollResult{Stopped: "error", Attempts: attempt, Last: last}, err

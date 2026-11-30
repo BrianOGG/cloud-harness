@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -54,6 +56,9 @@ func (m *Manager) ensureTools() {
 		_ = tools.EnsureLocal(m.Broker, m.Workspace)
 	} else if !m.Broker.Has("edit_file") || !m.Broker.Has("list_dir") || !m.Broker.Has("list_files") || !m.Broker.Has("grep") || !m.Broker.Has("git_status") || !m.Broker.Has("git_diff") || !m.Broker.Has("git_log") {
 		_ = tools.EnsureLocal(m.Broker, ".")
+	}
+	if m.Browser != nil {
+		tools.EnsureBrowser(m.Broker, m.Browser)
 	}
 	if !m.Broker.Has(searchMCPName) {
 		m.Broker.Register(searchMCPSpec())
@@ -196,6 +201,7 @@ type loopState struct {
 	planTools      planToolRegistry
 	mcpSelected    []string
 	policyErr      error
+	toolImages     map[string][]provider.Image
 	hooks          *hooks.Engine
 	hookPre        map[string]bool
 	hookDenials    map[string]*domain.Error
@@ -514,7 +520,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 			return m.finish(ctx, run, domain.EventNeedsReconcile, "", domain.E(domain.CodeConflict, "a tool result is unknown and was not replayed"))
 		}
 		messages = append(messages, assistantMessage(resp))
-		messages = append(messages, toolResultMessages(batch)...)
+		messages = append(messages, toolResultMessages(batch, st, provider.SupportsModelImages(model, st.model))...)
 		if m.failOnToolBudget {
 			for _, inv := range batch.Invocations {
 				if inv.Result != nil && inv.Result.Error != nil && inv.Result.Error.Code == domain.CodeBudget {
@@ -593,11 +599,12 @@ func (m *Manager) commitAnswer(ctx context.Context, run storage.Run, resp domain
 }
 
 func (m *Manager) gate(ctx context.Context, run storage.Run, st *loopState) func(domain.Invocation) domain.GateDecision {
+	child := m.isChildRun(run)
 	return func(inv domain.Invocation) domain.GateDecision {
 		if st.planTools.unknown(inv.Name) != nil {
 			return domain.GateDeny
 		}
-		if excludedByChildToolLimit(ctx, inv.Name) || m.Depth > 0 && inv.Name == tools.ToolAskOracle {
+		if excludedByChildToolLimit(ctx, inv.Name) || child && rootOnlyTool(inv.Name) {
 			return domain.GateDeny
 		}
 		policy, err := m.decidePolicy(ctx, run, st, inv)
@@ -631,7 +638,7 @@ func (m *Manager) gate(ctx context.Context, run storage.Run, st *loopState) func
 			return domain.GateDeny
 		}
 		res, err := m.Broker.Authorize(ctx, tools.Request{
-			RunID: run.ID, SessionID: run.SessionID, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
+			RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
 			DefaultAllow:     m.oracleDefaultAllow(inv.Name),
 			ApprovalPossible: policyApprovalPossible(inv.Name),
 			SensitiveSeen:    st != nil && st.sensitive,
@@ -655,9 +662,13 @@ func (m *Manager) gate(ctx context.Context, run storage.Run, st *loopState) func
 }
 
 func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) domain.ExecFunc {
+	child := m.isChildRun(run)
 	return func(inv domain.Invocation) (json.RawMessage, error) {
 		if err := st.planTools.unknown(inv.Name); err != nil {
 			return nil, err
+		}
+		if child && rootOnlyTool(inv.Name) {
+			return nil, domain.E(domain.CodeAuthDenied, "tool "+inv.Name+" is only available to the root run")
 		}
 		policy, err := m.decidePolicy(ctx, run, st, inv)
 		if err != nil {
@@ -689,11 +700,14 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 			return nil, domain.ErrUnknownOutcome
 		}
 		callCtx := ctx
+		if child {
+			callCtx = context.WithValue(callCtx, childExecutionKey{}, true)
+		}
 		if inv.Name == searchMCPName {
-			callCtx = context.WithValue(ctx, mcpCatalogKey{}, m.filteredRegistry(st.planTools))
+			callCtx = context.WithValue(callCtx, mcpCatalogKey{}, m.filteredRegistry(st.planTools))
 		}
 		res, err := m.invokeHooked(callCtx, run, st, inv, tools.Request{
-			RunID: run.ID, SessionID: run.SessionID, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
+			RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
 			DefaultAllow:     m.oracleDefaultAllow(inv.Name),
 			IdempotencyKey:   jsonString(inv.Arguments, "idempotency_key"),
 			ApprovalPossible: false,
@@ -716,6 +730,24 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 				return nil, m.oracleFailure(ctx, run.ID, res.Error)
 			}
 			return nil, res.Error
+		}
+		if len(res.Attachments) > 0 {
+			images := make([]provider.Image, 0, len(res.Attachments))
+			for _, attachment := range res.Attachments {
+				if len(attachment.Data) == 0 {
+					continue
+				}
+				images = append(images, provider.Image{
+					MediaType: attachment.MediaType, SizeBytes: len(attachment.Data), Width: attachment.Width, Height: attachment.Height,
+					SHA256: fmt.Sprintf("%x", sha256.Sum256(attachment.Data)), Data: attachment.Data,
+				})
+			}
+			if len(images) > 0 {
+				if st.toolImages == nil {
+					st.toolImages = map[string][]provider.Image{}
+				}
+				st.toolImages[inv.ID] = images
+			}
 		}
 		data := res.Data
 		if inv.Name == searchMCPName {
@@ -958,7 +990,7 @@ func assistantMessage(resp domain.ModelResponse) provider.Message {
 	return msg
 }
 
-func toolResultMessages(batch domain.Batch) []provider.Message {
+func toolResultMessages(batch domain.Batch, st *loopState, vision bool) []provider.Message {
 	var out []provider.Message
 	for _, inv := range batch.Invocations {
 		body := map[string]any{"untrusted": true, "source": "tool", "provider_call_id": inv.ProviderCallID}
@@ -973,7 +1005,11 @@ func toolResultMessages(batch domain.Batch) []provider.Message {
 		if err != nil {
 			raw = []byte(`{"untrusted":true}`)
 		}
-		out = append(out, provider.Message{Role: "tool", ToolCallID: inv.ProviderCallID, Ref: inv.ID, Content: string(raw)})
+		message := provider.Message{Role: "tool", ToolCallID: inv.ProviderCallID, Ref: inv.ID, Content: string(raw)}
+		if vision && st != nil && len(st.toolImages[inv.ID]) > 0 {
+			message.Images = append(message.Images, st.toolImages[inv.ID]...)
+		}
+		out = append(out, message)
 	}
 	return out
 }
@@ -1034,7 +1070,7 @@ func jsonField(raw json.RawMessage, key string) json.RawMessage {
 }
 
 func isEgressTool(b *tools.Broker, name string) bool {
-	if name == "run_command" || name == "http_fetch" || name == tools.ToolAskOracle {
+	if name == "run_command" || name == "http_fetch" || name == tools.ToolAskOracle || tools.IsBrowserTool(name) {
 		return true
 	}
 	if strings.HasPrefix(name, "mcp.") && b != nil {

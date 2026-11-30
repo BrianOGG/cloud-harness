@@ -75,6 +75,9 @@ export interface RunView {
   message?: string;
 }
 
+export interface BrowserStatus { enabled: boolean; available: boolean; active: boolean; starting?: boolean; ready: boolean; url?: string; title?: string; error?: string; }
+export interface BrowserPage { url: string; title: string; ok: boolean; }
+
 export interface SessionView {
   id: string;
   title?: string;
@@ -224,7 +227,7 @@ function eventsError(response: Response): Error {
   return new Error(response.status === 401 ? TOKEN_HINT : `${response.status} ${response.statusText || '请求失败'}`);
 }
 
-function fetchWithToken(path: string, init?: RequestInit): Promise<Response> {
+export function fetchWithToken(path: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
   const token = globalThis.window?.__cloudHarnessDesktopToken || localStorage.getItem(HTTP_TOKEN_KEY);
   if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -274,6 +277,8 @@ export const api = {
   },
   syncMessages: (sessionId: string, cursor: string, signal: AbortSignal) =>
     req<MessageSyncPage | SessionMessagesPage>(`/v1/sessions/${encodeURIComponent(sessionId)}/messages?sync=${encodeURIComponent(cursor)}&limit=200`, { signal }),
+  browserStatus: (sessionId: string) => req<BrowserStatus>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser`),
+  browserNavigate: (sessionId: string, url: string) => req<BrowserPage>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/navigate`, { method: 'POST', body: JSON.stringify({ url }) }),
   listRuns: (sessionId: string) => req<RunView[]>(`/v1/sessions/${encodeURIComponent(sessionId)}/runs`),
   createRun: (sessionId: string, message: string, options?: { model_id?: string; approval_mode?: string; reasoning_effort?: ReasoningEffort; skill?: string; mcp_context?: MCPInput[]; plan?: boolean; plan_run_id?: string; files?: string[]; image_ids?: string[] }) =>
     req<RunView>(`/v1/sessions/${encodeURIComponent(sessionId)}/runs?wait=0`, {

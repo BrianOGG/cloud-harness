@@ -26,7 +26,7 @@ func (m *Manager) ruleTargets(batch domain.Batch, st *loopState) []string {
 		if st.planTools.unknown(inv.Name) != nil || (m.Depth > 0 && (m.definitionToolLimit || len(m.AllowedTools) > 0) && !slices.Contains(m.AllowedTools, inv.Name)) {
 			return false
 		}
-		return st.policy == nil || st.policy.Evaluate(m.policyRequest(inv)).Effect != security.EffectDeny
+		return st.policy == nil || st.policy.Evaluate(m.policyRequest(inv, "")).Effect != security.EffectDeny
 	}
 	var paths []string
 	for _, inv := range batch.Invocations {

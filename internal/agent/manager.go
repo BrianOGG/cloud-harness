@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BrianOGG/cloud-harness/internal/browser"
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	contextpkg "github.com/BrianOGG/cloud-harness/internal/context"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
@@ -52,9 +53,12 @@ type Manager struct {
 	System      string
 	Model       string // Empty uses the provider's default model.
 	// ModelRouting overrides process routing settings when set by an embedder.
-	ModelRouting     *config.ModelRouting
-	ToolDigest       string
-	Broker           *tools.Broker
+	ModelRouting *config.ModelRouting
+	ToolDigest   string
+	Broker       *tools.Broker
+	// Browser supervises one session-scoped Chromium runtime per session. Nil
+	// leaves browser tools unregistered in lightweight/embedder managers.
+	Browser          *browser.Manager
 	Workspace        string
 	controlWorkspace string
 	// Worktree isolates each new root run at its dispatch HEAD. The store stays

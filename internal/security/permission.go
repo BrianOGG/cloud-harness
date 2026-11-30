@@ -15,6 +15,10 @@ const (
 	SideNone         = "none"
 	SideReversible   = "reversible"
 	SideIrreversible = "irreversible"
+	// SideObservation is a read-only observation that can carry sensitive
+	// external content back to the model. It has no target-side effect, but it
+	// is approval-visible rather than an ordinary local read.
+	SideObservation = "observation"
 )
 
 // Request is one broker call. Resources are paths or ids already extracted
@@ -22,6 +26,7 @@ const (
 type Request struct {
 	RunID               string
 	SessionID           string
+	ChildRun            bool
 	InvocationID        string
 	Tool                string
 	SideEffectClass     string
@@ -77,10 +82,18 @@ func Decide(grants []domain.Grant, req Request) Decision {
 	if req.Readonly && req.SideEffectClass == SideNone && listed(req.DefaultAllow, req.Tool) && len(req.Resources) == 0 {
 		return Decision{Allow: true, Reason: "readonly tool with no resource scope"}
 	}
-	if req.ApprovalPossible && (req.SideEffectClass == SideReversible || req.SideEffectClass == SideIrreversible) {
-		return Decision{NeedsApproval: true, Reason: "side effect requires approval"}
+	if req.ApprovalPossible && (req.SideEffectClass == SideReversible || req.SideEffectClass == SideIrreversible || req.SideEffectClass == SideObservation) {
+		reason := "side effect requires approval"
+		if req.SideEffectClass == SideObservation {
+			reason = "external observation requires approval"
+		}
+		return Decision{NeedsApproval: true, Reason: reason}
 	}
 	return Decision{Reason: "no matching grant"}
+}
+
+func isBrowserTool(name string) bool {
+	return name == "browser_navigate" || name == "browser_screenshot"
 }
 
 func grantMatches(g domain.Grant, req Request) bool {
@@ -88,6 +101,9 @@ func grantMatches(g domain.Grant, req Request) bool {
 		return false
 	}
 	if g.Tool != req.Tool {
+		return false
+	}
+	if req.ChildRun && g.RunID == "" && isBrowserTool(req.Tool) {
 		return false
 	}
 	if g.Op != "" && g.Op != "call" {
