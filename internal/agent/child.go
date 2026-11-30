@@ -39,7 +39,7 @@ func isChildBaselineReadTool(name string) bool {
 }
 
 func rootOnlyTool(name string) bool {
-	return name == domain.ToolAskUser || name == domain.ToolDelegateTask || name == tools.ToolAskOracle || tools.IsBrowserTool(name)
+	return name == domain.ToolAskUser || name == domain.ToolDelegateTask || name == tools.ToolAskOracle || isGoalTool(name) || tools.IsBrowserTool(name)
 }
 
 func (m *Manager) isChildRun(run storage.Run) bool {

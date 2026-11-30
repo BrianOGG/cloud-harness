@@ -152,6 +152,7 @@ func (m *Manager) ensureTools() {
 			Execute:    m.executeDelegate,
 		})
 	}
+	m.registerGoalTools()
 	if !m.Broker.Has(domain.ToolFinishTurn) {
 		m.Broker.Register(tools.Spec{
 			Name:            domain.ToolFinishTurn,
@@ -199,6 +200,7 @@ type loopState struct {
 	policyRecorded map[string]bool
 	policyDenials  map[string]string
 	planTools      planToolRegistry
+	goalID         string
 	mcpSelected    []string
 	policyErr      error
 	toolImages     map[string][]provider.Image
@@ -357,7 +359,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 			},
 			Messages:             requestMessages,
 			Prefix:               prefix,
-			Tools:                m.offerMCPTools(st.planTools, st.mcpSelected),
+			Tools:                m.offerMCPTools(st.planTools, st.mcpSelected, st.goalID != ""),
 			Continuation:         continuation,
 			ContinuationProvider: contProvider,
 			OnDelta:              m.deltaSink(run.ID),
@@ -601,6 +603,12 @@ func (m *Manager) commitAnswer(ctx context.Context, run storage.Run, resp domain
 func (m *Manager) gate(ctx context.Context, run storage.Run, st *loopState) func(domain.Invocation) domain.GateDecision {
 	child := m.isChildRun(run)
 	return func(inv domain.Invocation) domain.GateDecision {
+		if isGoalTool(inv.Name) && st.goalID == "" {
+			return domain.GateDeny
+		}
+		if isGoalTool(inv.Name) {
+			return domain.GateAllow
+		}
 		if st.planTools.unknown(inv.Name) != nil {
 			return domain.GateDeny
 		}
@@ -639,7 +647,7 @@ func (m *Manager) gate(ctx context.Context, run storage.Run, st *loopState) func
 		}
 		res, err := m.Broker.Authorize(ctx, tools.Request{
 			RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
-			DefaultAllow:     m.oracleDefaultAllow(inv.Name),
+			DefaultAllow:     m.goalAwareDefaultAllow(inv.Name),
 			ApprovalPossible: policyApprovalPossible(inv.Name),
 			SensitiveSeen:    st != nil && st.sensitive,
 			Egress:           isEgressTool(m.Broker, inv.Name),
@@ -661,9 +669,20 @@ func (m *Manager) gate(ctx context.Context, run storage.Run, st *loopState) func
 	}
 }
 
+func (m *Manager) goalAwareDefaultAllow(name string) []string {
+	allowed := append([]string(nil), m.oracleDefaultAllow(name)...)
+	if isGoalTool(name) {
+		allowed = append(allowed, name)
+	}
+	return allowed
+}
+
 func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) domain.ExecFunc {
 	child := m.isChildRun(run)
 	return func(inv domain.Invocation) (json.RawMessage, error) {
+		if isGoalTool(inv.Name) && st.goalID == "" {
+			return nil, domain.E(domain.CodeToolError, "unknown tool "+inv.Name)
+		}
 		if err := st.planTools.unknown(inv.Name); err != nil {
 			return nil, err
 		}
@@ -704,11 +723,11 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 			callCtx = context.WithValue(callCtx, childExecutionKey{}, true)
 		}
 		if inv.Name == searchMCPName {
-			callCtx = context.WithValue(callCtx, mcpCatalogKey{}, m.filteredRegistry(st.planTools))
+			callCtx = context.WithValue(callCtx, mcpCatalogKey{}, m.filteredRegistry(st.planTools, st.goalID != ""))
 		}
 		res, err := m.invokeHooked(callCtx, run, st, inv, tools.Request{
 			RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
-			DefaultAllow:     m.oracleDefaultAllow(inv.Name),
+			DefaultAllow:     m.goalAwareDefaultAllow(inv.Name),
 			IdempotencyKey:   jsonString(inv.Arguments, "idempotency_key"),
 			ApprovalPossible: false,
 			ApprovalMode:     st.approvalMode,
@@ -958,7 +977,7 @@ func (m *Manager) toolDefs() []provider.ToolDefinition {
 	return m.offerMCPTools(nil, nil)
 }
 
-func (m *Manager) filteredRegistry(planTools planToolRegistry) []tools.PublicSpec {
+func (m *Manager) filteredRegistry(planTools planToolRegistry, goalLinked ...bool) []tools.PublicSpec {
 	if m.Broker == nil {
 		return nil
 	}
@@ -968,8 +987,12 @@ func (m *Manager) filteredRegistry(planTools planToolRegistry) []tools.PublicSpe
 	for _, name := range m.AllowedTools {
 		allowed[name] = true
 	}
+	linked := len(goalLinked) > 0 && goalLinked[0]
 	var out []tools.PublicSpec
 	for _, spec := range m.Broker.Descriptors() {
+		if isGoalTool(spec.Name) && !linked {
+			continue
+		}
 		if planTools.unknown(spec.Name) != nil {
 			continue
 		}

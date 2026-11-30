@@ -605,7 +605,12 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		defer close(queueStopped)
 		apiServer.RunFollowUpQueue(queueCtx)
 	}()
-	defer func() { stopQueue(); <-queueStopped }()
+	goalStopped := make(chan struct{})
+	go func() {
+		defer close(goalStopped)
+		apiServer.RunGoalQueue(queueCtx)
+	}()
+	defer func() { stopQueue(); <-queueStopped; <-goalStopped }()
 	errCh := make(chan error, 1)
 	if *desktop {
 		desktopReady <- mgr.PrepareIdleShutdown

@@ -181,6 +181,9 @@ func (m *Manager) driveHooked(ctx context.Context, run storage.Run, batch *domai
 	}, execute)
 	for i := range batch.Invocations {
 		inv := &batch.Invocations[i]
+		if isGoalTool(inv.Name) && st.goalID == "" && inv.Status == domain.InvDenied {
+			inv.Result = &domain.CallResult{Error: domain.E(domain.CodeToolError, "unknown tool "+inv.Name).WithRef(inv.ProviderCallID)}
+		}
 		if denial := st.hookDenials[inv.ID]; denial != nil {
 			inv.Status, inv.Dispatched = domain.InvDenied, false
 			inv.Result = &domain.CallResult{Error: denial.WithRef(inv.ProviderCallID)}

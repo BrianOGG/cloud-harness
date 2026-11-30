@@ -2,6 +2,9 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -87,6 +90,84 @@ type Goal struct {
 	LastVerdict     string     `json:"last_verdict"`
 	PauseReason     string     `json:"pause_reason"`
 	Version         int64      `json:"version"`
+}
+
+// Goal turn triggers recorded in goal_runs.
+const (
+	GoalTriggerStart    = "start"
+	GoalTriggerContinue = "continue"
+	GoalTriggerUser     = "user"
+	GoalTriggerWrapUp   = "wrap_up"
+)
+
+// GoalSpecHash identifies the user-editable objective, criteria, and limits a
+// goal turn was started with. It is not a secret and is never used for security.
+func GoalSpecHash(objective, successCriteria string, limits GoalLimits) string {
+	raw, _ := json.Marshal(struct {
+		Objective       string `json:"objective"`
+		SuccessCriteria string `json:"success_criteria"`
+		MaxTurns        int64  `json:"max_turns"`
+		MaxSeconds      int64  `json:"max_seconds"`
+		MaxTokens       int64  `json:"max_tokens"`
+	}{objective, successCriteria, limits.MaxTurns, limits.MaxSeconds, limits.MaxTokens})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// GoalRun links one root run to a goal. run_id is deliberately not a foreign
+// key: continuation rows reserve their id before the run row is inserted.
+type GoalRun struct {
+	CreatedAt     time.Time `json:"created_at"`
+	RunID         string    `json:"run_id"`
+	GoalID        string    `json:"goal_id"`
+	SessionID     string    `json:"session_id"`
+	Seq           int64     `json:"seq"`
+	Trigger       string    `json:"trigger"`
+	GoalVersion   int64     `json:"goal_version"`
+	ObjectiveHash string    `json:"objective_hash"`
+	Accounted     bool      `json:"accounted"`
+	Outcome       string    `json:"outcome"`
+	ReportStatus  string    `json:"report_status,omitempty"`
+	ReportSummary string    `json:"report_summary,omitempty"`
+	ReportBlocker string    `json:"report_blocker,omitempty"`
+}
+
+// GoalTurnReservationRequest atomically reserves one turn for a goal.
+type GoalTurnReservationRequest struct {
+	GoalID          string
+	ExpectedVersion int64
+	Trigger         string
+	RunID           string
+	Now             time.Time
+}
+
+// GoalTurnReservation is the result of a successful reservation. Reserved is
+// false when the goal is not currently eligible; that is not an error.
+type GoalTurnReservation struct {
+	Goal     Goal
+	Run      GoalRun
+	Reserved bool
+}
+
+// GoalRunOutcomePatch is the runner-controlled state applied atomically with
+// the run's exactly-once usage accounting. Objective, criteria, and limits are
+// deliberately absent so the runner cannot overwrite a user edit.
+type GoalRunOutcomePatch struct {
+	RunID           string
+	ExpectedVersion int64
+	Status          GoalStatus
+	BlockerStreak   int64
+	LastBlocker     string
+	LastVerdict     string
+	PauseReason     string
+}
+
+// GoalRunAccounting is the state after applying a terminal run outcome.
+// Applied is false when the run had already been accounted.
+type GoalRunAccounting struct {
+	Goal    Goal
+	Run     GoalRun
+	Applied bool
 }
 
 // GoalOpen reports whether status counts toward the one-open-goal rule.
@@ -200,4 +281,27 @@ type GoalStore interface {
 	UpdateGoal(ctx context.Context, g Goal, expectedVersion int64) (Goal, error)
 	// PauseActiveGoals moves every active or waiting goal to paused with reason.
 	PauseActiveGoals(ctx context.Context, reason string, now time.Time) (int, error)
+	// ListGoalsForRunner returns a bounded set of goals that may need runner
+	// work or exactly-once accounting for an already finished goal run.
+	ListGoalsForRunner(ctx context.Context, limit int) ([]Goal, error)
+	// ReserveGoalTurn atomically verifies eligibility, inserts goal_runs, and
+	// bumps the goal version. A false Reserved result means "not eligible".
+	ReserveGoalTurn(ctx context.Context, in GoalTurnReservationRequest) (GoalTurnReservation, error)
+	// LatestGoalRun returns the highest-seq link for goalID.
+	LatestGoalRun(ctx context.Context, goalID string) (GoalRun, bool, error)
+	// GoalRunForRun returns the link for runID, if any.
+	GoalRunForRun(ctx context.Context, runID string) (GoalRun, bool, error)
+	// ListGoalRuns lists a session's goal links in seq order, bounded by limit.
+	ListGoalRuns(ctx context.Context, sessionID string, limit int) ([]GoalRun, error)
+	// LinkGoalUserRun links a root non-plan run to an active or waiting goal.
+	// It is idempotent for the same run and reports whether a row was inserted.
+	LinkGoalUserRun(ctx context.Context, run Run, now time.Time) (bool, error)
+	// RecordGoalReport stores the model's terminal-status report for a linked
+	// run without changing goal status. Re-reporting replaces the draft report.
+	RecordGoalReport(ctx context.Context, runID, status, summary, blocker string) (GoalRun, error)
+	// ApplyGoalRunOutcome folds a terminal run into usage and applies patch in
+	// one transaction. It is exactly-once: a repeated call returns Applied false.
+	ApplyGoalRunOutcome(ctx context.Context, patch GoalRunOutcomePatch) (GoalRunAccounting, error)
+	// MarkGoalRunStartFailed closes a reserved row whose run never existed.
+	MarkGoalRunStartFailed(ctx context.Context, runID string) error
 }

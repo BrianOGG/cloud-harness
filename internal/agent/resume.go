@@ -360,6 +360,7 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 		ruleScope: snap.RuleScope,
 		modelID:   snap.ModelID, model: snap.Model, fallbackModel: snap.FallbackModel, providerID: snap.ProviderID, approvalMode: snap.ApprovalMode, reasoningEffort: snap.ReasoningEffort,
 		sensitive: snap.SensitiveRead,
+		goalID:    snap.GoalID,
 		reminded:  snap.Reminded,
 		obs:       snap.Observations,
 		toolRefs:  snap.ToolRefs,

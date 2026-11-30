@@ -172,6 +172,9 @@ func (s *Server) changeGoal(w http.ResponseWriter, r *http.Request, action stora
 	case storage.GoalActionPause, storage.GoalActionResume, storage.GoalActionClear:
 		next.PauseReason = ""
 	}
+	if action == storage.GoalActionResume {
+		next.BlockerStreak = 0
+	}
 	updated, err := s.Manager.Store.UpdateGoal(r.Context(), next, goal.Version)
 	if err != nil {
 		writeErr(w, err)
@@ -193,4 +196,24 @@ func (s *Server) openGoal(r *http.Request) (storage.Goal, error) {
 
 func goalVersionConflict() error {
 	return domain.E(domain.CodeConflict, "目标已被修改，请刷新后重试")
+}
+
+func (s *Server) listGoalRuns(w http.ResponseWriter, r *http.Request) {
+	goal, err := s.Manager.Store.CurrentGoal(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	runs, err := s.Manager.Store.ListGoalRuns(r.Context(), goal.SessionID, 200)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	out := make([]storage.GoalRun, 0, len(runs))
+	for _, run := range runs {
+		if run.GoalID == goal.ID {
+			out = append(out, run)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
