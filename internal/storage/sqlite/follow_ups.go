@@ -222,14 +222,14 @@ func (db *DB) ClaimNextTurn(ctx context.Context, workspace string, worktree bool
 	token := domain.NewID("claim_")
 	var reserved, approvalMode string
 	item, err := scanFollowUp(db.sql.QueryRowContext(ctx, `UPDATE follow_ups SET status='starting',detail='',claim=?,claim_until=?,revision=revision+1 WHERE seq=(
- SELECT seq FROM follow_ups WHERE mode='next' AND workspace=? AND worktree=?
+ SELECT seq FROM follow_ups WHERE mode='next' AND (?='' OR workspace=?) AND worktree=?
  AND status IN ('pending','starting') AND claim_until<=?
  AND `+idleSession+`
  AND NOT EXISTS (SELECT 1 FROM runs r JOIN run_leases l ON l.run_id=r.id
    WHERE r.session_id=follow_ups.session_id AND l.expires_at>?)
  AND NOT EXISTS (SELECT 1 FROM follow_ups earlier WHERE earlier.session_id=follow_ups.session_id AND earlier.mode='next'
    AND earlier.seq<follow_ups.seq AND earlier.status IN ('pending','starting'))
- ORDER BY seq LIMIT 1) RETURNING `+followUpColumns+",reserved_run_id,"+sessionApprovalMode, token, formatTime(until), workspace, worktree, formatTime(now), formatTime(now)), &reserved, &approvalMode)
+ ORDER BY seq LIMIT 1) RETURNING `+followUpColumns+",reserved_run_id,"+sessionApprovalMode, token, formatTime(until), workspace, workspace, worktree, formatTime(now), formatTime(now)), &reserved, &approvalMode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

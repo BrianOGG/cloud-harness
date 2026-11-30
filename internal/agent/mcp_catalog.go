@@ -66,8 +66,8 @@ func searchMCPTools(ctx context.Context, raw json.RawMessage) (json.RawMessage, 
 // Page only the model-facing schema list. The search executor receives this
 // same filtered registry, and never calls an MCP server. Selection is bounded
 // to the most recent page, restored from checkpoints, and re-filtered here.
-func (m *Manager) offerMCPTools(plan planToolRegistry, selected []string) []provider.ToolDefinition {
-	specs := m.filteredRegistry(plan)
+func (m *Manager) offerMCPTools(plan planToolRegistry, selected []string, goalLinked ...bool) []provider.ToolDefinition {
+	specs := m.filteredRegistry(plan, goalLinked...)
 	count := 0
 	canSearch := false
 	for _, spec := range specs {

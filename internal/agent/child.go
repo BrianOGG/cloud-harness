@@ -39,7 +39,7 @@ func isChildBaselineReadTool(name string) bool {
 }
 
 func rootOnlyTool(name string) bool {
-	return name == domain.ToolAskUser || name == domain.ToolDelegateTask || name == tools.ToolAskOracle || tools.IsBrowserTool(name)
+	return name == domain.ToolAskUser || name == domain.ToolDelegateTask || name == tools.ToolAskOracle || isGoalTool(name) || tools.IsBrowserTool(name)
 }
 
 func (m *Manager) isChildRun(run storage.Run) bool {
@@ -264,7 +264,7 @@ func (m *Manager) executeDelegate(ctx context.Context, args json.RawMessage) (js
 	childRun := storage.Run{
 		ID: domain.NewID("run_"), ParentRunID: parent.ID, SessionID: parent.SessionID, TurnID: turn.ID,
 		Status: domain.RunRunning, Budget: childBudget, Version: 1, CreatedAt: now, UpdatedAt: now,
-		WorkspaceID: parent.WorkspaceID, ProjectID: parent.ProjectID,
+		WorkspaceID: parent.WorkspaceID, WorkspacePath: parent.WorkspacePath, ProjectID: parent.ProjectID,
 	}
 	if err := m.Store.CreateRun(ctx, childRun); err != nil {
 		return nil, err

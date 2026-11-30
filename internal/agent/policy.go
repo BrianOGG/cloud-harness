@@ -106,7 +106,7 @@ func (m *Manager) allowPolicyInvocation(ctx context.Context, run storage.Run, st
 	child := m.isChildRun(run)
 	legacy, err := m.Broker.Authorize(ctx, tools.Request{
 		RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
-		DefaultAllow: m.oracleDefaultAllow(inv.Name), ApprovalMode: st.approvalMode,
+		DefaultAllow: m.goalAwareDefaultAllow(inv.Name), ApprovalMode: st.approvalMode,
 		SensitiveSeen: st.sensitive, Egress: isEgressTool(m.Broker, inv.Name), Now: m.now(),
 	})
 	if err != nil {

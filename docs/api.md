@@ -123,8 +123,8 @@ flight, closes the remaining connections, and closes the store.
 `GET /v1/workspace-roots` and `GET /v1/workspace-dirs` are ordinary `/v1/` API
 routes: the bearer token, Host, and Origin checks described above apply without
 any additional authorization surface. They are read-only directory browsing
-routes for the workspace picker. In this version they do not change where a
-session or run executes.
+routes for the workspace picker. `POST /v1/sessions` uses the same boundary
+when an explicit session workspace is selected.
 
 ### GET /v1/workspace-roots
 
@@ -146,9 +146,21 @@ validation.
 }
 ```
 
-`default` is the canonical server `--workspace` directory. `recent` is always
-an empty array in this API version; it is reserved for recently selected
-workspaces.
+`default` is the canonical server `--workspace` directory. `recent` contains
+up to eight recently used session workspaces, deduplicated by canonical path
+and ordered by newest session `updated_at`:
+
+```json
+{
+  "path": "/srv/projects/demo",
+  "last_used_at": "2026-11-30T12:00:00Z",
+  "exists": true
+}
+```
+
+Isolated-worktree sessions and paths now outside the workspace-root security
+rules are omitted. A path that merely no longer exists is retained with
+`exists:false` so the operator can see why selection would fail.
 
 ### GET /v1/workspace-dirs?path=/absolute/directory
 
@@ -323,7 +335,7 @@ The stream carries two kinds of event:
 
 | Kind | `id:` line | Stored | Examples |
 | --- | --- | --- | --- |
-| Persisted event | the event's sequence number | yes | `run.created`, `model.completed`, `tool.batch`, `run.completed` |
+| Persisted event | the event's sequence number | yes | `run.created`, `model.completed`, `tool.batch`, `goal.turn`, `goal.report`, `run.completed` |
 | Live text | none | no | `stream.delta`, `stream.reset` |
 
 **Persisted events** are the record of what the run did. Send the last `id`
@@ -515,6 +527,31 @@ failures. Each item has `name`, `status` (`ok`, `warn`, or `fail`), and a
 `detail`. The `failed_runs` check includes `run_id` for the latest recorded
 failed run. A completed diagnosis returns HTTP 200 even when a check fails.
 
+## POST /v1/sessions
+
+Creates a session. As before, an empty body creates a session in the server
+default workspace, and `?workspace_mode=isolated` creates an isolated session
+worktree. A shared session may instead select an immutable server directory:
+
+```json
+{"workspace":"/absolute/directory"}
+```
+
+The path is validated with the same workspace-root rules as directory browsing
+and is stored in canonical form. It cannot be changed after creation. Relative
+or malformed paths return 400, paths outside the allowed or denied rules return
+403, and a missing or non-directory path returns 404. Supplying `workspace`
+with `workspace_mode=isolated` returns 400. When the server runs in per-run
+worktree mode (`serve --worktree`), a non-default workspace returns 409 because
+those worktrees are bound to the server Git root; selecting the default remains
+valid.
+
+Every subsequent run executes relative file paths and commands in this
+workspace, loads that directory's own trusted policy/hooks/project files, and
+copies the binding onto the run so approval resume after a restart uses the
+same directory. If the directory is missing when a run starts or resumes, the
+API returns 409 with `工作区目录不存在：<path>`.
+
 ## GET /v1/sessions
 
 Lists all sessions as a JSON array. Sessions are ordered by `updated_at`
@@ -524,6 +561,8 @@ aggregate information computed by the store in the same listing query.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | string | Session ID. |
+| `workspace` | string | Canonical session workspace; for an isolated-worktree session, its worktree path. |
+| `workspace_exists` | boolean | Whether that directory currently exists. |
 | `created_at` | string | Session creation time in UTC RFC 3339 format. |
 | `updated_at` | string | Stored session update timestamp in UTC RFC 3339 format. |
 | `run_count` | integer | Total number of runs in the session. |
@@ -543,6 +582,8 @@ Example HTTP 200 response:
 [
   {
     "id": "ses_2",
+    "workspace": "/home/brian/cloud-harness",
+    "workspace_exists": true,
     "created_at": "2026-11-19T11:00:00Z",
     "updated_at": "2026-11-19T12:00:00Z",
     "run_count": 2,
@@ -1112,10 +1153,10 @@ older run. The run view reports its frozen choices separately.
 ## Session goals
 
 A session goal stores a long-running objective, optional completion criteria,
-resource limits, usage counters, and its control state. **This release only
-persists goals and exposes the control API: creating a goal does not start a
-run, and no continuation loop, goal tools, completion verifier, or SSE goal
-events exist yet.** A later goal runner will consume these records.
+resource limits, usage counters, and its control state. A backend goal runner
+continues an active goal while the session is idle, always using the session's
+current model, reasoning effort, and approval mode at the moment each turn
+starts. Goals never approve tool calls or answer user questions on your behalf.
 
 Each session has at most one open goal. `active`, `paused`, `waiting`,
 `blocked`, and `budget_limited` are open; `complete` and `cleared` are
@@ -1166,18 +1207,92 @@ optimistic-concurrency token described below. Times are UTC RFC 3339 strings.
 
 | Status | Meaning |
 | --- | --- |
-| `active` | Open and eligible to run. In this release it remains inert because no runner exists yet. |
-| `waiting` | Open while a goal run waits for approval or user input. Set by the goal runner in a later release. |
+| `active` | Open and eligible for the runner when the session is idle. |
+| `waiting` | Open while a goal-linked run waits for approval, user input, budget input, or reconciliation. |
 | `paused` | Open but stopped by the user or by server startup. |
-| `blocked` | Open but unable to make progress. Set by the goal runner in a later release. |
-| `budget_limited` | Open after reaching a turn, time, or token cap. Set by the goal runner in a later release. |
-| `complete` | Terminal successful result. Set by the goal runner in a later release. |
+| `blocked` | Open but unable to make progress; resume performs a fresh blocker audit. |
+| `budget_limited` | Open after reaching a turn, time, or token cap and completing its single wrap-up turn. |
+| `complete` | Terminal successful result reported by the model and accepted by the runner. |
 | `cleared` | Terminal state after the user clears the goal. |
 
 When `serve` starts, every `active` or `waiting` goal is changed to `paused`
 with `pause_reason: "server_restart"`; startup logs only the number paused.
 An explicit API pause leaves `pause_reason` empty. Resuming or clearing a goal
 also clears it.
+
+
+### Goal runner behavior
+
+The runner polls durable goal state approximately once per second. It never
+starts a goal turn while any run in the session is `RUNNING` or `WAITING`, and
+a pending `mode:"next"` follow-up is dispatched before autonomous continuation.
+Every admitted turn is first linked in `goal_runs`; accounting is transactional
+and exactly-once, so repeating a tick or restarting the process cannot count
+one finished run twice. Continuation rows have these triggers:
+
+| Trigger | Meaning |
+| --- | --- |
+| `start` | First autonomous turn when the goal has no prior linked run. |
+| `continue` | Autonomous continuation after an accounted linked run. |
+| `user` | A root, non-plan run started by the user while the goal is `active` or `waiting`; it counts toward usage but is not autonomous. |
+| `wrap_up` | The single uncounted wrap-up turn after a limit is reached. |
+
+A counted turn adds one to `turns_used` (except `wrap_up`), adds terminal run
+`updated_at - created_at` clamped at zero to `seconds_used`, and adds the root
+run budget's used input plus output tokens to `tokens_used`. Child-run usage is
+included only when it is already aggregated into the parent budget. When any
+counter reaches its cap, the goal becomes `budget_limited` and exactly one
+`wrap_up` turn asks the model to summarize progress, remaining work, and the
+next step without starting new substantive work. After that turn, no further
+turns start unless the user raises the limits and resumes.
+
+If a goal-linked run waits for approval or user input, the goal becomes
+`waiting`; its `pause_reason` records the wait category. The runner does not
+approve, answer, resume, or replace that run. After the user uses the normal
+approval/answer API and the run resumes, the runner returns the goal to
+`active`. A user cancellation of a goal-linked run accounts it and pauses the
+goal with `pause_reason:"user_stop"`. A failed run accounts it and blocks the
+goal with the failure in `last_blocker`.
+
+A completed autonomous turn can record a model report. Completion is accepted
+through the backend `acceptGoalCompletion` seam only when the model supplied a
+non-empty evidence summary. A blocked report is normalized (trimmed,
+lower-cased, whitespace-collapsed). Repeating the same blocker on three
+consecutive goal turns sets `blocked`; a different blocker restarts the streak
+at one, and a clean completed turn resets it to zero. An empty response with
+no tool calls is treated as blocker `empty_response`. Resuming a blocked goal
+resets `blocker_streak` to zero, so the next audit starts fresh.
+
+While a session goal is `active` or `waiting`, a plan-mode run (`plan:true` or
+`plan_run_id`) is rejected with HTTP 409 and `目标进行中，不能进入计划模式；请先暂停目标`.
+Plan runs are never linked to or driven by a goal. Child runs are never linked.
+
+Goal-linked root runs offer two additional read-only/no-side-effect model
+tools. `get_goal` returns objective, criteria, status, limits, usage,
+remaining budget, and blocker streak. `update_goal` accepts only
+`{status:"complete"|"blocked", summary, blocker?}`; `complete` requires the
+evidence summary and `blocked` requires a blocker. The model cannot pause,
+resume, activate, or change limits; unknown fields and other statuses are tool
+errors. The tool only records a report for that run, emitted as `goal.report`;
+the runner applies it only if the run completes. Non-goal runs, plan runs, and
+child runs do not offer these tools and treat calls as unknown tools.
+
+Editing objective, criteria, or limits changes the goal specification hash.
+The next continuation prompt states that the user updated the objective and
+that the current objective supersedes the old one. A continuation prompt
+treats objective text as task data, forbids shrinking it, requires work from
+current authoritative state, a progress self-check, and an evidence-based
+completion audit.
+
+### GET /v1/sessions/{id}/goal/runs
+
+Returns the current goal's linked runs as a JSON array ordered by `seq`. Each
+entry contains `run_id`, `goal_id`, `session_id`, `seq`, `trigger`,
+`goal_version`, `objective_hash`, `accounted`, `outcome`, optional model report
+fields, and `created_at`. `outcome` is empty while the run is open or reserved
+and is the terminal run status after accounting. This endpoint shares the
+session goal lookup semantics of GET: after completion it lists the latest
+terminal goal's links.
 
 ### GET /v1/sessions/{id}/goal
 
@@ -1195,7 +1310,7 @@ curl -s -H "Authorization: Bearer $CLOUD_HARNESS_HTTP_TOKEN" \
 
 Creates a goal with status `active` and returns HTTP 201 with the stored
 object. Omitted limits use their defaults. This endpoint only stores the goal;
-it does not start a run in this release.
+the runner starts the first goal turn shortly afterwards on its next tick.
 
 ```bash
 curl -s -X POST -H "Content-Type: application/json" \
@@ -1234,9 +1349,13 @@ version is stale or the latest goal is terminal.
 Both endpoints take an empty body or `{"version":2}`. When supplied, the
 version must match. They return HTTP 200 with the updated goal.
 
-Pause is valid from `active` or `waiting`.
+Pause is valid from `active` or `waiting`. Pausing while a goal-linked run is
+still running does not cancel that run; it only prevents later goal turns. Use
+the normal run stop/cancel operation to stop the run itself, after which the
+goal is paused with `user_stop`.
 Resume is valid from `paused`, `blocked`, or `budget_limited` and returns the
-goal to `active`. A `budget_limited` goal can resume only after its limits are
+goal to `active`. Resume clears `pause_reason` and resets `blocker_streak` to
+zero. A `budget_limited` goal can resume only after its limits are
 strictly above all three usage counters; otherwise resume returns 409 with the
 message `目标已达上限，请先提高上限`. Use PATCH to raise the limits first.
 

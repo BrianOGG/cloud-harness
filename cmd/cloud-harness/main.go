@@ -559,6 +559,10 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	warnUntrusted(stderr, mgr.Workspace)
 	mcpSet := startMCP(ctx, cfg, mgr, stderr)
 	defer func() { _ = mcpSet.Close() }()
+	if err := db.BackfillWorkspacePaths(ctx, workspaceRoots.Default); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
 	if _, err := mgr.RecoverExpired(ctx); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -601,7 +605,12 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		defer close(queueStopped)
 		apiServer.RunFollowUpQueue(queueCtx)
 	}()
-	defer func() { stopQueue(); <-queueStopped }()
+	goalStopped := make(chan struct{})
+	go func() {
+		defer close(goalStopped)
+		apiServer.RunGoalQueue(queueCtx)
+	}()
+	defer func() { stopQueue(); <-queueStopped; <-goalStopped }()
 	errCh := make(chan error, 1)
 	if *desktop {
 		desktopReady <- mgr.PrepareIdleShutdown

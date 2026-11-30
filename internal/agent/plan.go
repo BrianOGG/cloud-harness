@@ -20,7 +20,7 @@ func (m *Manager) registerPlanTools() planToolRegistry {
 		switch spec.Name {
 		// Existing permission metadata treats these as readonly. They can
 		// still execute commands, start runs, or replace a run's plan.
-		case "run_command", domain.ToolExecuteProgram, domain.ToolDelegateTask, domain.ToolUpdatePlan:
+		case "run_command", domain.ToolExecuteProgram, domain.ToolDelegateTask, domain.ToolUpdatePlan, GoalToolGet, GoalToolUpdate:
 			continue
 		}
 		if fact, ok := m.Broker.Lookup(spec.Name); ok && !sideEffectTool(fact) {
