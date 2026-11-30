@@ -7,6 +7,7 @@ import './BrowserPreview.css';
 import './ComposerContext.css';
 import './ProjectMemory.css';
 import './SkillInput.css';
+import './Select.css';
 import './SkillSettings.css';
 import './ExtensionDiscovery.css';
 import './RunChanges.css';

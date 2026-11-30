@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act, StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import type { RunView, SessionPreferences } from '../src/api';
 
 const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://fixture.invalid/ui/', pretendToBeVisual: true });
+installRadixTestGlobals(dom);
 for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event', 'MouseEvent', 'FileReader']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }
@@ -304,8 +306,8 @@ try {
     assert.equal(window.location.hash, '#skills');
     await clickText('新建技能');
     await type('.skill-settings-form textarea', '未提交的技能指令');
-    const scope = container.querySelector<HTMLSelectElement>('.skill-settings-form select')!;
-    await act(async () => { scope.value = 'global'; scope.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => container.querySelector<HTMLButtonElement>('.skill-settings-form .select-trigger')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.select-option[data-value="global"]')!.click());
     const radio = container.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]')!;
     assert.equal(radio.textContent, 'Skills');
     await act(async () => {
@@ -321,7 +323,7 @@ try {
     await type('.mcp-form [name="name"]', 'draft');
     await clickText('Skills');
     assert.equal(container.querySelector<HTMLTextAreaElement>('.skill-settings-form textarea')?.value, '未提交的技能指令');
-    assert.equal(container.querySelector<HTMLSelectElement>('.skill-settings-form select')?.value, 'global');
+    assert.equal(container.querySelector<HTMLButtonElement>('.skill-settings-form .select-trigger')?.dataset.value, 'global');
     await clickText('MCP 服务');
     assert.equal(container.querySelector<HTMLInputElement>('.mcp-form [name="name"]')?.value, 'draft');
     assert.equal(seen.some(request => request.method === 'POST'), false);

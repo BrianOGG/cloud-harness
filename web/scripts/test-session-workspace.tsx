@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act } from 'react';
-import { SessionWorkspace, WorkspaceChoice } from '../src/SessionWorkspace';
 import { api } from '../src/api';
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'http://fixture.invalid/ui/' });
+installRadixTestGlobals(dom);
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
 const { createRoot } = await import('react-dom/client');
+const { SessionWorkspace, WorkspaceChoice } = await import('../src/SessionWorkspace');
 
 await test('choose an isolated conversation and review, retain, and confirm its disposal', async () => {
   const container = document.getElementById('root')!;
@@ -40,12 +42,10 @@ await test('choose an isolated conversation and review, retain, and confirm its 
   try {
     let created = '';
     await act(async () => root.render(<WorkspaceChoice mode="shared" disabled={false} onChange={async mode => { created = (await api.createSession(mode)).id; }} />));
-    const choice = container.querySelector('select')!;
-    assert.equal(choice.value, 'shared');
-    await act(async () => {
-      choice.value = 'isolated';
-      choice.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
-    });
+    const choice = container.querySelector<HTMLButtonElement>('.select-trigger')!;
+    assert.equal(choice.dataset.value, 'shared');
+    await act(async () => choice.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.select-option[data-value="isolated"]')!.click());
     assert.equal(created, 'ses_1');
     const render = async (busy: boolean) => act(async () => root.render(<SessionWorkspace sessionId={created} busy={busy} onBlocked={onBlocked} />));
     await render(true);

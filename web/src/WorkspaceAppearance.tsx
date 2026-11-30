@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Icon } from './Icon';
+import { Select } from './components/ui/select';
 
 type Appearance = 'system' | 'light' | 'dark';
 const storageKey = 'cloud-harness.web-theme';
@@ -35,12 +36,13 @@ export function useWorkspaceAppearance() {
     localStorage.setItem(storageKey, choice);
     window.webkit?.messageHandlers?.workspaceTheme?.postMessage(choice);
   }, [choice]);
-  return <label className="icon-button theme-toggle" title="外观">
-    <Icon name={resolved === 'dark' ? 'moon' : 'sun'} />
-    <select aria-label="外观" value={choice} onChange={event => setChoice(event.target.value as Appearance)}>
-      <option value="system">跟随系统</option>
-      <option value="light">浅色</option>
-      <option value="dark">深色</option>
-    </select>
-  </label>;
+  const labels: Record<Appearance, string> = { system: '跟随系统', light: '浅色', dark: '深色' };
+  return <Select ariaLabel={`外观：${labels[choice]}`} menuLabel="外观" title="外观" value={choice} compact hideChevron side="top"
+    triggerClassName="icon-button theme-toggle" triggerContent={<Icon name={resolved === 'dark' ? 'moon' : 'sun'} />}
+    options={[
+      { value: 'system', label: '跟随系统' },
+      { value: 'light', label: '浅色' },
+      { value: 'dark', label: '深色' },
+    ]}
+    onChange={value => setChoice(value as Appearance)} />;
 }

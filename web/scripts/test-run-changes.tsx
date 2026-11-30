@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act } from 'react';
-import { RunChanges } from '../src/RunChanges';
-import { ReviewPatch } from '../src/ReviewPatch';
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'http://fixture.invalid/ui' });
+installRadixTestGlobals(dom);
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
 const { createRoot } = await import('react-dom/client');
+const { RunChanges } = await import('../src/RunChanges');
+const { ReviewPatch } = await import('../src/ReviewPatch');
 
 await test('review, cancel, handle a stale restore, refresh, and confirm the selected file', async () => {
   const selection = { before: 'snap_pre', after: 'snap_post', path: 'a &[1].txt' };
@@ -88,11 +90,11 @@ await test('line feedback anchors old/new coordinates and exact whitespace, and 
   try {
     await act(async () => root.render(<ReviewPatch runId="run_A" file={file} diff={diff} submit={submit} />));
     await act(async () => button('添加行评').click());
-    const end = container.querySelectorAll('select')[1];
-    assert.deepEqual([...end.options].map(o => o.text), ['原 4', '新 9', '新 10']);
+    const end = container.querySelectorAll<HTMLButtonElement>('.line-review .select-trigger')[1];
+    await act(async () => { end.click(); await new Promise(resolve => setTimeout(resolve, 20)); });
+    assert.deepEqual([...document.querySelectorAll('.select-popover .select-option')].map(o => o.textContent), ['原 4', '新 9', '新 10']);
+    await act(async () => document.querySelector<HTMLButtonElement>('.select-option[data-value="3"]')!.click());
     await act(async () => {
-      end.value = '3';
-      end.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
       const input = container.querySelector('textarea')!;
       Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '请保留旧 API');
       input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));

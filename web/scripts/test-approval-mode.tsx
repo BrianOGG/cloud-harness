@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 
 const dom = new JSDOM('<!doctype html><div id="root"></div><button id="outside">外部</button>', { url: 'http://fixture.invalid/ui/' });
+installRadixTestGlobals(dom);
 for (const key of ['window', 'document', 'HTMLElement', 'Event', 'MouseEvent']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }

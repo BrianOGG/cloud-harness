@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { afterEach, test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 
 const dom = new JSDOM('<div id="root"></div><button id="outside">外部</button>', { url: 'http://fixture.invalid/ui/', pretendToBeVisual: true });
+installRadixTestGlobals(dom);
 for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event', 'FormData']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }
@@ -263,8 +265,11 @@ test('MCP template requires explicit arguments, preview and attach, and a failed
     await act(async () => button.click());
   };
   const select = async (index: number, value: string) => {
-    const el = document.querySelectorAll<HTMLSelectElement>('.mcp-context-picker select')[index];
-    await act(async () => { el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    const el = document.querySelectorAll<HTMLButtonElement>('.mcp-context-picker .select-trigger')[index];
+    await act(async () => el.click());
+    const option = document.querySelector<HTMLButtonElement>(`.select-popover [data-value="${value}"]`);
+    assert.ok(option, value);
+    await act(async () => option.click());
   };
   await click('选择 MCP 模板');
   await select(0, 'docs');

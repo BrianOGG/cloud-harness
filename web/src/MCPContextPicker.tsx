@@ -5,6 +5,7 @@ import { Button } from './components/ui/button';
 import { errorText } from './format';
 import { mcpApi, type MCPServer } from './mcpApi';
 import { dismissMCPTrigger, mcpTrigger, type MCPContextKind, type MCPInput } from './mcpDraft';
+import { Select } from './components/ui/select';
 
 type Entry = { id: string; name: string; description?: string; arguments?: { name: string; required?: boolean; description?: string }[] };
 type PickerProps = { kind: MCPContextKind; attach: (input: MCPInput) => void; close: () => void; items: MCPInput[] };
@@ -69,11 +70,11 @@ function Picker({ kind, items, attach, close }: PickerProps) {
     onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); close(); } }}>
     <div className="skill-settings-actions"><strong>MCP {label}</strong><Button variant="ghost" onClick={close}>关闭</Button></div>
     {servers?.length === 0 ? <p role="status">没有提供{label}的已连接服务。</p> : servers &&
-      <label>服务<select value={server} onChange={e => { setServer(e.target.value); setID(''); setEntries(undefined); setError(''); }}>
-        <option value="">选择服务</option>{servers.map(s => <option key={s.name}>{s.name}</option>)}</select></label>}
+      <label>服务<Select menuLabel="服务" placeholder="选择服务" value={server} onChange={value => { setServer(value); setID(''); setEntries(undefined); setError(''); }} options={servers.map(s => ({ value: s.name, label: s.name, title: s.name }))} /></label>}
     {((!servers || server && !entries) && !error) && <p role="status">正在读取…</p>}
-    {entries && (entries.length ? <label>{label}<select value={id} onChange={e => setID(e.target.value)}>
-      <option value="">选择{label}</option>{entries.map(row => <option key={row.id} value={row.id}>{row.name} · {row.id}</option>)}</select></label> :
+    {entries && (entries.length ? <label>{label}<Select menuLabel={label} placeholder={'选择' + label} value={id} onChange={setID} options={
+      entries.map(row => ({ value: row.id, label: row.name + ' · ' + row.id, title: row.name + ' · ' + row.id }))
+    } /></label> :
       <p role="status">此服务没有可选{label}。</p>)}
     {error && <div><p role="alert">{error}</p><Button onClick={() => { setError(''); setRetry(n => n + 1); }}>重试</Button></div>}
     {entry && <EntryPreview key={endpoint + id} entry={entry} endpoint={endpoint} attach={attach} items={items} />}

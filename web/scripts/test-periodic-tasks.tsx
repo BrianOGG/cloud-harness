@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act } from 'react';
-import { GitHubTasks } from '../src/tasks/GitHubTasks';
-import { Schedules } from '../src/tasks/Schedules';
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'http://fixture.invalid/ui' });
+installRadixTestGlobals(dom);
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
 const { createRoot } = await import('react-dom/client');
+const { GitHubTasks } = await import('../src/tasks/GitHubTasks');
+const { Schedules } = await import('../src/tasks/Schedules');
 const rootEl = document.getElementById('root')!;
 async function click(label: string) {
   const button = [...rootEl.querySelectorAll('button')].find(el => el.textContent === label);

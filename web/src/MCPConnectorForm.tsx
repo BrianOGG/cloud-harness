@@ -1,6 +1,7 @@
 import { Button } from './components/ui/button';
 import { useState, type FormEvent } from 'react';
 import type { MCPForm } from './mcpApi';
+import { Select } from './components/ui/select';
 
 type Props = {
   initial: MCPForm;
@@ -48,17 +49,18 @@ export function MCPConnectorForm({ initial, editing, operator, busy, onSave, onC
   return <form className="mcp-form provider-form" onSubmit={submit}>
     <h3>{editing ? '编辑 MCP 服务' : '添加 MCP 服务'}</h3>
     <fieldset disabled={busy} className="provider-form-fields">
-      {!editing && <label>连接方式<select value={local ? 'stdio' : 'http'} onChange={(e) => setLocal(e.target.value === 'stdio')}>
-        <option value="http">远程 URL</option><option value="stdio">本地命令（stdio）</option>
-      </select></label>}
+      {!editing && <label>连接方式<Select id="mcp-connection" menuLabel="连接方式" value={local ? 'stdio' : 'http'} onChange={(value) => setLocal(value === 'stdio')} options={[
+        { value: 'http', label: '远程 URL' }, { value: 'stdio', label: '本地命令（stdio）' },
+      ]} /></label>}
       {!local && <>
         <label>服务名称<input name="name" required maxLength={64} pattern="[A-Za-z0-9_\-]+" value={name} disabled={editing} onChange={(e) => setName(e.target.value)} placeholder="例如 docs" /></label>
         {!operator && <>
           <label>远程 MCP URL<input name="url" required type="url" value={url} onChange={(e) => setURL(e.target.value)} placeholder="https://example.com/mcp" /></label>
-          <label>认证方式<select name="auth" value={auth} onChange={(e) => setAuth(e.target.value)}>
-            <option value="none">无需认证</option><option value="oauth" disabled={!callback}>{callback ? 'OAuth（公开客户端）' : 'OAuth（需要 HTTPS 或回环地址）'}</option>
-            {!editing && <option value="token_env">环境令牌（运维配置）</option>}
-          </select></label>
+          <label>认证方式<Select id="mcp-auth" name="auth" menuLabel="认证方式" value={auth} onChange={setAuth} options={[
+            { value: 'none', label: '无需认证' },
+            { value: 'oauth', label: callback ? 'OAuth（公开客户端）' : 'OAuth（需要 HTTPS 或回环地址）', disabled: !callback },
+            ...(!editing ? [{ value: 'token_env', label: '环境令牌（运维配置）' }] : []),
+          ]} /></label>
           {auth === 'oauth' && <>
             <label>授权服务器 URL<input name="issuer" required type="url" value={issuer} onChange={(e) => setIssuer(e.target.value)} /></label>
             <label>公开客户端 ID<input name="client_id" required value={client} onChange={(e) => setClient(e.target.value)} /></label>

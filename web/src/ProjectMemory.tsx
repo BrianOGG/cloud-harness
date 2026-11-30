@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { MemoryDraft, ProjectMemory } from './projectMemoryApi';
 import { memoryApi } from './projectMemoryApi';
 import { errorText, shortId } from './format';
+import { Select } from './components/ui/select';
 
 const kindLabel = { fact: '事实', decision: '决定' };
 
@@ -25,9 +26,9 @@ function MemoryForm({ initial, onSave, onCancel }: {
     catch (reason) { setError(errorText(reason)); }
     finally { setSaving(false); }
   }}>
-    <label>类型 <select value={kind} disabled={saving} onChange={event => setKind(event.target.value as MemoryDraft['kind'])}>
-      <option value="fact">事实</option><option value="decision">决定</option>
-    </select></label>
+    <label>类型 <Select menuLabel="类型" value={kind} disabled={saving} onChange={value => setKind(value as MemoryDraft['kind'])} options={[
+      { value: 'fact', label: '事实' }, { value: 'decision', label: '决定' },
+    ]} /></label>
     <textarea aria-label="记忆内容" placeholder="写下供本项目后续对话参考的内容，请勿填写密钥。" value={content} rows={3}
       disabled={saving} onChange={event => setContent(event.target.value)} autoFocus />
     {error && <p role="alert" className="settings-error">{error}</p>}
