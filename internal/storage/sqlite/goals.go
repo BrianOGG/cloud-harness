@@ -189,3 +189,365 @@ func (db *DB) PauseActiveGoals(ctx context.Context, reason string, now time.Time
 	n, err := res.RowsAffected()
 	return int(n), err
 }
+
+const goalRunColumns = `run_id, goal_id, session_id, seq, trigger, goal_version, objective_hash, accounted, outcome,
+ report_status, report_summary, report_blocker, created_at`
+
+func scanGoalRun(sc scanner) (storage.GoalRun, error) {
+	var gr storage.GoalRun
+	var created string
+	var accounted int
+	err := sc.Scan(&gr.RunID, &gr.GoalID, &gr.SessionID, &gr.Seq, &gr.Trigger, &gr.GoalVersion, &gr.ObjectiveHash, &accounted,
+		&gr.Outcome, &gr.ReportStatus, &gr.ReportSummary, &gr.ReportBlocker, &created)
+	if err != nil {
+		return storage.GoalRun{}, err
+	}
+	gr.Accounted = accounted != 0
+	if gr.CreatedAt, err = parseTime(created); err != nil {
+		return storage.GoalRun{}, err
+	}
+	return gr, nil
+}
+
+func readGoalRun(ctx context.Context, reader goalRowReader, query string, args ...any) (storage.GoalRun, error) {
+	return scanGoalRun(reader.QueryRowContext(ctx, query, args...))
+}
+
+func validGoalRunTrigger(trigger string) bool {
+	switch trigger {
+	case storage.GoalTriggerStart, storage.GoalTriggerContinue, storage.GoalTriggerUser, storage.GoalTriggerWrapUp:
+		return true
+	}
+	return false
+}
+
+// ListGoalsForRunner returns goals that can drive work plus open goals whose
+// latest link still needs exactly-once accounting. The second class matters
+// when a user pauses a goal while its last run is still executing.
+func (db *DB) ListGoalsForRunner(ctx context.Context, limit int) ([]storage.Goal, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	rows, err := db.sql.QueryContext(ctx, "SELECT "+goalColumns+` FROM session_goals
+ WHERE status IN ('active','waiting')
+    OR (status='budget_limited' AND NOT EXISTS (
+      SELECT 1 FROM goal_runs gr JOIN runs r ON r.id=gr.run_id
+      WHERE gr.goal_id=session_goals.id AND gr.trigger='wrap_up'))
+    OR EXISTS (SELECT 1 FROM goal_runs open_gr WHERE open_gr.goal_id=session_goals.id AND open_gr.accounted=0)
+ ORDER BY updated_at ASC, id ASC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]storage.Goal, 0)
+	for rows.Next() {
+		goal, err := scanGoal(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, goal)
+	}
+	return out, rows.Err()
+}
+
+func countTx(ctx context.Context, tx *sql.Tx, query string, args ...any) (int, error) {
+	var n int
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&n)
+	return n, err
+}
+
+// ReserveGoalTurn is the compare-and-swap admission control for autonomous
+// goal work. Eligibility failure is a normal false result, not an error.
+func (db *DB) ReserveGoalTurn(ctx context.Context, in storage.GoalTurnReservationRequest) (storage.GoalTurnReservation, error) {
+	if in.GoalID == "" || in.RunID == "" || in.ExpectedVersion < 1 || !validGoalRunTrigger(in.Trigger) || in.Trigger == storage.GoalTriggerUser {
+		return storage.GoalTurnReservation{}, domain.E(domain.CodeInvalidArgument, "目标轮次预留参数无效")
+	}
+	if in.Now.IsZero() {
+		in.Now = db.now()
+	}
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return storage.GoalTurnReservation{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	goal, err := readGoal(ctx, tx, "SELECT "+goalColumns+" FROM session_goals WHERE id=?", in.GoalID)
+	if err != nil {
+		return storage.GoalTurnReservation{}, mapErr(err, in.GoalID)
+	}
+	eligible := goal.Version == in.ExpectedVersion &&
+		((goal.Status == storage.GoalStatusActive && (in.Trigger == storage.GoalTriggerStart || in.Trigger == storage.GoalTriggerContinue)) ||
+			(goal.Status == storage.GoalStatusBudgetLimited && in.Trigger == storage.GoalTriggerWrapUp))
+	if !eligible {
+		return storage.GoalTurnReservation{}, nil
+	}
+	checks := []struct {
+		query string
+		args  []any
+	}{
+		{`SELECT COUNT(1) FROM runs WHERE session_id=? AND status IN ('RUNNING','WAITING')`, []any{goal.SessionID}},
+		{`SELECT COUNT(1) FROM follow_ups WHERE session_id=? AND mode='next' AND status IN ('pending','starting')`, []any{goal.SessionID}},
+		{`SELECT COUNT(1) FROM goal_runs WHERE goal_id=? AND outcome=''`, []any{goal.ID}},
+	}
+	for _, check := range checks {
+		n, err := countTx(ctx, tx, check.query, check.args...)
+		if err != nil {
+			return storage.GoalTurnReservation{}, err
+		}
+		if n != 0 {
+			return storage.GoalTurnReservation{}, nil
+		}
+	}
+	var seq int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),0)+1 FROM goal_runs WHERE goal_id=?`, goal.ID).Scan(&seq); err != nil {
+		return storage.GoalTurnReservation{}, err
+	}
+	if in.Trigger == storage.GoalTriggerStart && seq != 1 {
+		return storage.GoalTurnReservation{}, nil
+	}
+	hash := storage.GoalSpecHash(goal.Objective, goal.SuccessCriteria, storage.GoalLimits{MaxTurns: goal.MaxTurns, MaxSeconds: goal.MaxSeconds, MaxTokens: goal.MaxTokens})
+	if _, err := tx.ExecContext(ctx, `INSERT INTO goal_runs(`+goalRunColumns+`) VALUES(?,?,?,?,?,?,?,0,'','','','',?)`,
+		in.RunID, goal.ID, goal.SessionID, seq, in.Trigger, goal.Version, hash, formatTime(in.Now)); err != nil {
+		if isSQLiteConstraint(err) {
+			return storage.GoalTurnReservation{}, nil
+		}
+		return storage.GoalTurnReservation{}, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE session_goals SET version=version+1,last_run_id=?,updated_at=? WHERE id=? AND version=?`,
+		in.RunID, formatTime(in.Now), goal.ID, in.ExpectedVersion)
+	if err != nil {
+		return storage.GoalTurnReservation{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return storage.GoalTurnReservation{}, err
+	}
+	if n != 1 {
+		return storage.GoalTurnReservation{}, nil
+	}
+	updated, err := readGoal(ctx, tx, "SELECT "+goalColumns+" FROM session_goals WHERE id=?", goal.ID)
+	if err != nil {
+		return storage.GoalTurnReservation{}, err
+	}
+	link, err := readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", in.RunID)
+	if err != nil {
+		return storage.GoalTurnReservation{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return storage.GoalTurnReservation{}, err
+	}
+	return storage.GoalTurnReservation{Goal: updated, Run: link, Reserved: true}, nil
+}
+
+func (db *DB) LatestGoalRun(ctx context.Context, goalID string) (storage.GoalRun, bool, error) {
+	gr, err := readGoalRun(ctx, db.sql, "SELECT "+goalRunColumns+` FROM goal_runs WHERE goal_id=? ORDER BY seq DESC LIMIT 1`, goalID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return storage.GoalRun{}, false, nil
+	}
+	return gr, err == nil, err
+}
+
+func (db *DB) GoalRunForRun(ctx context.Context, runID string) (storage.GoalRun, bool, error) {
+	gr, err := readGoalRun(ctx, db.sql, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return storage.GoalRun{}, false, nil
+	}
+	return gr, err == nil, err
+}
+
+func (db *DB) ListGoalRuns(ctx context.Context, sessionID string, limit int) ([]storage.GoalRun, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	rows, err := db.sql.QueryContext(ctx, "SELECT "+goalRunColumns+` FROM goal_runs WHERE session_id=? ORDER BY seq ASC, created_at ASC, run_id ASC LIMIT ?`, sessionID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]storage.GoalRun, 0)
+	for rows.Next() {
+		gr, err := scanGoalRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, gr)
+	}
+	return out, rows.Err()
+}
+
+func linkGoalUserRunTx(ctx context.Context, tx *sql.Tx, run storage.Run, now time.Time) (bool, error) {
+	if run.ID == "" || run.SessionID == "" || run.ParentRunID != "" || run.PlanMode || run.PlanSourceRunID != "" {
+		return false, nil
+	}
+	var goalID, objective, criteria string
+	var version, maxTurns, maxSeconds, maxTokens int64
+	err := tx.QueryRowContext(ctx, `SELECT id,version,objective,success_criteria,max_turns,max_seconds,max_tokens FROM session_goals
+ WHERE session_id=? AND status IN ('active','waiting') ORDER BY updated_at DESC LIMIT 1`, run.SessionID).
+		Scan(&goalID, &version, &objective, &criteria, &maxTurns, &maxSeconds, &maxTokens)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	linked, err := countTx(ctx, tx, `SELECT COUNT(1) FROM goal_runs WHERE run_id=?`, run.ID)
+	if err != nil || linked > 0 {
+		return false, err
+	}
+	var seq int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),0)+1 FROM goal_runs WHERE goal_id=?`, goalID).Scan(&seq); err != nil {
+		return false, err
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	hash := storage.GoalSpecHash(objective, criteria, storage.GoalLimits{MaxTurns: maxTurns, MaxSeconds: maxSeconds, MaxTokens: maxTokens})
+	_, err = tx.ExecContext(ctx, `INSERT INTO goal_runs(`+goalRunColumns+`) VALUES(?,?,?,?,?,?,?,0,'','','','',?)`,
+		run.ID, goalID, run.SessionID, seq, storage.GoalTriggerUser, version, hash, formatTime(now))
+	return err == nil, err
+}
+
+func (db *DB) LinkGoalUserRun(ctx context.Context, run storage.Run, now time.Time) (bool, error) {
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	linked, err := linkGoalUserRunTx(ctx, tx, run, now)
+	if err != nil || !linked {
+		return linked, err
+	}
+	return true, tx.Commit()
+}
+
+func (db *DB) RecordGoalReport(ctx context.Context, runID, status, summary, blocker string) (storage.GoalRun, error) {
+	if status != "complete" && status != "blocked" {
+		return storage.GoalRun{}, domain.E(domain.CodeInvalidArgument, "update_goal status must be complete or blocked")
+	}
+	if len(summary) > 8192 || len(blocker) > 2048 {
+		return storage.GoalRun{}, domain.E(domain.CodeInvalidArgument, "目标报告过长")
+	}
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return storage.GoalRun{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", runID); err != nil {
+		return storage.GoalRun{}, mapErr(err, runID)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE goal_runs SET report_status=?,report_summary=?,report_blocker=? WHERE run_id=?`, status, summary, blocker, runID); err != nil {
+		return storage.GoalRun{}, err
+	}
+	gr, err := readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", runID)
+	if err != nil {
+		return storage.GoalRun{}, err
+	}
+	return gr, tx.Commit()
+}
+
+func (db *DB) ApplyGoalRunOutcome(ctx context.Context, patch storage.GoalRunOutcomePatch) (storage.GoalRunAccounting, error) {
+	if patch.RunID == "" || patch.ExpectedVersion < 1 || !storage.ValidGoalStatus(patch.Status) || patch.BlockerStreak < 0 {
+		return storage.GoalRunAccounting{}, domain.E(domain.CodeInvalidArgument, "目标结算参数无效")
+	}
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return storage.GoalRunAccounting{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	gr, err := readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", patch.RunID)
+	if err != nil {
+		return storage.GoalRunAccounting{}, mapErr(err, patch.RunID)
+	}
+	goal, err := readGoal(ctx, tx, "SELECT "+goalColumns+" FROM session_goals WHERE id=?", gr.GoalID)
+	if err != nil {
+		return storage.GoalRunAccounting{}, err
+	}
+	if gr.Accounted {
+		return storage.GoalRunAccounting{Goal: goal, Run: gr, Applied: false}, nil
+	}
+	run, err := scanRun(tx.QueryRowContext(ctx, `SELECT id, parent_run_id, session_id, turn_id, workspace_id, workspace_path, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, plan_mode, plan_source_run_id, worktree_state FROM runs WHERE id=?`, patch.RunID), patch.RunID)
+	if err != nil {
+		return storage.GoalRunAccounting{}, err
+	}
+	if !domain.TerminalRun(run.Status) {
+		return storage.GoalRunAccounting{}, domain.E(domain.CodeConflict, "目标运行尚未结束")
+	}
+	if goal.Version != patch.ExpectedVersion {
+		return storage.GoalRunAccounting{}, domain.E(domain.CodeConflict, "目标已被修改，请刷新后重试")
+	}
+	turns := int64(1)
+	if gr.Trigger == storage.GoalTriggerWrapUp {
+		turns = 0
+	}
+	seconds := int64(run.UpdatedAt.Sub(run.CreatedAt).Seconds())
+	if seconds < 0 {
+		seconds = 0
+	}
+	tokens := run.Budget.UsedInputTokens + run.Budget.UsedOutputTokens
+	if tokens < 0 {
+		tokens = 0
+	}
+	now := formatTime(db.now())
+	res, err := tx.ExecContext(ctx, `UPDATE session_goals SET status=?,blocker_streak=?,last_blocker=?,last_verdict=?,pause_reason=?,
+ turns_used=turns_used+?,seconds_used=seconds_used+?,tokens_used=tokens_used+?,version=version+1,updated_at=?
+ WHERE id=? AND version=?`, string(patch.Status), patch.BlockerStreak, patch.LastBlocker, patch.LastVerdict, patch.PauseReason,
+		turns, seconds, tokens, now, goal.ID, patch.ExpectedVersion)
+	if err != nil {
+		return storage.GoalRunAccounting{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return storage.GoalRunAccounting{}, err
+	}
+	if n != 1 {
+		return storage.GoalRunAccounting{}, domain.E(domain.CodeConflict, "目标已被修改，请刷新后重试")
+	}
+	res, err = tx.ExecContext(ctx, `UPDATE goal_runs SET accounted=1,outcome=? WHERE run_id=? AND accounted=0`, string(run.Status), patch.RunID)
+	if err != nil {
+		return storage.GoalRunAccounting{}, err
+	}
+	n, err = res.RowsAffected()
+	if err != nil {
+		return storage.GoalRunAccounting{}, err
+	}
+	if n != 1 {
+		return storage.GoalRunAccounting{}, domain.E(domain.CodeConflict, "目标运行已被结算")
+	}
+	updated, err := readGoal(ctx, tx, "SELECT "+goalColumns+" FROM session_goals WHERE id=?", goal.ID)
+	if err != nil {
+		return storage.GoalRunAccounting{}, err
+	}
+	gr, err = readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", patch.RunID)
+	if err != nil {
+		return storage.GoalRunAccounting{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return storage.GoalRunAccounting{}, err
+	}
+	return storage.GoalRunAccounting{Goal: updated, Run: gr, Applied: true}, nil
+}
+
+func (db *DB) MarkGoalRunStartFailed(ctx context.Context, runID string) error {
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	exists, err := countTx(ctx, tx, `SELECT COUNT(1) FROM runs WHERE id=?`, runID)
+	if err != nil {
+		return err
+	}
+	if exists != 0 {
+		return domain.E(domain.CodeConflict, "目标运行已经创建")
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE goal_runs SET accounted=1,outcome='start_failed' WHERE run_id=? AND outcome=''`, runID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}

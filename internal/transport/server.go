@@ -207,6 +207,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/sessions/{id}/goal", s.sessionGoal)
 	mux.HandleFunc("POST /v1/sessions/{id}/goal/pause", s.pauseGoal)
 	mux.HandleFunc("POST /v1/sessions/{id}/goal/resume", s.resumeGoal)
+	mux.HandleFunc("GET /v1/sessions/{id}/goal/runs", s.listGoalRuns)
 	mux.HandleFunc("GET /v1/sessions/{id}/messages", s.listSessionMessages)
 	mux.HandleFunc("POST /v1/sessions/{id}/images", s.imageChunk)
 	mux.HandleFunc("DELETE /v1/sessions/{id}/images/{image}", s.discardImage)
@@ -454,6 +455,13 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 func (s *Server) prepareRunRequest(ctx context.Context, sessionID string, body runRequest) (string, agent.RunOptions, error) {
 	if stringsTrim(body.Message) == "" && body.Skill == "" && len(body.ImageIDs) == 0 && len(body.Files) == 0 && len(body.MCPContext) == 0 && body.PlanRunID == "" {
 		return "", agent.RunOptions{}, domain.E(domain.CodeInvalidArgument, "message is required")
+	}
+
+	if body.Plan || body.PlanRunID != "" {
+		if goal, err := s.Manager.Store.CurrentGoal(ctx, sessionID); err == nil &&
+			(goal.Status == storage.GoalStatusActive || goal.Status == storage.GoalStatusWaiting) {
+			return "", agent.RunOptions{}, domain.E(domain.CodeConflict, "目标进行中，不能进入计划模式；请先暂停目标")
+		}
 	}
 
 	settings := s.Manager.Store
