@@ -86,7 +86,7 @@ The built-in web preview uses the same session-scoped Chromium runtime as the ag
 
 - `GET /v1/sessions/{id}/browser` returns `{enabled, available, active, starting, ready, url, title, error}`. It does not start Chromium. When `available` is false the host needs Chromium/Chrome installed or `CLOUD_HARNESS_CHROMIUM`/`browser.binary` configured.
 - `POST /v1/sessions/{id}/browser/navigate` accepts JSON `{"url":"https://example.test"}` from the operator and drives the same browser. It returns `{ok,url,title}`. The address validation is the same as `browser_navigate`.
-- `GET /v1/sessions/{id}/browser/frames` is a live SSE stream of `browser.frame` events. Each event data object contains base64 JPEG `data`, `media_type`, dimensions, and `at`. These events deliberately have no SSE id and are never written to SQLite; reconnecting clients receive future frames, not a replay. Frame writes use the same per-write deadline model as run event streams.
+- `GET /v1/sessions/{id}/browser/frames` is a live SSE stream of `browser.frame` events. Each event data object contains base64 JPEG `data`, `media_type`, `viewport_width`/`viewport_height` in CSS device-independent pixels, `image_width`/`image_height` in the encoded JPEG's actual pixels, and `at`. These events deliberately have no SSE id and are never written to SQLite; reconnecting clients receive future frames, not a replay. Frame writes use the same per-write deadline model as run event streams.
 
 ## Timeouts and shutdown
 
@@ -406,6 +406,19 @@ Use this endpoint when expanding a turn's process to inspect command
 parameters, tool output, or recorded denial errors. Invocation status events
 do not carry these full arguments and results. The trace does not include
 provider opaque bytes, continuation records, or run checkpoints.
+
+## GET /v1/runs/{id}/tool-images/{image}
+
+Returns one persisted image artifact produced by a tool in the scoped run. The
+`image` path parameter is the artifact id from `result.data.image_artifacts` in
+the trace, or that artifact's SHA-256 hex digest. Authentication, Host, Origin,
+and method handling are the same as the other `/v1` run routes; the bearer
+token is never accepted in the query string. The response body is the stored
+image with its recorded `Content-Type` (for example `image/jpeg`), plus
+`Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.
+A missing artifact, a missing file, or an id belonging to another run returns
+404. Image bytes are stored outside the workspace, event JSON, checkpoints, and
+`result_json`; the trace contains metadata only.
 
 ## Run file changes and restore
 
