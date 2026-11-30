@@ -160,7 +160,8 @@ func insertRun(ctx context.Context, tx *sql.Tx, r storage.Run) error {
 			return err
 		}
 	}
-	return nil
+	_, err = linkGoalUserRunTx(ctx, tx, r, r.CreatedAt)
+	return err
 }
 
 func (db *DB) GetRun(ctx context.Context, id string) (storage.Run, error) {
