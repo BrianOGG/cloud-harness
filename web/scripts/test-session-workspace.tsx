@@ -3,27 +3,24 @@ import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act } from 'react';
-import { api } from '../src/api';
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'http://fixture.invalid/ui/' });
 installRadixTestGlobals(dom);
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
 const { createRoot } = await import('react-dom/client');
-const { SessionWorkspace, WorkspaceChoice } = await import('../src/SessionWorkspace');
+const { SessionWorkspace } = await import('../src/SessionWorkspace');
 
-await test('choose an isolated conversation and review, retain, and confirm its disposal', async () => {
+await test('ordinary sessions stay quiet while an isolated worktree can be reviewed, retained, and discarded', async () => {
   const container = document.getElementById('root')!;
   const root = createRoot(container);
   const path = '/v1/sessions/ses_1/worktree';
-  const saved = { mode: 'isolated', base_sha: 'a'.repeat(40), branch: 'cloud-harness/ses_1', worktree_path: '/work/ses_1', state: 'ready', test_result: '上次测试通过', active: false };
+  const saved: { mode: string; base_sha: string; branch: string; worktree_path: string; state: string; test_result: string; active: boolean } = {
+    mode: 'shared', base_sha: 'a'.repeat(40), branch: 'cloud-harness/ses_1', worktree_path: '/work/ses_1', state: 'ready', test_result: '上次测试通过', active: false,
+  };
   const actions: string[] = [];
   let blocked = false;
   const onBlocked = (id: string, value: boolean) => { assert.equal(id, 'ses_1'); blocked = value; };
   globalThis.fetch = async (url, init) => {
-    if (url === '/v1/sessions?workspace_mode=isolated') {
-      assert.equal(init?.method, 'POST');
-      return Response.json({ id: 'ses_1' });
-    }
     if (url === path + '/diff') return Response.json({ diff: '+change', truncated: false });
     assert.equal(url, path);
     if (init?.method === 'POST') {
@@ -39,18 +36,18 @@ await test('choose an isolated conversation and review, retain, and confirm its 
     assert.ok(result, text);
     return result;
   };
+  const render = async (mode: string, busy = false) => {
+    saved.mode = mode;
+    await act(async () => root.render(<SessionWorkspace key={mode} sessionId="ses_1" busy={busy} onBlocked={onBlocked} />));
+  };
   try {
-    let created = '';
-    await act(async () => root.render(<WorkspaceChoice mode="shared" disabled={false} onChange={async mode => { created = (await api.createSession(mode)).id; }} />));
-    const choice = container.querySelector<HTMLButtonElement>('.select-trigger')!;
-    assert.equal(choice.dataset.value, 'shared');
-    await act(async () => choice.click());
-    await act(async () => document.querySelector<HTMLButtonElement>('.select-option[data-value="isolated"]')!.click());
-    assert.equal(created, 'ses_1');
-    const render = async (busy: boolean) => act(async () => root.render(<SessionWorkspace sessionId={created} busy={busy} onBlocked={onBlocked} />));
-    await render(true);
+    await render('shared');
+    assert.equal(container.textContent, '');
+    await render('per_run');
+    assert.equal(container.textContent, '');
+    await render('isolated', true);
     assert.equal(button('丢弃').disabled, true);
-    await render(false);
+    await act(async () => root.render(<SessionWorkspace key="isolated" sessionId="ses_1" busy={false} onBlocked={onBlocked} />));
     assert.match(container.textContent!, /aaaaaaaaaaaa/);
     assert.match(container.textContent!, /上次测试通过/);
     await act(async () => button('审阅差异').click());
