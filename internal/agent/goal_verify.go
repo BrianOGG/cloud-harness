@@ -156,7 +156,9 @@ func (m *Manager) verifyGoalCompletion(ctx context.Context, goal storage.Goal, l
 	}
 	snap, snapErr := m.loadCheckpoint(ctx, run.ID)
 	runModel := ""
-	sensitive := false
+	// Without checkpoint metadata the run's sensitive-read state is unknown, so
+	// stay on the run's own provider rather than widening egress.
+	sensitive := true
 	if snapErr == nil {
 		runModel = snap.Model
 		sensitive = snap.SensitiveRead
