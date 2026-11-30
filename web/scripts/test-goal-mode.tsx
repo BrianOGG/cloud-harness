@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { JSDOM } from 'jsdom';
+import { installRadixTestGlobals } from './radix-test-shims';
+import React, { act, StrictMode, useEffect } from 'react';
+import type { Root } from 'react-dom/client';
+
+const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://fixture.invalid/ui/', pretendToBeVisual: true });
+installRadixTestGlobals(dom);
+for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'HTMLButtonElement', 'Event', 'MouseEvent']) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, CSS: { escape: (s: string) => s.replace(/[^\w-]/g, '\\$&') } });
+Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
+dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
+dom.window.HTMLElement.prototype.scrollIntoView = function () {};
+const { createRoot } = await import('react-dom/client');
+const { default: App } = await import('../src/App');
+const { GoalCard } = await import('../src/GoalCard');
+const { useSessionGoal } = await import('../src/goalUtils');
+const { api } = await import('../src/api');
+api.streamEvents = async (_id, _after, _cb, signal) => { if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true })); };
+
+const now = '2026-11-30T12:00:00Z';
+const container = document.getElementById('root')!;
+let root: Root | undefined;
+let requests: { path: string; method: string; body?: any }[] = [];
+let goal: any;
+let goalRuns: any[] = [];
+const baseGoal = {
+  id: 'goal_1', session_id: 'ses_a', objective: '完成发布检查', success_criteria: '测试通过\n截图齐全', status: 'active',
+  max_turns: 20, max_seconds: 7200, max_tokens: 2000000, turns_used: 3, seconds_used: 600, tokens_used: 120000,
+  blocker_streak: 0, last_blocker: '', last_run_id: 'run_goal', last_verdict: '', pause_reason: '', version: 7, created_at: now, updated_at: now,
+};
+function response(value: unknown, status = 200) { return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } }); }
+globalThis.fetch = async (input, init) => {
+  const path = String(input), method = init?.method || 'GET';
+  const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+  requests.push({ path, method, body });
+  if (path === '/healthz') return response({ status: 'ok', provider: 'fixture' });
+  if (path === '/v1/mcp/management') return response({ can_edit: true, can_edit_operator: false });
+  if (path === '/v1/mcp/servers' || path === '/v1/skill-definitions' || path.startsWith('/v1/skills')) return response([]);
+  if (path === '/v1/models') return response([{ id: 'default', name: 'Default', model: 'base', provider: 'fixture' }]);
+  if (path === '/v1/workspace-roots') return response({ roots: [{ path: '/srv/workspace', label: 'workspace' }], default: '/srv/workspace', recent: [] });
+  if (path === '/v1/sessions' && method === 'POST') return response({ id: 'ses_new' }, 201);
+  if (path === '/v1/sessions') return response([{ id: 'ses_a', created_at: now, updated_at: now, run_count: 0 }]);
+  if (path.endsWith('/preferences')) return response({ model_id: 'default', approval_mode: 'safe' });
+  if (path.endsWith('/messages')) return response({ messages: [], next_cursor: '' });
+  if (path.endsWith('/runs')) return response([]);
+  if (path.endsWith('/goal/runs')) return response(goalRuns);
+  if (path.endsWith('/goal') && method === 'GET') return goal ? response(goal) : response({ error: 'not found' }, 404);
+  if (path.endsWith('/goal') && method === 'POST') return response(goal = { ...baseGoal, ...body, session_id: path.split('/')[3], id: 'goal_created', version: 1 }, 201);
+  throw new Error('Unexpected request: ' + method + ' ' + path);
+};
+async function flush(ms = 0) { await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); }); }
+async function mount(element: React.ReactElement) { if (root) await act(async () => root!.unmount()); root = createRoot(container); await act(async () => root!.render(<StrictMode>{element}</StrictMode>)); await flush(20); }
+async function click(node: Element | null | undefined) { assert.ok(node); await act(async () => { (node as HTMLElement).click(); }); await flush(); }
+async function type(selector: string, value: string, scope: ParentNode = container) {
+  const input = scope.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+  const proto = input.tagName === 'TEXTAREA' ? dom.window.HTMLTextAreaElement.prototype : dom.window.HTMLInputElement.prototype;
+  await act(async () => { Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); });
+}
+const textButton = (text: string, scope: ParentNode = document) => [...scope.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(text));
+
+try {
+  await test('mode selector is keyboard operable, removes plan from attachments, and goal creation uses session then goal APIs', async () => {
+    goal = null; goalRuns = []; requests = [];
+    await mount(<App />);
+    await click(container.querySelector('[aria-label="添加上下文"]'));
+    assert.equal([...container.querySelectorAll('button')].some((item) => item.textContent === '只读计划'), false);
+    const trigger = container.querySelector<HTMLButtonElement>('[aria-label="工作模式：普通"]')!;
+    await click(trigger);
+    const menu = document.querySelector<HTMLElement>('.work-mode-popover')!;
+    assert.deepEqual([...menu.querySelectorAll('[role="menuitemradio"]')].map((item) => item.querySelector('.workspace-menu-name')?.textContent), ['普通', '计划', '目标']);
+    menu.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    (document.activeElement || menu).dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    (document.activeElement || menu).dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await flush();
+    assert.ok(container.querySelector('.goal-editor'), 'goal editor opens');
+    await act(async () => { container.querySelector('.goal-editor')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await flush();
+    assert.match(container.querySelector('.goal-editor')!.textContent!, /请填写目标/);
+    assert.equal(requests.some((item) => item.method === 'POST' && item.path === '/v1/sessions'), false);
+    await type('.goal-editor label:nth-of-type(1) textarea', '交付目标界面');
+    await type('.goal-editor label:nth-of-type(2) textarea', '测试通过\n截图齐全');
+    await click(textButton('上限', container));
+    const inputs = [...container.querySelectorAll<HTMLInputElement>('.goal-limits-grid input')];
+    await type('.goal-limits-grid label:nth-child(1) input', '5');
+    await type('.goal-limits-grid label:nth-child(2) input', '30');
+    await type('.goal-limits-grid label:nth-child(3) input', '20万');
+    assert.equal(inputs.length, 3);
+    requests = [];
+    await act(async () => { container.querySelector('.goal-editor')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await flush(80);
+    const sessionPost = requests.find((item) => item.method === 'POST' && item.path === '/v1/sessions');
+    assert.equal(sessionPost?.body?.workspace, '/srv/workspace');
+    const goalPost = requests.find((item) => item.method === 'POST' && item.path === '/v1/sessions/ses_new/goal');
+    assert.deepEqual(goalPost?.body, { objective: '交付目标界面', success_criteria: '测试通过\n截图齐全', max_turns: 5, max_seconds: 1800, max_tokens: 200000 });
+    assert.equal(requests.some((item) => item.path.includes('/runs?wait=0')), false);
+    assert.equal(container.querySelector('.goal-editor'), null);
+  });
+
+  await test('goal card renders statuses, verdict details, controls, pause/resume and versioned edit', async () => {
+    const calls: any[] = [];
+    api.pauseGoal = async (session, version) => { calls.push(['pause', session, version]); return { ...goal, status: 'paused' }; };
+    api.resumeGoal = async (session, version) => { calls.push(['resume', session, version]); return { ...goal, status: 'active' }; };
+    api.patchGoal = async (_session, patch) => { calls.push(['patch', patch]); return { ...goal, ...patch, version: goal.version + 1 }; };
+    api.clearGoal = async (session) => { calls.push(['clear', session]); return { ...goal, status: 'cleared' }; };
+    for (const [status, label, control] of [
+      ['active', '进行中', '暂停'], ['waiting', '等待你的操作', '暂停'], ['paused', '已暂停', '继续'], ['blocked', '受阻', '继续'],
+      ['budget_limited', '已到上限', '提高上限并继续'], ['complete', '已完成', '新目标'], ['cleared', '已清除', '新目标'],
+    ] as const) {
+      goal = { ...baseGoal, status, pause_reason: status === 'waiting' ? 'wait_approval' : status === 'paused' ? 'server_restart' : '', last_blocker: status === 'blocked' ? '依赖服务不可用' : '' };
+      goalRuns = [{ ...baseGoal, run_id: 'run_goal', seq: 2, trigger: 'continue', verdict: status === 'blocked' ? 'impossible' : 'not_met', verdict_reason: '缺少证据', verdict_missing: ['测试证据', '截图证据'] }];
+      await mount(<GoalCard goal={goal} runs={goalRuns} onRefresh={() => {}} onOpenRun={() => {}} onNewGoal={() => {}} />);
+      assert.match(container.textContent!, new RegExp(label));
+      assert.ok(textButton(control, container), `${status} control ${control}`);
+      assert.match(container.textContent!, /3 \/ 20/);
+      if (status === 'blocked') assert.match(container.textContent!, /不可能完成|缺少证据|测试证据|依赖服务不可用/);
+    }
+    goal = { ...baseGoal, status: 'active' };
+    await mount(<GoalCard goal={goal} runs={[]} onRefresh={() => {}} onOpenRun={() => {}} onNewGoal={() => {}} />);
+    await click(textButton('暂停', container));
+    assert.deepEqual(calls.at(-1), ['pause', 'ses_a', 7]);
+    await click(textButton('编辑', container));
+    const dialog = document.querySelector('dialog.goal-dialog')!;
+    await type('textarea', '更新后的目标', dialog);
+    await click(textButton('保存目标', dialog));
+    assert.equal(calls.find((call) => call[0] === 'patch')?.[1].version, 7);
+    assert.equal(calls.find((call) => call[0] === 'patch')?.[1].objective, '更新后的目标');
+  });
+
+  await test('clear confirmation and budget-limited raise-limits resume use custom dialogs and versioned requests', async () => {
+    const calls: any[] = [];
+    api.patchGoal = async (_session, patch) => { calls.push(['patch', patch]); return { ...goal, ...patch, version: goal.version + 1 }; };
+    api.resumeGoal = async (_session, version) => { calls.push(['resume', version]); return { ...goal, status: 'active' }; };
+    api.clearGoal = async (session) => { calls.push(['clear', session]); return { ...goal, status: 'cleared' }; };
+    goal = { ...baseGoal, status: 'budget_limited', turns_used: 20, seconds_used: 7200, tokens_used: 2000000 };
+    await mount(<GoalCard goal={goal} runs={[]} onRefresh={() => {}} onOpenRun={() => {}} onNewGoal={() => {}} />);
+    await click(textButton('提高上限并继续', container));
+    let dialog = document.querySelector('dialog.goal-dialog')!;
+    await type('.goal-limits-grid label:nth-child(1) input', '30', dialog);
+    await type('.goal-limits-grid label:nth-child(2) input', '150', dialog);
+    await type('.goal-limits-grid label:nth-child(3) input', '300万', dialog);
+    await click(textButton('保存并继续', dialog));
+    assert.deepEqual(calls[0], ['patch', { version: 7, max_turns: 30, max_seconds: 9000, max_tokens: 3000000 }]);
+    assert.deepEqual(calls[1], ['resume', 8]);
+    goal = { ...baseGoal, status: 'active' };
+    await mount(<GoalCard goal={goal} runs={[]} onRefresh={() => {}} onOpenRun={() => {}} onNewGoal={() => {}} />);
+    await click(textButton('清除目标', container));
+    dialog = document.querySelector('dialog.goal-dialog')!;
+    assert.match(dialog.textContent!, /清除目标/);
+    await click(textButton('确认清除', dialog));
+    assert.deepEqual(calls.at(-1), ['clear', 'ses_a']);
+  });
+
+  await test('polling stops for terminal goals and is cleaned up when the session changes', async () => {
+    const intervals = new Set<number>();
+    const originalSet = window.setInterval, originalClear = window.clearInterval;
+    window.setInterval = ((fn: TimerHandler, ms?: number) => { const id = originalSet(fn, ms); intervals.add(id as number); return id; }) as typeof window.setInterval;
+    window.clearInterval = ((id: number) => { intervals.delete(id); return originalClear(id); }) as typeof window.clearInterval;
+    try {
+      goal = { ...baseGoal, status: 'complete' };
+      function Probe({ session }: { session: string }) {
+        const state = useSessionGoal(session, '');
+        useEffect(() => { (window as any).__goalProbeState = state; });
+        return null;
+      }
+      await mount(<Probe session="ses_a" />);
+      await flush(20);
+      assert.equal(intervals.size, 0, 'terminal goal must not poll');
+      goal = { ...baseGoal, status: 'active' };
+      await mount(<Probe session="ses_a" />);
+      await flush(30);
+      assert.equal(intervals.size, 1, 'open goal polls');
+      const oldTimer = [...intervals][0];
+      goal = { ...baseGoal, status: 'complete' };
+      await mount(<Probe session="ses_b" />);
+      await flush(30);
+      assert.equal(intervals.has(oldTimer), false, 'session change clears old timer');
+    } finally {
+      window.setInterval = originalSet;
+      window.clearInterval = originalClear;
+    }
+  });
+} finally {
+  if (root) await act(async () => root!.unmount());
+}

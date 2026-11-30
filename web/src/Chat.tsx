@@ -2,7 +2,7 @@ import { Button } from './components/ui/button';
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { api } from './api';
-import type { BudgetExtension, HarnessEvent, ModelOption, ReasoningEffort, RunView, TraceView } from './api';
+import type { BudgetExtension, GoalRunLink, HarnessEvent, ModelOption, ReasoningEffort, RunView, TraceView } from './api';
 import { ApprovalModeMenu } from './ApprovalMode';
 import { ReasoningEffortPicker, type ReasoningPickerHandle } from './ReasoningEffort';
 import { pickerCommand } from './skills';
@@ -329,8 +329,9 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
   return null;
 }
 
-export function Turn({ turn, events, live, acting, actions, approvalMode }: {
+export function Turn({ turn, goalRuns = [], events, live, acting, actions, approvalMode }: {
   turn: TranscriptTurn;
+  goalRuns?: readonly GoalRunLink[];
   events: Record<string, HarnessEvent[]>;
   live: Record<string, LiveReply>;
   acting: Record<string, boolean>;
@@ -338,13 +339,17 @@ export function Turn({ turn, events, live, acting, actions, approvalMode }: {
   approvalMode?: string;
 }) {
   const root = turn.root;
+  const goalLink = root ? goalRuns.find((run) => run.run_id === root.id) : undefined;
+  const goalDriven = goalLink && ['start', 'continue', 'wrap_up'].includes(goalLink.trigger);
+  const conversation = goalDriven && root ? turn.conversation.filter((message) => !(message.kind === 'input' && (message.run_id === root.id || (!message.run_id && message.turn_id === root.turn_id)))) : turn.conversation;
   const liveReply = root ? live[root.id] : undefined;
   const replies = replyLaneSegments(turn, liveReply);
   const processReplies = processReplySegments(turn, liveReply);
   const streaming = replies.some((segment) => segment.streaming);
   return (
     <article className="turn run-turn" data-run-id={root?.id} data-turn-id={turn.id} data-status={root?.status} aria-label="对话轮次">
-      <MessageList messages={turn.conversation} />
+      {goalDriven && goalLink && <div className="goal-turn-label">{goalLink.trigger === 'wrap_up' ? '收尾总结' : `目标续跑 #${goalLink.seq}`}</div>}
+      <MessageList messages={conversation} />
       <div className="assistant">
         <WorkBlock turn={turn} events={events} processReplies={processReplies} acting={acting} actions={actions} approvalMode={approvalMode} />
         <div className="reply-lane" aria-live="polite">

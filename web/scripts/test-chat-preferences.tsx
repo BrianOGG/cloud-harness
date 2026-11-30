@@ -156,8 +156,11 @@ try {
     assert.equal(container.querySelector('.reference-chips button'), null);
     await click('[data-session-id="ses_a"]');
     assert.equal(container.querySelectorAll('.reference-chips button').length, 2);
-    await click('[aria-label="添加上下文或设置计划"]');
-    await clickText('只读计划');
+    await click('[aria-label="添加上下文"]');
+    assert.equal([...container.querySelectorAll('button')].some((button) => button.textContent === '只读计划'), false);
+    await click('button[aria-label="工作模式：普通"]');
+    const planMode = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((button) => button.textContent?.includes('计划'))!;
+    await act(async () => { planMode.click(); });
     await click('button[aria-label="发送"]');
     await act(async () => new Promise(resolve => setTimeout(resolve, 80)));
     const upload = seen.find(request => request.path === '/v1/sessions/ses_a/images');
