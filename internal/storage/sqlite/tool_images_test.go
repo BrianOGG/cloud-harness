@@ -1,0 +1,99 @@
+package sqlite
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/provider"
+	"github.com/BrianOGG/cloud-harness/internal/storage"
+)
+
+func testPNG(t *testing.T) []byte {
+	t.Helper()
+	data, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func commitImageFixture(t *testing.T, db *DB) (storage.Run, domain.Invocation, storage.ToolImageArtifact) {
+	t.Helper()
+	ctx := context.Background()
+	db.SetToolImageRoot(t.TempDir())
+	old := time.Now().Add(-48 * time.Hour).UTC()
+	if err := db.CreateSession(ctx, storage.Session{ID: "ses_image", CreatedAt: old, UpdatedAt: old}); err != nil {
+		t.Fatal(err)
+	}
+	run := storage.Run{ID: "run_image", SessionID: "ses_image", Status: domain.RunCompleted, Budget: domain.DefaultBudget(), Version: 1, CreatedAt: old, UpdatedAt: old}
+	if err := db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	inv := domain.Invocation{ID: "inv_image", Ordinal: 0, ProviderCallID: "call_image", Name: "browser_screenshot", Arguments: json.RawMessage(`{}`), Class: domain.ActionExecute, Status: domain.InvPending}
+	if err := db.SaveBatch(ctx, storage.StoredBatch{ID: "bat_image", RunID: run.ID, Status: domain.BatchOpen, Action: domain.ActionExecute, Invocations: []domain.Invocation{inv}}); err != nil {
+		t.Fatal(err)
+	}
+	artifact, err := db.StageToolImage(ctx, run.ID, inv.ID, storage.ToolImageInput{MediaType: "image/png", Data: testPNG(t), Width: 1, Height: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Status = domain.InvSucceeded
+	inv.Dispatched = true
+	inv.Result = &domain.CallResult{OK: true, Data: json.RawMessage(`{"ok":true,"image_persisted":true}`)}
+	err = db.CommitInvocation(ctx, run.ID, inv, 1, storage.Event{Type: "invocation.SUCCEEDED", Payload: json.RawMessage(`{}`), Persistent: true, CreatedAt: time.Now().UTC()}, artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run, inv, artifact
+}
+
+func TestToolImageArtifactFileMetadataReadAndPrune(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t)
+	run, _, artifact := commitImageFixture(t, db)
+	if _, err := os.Stat(artifact.Path); err != nil {
+		t.Fatalf("artifact file was not written: %v", err)
+	}
+	if filepath.IsAbs(artifact.Path) && strings.Contains(artifact.Path, string(filepath.Separator)+".cloud-harness"+string(filepath.Separator)) {
+		t.Fatalf("artifact path is inside a harness workspace control directory: %s", artifact.Path)
+	}
+	for _, ref := range []string{artifact.ID, artifact.SHA256} {
+		meta, data, err := db.ReadToolImage(ctx, run.ID, ref)
+		if err != nil || !bytes.Equal(data, testPNG(t)) || meta.ID != artifact.ID || meta.Width != 1 || meta.Height != 1 || meta.SizeBytes != len(data) {
+			t.Fatalf("ReadToolImage(%s) meta=%+v bytes=%d err=%v", ref, meta, len(data), err)
+		}
+	}
+	if _, _, err := db.ReadToolImage(ctx, "run_other", artifact.ID); !domain.IsCode(err, domain.CodeNotFound) {
+		t.Fatalf("cross-run read err=%v, want not_found", err)
+	}
+	var result string
+	if err := db.sql.QueryRowContext(ctx, `SELECT result_json FROM tool_invocations WHERE id='inv_image'`).Scan(&result); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(result, base64.StdEncoding.EncodeToString(testPNG(t))) {
+		t.Fatalf("result_json contains image bytes: %s", result)
+	}
+	if _, err := db.PruneRuns(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(artifact.Path); !os.IsNotExist(err) {
+		t.Fatalf("artifact file survived prune: stat err=%v", err)
+	}
+}
+
+func TestStageToolImageHonorsImageLimit(t *testing.T) {
+	db := openTest(t)
+	db.SetToolImageRoot(t.TempDir())
+	_, err := db.StageToolImage(context.Background(), "run_image", "inv_image", storage.ToolImageInput{MediaType: "image/png", Data: make([]byte, provider.MaxImageBytes+1), Width: 1, Height: 1})
+	if !domain.IsCode(err, domain.CodeResourceLimit) {
+		t.Fatalf("oversize err=%v, want resource_limit", err)
+	}
+}

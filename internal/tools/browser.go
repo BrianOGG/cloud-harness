@@ -112,7 +112,7 @@ func browserScreenshotSpec(sessions *browser.Manager) Spec {
 	}
 	return Spec{
 		Name:        BrowserScreenshotName,
-		Description: "Capture a JPEG screenshot of this session's current Chromium page. The JSON result contains only url, title, and ok; the image is attached separately for vision-capable models.",
+		Description: "Capture a JPEG screenshot of this session's current Chromium page. The JSON result contains url, title, ok, image_persisted, and, when persistence succeeds, image_artifacts metadata; it never contains image bytes. When image_persisted is true, the user can open the screenshot in this tool call's details card in the chat process view. Do not say the image is \"above,\" attached to your reply, or visible to the user when image_persisted is false or absent. Vision-capable models also receive the image as structured image input; text-only models receive only this metadata.",
 		Readonly:    true, Idempotent: false, SideEffectClass: security.SideObservation, EgressScope: "origin",
 		Parameters: json.RawMessage(`{"type":"object","properties":{"full_page":{"type":"boolean","description":"Capture beyond the viewport when true; default false."}},"additionalProperties":false}`),
 		ExtractRequestResources: func(req Request) ([]string, error) {

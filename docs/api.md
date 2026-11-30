@@ -407,6 +407,19 @@ parameters, tool output, or recorded denial errors. Invocation status events
 do not carry these full arguments and results. The trace does not include
 provider opaque bytes, continuation records, or run checkpoints.
 
+## GET /v1/runs/{id}/tool-images/{image}
+
+Returns one persisted image artifact produced by a tool in the scoped run. The
+`image` path parameter is the artifact id from `result.data.image_artifacts` in
+the trace, or that artifact's SHA-256 hex digest. Authentication, Host, Origin,
+and method handling are the same as the other `/v1` run routes; the bearer
+token is never accepted in the query string. The response body is the stored
+image with its recorded `Content-Type` (for example `image/jpeg`), plus
+`Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.
+A missing artifact, a missing file, or an id belonging to another run returns
+404. Image bytes are stored outside the workspace, event JSON, checkpoints, and
+`result_json`; the trace contains metadata only.
+
 ## Run file changes and restore
 
 `GET /v1/runs/{id}/changes` returns `{terminal, incomplete, batches}`. Each batch contains its number, immutable `before` and `after` snapshot IDs, and `files: [{path, status}]` with Git name-status codes. Each entry compares snapshots taken immediately around one side-effecting tool execution. A batch can have several entries with the same number and distinct snapshot IDs. Edits made while waiting for approval remain in the baseline of the next execution. An empty list means there is no reviewable pair with changes. Missing pairs, older batch checkpoints without dispatch boundaries, and possible overlaps are omitted and set `incomplete`. Overlap checks include the time Git spent capturing both trees. For older trees with no recorded capture start, review uses run creation as the earliest possible start. A legacy rewind safety label with a valid owner and timestamp dates the start of that rewind. Without a recorded restore finish, later pairs may be omitted because the safety snapshot precedes the file writes. Batch checkpoints remain available to CLI rewind. As with CLI snapshots, edits by external programs during a capture interval can appear in that interval.

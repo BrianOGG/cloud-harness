@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -769,7 +770,7 @@ func (db *DB) ListEvents(ctx context.Context, runID string, afterSeq int64) ([]s
 	return out, rows.Err()
 }
 
-func (db *DB) CommitInvocation(ctx context.Context, runID string, inv domain.Invocation, expectedVersion int64, ev storage.Event) error {
+func (db *DB) CommitInvocation(ctx context.Context, runID string, inv domain.Invocation, expectedVersion int64, ev storage.Event, artifacts ...storage.ToolImageArtifact) error {
 	if !ev.Persistent {
 		return domain.E(domain.CodeInvalidArgument, "invocation transition requires a persistent event")
 	}
@@ -804,6 +805,9 @@ func (db *DB) CommitInvocation(ctx context.Context, runID string, inv domain.Inv
 	}
 	if n != 1 {
 		return domain.E(domain.CodeConflict, "invocation version conflict").WithRef(inv.ID)
+	}
+	if err := insertToolImageArtifacts(ctx, tx, runID, inv.ID, artifacts, db.now()); err != nil {
+		return err
 	}
 	ev.RunID = runID
 	ev.InvocationID = inv.ID
@@ -881,6 +885,7 @@ func (db *DB) PruneRuns(ctx context.Context, before time.Time) (storage.PruneRun
 		"provider_continuations": 0,
 		"model_response_items":   0,
 		"model_responses":        0,
+		"tool_image_artifacts":   0,
 		"tool_invocations":       0,
 		"tool_batches":           0,
 		"steps":                  0,
@@ -1060,7 +1065,39 @@ func (db *DB) PruneRuns(ctx context.Context, before time.Time) (storage.PruneRun
 		return result, err
 	}
 
-	// 3. Delete tool_invocations then tool_batches
+	// 3. Delete image artifact metadata before its invocation parents, then
+	// remove the out-of-line files after the database commit succeeds. A
+	// pre-migration legacy database used by upgrade tests may not have the
+	// table yet; migration adds it before normal use.
+	var imageTable int
+	if err = tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='tool_image_artifacts'`).Scan(&imageTable); err != nil {
+		return result, err
+	}
+	var imageKeys []string
+	if imageTable == 1 {
+		imageRows, err := tx.QueryContext(ctx, `SELECT storage_key FROM tool_image_artifacts WHERE run_id IN (SELECT id FROM _prune_run_ids)`)
+		if err != nil {
+			return result, err
+		}
+		for imageRows.Next() {
+			var key string
+			if err = imageRows.Scan(&key); err != nil {
+				_ = imageRows.Close()
+				return result, err
+			}
+			imageKeys = append(imageKeys, key)
+		}
+		if err = imageRows.Err(); err != nil {
+			_ = imageRows.Close()
+			return result, err
+		}
+		if err = imageRows.Close(); err != nil {
+			return result, err
+		}
+		if err = del("tool_image_artifacts", `DELETE FROM tool_image_artifacts WHERE run_id IN (SELECT id FROM _prune_run_ids)`); err != nil {
+			return result, err
+		}
+	}
 	if err = del("tool_invocations", `DELETE FROM tool_invocations WHERE run_id IN (SELECT id FROM _prune_run_ids)`); err != nil {
 		return result, err
 	}
@@ -1140,6 +1177,12 @@ func (db *DB) PruneRuns(ctx context.Context, before time.Time) (storage.PruneRun
 	// 8. Commit transaction
 	if err = tx.Commit(); err != nil {
 		return result, err
+	}
+
+	for _, key := range imageKeys {
+		if full, pathErr := db.artifactPath(key); pathErr == nil {
+			_ = os.Remove(full)
+		}
 	}
 
 	// 9. Best-effort PRAGMA wal_checkpoint(TRUNCATE) after commit

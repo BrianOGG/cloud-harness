@@ -21,6 +21,7 @@ import { Markdown } from './Markdown';
 import { buildWork } from './timeline';
 import type { LiveReply, WorkItem } from './timeline';
 import { runChanges } from './runChangesApi';
+import { ToolImage, toolImageArtifacts } from './ToolImage';
 
 import { ContextInput, ContextMenu, ReferenceChips } from './ComposerContext';
 import { hasReferences, type DraftContext } from './composerAttachments';
@@ -35,7 +36,7 @@ export interface TurnActions {
   loadEvents: (run: RunView) => void;
 }
 
-type ToolCall = { id: string; provider_call_id?: string; name: string; status: string; arguments?: unknown };
+type ToolCall = { id: string; provider_call_id?: string; name: string; status: string; arguments?: unknown; result?: { ok: boolean; data?: unknown } };
 
 const toolVerbs: [RegExp, string][] = [
   [/read|view|cat|open/i, '读取'],
@@ -68,6 +69,7 @@ function WorkRow({ item, call }: { item: WorkItem; call?: ToolCall }) {
     return <li className="work-row" title={name}>
       <b>{toolVerbs.find(([pattern]) => pattern.test(name))?.[1] || '调用'}</b>
       <span>{detail ? name + ' ' + detail : name}</span>
+      {call && toolImageArtifacts(call.result?.data).length > 0 && <em className="image-cue">截图</em>}
       {!done && <em className={'tone-' + statusTone(item.status)}>{statusName(item.status)}</em>}
     </li>;
   }
@@ -129,6 +131,18 @@ function ChangesCard({ runId, onOpen }: { runId: string; onOpen: () => void }) {
     {stats.lines && <><span className="plus-n">+{stats.lines.add}</span><span className="minus-n">-{stats.lines.del}</span></>}
     <span className="pill">审查</span>
   </button>;
+}
+
+export function ProcessCall({ runId, call }: { runId: string; call: ToolCall }) {
+  const [open, setOpen] = useState(false);
+  const images = toolImageArtifacts(call.result?.data);
+  return <details className="process-call" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary><code>{call.name}</code> · {statusName(call.status)}</summary>
+    <p className="process-note">调用 {call.id}</p>
+    {open && images.map((artifact) => <ToolImage key={artifact.id} runId={runId} artifact={artifact} toolName={call.name} />)}
+    {call.arguments !== undefined && <><strong>参数</strong><pre>{JSON.stringify(call.arguments, null, 2)}</pre></>}
+    {call.result !== undefined && <><strong>结果</strong><pre>{JSON.stringify(call.result, null, 2)}</pre></>}
+  </details>;
 }
 
 function WorkBlock({ turn, events, processReplies, acting, actions, approvalMode }: { turn: TranscriptTurn; events: Record<string, HarnessEvent[]>; processReplies: ReplySegment[]; acting: Record<string, boolean>; actions: TurnActions; approvalMode?: string }) {
@@ -211,7 +225,7 @@ function WorkBlock({ turn, events, processReplies, acting, actions, approvalMode
             {!trace && !work.items.length && <p className="process-note" role="status">正在加载工具参数与结果…</p>}
             {hasAudit && <details className="process-audit">
               <summary>明细{calls.length ? ' · ' + calls.length + ' 次调用' : ''}{log.length ? ' · ' + log.length + ' 条事件' : ''}</summary>
-              {calls.map((call) => <details className="process-call" key={call.id}><summary><code>{call.name}</code> · {statusName(call.status)}</summary><p className="process-note">调用 {call.id}</p>{call.arguments !== undefined && <><strong>参数</strong><pre>{JSON.stringify(call.arguments, null, 2)}</pre></>}{call.result !== undefined && <><strong>结果</strong><pre>{JSON.stringify(call.result, null, 2)}</pre></>}</details>)}
+              {calls.map((call) => <ProcessCall key={call.id} runId={run.id} call={call} />)}
               {log.length > 0 && <details className="process-event-log"><summary>事件 · {log.length} 条</summary><ol>{log.map((event) => <li key={event.seq}><code>#{event.seq} {event.type}</code><pre>{event.data}</pre></li>)}</ol></details>}
               <RunEventStatus run={run} count={log.length} retry={() => actions.loadEvents(run)} />
             </details>}

@@ -229,6 +229,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/runs/{id}", s.getRun)
 	mux.HandleFunc("GET /v1/runs/{id}/events", s.events)
 	mux.HandleFunc("GET /v1/runs/{id}/trace", s.traceRun)
+	mux.HandleFunc("GET /v1/runs/{id}/tool-images/{image}", s.toolImage)
 	mux.HandleFunc("GET /v1/runs/{id}/changes", s.runChanges)
 	mux.HandleFunc("GET /v1/runs/{id}/changes/diff", s.runFileDiff)
 	mux.HandleFunc("POST /v1/runs/{id}/changes/restore", s.restoreRunFile)

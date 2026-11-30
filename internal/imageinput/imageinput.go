@@ -235,17 +235,22 @@ func Upload(data []byte) (provider.Image, error) {
 // Reload re-reads checkpoint references and rejects files changed since the
 // original turn. Image bytes remain out of checkpoint JSON.
 func Reload(refs []provider.Image) ([]provider.Image, error) {
-	paths := make([]string, len(refs))
-	for i, ref := range refs {
-		paths[i] = ref.Path
+	var paths []string
+	var sources []provider.Image
+	for _, ref := range refs {
+		if ref.Path == "" {
+			continue
+		}
+		paths = append(paths, ref.Path)
+		sources = append(sources, ref)
 	}
 	images, err := Load(paths, "")
 	if err != nil {
 		return nil, err
 	}
 	for i, image := range images {
-		if refs[i].SHA256 != "" && refs[i].SHA256 != image.SHA256 {
-			return nil, domain.E(domain.CodeInvalidArgument, fmt.Sprintf("image %q changed since it was attached", refs[i].Path))
+		if sources[i].SHA256 != "" && sources[i].SHA256 != image.SHA256 {
+			return nil, domain.E(domain.CodeInvalidArgument, fmt.Sprintf("image %q changed since it was attached", sources[i].Path))
 		}
 	}
 	return images, nil
