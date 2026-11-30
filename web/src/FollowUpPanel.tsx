@@ -2,6 +2,7 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'r
 import type { Ref } from 'react';
 import { errorText } from './format';
 import { followUps, type FollowUpItem, type FollowUpMode } from './followUpApi';
+import { Select } from './components/ui/select';
 
 export interface FollowUpContext {
   session: string;
@@ -123,10 +124,9 @@ export function FollowUpPanel({ context, draft, handle }: { context: FollowUpCon
   return <div className="follow-ups">
     {waiting.length > 0 && <ul aria-label="待发消息">{waiting.map(row)}</ul>}
     {finished.length > 0 && <details><summary>已处理消息 · {finished.length}</summary><ul>{finished.map(row)}</ul></details>}
-    {(targets.length > 1 || (targets.length === 1 && !target)) && <label>目标运行 <select aria-label="目标运行" value={target?.id ?? ''} onChange={event => setSelectedId(event.target.value)}>
-      <option value="">选择运行</option>
-      {targets.map(run => <option key={run.id} value={run.id}>{run.id}</option>)}
-    </select></label>}
+    {(targets.length > 1 || (targets.length === 1 && !target)) && <label>目标运行 <Select compact ariaLabel="目标运行" menuLabel="目标运行" placeholder="选择运行" value={target?.id ?? ''} onChange={setSelectedId} options={
+      targets.map(run => ({ value: run.id, label: run.id, title: run.id }))
+    } /></label>}
     {target && <div className="follow-up-actions">
       {target.running && <button type="button" disabled={sending || !draft.trim()} onClick={() => void send('steer')}>补充本轮</button>}
       <button type="button" disabled={sending || !draft.trim()} onClick={() => void send('next')}>排入下一轮</button>

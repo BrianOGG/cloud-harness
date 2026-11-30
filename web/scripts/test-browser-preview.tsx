@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act, StrictMode } from 'react';
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'http://127.0.0.1:8080/ui/' });
+installRadixTestGlobals(dom);
 for (const key of ['window', 'document', 'HTMLElement', 'Event'] as const) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
 }

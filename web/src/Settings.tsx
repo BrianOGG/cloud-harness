@@ -9,6 +9,7 @@ import { HostConnection } from './HostConnection';
 import { SettingsPanel } from './SettingsPanel';
 import { SettingsEmpty } from './SettingsEmpty';
 import { SegmentedControl } from './components/ui/segmented-control';
+import { Select } from './components/ui/select';
 
 const sections = ['模型服务', '项目记忆', '服务连接'].map(value => ({ value, label: value }));
 const protocolNames: Record<ProviderProtocol, string> = { openai: 'OpenAI 兼容', anthropic: 'Anthropic', gemini: 'Gemini' };
@@ -223,7 +224,7 @@ function ProviderForm({ provider, saving, onSave, onCancel }: { provider?: Custo
         setBaseURL(event.target.value); setCatalog([]); setFetchedAt(undefined);
       }} onBlur={() => void detect()} /></label>
       <label htmlFor="provider-key">API key<input id="provider-key" type="password" autoComplete="new-password" value={key} required={keyRequired} placeholder={needsNewKey ? '服务来源已更改，请输入新密钥' : provider?.has_api_key ? '已保存；留空保留原值' : keyRequired ? '输入 API key' : '可留空'} onChange={(event) => { invalidate(); setKey(event.target.value); }} onBlur={() => void detect()} /></label>
-      <div className="settings-actions provider-protocol"><label htmlFor="provider-protocol">协议<select id="provider-protocol" title={alternatives.length ? `该服务也兼容 ${alternatives.map((item) => protocolNames[item]).join('、')}；可手动更改` : '可手动更改自动识别结果'} value={protocol} onChange={(event) => { invalidate(); setProtocol(event.target.value as ProviderProtocol); setSource('manual'); setCatalog([]); setFetchedAt(undefined); }}>{Object.entries(protocolNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><Button type="button" title="识别协议并读取模型目录" disabled={detecting || saving || !origin || (!key && keyRequired)} onClick={() => void detect()}>{detecting ? '识别中…' : '识别'}</Button>{detected && <span role="status">{source === 'auto' ? '已识别' : '已选择'}：{protocolNames[protocol]}</span>}</div>
+      <div className="settings-actions provider-protocol"><label htmlFor="provider-protocol">协议<Select compact id="provider-protocol" menuLabel="协议" title={alternatives.length ? `该服务也兼容 ${alternatives.map((item) => protocolNames[item]).join('、')}；可手动更改` : '可手动更改自动识别结果'} value={protocol} onChange={(value) => { invalidate(); setProtocol(value as ProviderProtocol); setSource('manual'); setCatalog([]); setFetchedAt(undefined); }} options={Object.entries(protocolNames).map(([value, label]) => ({ value, label }))} /></label><Button type="button" title="识别协议并读取模型目录" disabled={detecting || saving || !origin || (!key && keyRequired)} onClick={() => void detect()}>{detecting ? '识别中…' : '识别'}</Button>{detected && <span role="status">{source === 'auto' ? '已识别' : '已选择'}：{protocolNames[protocol]}</span>}</div>
       <div className="provider-model-picker" role="group" aria-label="模型列表">
         <div className="provider-model-search"><label htmlFor="provider-model-search">模型<input id="provider-model-search" type="search" placeholder="搜索名称或输入模型 ID" value={modelQuery} maxLength={200} onChange={(event) => setModelQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addModel(); } }} /></label><Button type="button" disabled={!modelQuery.trim()} onClick={addModel}>添加并勾选</Button></div>
         <div className="provider-model-list">

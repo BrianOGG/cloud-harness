@@ -3,6 +3,7 @@ import { api } from '../api';
 import { statusName } from '../format';
 import { runLink, tasks } from './api';
 import { useRows, useTaskAction } from './hooks';
+import { Select } from '../components/ui/select';
 
 const clock = (millis: number) => new Date(millis).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const startStates: Record<string, string> = { RESERVED: '启动待核对；若已中断，暂停后恢复计划', START_FAILED: '未能启动，请检查技能与会话设置', INTERRUPTED: '启动已中断' };
@@ -16,7 +17,7 @@ export function Schedules() {
   const [prompt, setPrompt] = useState('');
   const [interval, setInterval] = useState('60');
   const [editing, setEditing] = useState('');
-  const skillField = useRef<HTMLSelectElement>(null);
+  const skillField = useRef<HTMLButtonElement>(null);
   const resetForm = () => { setEditing(''); setSkill(''); setPrompt(''); setInterval('60'); };
   const [remove, setRemove] = useState('');
   const refresh = () => { schedules.refresh(); inbox.refresh(); };
@@ -29,9 +30,7 @@ export function Schedules() {
         else await tasks.schedule(skill, prompt, Number(interval));
         resetForm(); refresh();
       }); }}>
-        <div className="task-fields"><label>技能<select ref={skillField} required value={skill} onChange={e => setSkill(e.target.value)}>
-          <option value="">选择技能</option>{skills.rows?.map(item => <option key={item.name}>{item.name}</option>)}
-        </select></label>
+        <div className="task-fields"><label>技能<Select ref={skillField} required menuLabel="技能" placeholder="选择技能" value={skill} onChange={setSkill} options={skills.rows?.map(item => ({ value: item.name, label: item.name })) ?? []} /></label>
         <label>间隔（分钟）<input required type="number" min="1" max="525600" value={interval} onChange={e => setInterval(e.target.value)} /></label></div>
         <label>任务要求（可选）<textarea rows={2} maxLength={4000} value={prompt} onChange={e => setPrompt(e.target.value)} /></label>
         {skills.rows?.length === 0 && <p>请先在「扩展」中添加技能。</p>}
