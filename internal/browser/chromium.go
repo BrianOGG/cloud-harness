@@ -22,6 +22,9 @@ import (
 const (
 	browserViewportWidth  = 1280
 	browserViewportHeight = 800
+	screencastJPEGQuality = 80
+	screencastMaxWidth    = browserViewportWidth
+	screencastMaxHeight   = browserViewportHeight
 	maxScreenshotBytes    = 10 << 20
 	navigationTimeout     = 25 * time.Second
 )
@@ -100,7 +103,7 @@ func (t *tailBuffer) String() string {
 
 type chromiumRuntime struct {
 	cmd        *exec.Cmd
-	conn       *cdpConn
+	conn       cdpConnection
 	cdpSession string
 	targetID   string
 	dir        string
@@ -514,7 +517,16 @@ func (r *chromiumRuntime) handleEvent(event cdpEvent) {
 	if err != nil || len(data) == 0 {
 		return
 	}
-	frame := Frame{Data: data, MediaType: "image/jpeg", Width: payload.Metadata.DeviceWidth, Height: payload.Metadata.DeviceHeight, At: time.Now()}
+	imageConfig, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || format != "jpeg" || imageConfig.Width <= 0 || imageConfig.Height <= 0 {
+		return
+	}
+	frame := Frame{
+		Data: data, MediaType: "image/jpeg",
+		ViewportWidth: payload.Metadata.DeviceWidth, ViewportHeight: payload.Metadata.DeviceHeight,
+		ImageWidth: imageConfig.Width, ImageHeight: imageConfig.Height,
+		At: time.Now(),
+	}
 	r.frameMu.Lock()
 	for ch := range r.listeners {
 		select {
@@ -680,7 +692,7 @@ func (r *chromiumRuntime) SubscribeFrames(ctx context.Context) (<-chan Frame, er
 	r.frameMu.Lock()
 	if len(r.listeners) == 0 && !r.screencast {
 		if err := r.conn.call(ctx, r.cdpSession, "Page.startScreencast", map[string]any{
-			"format": "jpeg", "quality": 60, "maxWidth": 960, "maxHeight": 600, "everyNthFrame": 1,
+			"format": "jpeg", "quality": screencastJPEGQuality, "maxWidth": screencastMaxWidth, "maxHeight": screencastMaxHeight, "everyNthFrame": 1,
 		}, nil); err != nil {
 			r.frameMu.Unlock()
 			return nil, fmt.Errorf("start browser screencast: %w", err)

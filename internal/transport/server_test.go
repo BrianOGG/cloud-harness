@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
+	"github.com/BrianOGG/cloud-harness/internal/browser"
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
@@ -745,5 +746,112 @@ func TestHTTPBodyTooLarge(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("expected 413 Request Entity Too Large, got %d %s", rec.Code, rec.Body)
+	}
+}
+
+type browserFrameTestRuntime struct{ frame browser.Frame }
+
+func (r browserFrameTestRuntime) Navigate(context.Context, string) (browser.Page, error) {
+	return browser.Page{OK: true}, nil
+}
+
+func (r browserFrameTestRuntime) Screenshot(context.Context, bool) (browser.Screenshot, error) {
+	return browser.Screenshot{OK: true}, nil
+}
+
+func (r browserFrameTestRuntime) SubscribeFrames(ctx context.Context) (<-chan browser.Frame, error) {
+	frames := make(chan browser.Frame, 1)
+	frames <- r.frame
+	go func() {
+		<-ctx.Done()
+		close(frames)
+	}()
+	return frames, nil
+}
+
+func (r browserFrameTestRuntime) Status(context.Context) (browser.Status, error) {
+	return browser.Status{Ready: true}, nil
+}
+
+func (r browserFrameTestRuntime) Close(context.Context) error { return nil }
+
+func TestBrowserFramesStreamSeparatesViewportAndEncodedSize(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "h.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+	at := time.Date(2026, time.November, 30, 12, 0, 0, 0, time.UTC)
+	runtime := browserFrameTestRuntime{frame: browser.Frame{
+		Data: []byte("jpeg"), MediaType: "image/jpeg",
+		ViewportWidth: 1280, ViewportHeight: 800,
+		ImageWidth: 960, ImageHeight: 600,
+		At: at,
+	}}
+	browserManager := browser.NewManagerWithFactory(browser.Options{
+		BaseDir: t.TempDir(), IdleTimeout: time.Minute, JanitorInterval: time.Minute,
+	}, func(context.Context, string, browser.SessionOptions) (browser.Runtime, error) {
+		return runtime, nil
+	})
+	t.Cleanup(browserManager.Close)
+	m.Browser = browserManager
+	session, err := m.CreateSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer((&Server{Manager: m}).Handler())
+	defer ts.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/sessions/"+session.ID+"/browser/frames", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("browser frame stream status = %d", resp.StatusCode)
+	}
+	reader := bufio.NewReader(resp.Body)
+	eventLine, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataLine, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	blankLine, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eventLine != "event: browser.frame\n" || !strings.HasPrefix(dataLine, "data: ") || blankLine != "\n" {
+		t.Fatalf("unexpected browser frame SSE: %q %q %q", eventLine, dataLine, blankLine)
+	}
+	var payload struct {
+		Data           string `json:"data"`
+		MediaType      string `json:"media_type"`
+		ViewportWidth  int    `json:"viewport_width"`
+		ViewportHeight int    `json:"viewport_height"`
+		ImageWidth     int    `json:"image_width"`
+		ImageHeight    int    `json:"image_height"`
+		Width          int    `json:"width"`
+		Height         int    `json:"height"`
+		At             string `json:"at"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(dataLine, "data: "))), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Data != "anBlZw==" || payload.MediaType != "image/jpeg" || payload.At != at.Format(time.RFC3339Nano) {
+		t.Fatalf("browser frame payload = %+v", payload)
+	}
+	if payload.ViewportWidth != 1280 || payload.ViewportHeight != 800 || payload.ImageWidth != 960 || payload.ImageHeight != 600 {
+		t.Fatalf("browser frame dimensions = %+v", payload)
+	}
+	if payload.Width != 0 || payload.Height != 0 {
+		t.Fatalf("ambiguous legacy dimensions are still present: %+v", payload)
 	}
 }

@@ -27,12 +27,16 @@ type Screenshot struct {
 }
 
 // Frame is one live screencast frame. Frames are ephemeral by design.
+// Viewport dimensions are CSS device-independent pixels from CDP metadata;
+// image dimensions are the encoded JPEG bitmap's actual pixels.
 type Frame struct {
-	Data      []byte
-	MediaType string
-	Width     int
-	Height    int
-	At        time.Time
+	Data           []byte
+	MediaType      string
+	ViewportWidth  int
+	ViewportHeight int
+	ImageWidth     int
+	ImageHeight    int
+	At             time.Time
 }
 
 // Status is the session-browser state exposed to the authenticated web UI.
