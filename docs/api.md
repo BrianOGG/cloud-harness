@@ -123,8 +123,8 @@ flight, closes the remaining connections, and closes the store.
 `GET /v1/workspace-roots` and `GET /v1/workspace-dirs` are ordinary `/v1/` API
 routes: the bearer token, Host, and Origin checks described above apply without
 any additional authorization surface. They are read-only directory browsing
-routes for the workspace picker. In this version they do not change where a
-session or run executes.
+routes for the workspace picker. `POST /v1/sessions` uses the same boundary
+when an explicit session workspace is selected.
 
 ### GET /v1/workspace-roots
 
@@ -146,9 +146,21 @@ validation.
 }
 ```
 
-`default` is the canonical server `--workspace` directory. `recent` is always
-an empty array in this API version; it is reserved for recently selected
-workspaces.
+`default` is the canonical server `--workspace` directory. `recent` contains
+up to eight recently used session workspaces, deduplicated by canonical path
+and ordered by newest session `updated_at`:
+
+```json
+{
+  "path": "/srv/projects/demo",
+  "last_used_at": "2026-11-30T12:00:00Z",
+  "exists": true
+}
+```
+
+Isolated-worktree sessions and paths now outside the workspace-root security
+rules are omitted. A path that merely no longer exists is retained with
+`exists:false` so the operator can see why selection would fail.
 
 ### GET /v1/workspace-dirs?path=/absolute/directory
 
@@ -502,6 +514,31 @@ failures. Each item has `name`, `status` (`ok`, `warn`, or `fail`), and a
 `detail`. The `failed_runs` check includes `run_id` for the latest recorded
 failed run. A completed diagnosis returns HTTP 200 even when a check fails.
 
+## POST /v1/sessions
+
+Creates a session. As before, an empty body creates a session in the server
+default workspace, and `?workspace_mode=isolated` creates an isolated session
+worktree. A shared session may instead select an immutable server directory:
+
+```json
+{"workspace":"/absolute/directory"}
+```
+
+The path is validated with the same workspace-root rules as directory browsing
+and is stored in canonical form. It cannot be changed after creation. Relative
+or malformed paths return 400, paths outside the allowed or denied rules return
+403, and a missing or non-directory path returns 404. Supplying `workspace`
+with `workspace_mode=isolated` returns 400. When the server runs in per-run
+worktree mode (`serve --worktree`), a non-default workspace returns 409 because
+those worktrees are bound to the server Git root; selecting the default remains
+valid.
+
+Every subsequent run executes relative file paths and commands in this
+workspace, loads that directory's own trusted policy/hooks/project files, and
+copies the binding onto the run so approval resume after a restart uses the
+same directory. If the directory is missing when a run starts or resumes, the
+API returns 409 with `工作区目录不存在：<path>`.
+
 ## GET /v1/sessions
 
 Lists all sessions as a JSON array. Sessions are ordered by `updated_at`
@@ -511,6 +548,8 @@ aggregate information computed by the store in the same listing query.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | string | Session ID. |
+| `workspace` | string | Canonical session workspace; for an isolated-worktree session, its worktree path. |
+| `workspace_exists` | boolean | Whether that directory currently exists. |
 | `created_at` | string | Session creation time in UTC RFC 3339 format. |
 | `updated_at` | string | Stored session update timestamp in UTC RFC 3339 format. |
 | `run_count` | integer | Total number of runs in the session. |
@@ -530,6 +569,8 @@ Example HTTP 200 response:
 [
   {
     "id": "ses_2",
+    "workspace": "/home/brian/cloud-harness",
+    "workspace_exists": true,
     "created_at": "2026-11-19T11:00:00Z",
     "updated_at": "2026-11-19T12:00:00Z",
     "run_count": 2,

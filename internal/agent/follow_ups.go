@@ -64,6 +64,14 @@ func (m *Manager) followUpScope() (string, error) {
 	return workspacesnapshot.WorkspaceIDForPath(m.Workspace)
 }
 
+func (m *Manager) followUpScopeForSession(session storage.Session) (string, error) {
+	root := m.sessionWorkspacePath(session)
+	if root == "" {
+		return "", nil
+	}
+	return workspacesnapshot.WorkspaceIDForPath(root)
+}
+
 func (m *Manager) SubmitFollowUp(ctx context.Context, f storage.FollowUp) (storage.FollowUp, error) {
 	run, err := m.Store.GetRun(ctx, f.RunID)
 	if err != nil {
@@ -72,7 +80,11 @@ func (m *Manager) SubmitFollowUp(ctx context.Context, f storage.FollowUp) (stora
 	if run.SessionID != f.SessionID || run.ParentRunID != "" || m.Depth != 0 {
 		return f, domain.E(domain.CodeNotFound, "未找到此会话中的主运行")
 	}
-	scope, err := m.followUpScope()
+	session, err := m.Store.GetSession(ctx, f.SessionID)
+	if err != nil {
+		return f, err
+	}
+	scope, err := m.followUpScopeForSession(session)
 	if err != nil {
 		return f, err
 	}
@@ -94,6 +106,9 @@ func (m *Manager) SubmitFollowUp(ctx context.Context, f storage.FollowUp) (stora
 }
 
 func (m *Manager) prepareRootWorkspace(ctx context.Context, run *storage.Run, session storage.Session, claim *storage.FollowUpClaim) (*Manager, error) {
+	if err := m.bindSessionWorkspace(run, session); err != nil {
+		return nil, err
+	}
 	if claim != nil {
 		run.ID = claim.ReservedRunID
 		if m.Worktree && session.Worktree == nil {
@@ -137,6 +152,11 @@ func (m *Manager) dispatchNext(ctx context.Context, validateModel func(RunOption
 	scope, err := m.followUpScope()
 	if err != nil {
 		return nil, err
+	}
+	if !m.Worktree {
+		// Sessions now carry their own immutable directory. An empty scope is
+		// the store's multi-root wildcard for ordinary (non-per-run) rows.
+		scope = ""
 	}
 	claim, err := m.Store.ClaimNextTurn(ctx, scope, m.Worktree, now, now.Add(m.leaseFor()))
 	if err != nil || claim == nil {

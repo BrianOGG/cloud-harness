@@ -7,7 +7,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
-	"github.com/BrianOGG/cloud-harness/internal/tools"
 	"github.com/BrianOGG/cloud-harness/internal/trace"
 	"github.com/BrianOGG/cloud-harness/internal/worktree"
 )
@@ -25,7 +24,7 @@ func (m *Manager) prepareWorktree(ctx context.Context, run *storage.Run, session
 		return m.worktreeManager(*run)
 	}
 	if !m.Worktree {
-		return m, nil
+		return m.scopedWorkspaceManager(run.WorkspacePath, "")
 	}
 	info, err := worktree.Create(ctx, m.Workspace, run.ID)
 	if err != nil {
@@ -39,34 +38,14 @@ func (m *Manager) prepareWorktree(ctx context.Context, run *storage.Run, session
 // process restart. The manager and broker are scoped, while Store is shared.
 // Copy configuration explicitly: Manager contains mutexes that must not copy.
 func (m *Manager) worktreeManager(run storage.Run) (*Manager, error) {
-	if run.WorktreePath == "" || run.WorktreePath == m.Workspace {
+	if run.WorktreePath == "" {
 		return m, nil
 	}
-	scoped := &Manager{
-		Store: m.Store, Provider: m.Provider, ProviderResolver: m.ProviderResolver, OwnerID: m.OwnerID, Now: m.Now,
-		Notifier: m.Notifier, ApprovalBaseURL: m.ApprovalBaseURL,
-		LeaseFor: m.LeaseFor, InitialBudget: m.InitialBudget, UseBudget: m.UseBudget,
-		MaxRunTokens: m.MaxRunTokens, MaxRunCostUSD: m.MaxRunCostUSD,
-		System: m.System, Model: m.Model, ModelPrices: m.ModelPrices, ModelRouting: m.ModelRouting, ToolDigest: m.ToolDigest,
-		Workspace: run.WorktreePath, DisableRepoMap: m.DisableRepoMap, DisableSnapshots: m.DisableSnapshots,
-		Grants: append([]domain.Grant(nil), m.Grants...), CrashOnTool: m.CrashOnTool,
-		SkipPlanner: m.SkipPlanner, ForcePlanner: m.ForcePlanner, ContextTokenLimit: m.ContextTokenLimit,
-		Summarizer: m.Summarizer, Depth: m.Depth, AllowedTools: append([]string(nil), m.AllowedTools...),
-		definitionToolLimit: m.definitionToolLimit, failOnToolBudget: m.failOnToolBudget,
-		cancelOwner: m, Stream: m.Stream,
-	}
+	control := ""
 	if run.WorktreeOwner() == run.SessionID {
-		scoped.controlWorkspace = m.Workspace
+		control = m.Workspace
 	}
-	if m.Broker != nil {
-		broker, err := m.Broker.ForkWorkspace(run.WorktreePath, "retrieve_resource", "retrieve_history",
-			domain.ToolPoll, domain.ToolExecuteProgram, domain.ToolDelegateTask, tools.LoadSkillName)
-		if err != nil {
-			return nil, err
-		}
-		scoped.Broker = broker
-	}
-	return scoped, nil
+	return m.scopedWorkspaceManager(run.WorktreePath, control)
 }
 
 func (m *Manager) finishWorktreeExecution(ctx context.Context, run storage.Run, result *storage.Run, runErr *error) {

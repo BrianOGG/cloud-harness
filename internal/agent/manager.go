@@ -179,8 +179,15 @@ func (m *Manager) leaseFor() time.Duration {
 
 // CreateSession persists a new session.
 func (m *Manager) CreateSession(ctx context.Context) (storage.Session, error) {
+	return m.CreateSessionInWorkspace(ctx, "")
+}
+
+// CreateSessionInWorkspace permanently binds a session to root. An empty root
+// preserves the legacy unbound row used by CLI/tests; readers then fall back
+// to the manager default.
+func (m *Manager) CreateSessionInWorkspace(ctx context.Context, root string) (storage.Session, error) {
 	now := m.now()
-	s := storage.Session{ID: domain.NewID("ses_"), CreatedAt: now, UpdatedAt: now}
+	s := storage.Session{ID: domain.NewID("ses_"), WorkspacePath: root, CreatedAt: now, UpdatedAt: now}
 	if err := m.Store.CreateSession(ctx, s); err != nil {
 		return storage.Session{}, err
 	}
@@ -308,7 +315,7 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 		run.WorkspaceID = workspaceID
 		// Runs may proceed without an accessible workspace. In that case
 		// leave project memory unbound rather than loading another scope.
-		run.ProjectID, _ = m.MemoryProjectID(ctx)
+		run.ProjectID, _ = executor.MemoryProjectID(ctx)
 	}
 	if opts.queued != nil {
 		err = m.Store.CreateQueuedRun(ctx, *opts.queued, turn, run)
