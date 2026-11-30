@@ -1001,6 +1001,156 @@ Invalid settings return 400; unknown sessions return 404. Migration 013 adds
 Changes apply only to the next turn, including after waiting/resuming an
 older run. The run view reports its frozen choices separately.
 
+## Session goals
+
+A session goal stores a long-running objective, optional completion criteria,
+resource limits, usage counters, and its control state. **This release only
+persists goals and exposes the control API: creating a goal does not start a
+run, and no continuation loop, goal tools, completion verifier, or SSE goal
+events exist yet.** A later goal runner will consume these records.
+
+Each session has at most one open goal. `active`, `paused`, `waiting`,
+`blocked`, and `budget_limited` are open; `complete` and `cleared` are
+terminal. Creating another open goal returns 409. After the open goal becomes
+terminal, a new goal can be created.
+
+### Goal object
+
+```json
+{
+  "id": "goal_9f2c1f0d8a6c4f4d9d31e0b7f2d75d70",
+  "session_id": "ses_2",
+  "objective": "Fix the flaky integration test",
+  "success_criteria": "The integration test passes three times",
+  "status": "active",
+  "max_turns": 20,
+  "max_seconds": 7200,
+  "max_tokens": 2000000,
+  "turns_used": 0,
+  "seconds_used": 0,
+  "tokens_used": 0,
+  "blocker_streak": 0,
+  "last_blocker": "",
+  "last_run_id": "",
+  "last_verdict": "",
+  "pause_reason": "",
+  "version": 1,
+  "created_at": "2026-11-30T12:00:00.000000000Z",
+  "updated_at": "2026-11-30T12:00:00.000000000Z"
+}
+```
+
+`objective` is required after trimming Unicode whitespace and may contain at
+most 4000 Unicode characters (runes, not bytes). `success_criteria` is
+optional and has the same 4000-character limit. Limits have these defaults and
+inclusive bounds:
+
+| Field | Default | Minimum | Maximum |
+| --- | ---: | ---: | ---: |
+| `max_turns` | 20 | 1 | 200 |
+| `max_seconds` | 7200 (2 hours) | 60 | 86400 (24 hours) |
+| `max_tokens` | 2000000 | 10000 | 50000000 |
+
+Usage and diagnosis fields (`turns_used`, `seconds_used`, `tokens_used`,
+`blocker_streak`, `last_blocker`, `last_run_id`, and `last_verdict`) are
+read-only through this API and are for the later runner. `version` is the
+optimistic-concurrency token described below. Times are UTC RFC 3339 strings.
+
+| Status | Meaning |
+| --- | --- |
+| `active` | Open and eligible to run. In this release it remains inert because no runner exists yet. |
+| `waiting` | Open while a goal run waits for approval or user input. Set by the goal runner in a later release. |
+| `paused` | Open but stopped by the user or by server startup. |
+| `blocked` | Open but unable to make progress. Set by the goal runner in a later release. |
+| `budget_limited` | Open after reaching a turn, time, or token cap. Set by the goal runner in a later release. |
+| `complete` | Terminal successful result. Set by the goal runner in a later release. |
+| `cleared` | Terminal state after the user clears the goal. |
+
+When `serve` starts, every `active` or `waiting` goal is changed to `paused`
+with `pause_reason: "server_restart"`; startup logs only the number paused.
+An explicit API pause leaves `pause_reason` empty. Resuming or clearing a goal
+also clears it.
+
+### GET /v1/sessions/{id}/goal
+
+Returns the open goal with HTTP 200. If no goal is open, it returns the most
+recently updated terminal goal (`complete` or `cleared`) so a client can still
+show the last outcome. It returns 404 when the session does not exist or has
+never had a goal.
+
+```bash
+curl -s -H "Authorization: Bearer $CLOUD_HARNESS_HTTP_TOKEN" \
+  http://127.0.0.1:19421/v1/sessions/ses_2/goal
+```
+
+### POST /v1/sessions/{id}/goal
+
+Creates a goal with status `active` and returns HTTP 201 with the stored
+object. Omitted limits use their defaults. This endpoint only stores the goal;
+it does not start a run in this release.
+
+```bash
+curl -s -X POST -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $CLOUD_HARNESS_HTTP_TOKEN" \
+  -d '{"objective":"Fix the flaky integration test","success_criteria":"The integration test passes three times","max_turns":30}' \
+  http://127.0.0.1:19421/v1/sessions/ses_2/goal
+```
+
+Errors: 400 for empty/oversized text or limits outside their bounds; 404 for an
+unknown session; 409 when the session already has an open goal.
+
+### PATCH /v1/sessions/{id}/goal
+
+Edits `objective`, `success_criteria`, `max_turns`, `max_seconds`, or
+`max_tokens` on an open goal. `version` is required and must equal the current
+goal version. A successful edit increments `version` and `updated_at` and
+returns HTTP 200 with the goal. Omitted fields are unchanged. Lowering a limit
+below current usage is allowed and does not by itself change `status`; in
+particular, raising limits on a `budget_limited` goal does not implicitly
+resume it.
+
+```bash
+curl -s -X PATCH -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $CLOUD_HARNESS_HTTP_TOKEN" \
+  -d '{"version":1,"max_turns":40,"max_tokens":4000000}' \
+  http://127.0.0.1:19421/v1/sessions/ses_2/goal
+```
+
+Errors: 400 when `version` is missing/invalid or edited values violate the
+bounds; 404 for an unknown session or a session with no goal; 409 when the
+version is stale or the latest goal is terminal.
+
+### POST /v1/sessions/{id}/goal/pause
+### POST /v1/sessions/{id}/goal/resume
+
+Both endpoints take an empty body or `{"version":2}`. When supplied, the
+version must match. They return HTTP 200 with the updated goal.
+
+Pause is valid from `active` or `waiting`.
+Resume is valid from `paused`, `blocked`, or `budget_limited` and returns the
+goal to `active`. A `budget_limited` goal can resume only after its limits are
+strictly above all three usage counters; otherwise resume returns 409 with the
+message `目标已达上限，请先提高上限`. Use PATCH to raise the limits first.
+
+Errors: 404 for an unknown session or no goal; 409 for a stale version or a
+status for which the action is not valid.
+
+### DELETE /v1/sessions/{id}/goal
+
+Clears the latest goal and returns HTTP 200 with that goal in status
+`cleared`. Clearing is valid for any open status and also for a `complete`
+terminal goal. If the latest goal is already `cleared`, DELETE returns 409.
+If the session does not exist or has never had a goal, DELETE returns 404.
+
+```bash
+curl -s -X DELETE -H "Authorization: Bearer $CLOUD_HARNESS_HTTP_TOKEN" \
+  http://127.0.0.1:19421/v1/sessions/ses_2/goal
+```
+
+Because GET falls back to the latest terminal goal, a successful GET after
+DELETE returns the cleared object rather than 404. POST can then create a new
+goal for the same session.
+
 ## GET /v1/providers
 ## PUT /v1/providers
 
