@@ -118,7 +118,13 @@ func (m *Manager) lockSessionTurn(ctx context.Context, s storage.Session) (func(
 		if m.Depth > 0 {
 			return func() {}, nil
 		}
-		return worktree.LockCheckout(m.Workspace, false)
+		root := m.sessionWorkspacePath(s)
+		if s.WorkspacePath != "" {
+			if err := requireWorkspaceDirectory(root); err != nil {
+				return nil, err
+			}
+		}
+		return worktree.LockCheckout(root, false)
 	}
 	info, err := m.SessionBinding(s)
 	if err != nil {
@@ -144,7 +150,16 @@ func (m *Manager) lockSessionTurn(ctx context.Context, s storage.Session) (func(
 
 func (m *Manager) resumeWorkspace(ctx context.Context, run storage.Run) (func(), error) {
 	if run.WorktreeOwner() != run.SessionID {
-		return worktree.LockCheckout(m.Workspace, false)
+		if run.WorktreePath != "" {
+			return worktree.LockCheckout(m.Workspace, false)
+		}
+		root := run.WorkspacePath
+		if root == "" {
+			root = m.defaultWorkspacePath()
+		} else if err := requireWorkspaceDirectory(root); err != nil {
+			return nil, err
+		}
+		return worktree.LockCheckout(root, false)
 	}
 	info, err := m.SessionRunBinding(ctx, run)
 	if err != nil {

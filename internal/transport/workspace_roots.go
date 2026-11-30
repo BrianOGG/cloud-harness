@@ -16,12 +16,12 @@ type workspaceRootView struct {
 }
 
 type workspaceRootsResponse struct {
-	Roots   []workspaceRootView `json:"roots"`
-	Default string              `json:"default"`
-	Recent  []any               `json:"recent"`
+	Roots   []workspaceRootView   `json:"roots"`
+	Default string                `json:"default"`
+	Recent  []recentWorkspaceView `json:"recent"`
 }
 
-func (s *Server) workspaceRoots(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) workspaceRoots(w http.ResponseWriter, r *http.Request) {
 	if s.WorkspaceRoots == nil {
 		writeErr(w, domain.E(domain.CodeNotImplemented, "workspace roots are not configured"))
 		return
@@ -30,11 +30,15 @@ func (s *Server) workspaceRoots(w http.ResponseWriter, _ *http.Request) {
 	for _, path := range s.WorkspaceRoots.Allowed {
 		roots = append(roots, workspaceRootView{Path: path, Label: filepath.Base(path)})
 	}
+	recent, err := s.recentWorkspaces(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, workspaceRootsResponse{
 		Roots:   roots,
 		Default: s.WorkspaceRoots.Default,
-		// TODO(PR-2): derive from sessions.workspace_path.
-		Recent: make([]any, 0),
+		Recent:  recent,
 	})
 }
 

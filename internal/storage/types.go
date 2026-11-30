@@ -12,10 +12,11 @@ import (
 
 // Session is a long-lived conversation.
 type Session struct {
-	Worktree  *SessionWorktree
-	ID        string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Worktree      *SessionWorktree
+	ID            string
+	WorkspacePath string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // SessionPreferences are durable per-conversation runtime choices. Provider credentials never belong here.
@@ -37,6 +38,8 @@ type SessionPreferencesUpdate struct {
 type SessionSummary struct {
 	ID              string
 	Title           string
+	WorkspacePath   string
+	WorktreePath    string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	RunCount        int
@@ -102,6 +105,7 @@ type Run struct {
 	SessionID       string
 	TurnID          string
 	WorkspaceID     string
+	WorkspacePath   string
 	ProjectID       string // Canonical project for explicitly confirmed memory.
 	WorktreeBaseSHA string
 	WorktreeBranch  string
@@ -251,6 +255,13 @@ type PruneRunsResult struct {
 	WALCheckpoint      string              `json:"wal_checkpoint,omitempty"`
 }
 
+// WorkspaceRecent is one recently used workspace directory. LastUsedAt is
+// the newest session update timestamp stored for that path.
+type WorkspaceRecent struct {
+	Path       string
+	LastUsedAt time.Time
+}
+
 // Store is the single persisted source of truth used by the run manager.
 type Store interface {
 	WorkspaceActive(context.Context, string) (bool, error)
@@ -264,6 +275,8 @@ type Store interface {
 	CreateSession(ctx context.Context, s Session) error
 	GetSession(ctx context.Context, id string) (Session, error)
 	ListSessions(ctx context.Context) ([]SessionSummary, error)
+	BackfillWorkspacePaths(ctx context.Context, defaultPath string) error
+	RecentWorkspacePaths(ctx context.Context, limit int) ([]WorkspaceRecent, error)
 	GetSessionPreferences(ctx context.Context, sessionID string) (SessionPreferences, error)
 	SaveSessionPreferences(ctx context.Context, preferences SessionPreferences) error
 	CreateTurn(ctx context.Context, t Turn) error
