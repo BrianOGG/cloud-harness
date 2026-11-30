@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func TestChromiumNavigateAndScreenshot(t *testing.T) {
+func TestChromiumNavigateScreencastAndScreenshot(t *testing.T) {
 	if _, err := FindBinary(""); err != nil {
 		t.Skip(err)
 	}
@@ -29,12 +29,27 @@ func TestChromiumNavigateAndScreenshot(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	frames, err := rt.SubscribeFrames(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	navigated, err := rt.Navigate(ctx, page.URL+"/")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !navigated.OK || navigated.URL != page.URL+"/" || navigated.Title != "Harness browser test" {
 		t.Fatalf("navigation = %+v", navigated)
+	}
+	select {
+	case frame := <-frames:
+		if frame.ViewportWidth != browserViewportWidth || frame.ViewportHeight != browserViewportHeight {
+			t.Fatalf("screencast viewport metadata = %dx%d", frame.ViewportWidth, frame.ViewportHeight)
+		}
+		if frame.ImageWidth != browserViewportWidth || frame.ImageHeight != browserViewportHeight {
+			t.Fatalf("screencast encoded dimensions = %dx%d", frame.ImageWidth, frame.ImageHeight)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for a screencast frame")
 	}
 	shot, err := rt.Screenshot(ctx, false)
 	if err != nil {
