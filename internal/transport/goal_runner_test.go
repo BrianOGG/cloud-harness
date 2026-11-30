@@ -428,14 +428,19 @@ func TestGoalRunnerAccountingIdempotentAndRestartPaused(t *testing.T) {
 	runs := goalRuns(t, fx.db, fx.ses.ID)
 	waitTerminalRun(t, fx.db, runs[0].RunID)
 	goalTick(t, fx)
-	first := currentGoal(t, fx.db, fx.ses.ID)
-	// The first accounting tick also starts the continuation. Pause before it
-	// can finish so no additional accounting depends on the mock response stream.
-	goal := first
-	goal.Status = storage.GoalStatusPaused
-	if _, err := fx.db.UpdateGoal(context.Background(), goal, first.Version); err != nil {
+	started := currentGoal(t, fx.db, fx.ses.ID)
+	// The first accounting tick also starts a continuation. Pause the goal, let
+	// that continuation finish and be accounted, then compare two quiet ticks.
+	paused := started
+	paused.Status = storage.GoalStatusPaused
+	if _, err := fx.db.UpdateGoal(context.Background(), paused, started.Version); err != nil {
 		t.Fatal(err)
 	}
+	for _, link := range goalRuns(t, fx.db, fx.ses.ID) {
+		waitTerminalRun(t, fx.db, link.RunID)
+	}
+	goalTick(t, fx)
+	first := currentGoal(t, fx.db, fx.ses.ID)
 	goalTick(t, fx)
 	after := currentGoal(t, fx.db, fx.ses.ID)
 	if after.TurnsUsed != first.TurnsUsed || after.TokensUsed != first.TokensUsed {
