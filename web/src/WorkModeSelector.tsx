@@ -99,7 +99,7 @@ export function WorkModeSelector({ value, onChange, disabled, planDisabledReason
 
   return <>
     <button ref={trigger} type="button" className="workspace-chip work-mode-chip" disabled={disabled} aria-haspopup="menu" aria-expanded={open}
-      aria-label={`工作模式：${current.label}`} title={`工作模式：${current.label}`} onClick={() => open ? close(true) : setOpen(true)}>
+      aria-label={`工作模式：${current.label}`} title={value === 'plan' && planDisabledReason ? planDisabledReason : `工作模式：${current.label}`} onClick={() => open ? close(true) : setOpen(true)}>
       <Icon name={current.icon} size={16} />
       <span className="workspace-chip-name work-mode-label">{current.label}</span>
       <Icon name="down" size={14} />

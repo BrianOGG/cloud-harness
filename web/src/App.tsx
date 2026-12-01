@@ -47,7 +47,7 @@ const TITLES_KEY = 'cloud-harness.web-titles';
 const SESSION_KEY = 'cloud-harness.web-session';
 const SIDEBAR_KEY = 'cloud-harness.web-sidebar';
 const DRAFT_PREFERENCES_KEY = 'cloud-harness.web-draft-preferences';
-const DEFAULT_PREFERENCES: SessionPreferences = { model_id: 'default', approval_mode: 'ask' };
+const DEFAULT_PREFERENCES: SessionPreferences = { model_id: 'default', approval_mode: 'ask', work_mode: 'normal' };
 const NARROW = '(max-width: 860px)';
 
 function sessionTitle(session: SessionView | undefined, fallback?: string) {
@@ -232,8 +232,11 @@ export default function App() {
   };
   const setDraft = (text: string) => setSessionDraft(draftKey, text);
   const [answerRun, setAnswerRun] = useState<string | null>(null);
-  const [workModes, setWorkModes] = useState<Record<string, WorkMode>>({});
-  const workMode = workModes[draftKey] ?? 'normal';
+  const [goalEditorModes, setGoalEditorModes] = useState<Record<string, boolean>>({});
+  const persistedWorkMode: WorkMode = preferences.work_mode === 'plan' ? 'plan' : 'normal';
+  const workMode = goalEditorModes[draftKey] ? 'goal' : persistedWorkMode;
+  const setGoalEditorMode = (key: string, open: boolean) =>
+    setGoalEditorModes(previous => ({ ...previous, [key]: open }));
   const [goalDrafts, setGoalDrafts] = useState<Record<string, GoalDraft>>({});
   const goalDraft = goalDrafts[draftKey] ?? emptyGoalDraft;
   const [goalStarting, setGoalStarting] = useState(false);
@@ -720,12 +723,16 @@ export default function App() {
       focusGoalCard();
       return;
     }
-    setWorkModes(previous => ({ ...previous, [draftKey]: mode }));
-    setSessionContext(draftKey, { ...draftContext, plan: mode === 'plan' });
-    if (mode === 'goal') window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('.goal-editor textarea')?.focus(), 0);
+    if (mode === 'goal') {
+      setGoalEditorMode(draftKey, true);
+      window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('.goal-editor textarea')?.focus(), 0);
+      return;
+    }
+    setGoalEditorMode(draftKey, false);
+    void changePreferences({ ...preferences, work_mode: mode }).catch(() => undefined);
   };
   const startNewGoal = () => {
-    setWorkModes(previous => ({ ...previous, [draftKey]: 'goal' }));
+    setGoalEditorMode(draftKey, true);
     window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('.goal-editor textarea')?.focus(), 0);
   };
   const goalCreateError = (reason: unknown) => {
@@ -764,7 +771,6 @@ export default function App() {
         if (selectionVersion.current === originVersion) {
           setDrafts(previous => ({ ...previous, [sessionId as string]: previous[''] ?? '', '': '' }));
           setGoalDrafts(previous => ({ ...previous, [sessionId as string]: previous[''] ?? emptyGoalDraft, '': emptyGoalDraft }));
-          setWorkModes(previous => ({ ...previous, [sessionId as string]: previous[''] ?? 'normal' }));
           selectSession(sessionId);
           setLoadedPreferences({ sessionId, value: saved });
         }
@@ -772,7 +778,7 @@ export default function App() {
       await api.createGoal(sessionId, goalPayload(draftForGoal));
       const target = sessionId;
       setGoalDrafts(previous => ({ ...previous, [target]: emptyGoalDraft, '': emptyGoalDraft }));
-      setWorkModes(previous => ({ ...previous, [target]: 'normal', '': 'normal' }));
+      setGoalEditorModes(previous => ({ ...previous, [target]: false, '': false }));
       setTitles((previous) => (previous[target] ? previous : { ...previous, [target]: draftForGoal.objective.slice(0, 80) }));
       if (activeSessionRef.current === target) {
         void sessionGoal.refresh();
@@ -796,6 +802,8 @@ export default function App() {
     if (!planRunId) { setDraft(''); setSessionContext(draftKey, emptyContext); }
     const mcpInputs = planRunId ? [] : mcpDraft.take();
     const selectedPreferences = { ...preferences };
+    const runPreferences = { ...selectedPreferences };
+    delete runPreferences.work_mode;
     const originVersion = selectionVersion.current;
     setPendingBySession(previous => ({ ...previous, [draftKey]: { text } }));
     let sessionId = activeSession;
@@ -853,10 +861,14 @@ export default function App() {
     try {
       const skill = skillInvocation(text);
       adopt(await withUploadedImages(target, context.images, ids => api.createRun(target, skill?.task ?? text, {
-        ...selectedPreferences, mcp_context: mcpInputs.length ? mcpInputs : undefined, skill: skill?.name, plan: context.plan || undefined, plan_run_id: planRunId,
+        ...runPreferences, mcp_context: mcpInputs.length ? mcpInputs : undefined, skill: skill?.name, plan_run_id: planRunId,
         files: context.files.length ? context.files : undefined, image_ids: ids.length ? ids : undefined,
       })));
       setLastSubmitted(previous => ({ ...previous, [target]: text }));
+      if (planRunId) {
+        const saved = await api.getPreferences(target).catch(() => null);
+        if (saved && activeSessionRef.current === target) setLoadedPreferences({ sessionId: target, value: saved });
+      }
     } catch (reason) {
       if (adopted) {
         refreshRuns(target).catch(() => undefined);
@@ -1039,7 +1051,7 @@ export default function App() {
       {modelsError && <button type="button" className="ghost-button" onClick={() => void refreshModels()}>重试</button>}
       <button type="button" className="ghost-button" onClick={() => showPage('settings')}>去配置模型服务</button>
     </div>}
-    {workMode === 'goal' && !openGoal ? <GoalEditor draft={goalDraft} onChange={(value) => setGoalDraft(draftKey, value)} onSubmit={() => void startGoal()} busy={goalStarting} error={submitError} /> : <Composer
+    {workMode === 'goal' && !openGoal ? <GoalEditor draft={goalDraft} onChange={(value) => setGoalDraft(draftKey, value)} onSubmit={() => void startGoal()} onCancel={() => setGoalEditorMode(draftKey, false)} busy={goalStarting} error={submitError} /> : <Composer
       followUp={activeSession && activeRuns.length ? {
         session: activeSession,
         targets: followUpTargets,

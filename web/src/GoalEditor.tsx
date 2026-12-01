@@ -36,10 +36,11 @@ export function GoalLimitsFields({ draft, onChange, errors, requireAboveUsage, u
   </div>;
 }
 
-export function GoalEditor({ draft, onChange, onSubmit, busy, error }: {
+export function GoalEditor({ draft, onChange, onSubmit, onCancel, busy, error }: {
   draft: GoalDraft;
   onChange: (draft: GoalDraft) => void;
   onSubmit: () => void;
+  onCancel?: () => void;
   busy?: boolean;
   error?: string;
 }) {
@@ -72,6 +73,7 @@ export function GoalEditor({ draft, onChange, onSubmit, busy, error }: {
     {error && <p className="goal-error" role="alert">{error}</p>}
     <div className="goal-editor-actions">
       <span>开始后会持续检查进度；不会代替你批准任何操作。</span>
+      {onCancel && <Button type="button" disabled={busy} onClick={onCancel}>取消</Button>}
       <Button type="submit" variant="primary" disabled={busy}>{busy ? '正在开始…' : '开始目标'}</Button>
     </div>
   </form>;

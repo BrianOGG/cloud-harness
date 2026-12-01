@@ -258,7 +258,7 @@ it is not hidden (that would hide the root); it is only reported with
 ## Running a run: POST /v1/sessions/{id}/runs
 
 Optional `model_id`, `approval_mode` and `reasoning_effort` select this run's model, approval behavior and thinking level. Omitted values use the saved
-session preferences, initially `default`, `ask` and `default`. Explicit values are validated and persisted for later
+session preferences, initially `default`, `ask` and `default`. The saved `work_mode` is separate: when it is `plan` and the request has no `plan_run_id`, the run is a read-only plan run even if the body omits `plan` or sends `plan:false`. `plan:false` is the absence of a one-shot override, not a command to leave the session's persisted plan mode; clients leave plan mode by saving `work_mode:"normal"` or by approving implementation with `plan_run_id`. Explicit values are validated and persisted for later
 runs. A run's checkpoint freezes the resolved model name, provider ID and
 approval mode and reasoning effort; changing session preferences does not change a waiting run.
 
@@ -1169,8 +1169,8 @@ Each new root run reads up to 12 recently confirmed or corrected entries within 
 ## PUT /v1/sessions/{id}/preferences
 
 The equivalent `/v1/sessions/{id}/settings` routes are also available.
-GET initially returns `{"approval_mode":"ask","model_id":"default","reasoning_effort":"default"}`.
-PUT accepts those fields and returns saved values. `approval_mode` is one of
+GET initially returns `{"approval_mode":"ask","model_id":"default","reasoning_effort":"default","work_mode":"normal"}`.
+PUT accepts those fields and returns saved values. `work_mode` is one of `normal` or `plan`; anything else returns 400. If `work_mode` is omitted, the stored value is preserved so older clients do not reset it. 目标 is deliberately not a sticky work mode: choosing it only opens the goal editor, while the goal itself is stored in the goal API. Migration 029 adds `work_mode` to `session_preferences`, defaulting existing rows to `normal`. `approval_mode` is one of
 `ask`, `safe`, `workspace-write`, `full-auto`. `reasoning_effort` is one of
 `default`, `off`, `low`, `medium`, `high`; omission means `default` (service
 default for effort models, on for toggle models). `model_id` must be a configured model
@@ -1322,9 +1322,8 @@ at one, and a clean completed turn resets it to zero. An empty response with
 no tool calls is treated as blocker `empty_response`. Resuming a blocked goal
 resets `blocker_streak` to zero, so the next audit starts fresh.
 
-While a session goal is `active` or `waiting`, a plan-mode run (`plan:true` or
-`plan_run_id`) is rejected with HTTP 409 and `目标进行中，不能进入计划模式；请先暂停目标`.
-Plan runs are never linked to or driven by a goal. Child runs are never linked.
+While a session goal is `active` or `waiting`, a plan-mode run (`plan:true`, a request inheriting stored `work_mode:"plan"`, or `plan_run_id`) is rejected with HTTP 409 and `目标进行中，不能进入计划模式；请先暂停目标`.
+Plan runs are never linked to or driven by a goal. Goal continuation turns are internal automatic work and never inherit the stored plan mode. Child runs are never linked. A successful accepted implementation request (`plan_run_id`) is not itself a plan run, and the same atomic run-creation update resets the session `work_mode` to `normal` so every connected client observes the deliberate exit from planning.
 
 Goal-linked root runs offer two additional read-only/no-side-effect model
 tools. `get_goal` returns objective, criteria, status, limits, usage,
