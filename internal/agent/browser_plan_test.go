@@ -22,8 +22,9 @@ func (planFakeBrowser) SubscribeFrames(context.Context) (<-chan browser.Frame, e
 	close(ch)
 	return ch, nil
 }
-func (planFakeBrowser) Status(context.Context) (browser.Status, error) { return browser.Status{}, nil }
-func (planFakeBrowser) Close(context.Context) error                    { return nil }
+func (planFakeBrowser) DispatchInput(context.Context, []browser.InputEvent) error { return nil }
+func (planFakeBrowser) Status(context.Context) (browser.Status, error)            { return browser.Status{}, nil }
+func (planFakeBrowser) Close(context.Context) error                               { return nil }
 
 func TestPlanModeDoesNotOfferBrowserNetworkTools(t *testing.T) {
 	broker := tools.NewBroker(nil, nil)

@@ -30,6 +30,7 @@ func (f *fakeBrowserRuntime) SubscribeFrames(context.Context) (<-chan browser.Fr
 	close(ch)
 	return ch, nil
 }
+func (f *fakeBrowserRuntime) DispatchInput(context.Context, []browser.InputEvent) error { return nil }
 func (f *fakeBrowserRuntime) Status(context.Context) (browser.Status, error) {
 	return browser.Status{Ready: true, URL: f.url, Title: "fixture"}, nil
 }

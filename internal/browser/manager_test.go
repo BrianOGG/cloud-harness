@@ -1,0 +1,231 @@
+package browser
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/BrianOGG/cloud-harness/internal/domain"
+)
+
+type leaseTestRuntime struct {
+	mu          sync.Mutex
+	navigations []string
+	inputs      [][]InputEvent
+	ready       bool
+}
+
+func (r *leaseTestRuntime) Navigate(_ context.Context, url string) (Page, error) {
+	r.mu.Lock()
+	r.navigations = append(r.navigations, url)
+	r.mu.Unlock()
+	return Page{URL: url, Title: "fixture", OK: true}, nil
+}
+
+func (r *leaseTestRuntime) Screenshot(context.Context, bool) (Screenshot, error) {
+	return Screenshot{OK: true}, nil
+}
+
+func (r *leaseTestRuntime) SubscribeFrames(context.Context) (<-chan Frame, error) {
+	ch := make(chan Frame)
+	close(ch)
+	return ch, nil
+}
+
+func (r *leaseTestRuntime) DispatchInput(_ context.Context, events []InputEvent) error {
+	r.mu.Lock()
+	r.inputs = append(r.inputs, append([]InputEvent(nil), events...))
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *leaseTestRuntime) Status(context.Context) (Status, error) {
+	return Status{Ready: r.ready, URL: "https://example.com/", Title: "fixture"}, nil
+}
+
+func (r *leaseTestRuntime) Close(context.Context) error { return nil }
+
+func (r *leaseTestRuntime) counts() (int, int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.navigations), len(r.inputs)
+}
+
+type leaseTestClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *leaseTestClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *leaseTestClock) Advance(delta time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(delta)
+	c.mu.Unlock()
+}
+
+func newLeaseTestManager(t *testing.T) (*Manager, *leaseTestRuntime, *leaseTestClock) {
+	t.Helper()
+	runtime := &leaseTestRuntime{ready: true}
+	clock := &leaseTestClock{now: time.Now()}
+	manager := NewManagerWithFactory(Options{
+		BaseDir: t.TempDir(), IdleTimeout: time.Hour, JanitorInterval: time.Hour,
+		ControlLeaseTTL: 10 * time.Second, Now: clock.Now,
+	}, func(context.Context, string, SessionOptions) (Runtime, error) { return runtime, nil })
+	t.Cleanup(manager.Close)
+	return manager, runtime, clock
+}
+
+func startLeaseTestBrowser(t *testing.T, manager *Manager) {
+	t.Helper()
+	if _, err := manager.Navigate(context.Background(), "ses_test", "https://example.com/"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestControlAcquireRequiresLiveReadyBrowser(t *testing.T) {
+	manager, _, _ := newLeaseTestManager(t)
+	if _, err := manager.AcquireControl(context.Background(), "ses_test"); !domain.IsCode(err, domain.CodeConflict) {
+		t.Fatalf("acquire before start = %v", err)
+	}
+}
+
+func TestControlLeaseRaceHasOneWinnerAndPausesAgentNavigation(t *testing.T) {
+	manager, runtime, _ := newLeaseTestManager(t)
+	startLeaseTestBrowser(t, manager)
+	ctx := context.Background()
+	const contenders = 32
+	type result struct {
+		state ControlState
+		err   error
+	}
+	results := make(chan result, contenders)
+	var wg sync.WaitGroup
+	for range contenders {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			state, err := manager.AcquireControl(ctx, "ses_test")
+			results <- result{state, err}
+		}()
+	}
+	wg.Wait()
+	close(results)
+	var winner ControlState
+	wins, conflicts := 0, 0
+	for result := range results {
+		if result.err == nil {
+			wins++
+			winner = result.state
+			continue
+		}
+		if domain.IsCode(result.err, domain.CodeLease) {
+			conflicts++
+		}
+	}
+	if wins != 1 || conflicts != contenders-1 {
+		t.Fatalf("acquire wins=%d conflicts=%d, want 1 and %d", wins, conflicts, contenders-1)
+	}
+	if winner.Owner != ControlOwnerUser || winner.ControlToken == "" || winner.ExpiresAt == nil {
+		t.Fatalf("winner state = %+v", winner)
+	}
+
+	before, _ := runtime.counts()
+	if _, err := manager.Navigate(ctx, "ses_test", "https://agent.example/"); !domain.IsCode(err, domain.CodeLease) {
+		t.Fatalf("agent navigate during user control = %v", err)
+	} else if err.Error() != "lease_conflict: 你正在控制，Agent 暂停操作" {
+		t.Fatalf("agent pause error = %q", err.Error())
+	}
+	if navigations, _ := runtime.counts(); navigations != before {
+		t.Fatalf("agent navigation ran while user held the lease")
+	}
+	if _, err := manager.NavigateUser(ctx, "ses_test", "https://user.example/", winner.ControlToken); err != nil {
+		t.Fatalf("user navigation with lease: %v", err)
+	}
+	if _, err := manager.ReleaseControl(ctx, "ses_test", winner.ControlToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Navigate(ctx, "ses_test", "https://agent.example/"); err != nil {
+		t.Fatalf("agent navigate after handback: %v", err)
+	}
+}
+
+func TestControlHeartbeatTimeoutReleasesLease(t *testing.T) {
+	manager, _, clock := newLeaseTestManager(t)
+	startLeaseTestBrowser(t, manager)
+	ctx := context.Background()
+	lease, err := manager.AcquireControl(ctx, "ses_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.HeartbeatControl(ctx, "ses_test", lease.ControlToken); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(11 * time.Second)
+	status, err := manager.Status(ctx, "ses_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Control.Owner != ControlOwnerAgent {
+		t.Fatalf("control after heartbeat timeout = %+v", status.Control)
+	}
+	if _, err := manager.Navigate(ctx, "ses_test", "https://agent.example/"); err != nil {
+		t.Fatalf("agent remained paused after lease timeout: %v", err)
+	}
+}
+
+func TestControlInputRequiresValidTokenAndInvalidTokenFailsClosed(t *testing.T) {
+	manager, runtime, _ := newLeaseTestManager(t)
+	startLeaseTestBrowser(t, manager)
+	ctx := context.Background()
+	lease, err := manager.AcquireControl(ctx, "ses_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := InputEvent{Type: InputMouseMove, X: 20, Y: 30, Button: "none"}
+	if err := manager.DispatchUserInput(ctx, "ses_test", "stale-token", []InputEvent{event}); !domain.IsCode(err, domain.CodeLease) {
+		t.Fatalf("stale-token input = %v", err)
+	}
+	status, err := manager.Status(ctx, "ses_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Control.Owner != ControlOwnerAgent {
+		t.Fatalf("stale token did not fail closed: %+v", status.Control)
+	}
+	if _, inputs := runtime.counts(); inputs != 0 {
+		t.Fatal("input with a stale token reached the runtime")
+	}
+
+	lease, err = manager.AcquireControl(ctx, "ses_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.DispatchUserInput(ctx, "ses_test", lease.ControlToken, []InputEvent{event}); err != nil {
+		t.Fatal(err)
+	}
+	if _, inputs := runtime.counts(); inputs != 1 {
+		t.Fatalf("runtime inputs = %d, want 1", inputs)
+	}
+}
+
+func TestSubscribeFramesDoesNotStartBrowser(t *testing.T) {
+	var starts atomic.Int32
+	manager := NewManagerWithFactory(Options{BaseDir: t.TempDir(), IdleTimeout: time.Hour, JanitorInterval: time.Hour}, func(context.Context, string, SessionOptions) (Runtime, error) {
+		starts.Add(1)
+		return &leaseTestRuntime{ready: true}, nil
+	})
+	t.Cleanup(manager.Close)
+	if _, err := manager.SubscribeFrames(context.Background(), "ses_test"); !domain.IsCode(err, domain.CodeConflict) {
+		t.Fatalf("frames without a live browser = %v", err)
+	}
+	if got := starts.Load(); got != 0 {
+		t.Fatalf("frame subscription started Chromium %d times", got)
+	}
+}

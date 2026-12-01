@@ -769,6 +769,10 @@ func (r browserFrameTestRuntime) SubscribeFrames(ctx context.Context) (<-chan br
 	return frames, nil
 }
 
+func (r browserFrameTestRuntime) DispatchInput(context.Context, []browser.InputEvent) error {
+	return nil
+}
+
 func (r browserFrameTestRuntime) Status(context.Context) (browser.Status, error) {
 	return browser.Status{Ready: true}, nil
 }
@@ -799,6 +803,9 @@ func TestBrowserFramesStreamSeparatesViewportAndEncodedSize(t *testing.T) {
 	m.Browser = browserManager
 	session, err := m.CreateSession(ctx)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browserManager.Navigate(ctx, session.ID, "https://example.com/"); err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer((&Server{Manager: m}).Handler())

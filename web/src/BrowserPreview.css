@@ -26,9 +26,26 @@
 .browser-preview-source a { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .browser-preview-note, .browser-preview-error { margin: 0; padding: 4px 12px 8px; color: var(--text-secondary); font-size: 12px; }
 .browser-preview-error { color: var(--status-fail); }
+.browser-control {
+  display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-top: 1px solid var(--line);
+  color: var(--text-secondary); font-size: 12.5px;
+}
+.browser-control-owner { display: inline-flex; align-items: center; gap: 7px; flex: none; color: var(--text); font-weight: 600; }
+.browser-control-owner::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--status-wait); box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-wait) 16%, transparent); }
+.browser-control[data-owner='user'] .browser-control-owner::before { background: var(--status-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-ok) 16%, transparent); }
+.browser-control-help { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-control .button { flex: none; }
 .browser-preview-empty { margin: auto; padding: 12px; color: var(--text-tertiary); font-size: 14px; }
-.browser-frame { flex: 1; min-height: 80px; display: flex; align-items: center; justify-content: center; overflow: hidden; border-top: 1px solid var(--line); background: #111; }
+.browser-preview-empty-state { margin: auto; display: grid; justify-items: center; gap: 8px; max-width: 320px; padding: 18px; color: var(--text-tertiary); text-align: center; }
+.browser-preview-empty-state p { margin: 0; color: var(--text-secondary); font-size: 13.5px; line-height: 1.5; }
+.browser-frame { position: relative; flex: 1; min-height: 80px; display: flex; align-items: center; justify-content: center; overflow: hidden; border-top: 1px solid var(--line); background: #111; }
 .browser-frame img { object-fit: contain; display: block; flex: none; max-width: 100%; max-height: 100%; }
+.browser-frame[data-controlling='true'] { cursor: default; touch-action: none; }
+.browser-frame[data-controlling='true']:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.browser-input-capture {
+  position: absolute; right: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; outline: none;
+  opacity: 0; resize: none; overflow: hidden; pointer-events: none; caret-color: transparent;
+}
 @media (max-width: 480px) {
   .browser-preview { width: 100%; height: 100dvh; border: 0; border-radius: 0; }
   .browser-preview-toolbar { flex-wrap: wrap; }
