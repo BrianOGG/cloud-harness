@@ -2,16 +2,24 @@ package browser
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/security"
 )
 
-const defaultIdleTimeout = 3 * time.Minute
+const (
+	defaultIdleTimeout     = 3 * time.Minute
+	defaultControlLeaseTTL = 12 * time.Second
+)
 
 // Options configure the session browser supervisor. BaseDir must be outside
 // the workspace; production passes the cloud-harness configuration directory's
@@ -22,6 +30,11 @@ type Options struct {
 	Disabled        bool
 	IdleTimeout     time.Duration
 	JanitorInterval time.Duration
+	// ControlLeaseTTL is the maximum silent period before a human takeover is
+	// released. The web UI heartbeats well inside this interval.
+	ControlLeaseTTL time.Duration
+	// Now is nil in production and replaceable in lease race/timeout tests.
+	Now func() time.Time
 }
 
 // DefaultBaseDir is the non-workspace runtime directory for profiles, crash
@@ -71,6 +84,12 @@ func NewManagerWithFactory(opts Options, factory RuntimeFactory) *Manager {
 	if factory == nil {
 		factory = StartChromium
 	}
+	if opts.ControlLeaseTTL <= 0 {
+		opts.ControlLeaseTTL = defaultControlLeaseTTL
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
 	m := &Manager{opts: opts, factory: factory, sessions: map[string]*sessionEntry{}, stop: make(chan struct{})}
 	m.wg.Add(1)
 	go m.janitor()
@@ -103,6 +122,50 @@ func (m *Manager) validate(id string) error {
 	return nil
 }
 
+func (m *Manager) now() time.Time { return m.opts.Now() }
+
+func controlInactiveError() error {
+	return domain.E(domain.CodeConflict, "浏览器尚未启动，暂时不能接管控制")
+}
+
+func controlNotReadyError() error {
+	return domain.E(domain.CodeConflict, "浏览器尚未准备好，暂时不能接管控制")
+}
+
+func controlHeldError() error {
+	return domain.E(domain.CodeLease, "另一个预览正在控制浏览器")
+}
+
+func controlInvalidError() error {
+	return domain.E(domain.CodeLease, "浏览器控制权已失效，请重新接管")
+}
+
+func agentPausedError() error {
+	return domain.E(domain.CodeLease, "你正在控制，Agent 暂停操作")
+}
+
+type controlLease struct {
+	tokenHash [32]byte
+	expiresAt time.Time
+}
+
+func newControlToken() (string, [32]byte, error) {
+	var random [32]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", [32]byte{}, fmt.Errorf("generate browser control token: %w", err)
+	}
+	token := hex.EncodeToString(random[:])
+	return token, sha256.Sum256([]byte(token)), nil
+}
+
+func (l *controlLease) matches(token string) bool {
+	if l == nil {
+		return false
+	}
+	hash := sha256.Sum256([]byte(token))
+	return subtle.ConstantTimeCompare(l.tokenHash[:], hash[:]) == 1
+}
+
 type sessionEntry struct {
 	ready chan struct{}
 
@@ -112,6 +175,7 @@ type sessionEntry struct {
 	closed      bool
 	lastActive  time.Time
 	subscribers int
+	control     *controlLease
 }
 
 func newSessionEntry() *sessionEntry {
@@ -152,6 +216,21 @@ func (e *sessionEntry) use(ctx context.Context, fn func(Runtime) error) error {
 	return fn(e.rt)
 }
 
+func (e *sessionEntry) expireControlLocked(now time.Time) {
+	if e.control != nil && !now.Before(e.control.expiresAt) {
+		e.control = nil
+	}
+}
+
+func (e *sessionEntry) controlStateLocked(now time.Time) ControlState {
+	e.expireControlLocked(now)
+	if e.control == nil {
+		return ControlState{Owner: ControlOwnerAgent}
+	}
+	expires := e.control.expiresAt
+	return ControlState{Owner: ControlOwnerUser, ExpiresAt: &expires}
+}
+
 func (e *sessionEntry) close(ctx context.Context) {
 	e.mu.Lock()
 	if e.closed {
@@ -159,6 +238,7 @@ func (e *sessionEntry) close(ctx context.Context) {
 		return
 	}
 	e.closed = true
+	e.control = nil
 	rt := e.rt
 	e.mu.Unlock()
 	if rt != nil {
@@ -252,15 +332,153 @@ func (m *Manager) removeSession(id string, expected *sessionEntry) {
 	m.mu.Unlock()
 }
 
-// Navigate drives the session browser. Concurrent user and agent operations
-// are serialized by the session entry.
+func (m *Manager) controlSession(ctx context.Context, sessionID string) (*sessionEntry, error) {
+	e, err := m.session(ctx, sessionID, false)
+	if err != nil {
+		return nil, err
+	}
+	if e == nil {
+		return nil, controlInactiveError()
+	}
+	return e, nil
+}
+
+// AcquireControl atomically gives one authenticated preview the human input
+// lease. It never starts Chromium: takeover is valid only for an already live
+// and ready browser page.
+func (m *Manager) AcquireControl(ctx context.Context, sessionID string) (ControlState, error) {
+	e, err := m.controlSession(ctx, sessionID)
+	if err != nil {
+		return ControlState{}, err
+	}
+	token, hash, err := newControlToken()
+	if err != nil {
+		return ControlState{}, err
+	}
+	now := m.now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.expireControlLocked(now)
+	rt, startErr, closed := e.rt, e.startErr, e.closed
+	if startErr != nil {
+		return ControlState{}, startErr
+	}
+	if closed || rt == nil {
+		return ControlState{}, controlInactiveError()
+	}
+	st, err := rt.Status(ctx)
+	if err != nil || st.Error != "" || !st.Ready || st.URL == "" || st.URL == "about:blank" {
+		return ControlState{}, controlNotReadyError()
+	}
+	if e.control != nil {
+		return ControlState{}, controlHeldError()
+	}
+	e.control = &controlLease{tokenHash: hash, expiresAt: now.Add(m.opts.ControlLeaseTTL)}
+	e.lastActive = now
+	state := e.controlStateLocked(now)
+	state.ControlToken = token
+	return state, nil
+}
+
+// HeartbeatControl renews a live lease. A wrong token is treated as stale
+// control state and fails closed by releasing the lease rather than letting an
+// orphaned owner pause the agent until the idle timeout.
+func (m *Manager) HeartbeatControl(ctx context.Context, sessionID, token string) (ControlState, error) {
+	e, err := m.controlSession(ctx, sessionID)
+	if err != nil {
+		return ControlState{}, err
+	}
+	now := m.now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.expireControlLocked(now)
+	if e.control == nil {
+		return ControlState{}, controlInvalidError()
+	}
+	if !e.control.matches(token) {
+		e.control = nil
+		return ControlState{}, controlInvalidError()
+	}
+	e.control.expiresAt = now.Add(m.opts.ControlLeaseTTL)
+	e.lastActive = now
+	return e.controlStateLocked(now), nil
+}
+
+// ReleaseControl is intentionally idempotent and fail-closed. Even a stale or
+// empty token releases a server-side lease, because the authenticated caller is
+// explicitly handing back control and a wrong token must not strand the lease.
+func (m *Manager) ReleaseControl(ctx context.Context, sessionID string, _ string) (ControlState, error) {
+	e, err := m.controlSession(ctx, sessionID)
+	if err != nil {
+		return ControlState{}, err
+	}
+	now := m.now()
+	e.mu.Lock()
+	e.control = nil
+	e.lastActive = now
+	state := e.controlStateLocked(now)
+	e.mu.Unlock()
+	return state, nil
+}
+
+// DispatchUserInput validates the caller's lease and injects an ordered,
+// already-whitelisted input batch into the same target the preview displays.
+func (m *Manager) DispatchUserInput(ctx context.Context, sessionID, token string, events []InputEvent) error {
+	if err := ValidateInputEvents(events); err != nil {
+		return domain.E(domain.CodeInvalidArgument, err.Error())
+	}
+	e, err := m.controlSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	return e.use(ctx, func(rt Runtime) error {
+		now := m.now()
+		e.expireControlLocked(now)
+		if e.control == nil {
+			return controlInvalidError()
+		}
+		if !e.control.matches(token) {
+			e.control = nil
+			return controlInvalidError()
+		}
+		return rt.DispatchInput(ctx, events)
+	})
+}
+
+// Navigate is the agent-facing browser mutation. It is suspended while a user
+// control lease is live; screenshot and frames remain observational.
 func (m *Manager) Navigate(ctx context.Context, sessionID, url string) (Page, error) {
+	return m.navigate(ctx, sessionID, url, false, "")
+}
+
+// NavigateUser is the explicit operator navigation path. It preserves the
+// original empty-state behavior of starting Chromium from the address bar, but
+// once a control lease exists it requires that lease's token so another preview
+// cannot mutate the page underneath the controller.
+func (m *Manager) NavigateUser(ctx context.Context, sessionID, url, controlToken string) (Page, error) {
+	return m.navigate(ctx, sessionID, url, true, controlToken)
+}
+
+func (m *Manager) navigate(ctx context.Context, sessionID, url string, user bool, controlToken string) (Page, error) {
 	e, err := m.session(ctx, sessionID, true)
 	if err != nil {
 		return Page{}, err
 	}
 	var page Page
 	err = e.use(ctx, func(rt Runtime) error {
+		now := m.now()
+		e.expireControlLocked(now)
+		if e.control != nil {
+			if !user {
+				return agentPausedError()
+			}
+			if !e.control.matches(controlToken) {
+				if controlToken != "" {
+					e.control = nil
+				}
+				return controlInvalidError()
+			}
+		}
 		var err error
 		page, err = rt.Navigate(ctx, url)
 		return err
@@ -283,13 +501,18 @@ func (m *Manager) Screenshot(ctx context.Context, sessionID string, fullPage boo
 	return shot, err
 }
 
-// SubscribeFrames starts the session browser on demand and returns a live,
-// lossy frame channel. Slow consumers drop frames rather than accumulating
-// pixels in memory.
+// SubscribeFrames attaches to an already-live session browser and returns a
+// lossy frame channel. It deliberately does not start Chromium: opening the
+// preview after a service restart must produce an empty state, not a blank
+// about:blank browser that merely looks like a page. Slow consumers drop
+// frames rather than accumulating pixels in memory.
 func (m *Manager) SubscribeFrames(ctx context.Context, sessionID string) (<-chan Frame, error) {
-	e, err := m.session(ctx, sessionID, true)
+	e, err := m.session(ctx, sessionID, false)
 	if err != nil {
 		return nil, err
+	}
+	if e == nil {
+		return nil, controlInactiveError()
 	}
 	if err := e.waitReady(ctx); err != nil {
 		return nil, err
@@ -338,7 +561,7 @@ func (m *Manager) SubscribeFrames(ctx context.Context, sessionID string) (<-chan
 // Status reads the existing session state without starting Chromium. The
 // availability fields tell the UI whether this host can start one.
 func (m *Manager) Status(ctx context.Context, sessionID string) (Status, error) {
-	out := Status{Enabled: !m.opts.Disabled}
+	out := Status{Enabled: !m.opts.Disabled, Control: ControlState{Owner: ControlOwnerAgent}}
 	if err := m.validate(sessionID); err != nil {
 		out.Error = err.Error()
 		return out, err
@@ -368,6 +591,7 @@ func (m *Manager) Status(ctx context.Context, sessionID string) (Status, error) 
 	}
 	e.mu.Lock()
 	rt, startErr, closed := e.rt, e.startErr, e.closed
+	out.Control = e.controlStateLocked(m.now())
 	e.mu.Unlock()
 	if startErr != nil {
 		out.Error = startErr.Error()
@@ -447,6 +671,7 @@ func (m *Manager) janitor() {
 					continue
 				}
 				e.mu.Lock()
+				e.expireControlLocked(now)
 				idle := !e.closed && e.startErr == nil && e.subscribers == 0 && now.Sub(e.lastActive) >= m.opts.IdleTimeout
 				e.mu.Unlock()
 				if idle {

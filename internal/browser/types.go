@@ -39,16 +39,33 @@ type Frame struct {
 	At             time.Time
 }
 
+const (
+	// ControlOwnerAgent is the default browser mutation owner. ControlOwnerUser
+	// is present only while a live, unexpired human control lease exists.
+	ControlOwnerAgent = "agent"
+	ControlOwnerUser  = "user"
+)
+
+// ControlState is the public lease state. ControlToken is returned only once,
+// to the caller that explicitly acquires the lease; status and heartbeat
+// responses never echo it back.
+type ControlState struct {
+	Owner        string     `json:"owner"`
+	ControlToken string     `json:"control_token,omitempty"`
+	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+}
+
 // Status is the session-browser state exposed to the authenticated web UI.
 type Status struct {
-	Enabled   bool   `json:"enabled"`
-	Available bool   `json:"available"`
-	Active    bool   `json:"active"`
-	Starting  bool   `json:"starting,omitempty"`
-	Ready     bool   `json:"ready"`
-	URL       string `json:"url,omitempty"`
-	Title     string `json:"title,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Enabled   bool         `json:"enabled"`
+	Available bool         `json:"available"`
+	Active    bool         `json:"active"`
+	Starting  bool         `json:"starting,omitempty"`
+	Ready     bool         `json:"ready"`
+	URL       string       `json:"url,omitempty"`
+	Title     string       `json:"title,omitempty"`
+	Error     string       `json:"error,omitempty"`
+	Control   ControlState `json:"control"`
 }
 
 // Runtime is the narrow interface implemented by the CDP runtime and faked in
@@ -57,6 +74,7 @@ type Runtime interface {
 	Navigate(ctx context.Context, url string) (Page, error)
 	Screenshot(ctx context.Context, fullPage bool) (Screenshot, error)
 	SubscribeFrames(ctx context.Context) (<-chan Frame, error)
+	DispatchInput(ctx context.Context, events []InputEvent) error
 	Status(ctx context.Context) (Status, error)
 	Close(ctx context.Context) error
 }

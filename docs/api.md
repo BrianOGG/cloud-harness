@@ -84,9 +84,39 @@ a cross-site request or DNS rebinding.
 
 The built-in web preview uses the same session-scoped Chromium runtime as the agent. All routes use the normal `/v1` bearer authentication and request checks.
 
-- `GET /v1/sessions/{id}/browser` returns `{enabled, available, active, starting, ready, url, title, error}`. It does not start Chromium. When `available` is false the host needs Chromium/Chrome installed or `CLOUD_HARNESS_CHROMIUM`/`browser.binary` configured.
-- `POST /v1/sessions/{id}/browser/navigate` accepts JSON `{"url":"https://example.test"}` from the operator and drives the same browser. It returns `{ok,url,title}`. The address validation is the same as `browser_navigate`.
-- `GET /v1/sessions/{id}/browser/frames` is a live SSE stream of `browser.frame` events. Each event data object contains base64 JPEG `data`, `media_type`, `viewport_width`/`viewport_height` in CSS device-independent pixels, `image_width`/`image_height` in the encoded JPEG's actual pixels, and `at`. These events deliberately have no SSE id and are never written to SQLite; reconnecting clients receive future frames, not a replay. Frame writes use the same per-write deadline model as run event streams.
+- `GET /v1/sessions/{id}/browser` returns `{enabled, available, active, starting, ready, url, title, error, control}`. It does not start Chromium. When `available` is false the host needs Chromium/Chrome installed or `CLOUD_HARNESS_CHROMIUM`/`browser.binary` configured. `control` is `{ "owner": "agent" }` normally and `{ "owner": "user", "expires_at": "RFC3339 time" }` while a human control lease is live; it never contains the control token.
+- `POST /v1/sessions/{id}/browser/navigate` accepts JSON `{"url":"https://example.test"}` from the operator and drives the same browser. It returns `{ok,url,title}`. The address validation is the same as `browser_navigate`. When a human lease is active the body must also include its `control_token`; this keeps another preview from navigating underneath the controller. The first navigation may still start Chromium from the empty state.
+- `GET /v1/sessions/{id}/browser/frames` is a live SSE stream of `browser.frame` events. It attaches only to an already-live browser and does not start Chromium; after a service restart the web UI therefore shows an empty state instead of a blank `about:blank` page. Each event data object contains base64 JPEG `data`, `media_type`, `viewport_width`/`viewport_height` in CSS device-independent pixels, `image_width`/`image_height` in the encoded JPEG's actual pixels, and `at`. These events deliberately have no SSE id and are never written to SQLite; reconnecting clients receive future frames, not a replay. Frame writes use the same per-write deadline model as run event streams.
+
+### Browser control lease and input
+
+The preview uses an explicit lease so the human and agent do not drive the same Chromium target at once. The control and input routes use the normal bearer authentication, Host, Origin, JSON body, and body-size checks.
+
+- `POST /v1/sessions/{id}/browser/control/acquire` takes no body. It succeeds only when the browser already exists, is ready, and has a real HTTP(S) page; it never starts Chromium. Exactly one caller can hold the lease. The response is `{ "owner":"user", "control_token":"64 hex characters", "expires_at":"RFC3339 time" }`. The token is shown only in this response and is required for heartbeat, release, input, and navigation while the lease exists. A competing acquire returns HTTP 409 `lease_conflict`.
+- `POST /v1/sessions/{id}/browser/control/heartbeat` accepts `{ "control_token":"..." }` and renews the lease. The web UI heartbeats every 5 seconds; the server TTL is 12 seconds. The response omits the token. A missing, expired, or wrong token returns HTTP 409 `lease_conflict`; a wrong token fails closed by releasing the server-side lease. Closing the preview stops heartbeats, so dialog close, network disconnect, or an invalid API credential is followed by automatic timeout release.
+- `POST /v1/sessions/{id}/browser/control/release` accepts `{ "control_token":"..." }` and returns `{ "owner":"agent" }`. Release is intentionally idempotent and fail-closed: even a stale or empty token releases the lease so an orphaned token cannot leave the agent paused.
+- `POST /v1/sessions/{id}/browser/input` accepts one ordered batch:
+
+```json
+{
+  "control_token": "64 hex characters",
+  "events": [
+    {"type":"mouse_move","x":640,"y":400,"button":"none","buttons":0,"modifiers":0},
+    {"type":"mouse_down","x":640,"y":400,"button":"left","buttons":1,"click_count":1,"modifiers":0},
+    {"type":"mouse_up","x":640,"y":400,"button":"left","buttons":0,"click_count":1,"modifiers":0},
+    {"type":"wheel","x":640,"y":400,"delta_x":0,"delta_y":240,"modifiers":0},
+    {"type":"key_down","key":"Enter","code":"Enter","windows_virtual_key_code":13,"modifiers":0},
+    {"type":"key_up","key":"Enter","code":"Enter","windows_virtual_key_code":13,"modifiers":0},
+    {"type":"text","text":"hello 你好"}
+  ]
+}
+```
+
+The success response is `{ "accepted": 7 }`. Validation is whitelist-only and occurs before any event is dispatched: at most 64 events per batch; coordinates must be finite and inside the 1280×800 viewport DIP space; mouse buttons are `none`, `left`, `right`, `middle`, `back`, or `forward`; `buttons` is a bitmask at most `0x1f`; `click_count` is 1–3 for press/release; modifier bits are limited to CDP Alt/Ctrl/Meta/Shift bits (`0x0f`); key/code strings are at most 64 bytes; virtual-key codes are 0–255; text events are 1–4096 bytes with at most 8192 bytes of text per batch; and wheel deltas are finite, non-zero, and capped at ±3000. Unknown event types, unknown fields, irrelevant fields, and any caller-supplied CDP method or parameter object are rejected with HTTP 400. The client never receives the DevTools WebSocket URL, port, target id, or the ability to invoke `Runtime.evaluate`.
+
+Validated human input is dispatched in array order to the same target as the preview: mouse and wheel events use `Input.dispatchMouseEvent`, non-printable key events use `Input.dispatchKeyEvent` (`rawKeyDown`/`keyUp`), and text uses `Input.insertText`. Paste and completed CJK compositions are sent as `text` events. Full IME composition state (`Input.imeSetComposition`) is not implemented in this version. The server does not log or persist input text, passwords, or clipboard contents.
+
+While the user lease is live, agent-initiated browser mutation is paused. In particular the agent `browser_navigate` tool fails with HTTP-independent tool error text `你正在控制，Agent 暂停操作` (the lease error code is `lease_conflict`). Screenshots and live frames remain observational so the operator and agent can continue watching. Human input with a wrong or expired control token also returns `lease_conflict`; no part of that batch is applied.
 
 ## Timeouts and shutdown
 

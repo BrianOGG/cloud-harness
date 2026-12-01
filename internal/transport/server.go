@@ -214,6 +214,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/sessions/{id}/runs", s.createRun)
 	mux.HandleFunc("GET /v1/sessions/{id}/browser", s.browserStatus)
 	mux.HandleFunc("POST /v1/sessions/{id}/browser/navigate", s.browserNavigate)
+	mux.HandleFunc("POST /v1/sessions/{id}/browser/control/acquire", s.browserControlAcquire)
+	mux.HandleFunc("POST /v1/sessions/{id}/browser/control/heartbeat", s.browserControlHeartbeat)
+	mux.HandleFunc("POST /v1/sessions/{id}/browser/control/release", s.browserControlRelease)
+	mux.HandleFunc("POST /v1/sessions/{id}/browser/input", s.browserInput)
 	mux.HandleFunc("GET /v1/sessions/{id}/browser/frames", s.browserFrames)
 	mux.HandleFunc("GET /v1/approvals", s.approvals)
 	if s.Stats != nil {
