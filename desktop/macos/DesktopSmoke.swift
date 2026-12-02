@@ -28,6 +28,12 @@ enum DesktopSmoke {
             if (match) match.click();
             return Boolean(match);
         }
+        function menuItem(label) {
+            const match = controls().find(el => el.getAttribute('role') === 'menuitemradio' &&
+                el.querySelector('.workspace-menu-name')?.textContent.trim() === label);
+            if (match) match.click();
+            return Boolean(match);
+        }
         // Normalize the browser's color serialization before comparing design tokens.
         function srgb(value) {
             const ctx = document.createElement('canvas').getContext('2d');
@@ -231,17 +237,14 @@ enum DesktopSmoke {
                 reads.has('/v1/stats') && reads.has('/v1/doctor')) {
                 if (!capture('08-observability')) return 'capture:08-observability';
                 if (!requestedTheme) return 'done';
-                if (navigate(['新对话'])) step = 'isolated-plan';
+                if (navigate(['新对话'])) step = 'plan-mode';
                 return step;
             }
-            if (step === 'isolated-plan') {
-                const mode = main.querySelector('.workspace-choice select');
-                if (!mode || !navigate(['工作模式：普通'])) return step;
-                mode.value = 'isolated';
-                mode.dispatchEvent(new Event('change', { bubbles: true }));
+            if (step === 'plan-mode' && navigate(['工作模式：普通'])) {
                 step = 'choose-plan';
+                return step;
             }
-            if (step === 'choose-plan' && navigate(['计划'])) {
+            if (step === 'choose-plan' && menuItem('计划')) {
                 inputText('@mcp');
                 step = 'read-resources';
             }
@@ -281,10 +284,8 @@ enum DesktopSmoke {
                 if (problem) throw new Error(problem.textContent.slice(0, 350));
             }
             if (step === 'send-plan' && navigate(['发送'])) step = 'plan-complete';
-            if (step === 'plan-complete' && main.querySelector('.run-turn[data-status=COMPLETED] .wait-actions') &&
-                main.querySelector('.session-workspace')) {
-                main.querySelector('.session-workspace').open = true;
-                if (!capture('16-isolated-plan')) return 'capture:16-isolated-plan';
+            if (step === 'plan-complete' && main.querySelector('.run-turn[data-status=COMPLETED] .wait-actions')) {
+                if (!capture('16-plan')) return 'capture:16-plan';
                 if (navigate(['开始实施'])) step = 'verify-implementation';
             }
             if (step === 'verify-implementation' && main.querySelectorAll('.run-turn[data-status=COMPLETED]').length === 2) {
@@ -305,7 +306,7 @@ enum DesktopSmoke {
                                    "06-skill-draft", "07-run-details", "08-observability", "appearance-mismatch",
                                    "09-skill-catalog", "10-mcp-catalog", "09-skill-catalog-unavailable", "10-mcp-catalog-unavailable",
                                    "09-skill-catalog-empty", "10-mcp-catalog-empty", "11-skill-preview", "12-imported-skill", "13-mcp-configuration",
-                                   "14-local-browser", "15-mcp-resources", "16-isolated-plan", "17-implementation", "18-plan-context"]
+                                   "14-local-browser", "15-mcp-resources", "16-plan", "17-implementation", "18-plan-context"]
         guard stages.contains(name) else { completion(false); return }
         // Existing command-line smoke callers need no screenshot directory.
         guard let directory = ProcessInfo.processInfo.environment["CLOUD_HARNESS_SMOKE_EVIDENCE"],
