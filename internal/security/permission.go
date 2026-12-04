@@ -36,9 +36,12 @@ type Request struct {
 	DefaultAllow        []string
 	ApprovalPossible    bool
 	SensitiveSeen       bool
-	Egress              bool
-	Now                 time.Time
-	Policy              *PolicyDecision
+	// DataClassification is the highest class of data involved in this call.
+	// Brokers combine the tool spec class with the run's observed maximum.
+	DataClassification Classification
+	Egress             bool
+	Now                time.Time
+	Policy             *PolicyDecision
 	// Children may use policy to refuse calls, but allow cannot add grants.
 	RestrictPolicyAllow bool
 }
@@ -62,13 +65,41 @@ func Decide(grants []domain.Grant, req Request) Decision {
 	if req.Policy != nil && req.Policy.Effect == EffectDeny {
 		return Decision{Reason: req.Policy.Reason()}
 	}
-	if req.SensitiveSeen && req.Egress {
-		for _, g := range grants {
-			if g.State == "active" && g.Tool == req.Tool && g.Op == "egress" && (g.RunID == "" || g.RunID == req.RunID) {
-				return Decision{Allow: true, Reason: "explicit egress grant"}
-			}
+	if req.Egress {
+		observed, err := NormalizeClassification(string(req.DataClassification))
+		if err != nil {
+			return Decision{Reason: err.Error()}
 		}
-		return Decision{Reason: "sensitive data cannot be sent externally"}
+		if req.SensitiveSeen {
+			// SensitiveSeen is the pre-classification guard. Keep it active even
+			// when a caller has not yet adopted DataClassification.
+			observed = HighestClassification(observed, ClassSensitive)
+		}
+		if observed == ClassSecret {
+			return Decision{Reason: "secret data cannot be sent externally"}
+		}
+		if req.SensitiveSeen {
+			// Preserve the pre-classification hard guard: approval alone never
+			// bypassed SensitiveSeen. An explicit egress grant still authorizes
+			// non-secret data, now with expiry/session checks.
+			for _, g := range grants {
+				if egressGrantMatches(g, req) {
+					return Decision{Allow: true, Reason: "explicit egress grant"}
+				}
+			}
+			return Decision{Reason: "sensitive data cannot be sent externally"}
+		}
+		if observed == ClassSensitive {
+			for _, g := range grants {
+				if egressGrantMatches(g, req) {
+					return Decision{Allow: true, Reason: "explicit egress grant"}
+				}
+			}
+			if req.ApprovalPossible {
+				return Decision{NeedsApproval: true, Reason: "sensitive data egress requires explicit approval"}
+			}
+			return Decision{Reason: "sensitive data cannot be sent externally without an egress grant or approval"}
+		}
 	}
 	if req.Policy != nil && req.Policy.Effect == EffectAllow && !req.RestrictPolicyAllow {
 		return Decision{Allow: true, Reason: req.Policy.Reason()}
@@ -94,6 +125,31 @@ func Decide(grants []domain.Grant, req Request) Decision {
 
 func isBrowserTool(name string) bool {
 	return name == "browser_navigate" || name == "browser_screenshot"
+}
+
+func egressGrantMatches(g domain.Grant, req Request) bool {
+	if g.State != "active" || g.Tool != req.Tool || g.Op != "egress" {
+		return false
+	}
+	if g.RunID != "" && g.RunID != req.RunID {
+		return false
+	}
+	if g.SessionID != "" && g.SessionID != req.SessionID {
+		return false
+	}
+	if g.InvocationID != "" && (req.InvocationID == "" || g.InvocationID != req.InvocationID) {
+		return false
+	}
+	if !resourcesAllowed(g.ResourceScope, req.Resources) {
+		return false
+	}
+	if !g.ValidUntil.IsZero() && !g.ValidUntil.After(req.Now) {
+		return false
+	}
+	if req.ChildRun && g.RunID == "" && isBrowserTool(req.Tool) {
+		return false
+	}
+	return true
 }
 
 func grantMatches(g domain.Grant, req Request) bool {

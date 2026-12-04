@@ -140,7 +140,7 @@ const usage = `Cloud Harness M5
   cloud-harness runs recover [RUN_ID | --all-expired] [--db path] [--workspace dir]
   cloud-harness runs resume --decision approve|deny|child_done|reconcile_success|reconcile_fail [--answer TEXT] [--extra-model-calls N] [--extra-tokens N] [--extra-cost-usd USD] RUN_ID
   cloud-harness trace RUN_ID
-  cloud-harness retain [--days N] [--prune-runs-days N] [--dry-run] [--db path]
+  cloud-harness retain [--days N] [--sensitive-retention-days N] [--secret-retention-days N] [--prune-runs-days N] [--dry-run] [--db path]
   cloud-harness rewind RUN_ID --to SNAPSHOT_ID [--all|--code-only|--chat-only] [--yes] [--db path] [--workspace dir]
   cloud-harness doctor [--db path] [--workspace dir] [--provider mock|openai|openai-responses|anthropic] [--json]
   cloud-harness stats [--days N] [--by day|model|run] [--db path] [--json]
@@ -1077,9 +1077,15 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	c := addCommon(fs)
 	days := fs.Int("days", -1, "delete history index rows older than this many days")
+	sensitiveDays := fs.Int("sensitive-retention-days", -1, "delete sensitive events older than this many days (0 falls back to --days/retention_days)")
+	secretDays := fs.Int("secret-retention-days", -1, "delete secret events older than this many days (0 falls back to --days/retention_days)")
 	pruneRunsDays := fs.Int("prune-runs-days", 0, "delete terminal runs and child rows older than this many days")
-	dryRun := fs.Bool("dry-run", false, "report run and snapshot pruning without changing data")
+	dryRun := fs.Bool("dry-run", false, "report history, event, run, and snapshot pruning without changing data")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *sensitiveDays < -1 || *secretDays < -1 {
+		_, _ = fmt.Fprintln(stderr, "classified retention days must be non-negative")
 		return 2
 	}
 	cfg, err := load(c)
@@ -1094,6 +1100,20 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 	if n < 0 {
 		n = cfg.RetentionDays
 	}
+	sensitiveRetention := cfg.EffectiveSensitiveRetentionDays()
+	if *sensitiveDays >= 0 {
+		sensitiveRetention = *sensitiveDays
+	}
+	if sensitiveRetention == 0 {
+		sensitiveRetention = n
+	}
+	secretRetention := cfg.EffectiveSecretRetentionDays()
+	if *secretDays >= 0 {
+		secretRetention = *secretDays
+	}
+	if secretRetention == 0 {
+		secretRetention = n
+	}
 	ctx := context.Background()
 	_, db, err := openManager(ctx, cfg, c.workspace)
 	if err != nil {
@@ -1102,14 +1122,22 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 	}
 	defer func() { _ = db.Close() }()
 
-	if n <= 0 && *pruneRunsDays <= 0 {
-		return writeJSON(stdout, map[string]any{"pruned": 0, "retention_days": n})
+	eventRetention := map[string]int{
+		string(security.ClassSensitive): sensitiveRetention,
+		string(security.ClassSecret):    secretRetention,
+	}
+	if n <= 0 && sensitiveRetention <= 0 && secretRetention <= 0 && *pruneRunsDays <= 0 {
+		return writeJSON(stdout, map[string]any{
+			"pruned": 0, "retention_days": n, "event_retention_days": eventRetention,
+			"pruned_events": map[string]int{},
+		})
 	}
 
+	now := time.Now().UTC()
 	var prunedHistory int
 	var cutHistory time.Time
 	if n > 0 && !*dryRun {
-		cutHistory = time.Now().UTC().AddDate(0, 0, -n)
+		cutHistory = now.AddDate(0, 0, -n)
 		pruned, err := db.PruneHistory(ctx, cutHistory)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, err)
@@ -1117,7 +1145,7 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 		}
 		prunedHistory = pruned
 	} else if n > 0 {
-		cutHistory = time.Now().UTC().AddDate(0, 0, -n)
+		cutHistory = now.AddDate(0, 0, -n)
 		prunedHistory, err = db.PreviewPruneHistory(ctx, cutHistory)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, err)
@@ -1125,14 +1153,44 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	if *pruneRunsDays <= 0 {
-		if *dryRun {
-			return writeJSON(stdout, map[string]any{"dry_run": true, "pruned": prunedHistory, "retention_days": n, "before": cutHistory.Format(time.RFC3339)})
+	prunedEvents := map[string]int{}
+	eventsBefore := map[string]string{}
+	for _, class := range []security.Classification{security.ClassSensitive, security.ClassSecret} {
+		days := eventRetention[string(class)]
+		if days <= 0 {
+			continue
 		}
-		return writeJSON(stdout, map[string]any{"pruned": prunedHistory, "retention_days": n, "before": cutHistory.Format(time.RFC3339)})
+		cutoff := now.AddDate(0, 0, -days)
+		eventsBefore[string(class)] = cutoff.Format(time.RFC3339)
+		var count int
+		if *dryRun {
+			count, err = db.PreviewPruneEventsByClassification(ctx, class, cutoff)
+		} else {
+			count, err = db.PruneEventsByClassification(ctx, class, cutoff)
+		}
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+		prunedEvents[string(class)] = count
 	}
 
-	cutRuns := time.Now().UTC().AddDate(0, 0, -*pruneRunsDays)
+	if *pruneRunsDays <= 0 {
+		out := map[string]any{
+			"pruned": prunedHistory, "retention_days": n,
+			"event_retention_days": eventRetention, "pruned_events": prunedEvents,
+			"events_before": eventsBefore,
+		}
+		if n > 0 {
+			out["before"] = cutHistory.Format(time.RFC3339)
+		}
+		if *dryRun {
+			out["dry_run"] = true
+		}
+		return writeJSON(stdout, out)
+	}
+
+	cutRuns := now.AddDate(0, 0, -*pruneRunsDays)
 	worktreePlan := planWorktreeReclamation(ctx, c.workspaceOrDot(), cfg.DBPath, cutRuns)
 	var pruneRes storage.PruneRunsResult
 	if *dryRun {
@@ -1195,6 +1253,9 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 		"worktree_reclamation":  worktreeReports,
 		"pruned":                prunedHistory,
 		"retention_days":        n,
+		"event_retention_days":  eventRetention,
+		"pruned_events":         prunedEvents,
+		"events_before":         eventsBefore,
 		"prune_runs_days":       *pruneRunsDays,
 		"prune_runs_before":     cutRuns.Format(time.RFC3339),
 		"pruned_runs":           pruneRes.RunsDeleted,

@@ -207,7 +207,7 @@ func appendSteeringHistory(ctx context.Context, tx *sql.Tx, run storage.Run, con
 	if err != nil {
 		return err
 	}
-	text := prior + "\n\n" + content
+	text := redactHistoryText(prior + "\n\n" + content)
 	if _, err := tx.ExecContext(ctx, "UPDATE history_docs SET raw_text=? WHERE source_id=?", text, run.TurnID); err != nil {
 		return err
 	}

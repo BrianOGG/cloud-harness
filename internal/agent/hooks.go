@@ -8,8 +8,10 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/hooks"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
+	"github.com/BrianOGG/cloud-harness/internal/trace"
 )
 
 type hookContextKey struct{}
@@ -32,14 +34,13 @@ func (m *Manager) hookRecorder(run storage.Run) hooks.Recorder {
 		if event.Warning {
 			typ = "hook.warning"
 		}
-		ev, err := json.Marshal(event)
+		ev, err := trace.Persistent(run.ID, typ, event, m.now())
 		if err != nil {
 			return err
 		}
-		_, err = m.Store.AppendEvent(ctx, storage.Event{
-			ID: domain.NewID("evt_"), RunID: run.ID, Type: typ, InvocationID: event.InvocationID,
-			Payload: ev, Persistent: true, CreatedAt: m.now(),
-		})
+		ev.ID = domain.NewID("evt_")
+		ev.InvocationID = event.InvocationID
+		_, err = m.Store.AppendEvent(ctx, ev)
 		return err
 	}
 }
@@ -247,14 +248,30 @@ func appendHookDiagnostic(data json.RawMessage, diagnostic string) json.RawMessa
 
 func (m *Manager) invokeNestedHooked(ctx context.Context, request tools.Request) (tools.Result, error) {
 	p, ok := ctx.Value(policyContextKey{}).(policyContext)
-	if !ok || p.st.hooks == nil {
-		return m.Broker.Invoke(ctx, request)
+	if ok && p.st != nil {
+		if request.DataClassification == "" {
+			request.DataClassification = p.st.dataClassification()
+		} else {
+			request.DataClassification = security.HighestClassification(p.st.dataClassification(), request.DataClassification)
+		}
+		request.SensitiveSeen = request.SensitiveSeen || p.st.sensitive
+	}
+	if !ok || p.st == nil || p.st.hooks == nil {
+		res, err := m.Broker.Invoke(ctx, request)
+		if ok && p.st != nil && res.Dispatched {
+			p.st.observe(res.DataClassification)
+		}
+		return res, err
 	}
 	inv := domain.Invocation{ID: domain.NewID("inv_"), Name: request.Tool, Arguments: request.Args}
 	if err := m.preToolHooks(ctx, p.run, p.st, inv); err != nil {
 		return tools.Result{Error: asDomain(err)}, nil
 	}
-	return m.invokeHooked(ctx, p.run, p.st, inv, request)
+	res, err := m.invokeHooked(ctx, p.run, p.st, inv, request)
+	if res.Dispatched {
+		p.st.observe(res.DataClassification)
+	}
+	return res, err
 }
 
 func (m *Manager) pollHooked(ctx context.Context, request tools.PollRequest) (tools.PollResult, error) {

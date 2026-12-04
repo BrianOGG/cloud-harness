@@ -22,6 +22,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
+	"github.com/BrianOGG/cloud-harness/internal/trace"
 )
 
 type sessionKeyType struct{}
@@ -231,30 +232,52 @@ type loopState struct {
 	reasoningEffort string
 	// summaryOff stops summary attempts for this stretch of the run after one
 	// fails, so a broken summary model costs one model call, not one per step.
-	summaryOff      bool
-	sensitive       bool
-	reminded        bool
-	obs             []runtime.Observation
-	versions        map[string]int
-	toolRefs        map[string]string
-	prefixN         int
-	userAt          int
-	repoMapLoaded   bool
-	repoMapText     string
-	snapshots       workspaceSnapshotState
-	policy          *security.Policy
-	policyRecorded  map[string]bool
-	policyDenials   map[string]string
-	approvalReasons map[string]string
-	planTools       planToolRegistry
-	goalID          string
-	mcpSelected     []string
-	policyErr       error
-	toolImages      map[string][]provider.Image
-	hooks           *hooks.Engine
-	hookPre         map[string]bool
-	hookDenials     map[string]*domain.Error
-	hookErr         error
+	summaryOff             bool
+	sensitive              bool
+	observedClassification security.Classification
+	reminded               bool
+	obs                    []runtime.Observation
+	versions               map[string]int
+	toolRefs               map[string]string
+	prefixN                int
+	userAt                 int
+	repoMapLoaded          bool
+	repoMapText            string
+	snapshots              workspaceSnapshotState
+	policy                 *security.Policy
+	policyRecorded         map[string]bool
+	policyDenials          map[string]string
+	approvalReasons        map[string]string
+	planTools              planToolRegistry
+	goalID                 string
+	mcpSelected            []string
+	policyErr              error
+	toolImages             map[string][]provider.Image
+	hooks                  *hooks.Engine
+	hookPre                map[string]bool
+	hookDenials            map[string]*domain.Error
+	hookErr                error
+}
+
+func (st *loopState) observe(class security.Classification) {
+	if st == nil {
+		return
+	}
+	st.observedClassification = security.HighestClassification(st.observedClassification, class)
+}
+
+func (st *loopState) dataClassification() security.Classification {
+	if st == nil {
+		return security.ClassPublic
+	}
+	observed := st.observedClassification
+	if observed == "" {
+		observed = security.ClassPublic
+	}
+	if st.sensitive {
+		observed = security.HighestClassification(observed, security.ClassSensitive)
+	}
+	return security.HighestClassification(observed)
 }
 
 func (st *loopState) setToolRef(providerCallID, invID string) {
@@ -733,19 +756,23 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 		}
 		res, err := m.invokeHooked(callCtx, run, st, inv, tools.Request{
 			RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
-			DefaultAllow:     m.goalAwareDefaultAllow(inv.Name),
-			IdempotencyKey:   jsonString(inv.Arguments, "idempotency_key"),
-			ApprovalPossible: false,
-			ApprovalMode:     st.approvalMode,
-			SensitiveSeen:    st.sensitive,
-			Egress:           isEgressTool(m.Broker, inv.Name),
-			Now:              m.now(),
+			DefaultAllow:       m.goalAwareDefaultAllow(inv.Name),
+			IdempotencyKey:     jsonString(inv.Arguments, "idempotency_key"),
+			ApprovalPossible:   false,
+			ApprovalMode:       st.approvalMode,
+			SensitiveSeen:      st.sensitive,
+			DataClassification: st.dataClassification(),
+			Egress:             isEgressTool(m.Broker, inv.Name),
+			Now:                m.now(),
 		})
 		if err != nil {
 			return nil, err
 		}
 		if res.NeedsApproval {
 			return nil, domain.E(domain.CodeAuthDenied, "approval required")
+		}
+		if res.Dispatched {
+			st.observe(res.DataClassification)
 		}
 		if res.Error != nil {
 			if res.UncertainOutcome {
@@ -811,6 +838,7 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 		}
 		if inv.Name == "read_file" && tools.SensitivePath(jsonString(inv.Arguments, "path")) {
 			st.sensitive = true
+			st.observe(security.ClassSensitive)
 		}
 		if isOrdinaryTool(inv.Name) {
 			st.obs = append(st.obs, runtime.Observation{Fingerprint: fp, ResultHash: runtime.HashResult(data)})
@@ -846,8 +874,12 @@ func (m *Manager) finishCancelled(ctx context.Context, run storage.Run) (storage
 }
 
 func (m *Manager) commitInv(ctx context.Context, runID string, inv domain.Invocation, expected int, artifacts ...storage.ToolImageArtifact) (int, error) {
-	payload, _ := json.Marshal(map[string]any{"status": inv.Status, "tool": inv.Name, "provider_call_id": inv.ProviderCallID})
-	ev := storage.Event{Type: "invocation." + string(inv.Status), Payload: payload, Persistent: true, CreatedAt: m.now()}
+	payload := map[string]any{"status": inv.Status, "tool": inv.Name, "provider_call_id": inv.ProviderCallID}
+	ev, err := trace.Persistent(runID, "invocation."+string(inv.Status), payload, m.now())
+	if err != nil {
+		return expected, err
+	}
+	ev.InvocationID = inv.ID
 	if err := m.Store.CommitInvocation(ctx, runID, inv, int64(expected), ev, artifacts...); err != nil {
 		return expected, err
 	}

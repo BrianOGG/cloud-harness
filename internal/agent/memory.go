@@ -146,11 +146,12 @@ func contextBudgetFromWindow(contextWindow, maxOutput int) int {
 }
 
 func (m *Manager) indexDoc(ctx context.Context, sourceID, sessionID, text, kind string) {
-	text = strings.TrimSpace(security.Redact(text))
+	text, class := security.RedactTextAndClassify(text, security.DefaultClassification)
+	text = strings.TrimSpace(text)
 	if text == "" || m.Store == nil || sourceID == "" {
 		return
 	}
-	meta, _ := json.Marshal(map[string]string{"kind": kind})
+	meta, _ := json.Marshal(map[string]string{"kind": kind, "classification": string(class)})
 	_ = m.Store.IndexHistory(ctx, storage.HistoryDoc{
 		SourceID: sourceID, SessionID: sessionID, RawText: text, Metadata: meta, CreatedAt: m.now(),
 	})

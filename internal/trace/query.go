@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -62,7 +63,7 @@ func Assemble(run storage.Run, responses []storage.StoredResponse, batches []sto
 			view.Calls = append(view.Calls, Call{
 				ID: inv.ID, ProviderCallID: inv.ProviderCallID, Name: inv.Name,
 				Status: string(inv.Status), Ordinal: inv.Ordinal,
-				Arguments: inv.Arguments, Result: inv.Result,
+				Arguments: redactTraceJSON(inv.Arguments), Result: redactTraceResult(inv.Result),
 			})
 		}
 		byResponse[batch.ModelResponseID] = append(byResponse[batch.ModelResponseID], view)
@@ -78,4 +79,29 @@ func Assemble(run storage.Run, responses []storage.StoredResponse, batches []sto
 		})
 	}
 	return View{SessionID: run.SessionID, Run: node}
+}
+
+func redactTraceJSON(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	redacted, err := security.RedactJSON(raw)
+	if err != nil {
+		return json.RawMessage(`"[REDACTED]"`)
+	}
+	return redacted
+}
+
+func redactTraceResult(result *domain.CallResult) *domain.CallResult {
+	if result == nil {
+		return nil
+	}
+	copy := *result
+	copy.Data = redactTraceJSON(result.Data)
+	if result.Error != nil {
+		errCopy := *result.Error
+		errCopy.Message = security.Redact(errCopy.Message)
+		copy.Error = &errCopy
+	}
+	return &copy
 }

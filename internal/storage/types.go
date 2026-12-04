@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 )
 
 // Session is a long-lived conversation.
@@ -168,15 +169,16 @@ type Lease struct {
 
 // Event is an append-only persistent fact. Ephemeral stream deltas are not events.
 type Event struct {
-	ID           string
-	RunID        string
-	Seq          int64
-	BatchID      string
-	InvocationID string
-	Type         string
-	Payload      json.RawMessage
-	CreatedAt    time.Time
-	Persistent   bool
+	ID             string
+	RunID          string
+	Seq            int64
+	BatchID        string
+	InvocationID   string
+	Type           string
+	Payload        json.RawMessage
+	Classification security.Classification
+	CreatedAt      time.Time
+	Persistent     bool
 }
 
 // StoredResponse is a model response with opaque bytes split out.
@@ -403,6 +405,8 @@ type Store interface {
 	SearchHistoryByScopeFiltered(ctx context.Context, scope, sessionID, projectID, query string, limit int, filter HistorySearchFilter) ([]Hit, error)
 	RebuildHistory(ctx context.Context, sessionID string) error
 	PruneHistory(ctx context.Context, before time.Time) (int, error)
+	PruneEventsByClassification(ctx context.Context, classification security.Classification, before time.Time) (int, error)
+	PreviewPruneEventsByClassification(ctx context.Context, classification security.Classification, before time.Time) (int, error)
 	PruneRuns(ctx context.Context, before time.Time) (PruneRunsResult, error)
 	GetHistory(ctx context.Context, sourceID string) (HistoryDoc, error)
 	RecentTurnSummaries(ctx context.Context, sessionID string, limit int) ([]TurnSummary, error)

@@ -974,10 +974,13 @@ func insertEvent(ctx context.Context, tx *sql.Tx, ev storage.Event) (int64, erro
 	if len(ev.Payload) == 0 {
 		ev.Payload = json.RawMessage(`{}`)
 	}
+	if ev.Classification == "" {
+		ev.Classification = "internal"
+	}
 	_, err := tx.ExecContext(ctx, `
-		INSERT INTO events(event_id, run_id, seq, batch_id, invocation_id, type, payload_json, created_at, persistent)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-		ev.ID, ev.RunID, seq, ev.BatchID, ev.InvocationID, ev.Type, string(ev.Payload), formatTime(ev.CreatedAt))
+		INSERT INTO events(event_id, run_id, seq, batch_id, invocation_id, type, payload_json, classification, created_at, persistent)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+		ev.ID, ev.RunID, seq, ev.BatchID, ev.InvocationID, ev.Type, string(ev.Payload), string(ev.Classification), formatTime(ev.CreatedAt))
 	if err != nil {
 		return 0, err
 	}
@@ -986,7 +989,7 @@ func insertEvent(ctx context.Context, tx *sql.Tx, ev storage.Event) (int64, erro
 
 func (db *DB) ListEvents(ctx context.Context, runID string, afterSeq int64) ([]storage.Event, error) {
 	rows, err := db.sql.QueryContext(ctx, `
-		SELECT event_id, run_id, seq, batch_id, invocation_id, type, payload_json, created_at
+		SELECT event_id, run_id, seq, batch_id, invocation_id, type, payload_json, classification, created_at
 		FROM events WHERE run_id = ? AND seq > ? ORDER BY seq ASC`, runID, afterSeq)
 	if err != nil {
 		return nil, err
@@ -996,10 +999,13 @@ func (db *DB) ListEvents(ctx context.Context, runID string, afterSeq int64) ([]s
 	for rows.Next() {
 		var ev storage.Event
 		var payload, created string
-		if err := rows.Scan(&ev.ID, &ev.RunID, &ev.Seq, &ev.BatchID, &ev.InvocationID, &ev.Type, &payload, &created); err != nil {
+		if err := rows.Scan(&ev.ID, &ev.RunID, &ev.Seq, &ev.BatchID, &ev.InvocationID, &ev.Type, &payload, &ev.Classification, &created); err != nil {
 			return nil, err
 		}
 		ev.Payload = json.RawMessage(payload)
+		if ev.Classification == "" {
+			ev.Classification = "internal"
+		}
 		ev.CreatedAt, _ = parseTime(created)
 		ev.Persistent = true
 		out = append(out, ev)

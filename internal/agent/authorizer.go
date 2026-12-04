@@ -128,12 +128,21 @@ func (a *Authorizer) Authorize(ctx context.Context, run storage.Run, st *loopSta
 		if m.Broker == nil {
 			return AuthDecision{Gate: domain.GateDeny, Source: AuthSourceBrokerGrant, Reason: "no tool broker is configured"}, nil
 		}
-		if st != nil && st.sensitive && isEgressTool(m.Broker, inv.Name) {
-			return AuthDecision{
-				Gate:   domain.GateDeny,
-				Source: AuthSourceSensitiveGate,
-				Reason: "egress tool blocked after reading sensitive file",
-			}, nil
+		if st != nil && isEgressTool(m.Broker, inv.Name) && (st.sensitive || st.dataClassification() == security.ClassSecret) {
+			guard, guardErr := m.Broker.Authorize(ctx, tools.Request{
+				RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
+				SensitiveSeen: st.sensitive, DataClassification: st.dataClassification(), Egress: true, Now: m.now(),
+			})
+			if guardErr != nil {
+				return AuthDecision{Gate: domain.GateDeny, Source: AuthSourcePolicy, Reason: guardErr.Error()}, guardErr
+			}
+			if !guard.OK && (guard.Error == nil || guard.Error.Code != domain.CodeInvalidArgument) {
+				return AuthDecision{
+					Gate:   domain.GateDeny,
+					Source: AuthSourceSensitiveGate,
+					Reason: "sensitive or secret data cannot be sent externally without explicit egress authority",
+				}, nil
+			}
 		}
 		allowed, err := m.allowPolicyInvocation(ctx, run, st, inv, policy)
 		if err != nil {
@@ -148,6 +157,14 @@ func (a *Authorizer) Authorize(ctx context.Context, run storage.Run, st *loopSta
 		}
 	}
 
+	if st != nil && st.dataClassification() == security.ClassSecret && isEgressTool(m.Broker, inv.Name) {
+		return AuthDecision{
+			Gate:   domain.GateDeny,
+			Source: AuthSourceSensitiveGate,
+			Reason: "secret data cannot be sent externally",
+		}, nil
+	}
+
 	if inv.Name == "run_command" && tools.Dangerous(jsonString(inv.Arguments, "command"), m.Workspace) {
 		return AuthDecision{
 			Gate:   domain.GateNeedsApproval,
@@ -159,21 +176,14 @@ func (a *Authorizer) Authorize(ctx context.Context, run storage.Run, st *loopSta
 	if m.Broker == nil {
 		return AuthDecision{Gate: domain.GateDeny, Source: AuthSourceBrokerGrant, Reason: "no tool broker is configured"}, nil
 	}
-	if st != nil && st.sensitive && isEgressTool(m.Broker, inv.Name) {
-		return AuthDecision{
-			Gate:   domain.GateDeny,
-			Source: AuthSourceSensitiveGate,
-			Reason: "egress tool blocked after reading sensitive file",
-		}, nil
-	}
-
 	res, err := m.Broker.Authorize(ctx, tools.Request{
 		RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
-		DefaultAllow:     m.goalAwareDefaultAllow(inv.Name),
-		ApprovalPossible: policyApprovalPossible(inv.Name),
-		SensitiveSeen:    st != nil && st.sensitive,
-		Egress:           isEgressTool(m.Broker, inv.Name),
-		Now:              m.now(),
+		DefaultAllow:       m.goalAwareDefaultAllow(inv.Name),
+		ApprovalPossible:   policyApprovalPossible(inv.Name),
+		SensitiveSeen:      st != nil && st.sensitive,
+		DataClassification: st.dataClassification(),
+		Egress:             isEgressTool(m.Broker, inv.Name),
+		Now:                m.now(),
 	})
 	if err != nil || (res.Error != nil && !res.NeedsApproval && !res.OK) {
 		if res.NeedsApproval {
@@ -196,9 +206,13 @@ func (a *Authorizer) Authorize(ctx context.Context, run storage.Run, st *loopSta
 		} else if err != nil {
 			reason = err.Error()
 		}
+		source := AuthSourceBrokerGrant
+		if st != nil && st.sensitive && isEgressTool(m.Broker, inv.Name) {
+			source = AuthSourceSensitiveGate
+		}
 		return AuthDecision{
 			Gate:   domain.GateDeny,
-			Source: AuthSourceBrokerGrant,
+			Source: source,
 			Reason: reason,
 		}, nil
 	}

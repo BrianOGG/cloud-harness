@@ -4,7 +4,7 @@ Every tool call goes through one broker. The broker checks the JSON arguments, t
 
 ## Spec
 
-A spec carries the name, description, JSON schema, whether it is readonly, idempotent, and pollable, a side-effect class (`none`, `reversible`, `irreversible`), `extract_resources`, an optional `status_probe`, and `Execute`. The model sees the name, description, and schema. It does not receive `Execute`.
+A spec carries the name, description, JSON schema, whether it is readonly, idempotent, and pollable, a side-effect class (`none`, `reversible`, `irreversible`, or `observation`), `DataClassification`, `extract_resources`, an optional `status_probe`, and `Execute`. `DataClassification` is one of `public`, `internal`, `sensitive`, or `secret`; empty means `internal` and `Broker.Register` rejects unknown values. `Broker.Lookup` exposes the normalized class as `Fact.DataClassification`. The model sees the name, description, and schema. It does not receive `Execute` or authorization metadata.
 
 `read_file` is pollable. `poll_tool` may target only a pollable readonly tool with side-effect class `none`. It stops when `until` matches or when `max_attempts` is hit.
 
@@ -109,7 +109,7 @@ failed consultation records `oracle.failed` with `budget_exhausted`, `budget`,
 
 `browser_screenshot` observes the current page. `full_page` defaults to `false`. Its JSON result contains `ok`, `url`, `title`, `image_persisted`, and—after successful persistence—an `image_artifacts` array with `id`, `sha256`, `media_type`, `width`, `height`, and `size_bytes`. Image bytes are never encoded into tool text, events, or checkpoints. The JPEG is stored out of line under the harness configuration directory and is scoped to the producing run; the chat process tool card uses that metadata to fetch and render it when `image_persisted` is true. For a vision-capable model the harness also attaches the bounded JPEG as image input subject to the normal image limits; a text-only model receives only the JSON metadata. If persistence fails the model must not tell the user that the image is visible. The screenshot is read-only on the target but is still origin-scoped egress because page content returns to the model.
 
-Both browser tools go through the Broker. After a sensitive-file read they obey the same sensitive-egress denial as `run_command` and `http_fetch` unless an explicit egress grant exists. Plan mode exposes neither tool, and child runs do not inherit the parent browser session or browser grants.
+Both browser tools go through the Broker and are classified `sensitive`: navigation can send state and screenshots return page content to the model. They require an active origin-scoped `egress` grant or an explicit approval; a normal call grant alone is not enough. After the legacy sensitive-file-read guard fires, only an `egress` grant authorizes non-secret egress. Later classified sensitive results use the grant/approval matrix, and secret results are always denied. Plan mode exposes neither tool, and child runs do not inherit the parent browser session or browser grants.
 
 ## MCP
 
@@ -207,4 +207,19 @@ In-process mapping helpers remain: `ToMCPTool` maps a spec to `{name, descriptio
 
 ## Permission
 
-A grant names the tool, the operation, the resource scope, the run, and the expiry. A grant for `/ws/project` does not cover `/ws/project-other` or `/etc`. A sensitive read followed by `run_command` or `http_fetch` is denied unless a grant has operation `egress`.
+A grant names the tool, the operation, the resource scope, the run, and the expiry. A grant for `/ws/project` does not cover `/ws/project-other` or `/etc`.
+
+Egress authorization combines the tool spec class with the highest class observed
+so far in the run. The legacy sensitive-file-read flag is evaluated first as a
+hard guard and remains active across checkpoints; it requires an explicit
+`egress` grant and cannot be bypassed by approval alone.
+
+| Highest class | Egress rule |
+| --- | --- |
+| `public`, `internal` | Existing grant/policy/approval-mode rules; readonly non-egress defaults are unchanged. |
+| `sensitive` | Requires an active grant with operation `egress`, or an explicit approval when the call supports approval. A call grant or policy allow alone does not authorize egress. The legacy `SensitiveSeen` file-read guard remains a hard denial unless an `egress` grant exists; approval alone does not bypass it. |
+| `secret` | Denied even with an egress grant or approval. |
+
+The broker also classifies returned JSON with the shared credential scanner, so
+a tool cannot downgrade secret output by declaring `internal`. The run folds
+that result into its observed maximum before the next tool or nested egress call.

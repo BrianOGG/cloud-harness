@@ -23,6 +23,7 @@ func (db *DB) GetHistory(ctx context.Context, sourceID string) (storage.HistoryD
 	if meta != "" && meta != "null" {
 		doc.Metadata = json.RawMessage(meta)
 	}
+	doc.RawText = redactHistoryText(doc.RawText)
 	doc.CreatedAt, _ = parseTime(created)
 	return doc, nil
 }
@@ -49,6 +50,7 @@ func (db *DB) RecentTurnSummaries(ctx context.Context, sessionID string, limit i
 		if err := rows.Scan(&ts.TurnID, &ts.Summary, &ts.SourceRefs, &created); err != nil {
 			return nil, err
 		}
+		ts.Summary = redactHistoryText(ts.Summary)
 		ts.CreatedAt, _ = parseTime(created)
 		out = append(out, ts)
 	}
@@ -164,7 +166,7 @@ func extractDocKind(id, meta string) string {
 }
 
 func catalogExcerpt(s string, maxRunes int) string {
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(redactHistoryText(s))
 	rs := []rune(s)
 	if len(rs) <= maxRunes {
 		return s

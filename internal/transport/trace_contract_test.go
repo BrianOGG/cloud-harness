@@ -12,6 +12,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 	"github.com/BrianOGG/cloud-harness/internal/trace"
 )
@@ -23,6 +24,7 @@ func TestHTTPTracePreservesArgumentsResultsAndDenial(t *testing.T) {
 	base, _ := newServer(t)
 	m := &agent.Manager{Store: base.Store, OwnerID: "trace-contract", SkipPlanner: true, DisableSnapshots: true, Workspace: t.TempDir()}
 	m.Broker = tools.NewBroker(m.Store, m.Store)
+	seed := "sk-1234567890abcdefghij123456"
 	if err := os.WriteFile(filepath.Join(m.Workspace, "fixture.txt"), []byte("fixture read output"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +34,7 @@ func TestHTTPTracePreservesArgumentsResultsAndDenial(t *testing.T) {
 			{Kind: domain.ItemOpaque, Ordinal: 1, Opaque: &domain.OpaqueItem{Provider: "mock", Payload: []byte(`{"private":"trace-private-provider-marker"}`)}},
 		}},
 		{Provider: "mock", Complete: true, Items: []domain.ResponseItem{
-			{Kind: domain.ItemToolCall, Ordinal: 0, ToolCall: &domain.ToolCall{ProviderCallID: "diagnostic", Name: "run_command", Arguments: json.RawMessage(`{"command":"uname -a","cwd":"."}`)}},
+			{Kind: domain.ItemToolCall, Ordinal: 0, ToolCall: &domain.ToolCall{ProviderCallID: "diagnostic", Name: "run_command", Arguments: json.RawMessage(`{"command":"echo ` + seed + `","cwd":"."}`)}},
 		}},
 		{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Kind: domain.ItemText, Text: "The command was declined."}}},
 	}}
@@ -46,7 +48,7 @@ func TestHTTPTracePreservesArgumentsResultsAndDenial(t *testing.T) {
 		t.Fatalf("expected pending command: status=%s reason=%s err=%v", run.Status, run.WaitReason, err)
 	}
 	wait, err := m.WaitInfo(t.Context(), run)
-	if err != nil || wait.PendingInvocation == nil || wait.PendingInvocation.Tool != "run_command" || string(wait.PendingInvocation.Arguments) != `{"command":"uname -a","cwd":"."}` {
+	if err != nil || wait.PendingInvocation == nil || wait.PendingInvocation.Tool != "run_command" || string(wait.PendingInvocation.Arguments) != `{"command":"echo `+seed+`","cwd":"."}` {
 		t.Fatalf("expected the exact diagnostic command pending, not the file read: %+v err=%v", wait.PendingInvocation, err)
 	}
 	readTrace := func() map[string]trace.Call {
@@ -56,7 +58,7 @@ func TestHTTPTracePreservesArgumentsResultsAndDenial(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("trace status=%d", rec.Code)
 		}
-		for _, forbidden := range []string{"trace-private-provider-marker", `"opaque"`, `"continuation"`, `"snapshot"`} {
+		for _, forbidden := range []string{"trace-private-provider-marker", seed, `"opaque"`, `"continuation"`, `"snapshot"`} {
 			if strings.Contains(rec.Body.String(), forbidden) {
 				t.Fatalf("trace exposed private provider state %q", forbidden)
 			}
@@ -82,8 +84,8 @@ func TestHTTPTracePreservesArgumentsResultsAndDenial(t *testing.T) {
 		t.Fatalf("successful tool arguments/result missing: %s", raw)
 	}
 	pending := calls["diagnostic"]
-	if pending.Status != string(domain.InvWaitingApproval) || string(pending.Arguments) != `{"command":"uname -a","cwd":"."}` || pending.Result != nil {
-		t.Fatalf("pending tool misrepresented: %+v", pending)
+	if pending.Status != string(domain.InvWaitingApproval) || !strings.Contains(string(pending.Arguments), security.Redacted) || !strings.Contains(string(pending.Arguments), `"cwd":"."`) || pending.Result != nil {
+		t.Fatalf("pending tool misrepresented or unredacted: %+v", pending)
 	}
 	if _, err := m.Resume(t.Context(), run.ID, agent.ResumeInput{Decision: "deny"}); err != nil {
 		t.Fatal(err)

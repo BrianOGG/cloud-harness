@@ -9,6 +9,7 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/history"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -91,7 +92,7 @@ func (db *DB) SearchHistory(ctx context.Context, sessionID, query string, limit 
 			return
 		}
 		seen[id] = struct{}{}
-		hits = append(hits, storage.Hit{SourceID: id, SessionID: sessionID, RawText: snippet(raw), MatchKind: kind})
+		hits = append(hits, storage.Hit{SourceID: id, SessionID: sessionID, RawText: snippet(redactHistoryText(raw)), MatchKind: kind})
 	}
 	for _, term := range plan.Exact {
 		rows, err := db.sql.QueryContext(ctx, `
@@ -206,7 +207,7 @@ func (db *DB) SearchHistoryByScopeFiltered(ctx context.Context, scope, sessionID
 			return
 		}
 		seen[id] = struct{}{}
-		hits = append(hits, storage.Hit{SourceID: id, SessionID: sid, RawText: snippet(raw), MatchKind: kind})
+		hits = append(hits, storage.Hit{SourceID: id, SessionID: sid, RawText: snippet(redactHistoryText(raw)), MatchKind: kind})
 	}
 
 	var allowedSessions map[string]struct{}
@@ -433,6 +434,11 @@ func (db *DB) DeleteHistory(ctx context.Context, sourceIDs ...string) error {
 		}
 	}
 	return tx.Commit()
+}
+
+func redactHistoryText(text string) string {
+	redacted, _ := security.RedactTextAndClassify(text, security.DefaultClassification)
+	return redacted
 }
 
 func snippet(s string) string {

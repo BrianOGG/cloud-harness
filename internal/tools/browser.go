@@ -19,7 +19,7 @@ const (
 // the broker's trusted session id; model arguments never select the session.
 func RegisterBrowser(b *Broker, sessions *browser.Manager) {
 	for _, spec := range BrowserSpecs(sessions) {
-		b.Register(spec)
+		_ = b.Register(spec)
 	}
 }
 
@@ -61,7 +61,8 @@ func browserNavigateSpec(sessions *browser.Manager) Spec {
 		Description: "Navigate this session's server-side Chromium browser to an HTTP or HTTPS URL. " +
 			"The user can watch the same browser in the Cloud Harness preview. URL credentials and non-HTTP schemes are rejected.",
 		Required: []string{"url"}, Readonly: false, Idempotent: false, SideEffectClass: security.SideReversible, EgressScope: "origin",
-		Parameters: json.RawMessage(`{"type":"object","properties":{"url":{"type":"string","description":"HTTP or HTTPS URL without credentials."}},"required":["url"],"additionalProperties":false}`),
+		DataClassification: string(security.ClassSensitive),
+		Parameters:         json.RawMessage(`{"type":"object","properties":{"url":{"type":"string","description":"HTTP or HTTPS URL without credentials."}},"required":["url"],"additionalProperties":false}`),
 		ExtractResources: func(args json.RawMessage) ([]string, error) {
 			_, origin, err := validateBrowserURL(jsonStringField(args, "url"))
 			if err != nil {
@@ -114,7 +115,8 @@ func browserScreenshotSpec(sessions *browser.Manager) Spec {
 		Name:        BrowserScreenshotName,
 		Description: "Capture a JPEG screenshot of this session's current Chromium page. The JSON result contains url, title, ok, image_persisted, and, when persistence succeeds, image_artifacts metadata; it never contains image bytes. When image_persisted is true, the user can open the screenshot in this tool call's details card in the chat process view. Do not say the image is \"above,\" attached to your reply, or visible to the user when image_persisted is false or absent. Vision-capable models also receive the image as structured image input; text-only models receive only this metadata.",
 		Readonly:    true, Idempotent: false, SideEffectClass: security.SideObservation, EgressScope: "origin",
-		Parameters: json.RawMessage(`{"type":"object","properties":{"full_page":{"type":"boolean","description":"Capture beyond the viewport when true; default false."}},"additionalProperties":false}`),
+		DataClassification: string(security.ClassSensitive),
+		Parameters:         json.RawMessage(`{"type":"object","properties":{"full_page":{"type":"boolean","description":"Capture beyond the viewport when true; default false."}},"additionalProperties":false}`),
 		ExtractRequestResources: func(req Request) ([]string, error) {
 			origin, err := currentOrigin(req.SessionID)
 			if err != nil || origin == "" {

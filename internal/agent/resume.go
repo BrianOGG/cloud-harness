@@ -370,19 +370,20 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 	st := &loopState{
 		ruleScope: snap.RuleScope,
 		modelID:   snap.ModelID, model: snap.Model, fallbackModel: snap.FallbackModel, providerID: snap.ProviderID, approvalMode: snap.ApprovalMode, reasoningEffort: snap.ReasoningEffort,
-		sensitive:       snap.SensitiveRead,
-		goalID:          snap.GoalID,
-		reminded:        snap.Reminded,
-		obs:             snap.Observations,
-		toolRefs:        snap.ToolRefs,
-		prefixN:         snap.PrefixN,
-		userAt:          snap.UserAt,
-		repoMapLoaded:   snap.RepoMapLoaded,
-		repoMapText:     snap.RepoMapText,
-		snapshots:       snap.WorkspaceSnapshots,
-		policy:          snap.Policy,
-		approvalReasons: snap.ApprovalReasons,
-		hooks:           engine,
+		sensitive:              snap.SensitiveRead,
+		observedClassification: snap.ObservedClassification,
+		goalID:                 snap.GoalID,
+		reminded:               snap.Reminded,
+		obs:                    snap.Observations,
+		toolRefs:               snap.ToolRefs,
+		prefixN:                snap.PrefixN,
+		userAt:                 snap.UserAt,
+		repoMapLoaded:          snap.RepoMapLoaded,
+		repoMapText:            snap.RepoMapText,
+		snapshots:              snap.WorkspaceSnapshots,
+		policy:                 snap.Policy,
+		approvalReasons:        snap.ApprovalReasons,
+		hooks:                  engine,
 	}
 	st.mcpSelected = snap.MCPSelected
 	if snap.PlanMode {
@@ -643,9 +644,11 @@ func (m *Manager) grantApprovedInvocation(ctx context.Context, run storage.Run, 
 			// session. It covers observation after navigation and is not scoped
 			// to one invocation or run; child runs exclude browser tools entirely.
 			for _, tool := range []string{tools.BrowserNavigateName, tools.BrowserScreenshotName} {
-				g := domain.Grant{ID: domain.NewID("grd_"), Subject: "approval", SessionID: run.SessionID, Tool: tool, Op: "call", ResourceScope: r, State: "active"}
-				if err := m.Store.SaveGrant(ctx, g, now); err != nil {
-					return nil, err
+				for _, op := range []string{"call", "egress"} {
+					g := domain.Grant{ID: domain.NewID("grd_"), Subject: "approval", SessionID: run.SessionID, Tool: tool, Op: op, ResourceScope: r, State: "active"}
+					if err := m.Store.SaveGrant(ctx, g, now); err != nil {
+						return nil, err
+					}
 				}
 			}
 			continue
@@ -663,6 +666,13 @@ func (m *Manager) grantApprovedInvocation(ctx context.Context, run storage.Run, 
 		}
 		if err := m.Store.SaveGrant(ctx, g, now); err != nil {
 			return nil, err
+		}
+		if isEgressTool(m.Broker, inv.Name) {
+			g.ID = domain.NewID("grd_")
+			g.Op = "egress"
+			if err := m.Store.SaveGrant(ctx, g, now); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return nil, nil

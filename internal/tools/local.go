@@ -45,7 +45,9 @@ func RegisterLocal(b *Broker, root string) error {
 		return err
 	}
 	for _, spec := range specs {
-		b.Register(spec)
+		if err := b.Register(spec); err != nil {
+			return err
+		}
 	}
 	warmCommandSandbox()
 	return nil
@@ -82,7 +84,9 @@ func EnsureLocal(b *Broker, root string) error {
 	}
 	for _, spec := range specs {
 		if !b.Has(spec.Name) {
-			b.Register(spec)
+			if err := b.Register(spec); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

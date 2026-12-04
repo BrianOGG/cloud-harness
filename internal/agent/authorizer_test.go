@@ -151,6 +151,13 @@ func TestAuthorizerDecisionsAndApprovalReasons(t *testing.T) {
 	if err != nil || dec.Gate != domain.GateDeny || dec.Source != AuthSourceSensitiveGate {
 		t.Fatalf("sensitive egress deny=%+v err=%v", dec, err)
 	}
+	stSecret := &loopState{observedClassification: "secret", approvalMode: "ask"}
+	dec, err = auth.Authorize(ctx, run, stSecret, domain.Invocation{
+		ID: "i4_secret", Name: "run_command", Arguments: json.RawMessage(`{"command":"rm -rf tmpdir"}`),
+	})
+	if err != nil || dec.Gate != domain.GateDeny || dec.Source != AuthSourceSensitiveGate {
+		t.Fatalf("secret egress must deny before command approval=%+v err=%v", dec, err)
+	}
 	// Dangerous command -> AuthSourceCommandGuard NeedsApproval with explicit reason.
 	dec, err = auth.Authorize(ctx, run, st, domain.Invocation{
 		ID: "i5", Name: "run_command", Arguments: json.RawMessage(`{"command":"rm -rf tmpdir"}`),

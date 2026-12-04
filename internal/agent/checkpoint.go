@@ -14,31 +14,32 @@ import (
 )
 
 type snapshot struct {
-	RuleScope          *rules.Scope           `json:"rule_scope,omitempty"`
-	ReasoningEffort    string                 `json:"reasoning_effort,omitempty"`
-	ModelID            string                 `json:"model_id,omitempty"`
-	Model              string                 `json:"model,omitempty"`
-	FallbackModel      string                 `json:"fallback_model,omitempty"`
-	ProviderID         string                 `json:"provider_id,omitempty"`
-	ApprovalMode       string                 `json:"approval_mode,omitempty"`
-	Messages           []provider.Message     `json:"messages"`
-	Continuation       []domain.ResponseItem  `json:"continuation,omitempty"`
-	ContProvider       string                 `json:"cont_provider,omitempty"`
-	Observations       []runtime.Observation  `json:"observations,omitempty"`
-	ToolRefs           map[string]string      `json:"tool_refs,omitempty"`
-	SensitiveRead      bool                   `json:"sensitive_read,omitempty"`
-	Reminded           bool                   `json:"reminded,omitempty"`
-	PrefixN            int                    `json:"prefix_n,omitempty"`
-	UserAt             int                    `json:"user_at,omitempty"`
-	RepoMapLoaded      bool                   `json:"repo_map_loaded,omitempty"`
-	RepoMapText        string                 `json:"repo_map_text,omitempty"`
-	WorkspaceSnapshots workspaceSnapshotState `json:"workspace_snapshots,omitempty"`
-	Policy             *security.Policy       `json:"policy,omitempty"`
-	ApprovalReasons    map[string]string      `json:"approval_reasons,omitempty"`
-	MCPSelected        []string               `json:"mcp_selected,omitempty"`
-	PlanMode           bool                   `json:"plan_mode,omitempty"`
-	GoalID             string                 `json:"goal_id,omitempty"`
-	Hooks              *hooks.Config          `json:"hooks,omitempty"`
+	RuleScope              *rules.Scope            `json:"rule_scope,omitempty"`
+	ReasoningEffort        string                  `json:"reasoning_effort,omitempty"`
+	ModelID                string                  `json:"model_id,omitempty"`
+	Model                  string                  `json:"model,omitempty"`
+	FallbackModel          string                  `json:"fallback_model,omitempty"`
+	ProviderID             string                  `json:"provider_id,omitempty"`
+	ApprovalMode           string                  `json:"approval_mode,omitempty"`
+	Messages               []provider.Message      `json:"messages"`
+	Continuation           []domain.ResponseItem   `json:"continuation,omitempty"`
+	ContProvider           string                  `json:"cont_provider,omitempty"`
+	Observations           []runtime.Observation   `json:"observations,omitempty"`
+	ToolRefs               map[string]string       `json:"tool_refs,omitempty"`
+	SensitiveRead          bool                    `json:"sensitive_read,omitempty"`
+	ObservedClassification security.Classification `json:"observed_classification,omitempty"`
+	Reminded               bool                    `json:"reminded,omitempty"`
+	PrefixN                int                     `json:"prefix_n,omitempty"`
+	UserAt                 int                     `json:"user_at,omitempty"`
+	RepoMapLoaded          bool                    `json:"repo_map_loaded,omitempty"`
+	RepoMapText            string                  `json:"repo_map_text,omitempty"`
+	WorkspaceSnapshots     workspaceSnapshotState  `json:"workspace_snapshots,omitempty"`
+	Policy                 *security.Policy        `json:"policy,omitempty"`
+	ApprovalReasons        map[string]string       `json:"approval_reasons,omitempty"`
+	MCPSelected            []string                `json:"mcp_selected,omitempty"`
+	PlanMode               bool                    `json:"plan_mode,omitempty"`
+	GoalID                 string                  `json:"goal_id,omitempty"`
+	Hooks                  *hooks.Config           `json:"hooks,omitempty"`
 }
 
 func (m *Manager) saveCheckpoint(ctx context.Context, run storage.Run, messages []provider.Message, continuation []domain.ResponseItem, contProvider string, st *loopState) error {
@@ -92,6 +93,7 @@ func marshalCheckpoint(messages []provider.Message, continuation []domain.Respon
 			}
 		}
 		snap.SensitiveRead = st.sensitive
+		snap.ObservedClassification = st.dataClassification()
 		snap.Reminded = st.reminded
 		snap.PrefixN = st.prefixN
 		snap.UserAt = st.userAt

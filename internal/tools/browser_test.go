@@ -50,6 +50,12 @@ func browserGrant(tool, origin string) domain.Grant {
 	return domain.Grant{Subject: "test", SessionID: "ses_test", Tool: tool, Op: "call", ResourceScope: origin, State: "active"}
 }
 
+func browserEgressGrant(tool, origin string) domain.Grant {
+	g := browserGrant(tool, origin)
+	g.Op = "egress"
+	return g
+}
+
 func TestBrowserNavigateValidationAndOriginExtraction(t *testing.T) {
 	broker, fake := browserFixture(t)
 	for _, raw := range []string{"file:///etc/passwd", "javascript:alert(1)", "about:blank", "http://user:pass@example.com/", "ftp://example.com/"} {
@@ -70,7 +76,10 @@ func TestBrowserNavigateValidationAndOriginExtraction(t *testing.T) {
 
 func TestBrowserToolsUseGrantsAndReturnImageAttachment(t *testing.T) {
 	broker, fake := browserFixture(t)
-	grants := memGrants{grants: []domain.Grant{browserGrant(BrowserNavigateName, "https://example.com"), browserGrant(BrowserScreenshotName, "https://example.com")}}
+	grants := memGrants{grants: []domain.Grant{
+		browserGrant(BrowserNavigateName, "https://example.com"), browserEgressGrant(BrowserNavigateName, "https://example.com"),
+		browserGrant(BrowserScreenshotName, "https://example.com"), browserEgressGrant(BrowserScreenshotName, "https://example.com"),
+	}}
 	broker.grants = grants
 	ctx := context.Background()
 	nav, err := broker.Invoke(ctx, Request{RunID: "run", SessionID: "ses_test", Tool: BrowserNavigateName, Args: json.RawMessage(`{"url":"https://example.com/start"}`), ApprovalPossible: true})
@@ -107,8 +116,14 @@ func TestBrowserToolsApprovalAndSensitiveEgress(t *testing.T) {
 	granted := memGrants{grants: []domain.Grant{browserGrant(BrowserNavigateName, "https://example.com")}}
 	broker.grants = granted
 	sensitive, err := broker.Invoke(ctx, Request{RunID: "run", SessionID: "ses_test", Tool: BrowserNavigateName, Args: json.RawMessage(`{"url":"https://example.com/"}`), ApprovalPossible: true, SensitiveSeen: true})
-	if err != nil || sensitive.Dispatched || sensitive.Error == nil || sensitive.Error.Code != domain.CodeAuthDenied {
-		t.Fatalf("sensitive egress=%+v err=%v", sensitive, err)
+	if err != nil || sensitive.NeedsApproval || sensitive.Dispatched || sensitive.Error == nil || sensitive.Error.Code != domain.CodeAuthDenied {
+		t.Fatalf("legacy sensitive egress guard=%+v err=%v", sensitive, err)
+	}
+	granted.grants = append(granted.grants, browserEgressGrant(BrowserNavigateName, "https://example.com"))
+	broker.grants = granted
+	allowed, err := broker.Invoke(ctx, Request{RunID: "run", SessionID: "ses_test", Tool: BrowserNavigateName, Args: json.RawMessage(`{"url":"https://example.com/"}`), ApprovalPossible: true, SensitiveSeen: true})
+	if err != nil || !allowed.OK || !allowed.Dispatched {
+		t.Fatalf("explicit sensitive egress grant=%+v err=%v", allowed, err)
 	}
 }
 

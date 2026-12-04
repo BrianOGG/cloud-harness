@@ -191,9 +191,25 @@ docker build -t cloud-harness .
 
 A new turn in a session starts with the user and assistant messages of the last six turns, oldest first, within a third of the context limit. Post-hoc turn summaries run asynchronously after the answer is stored, using the configured `fast` role or the non-mock primary provider; mock and embedded managers keep the local fallback. Multi-turn compaction runs as a persistent background job, triggered automatically after 12 uncompressed turns by default (`auto_compact_turns`, `auto_compact_tokens`, `disable_auto_compact`) or manually through `POST /v1/sessions/{id}/compact`. Job status and retry are available at `GET /v1/compactions/{id}` and `POST /v1/compactions/{id}/retry`. When a run's context passes the limit, a model writes a summary of the turn's older work and that summary replaces it; the system prefix, the current user message, and the latest tool exchange are kept as they were. Common credential shapes are replaced with `[REDACTED]` before summaries, searchable history, and durable summary memory are saved. A run can also be limited by tokens and by estimated cost, on top of its call counts: it waits for budget when a limit is reached and continues after `runs resume --extra-tokens N` or `--extra-cost-usd USD`. See [docs/config.md](docs/config.md#conversation-history-and-compaction) and [docs/api.md](docs/api.md#session-compaction-and-background-summaries).
 
-## Trace and events
+## Trace, events, and data governance
 
 `cloud-harness trace RUN_ID` and `GET /v1/runs/{id}/trace` return Session → Run → Step → tool batch, plus child runs. `GET /v1/runs/{id}/events` replays persistent events after `Last-Event-ID`, then stays open and sends new ones as they are committed. Reconnecting does not execute tools again.
+
+Persistent event payloads, trace arguments/results, searchable history, summaries,
+and default exports share the `internal/security` redaction pipeline. Credential
+shapes and credential-bearing JSON fields become `[REDACTED]`; trace reads also
+redact legacy rows. Events are classified `public`, `internal`, `sensitive`, or
+`secret` (legacy rows default to `internal`). A run carries its highest observed
+class forward, including across checkpoint resumes: sensitive egress needs an
+explicit `egress` grant or approval, while secret egress is always denied. The
+legacy sensitive-file-read guard remains stricter and requires an `egress` grant;
+approval alone does not bypass it. Readonly non-egress defaults are unchanged. Browser navigation and screenshots
+are sensitive because they can send state or return page content.
+
+`cloud-harness export RUN_ID` is redacted by default. `--raw` deliberately bypasses
+redaction and is an operator-controlled export of potentially sensitive data;
+protect the resulting file. See [configuration](docs/config.md#data-classification-and-egress),
+[tools](docs/tools.md#permission), and the [HTTP API](docs/api.md#get-v1runsidevents).
 
 A run created over HTTP executes in the server: closing the request does not stop it, and only `POST /v1/runs/{id}/cancel` does. `POST /v1/sessions/{id}/runs` returns as soon as the run is `RUNNING`; add `?wait=1` to have it answer once the run has stopped, as it did before M13-2. The same holds for `/responses`, `/answer`, and `/budget`. While the model generates a response, the event stream sends its text as `stream.delta` events. A `stream.delta` has no id and is not stored, so it is not replayed: after a reconnect, read the remaining persistent events and the run's `final_answer`. `cloud-harness chat` prints the same text in the terminal as it arrives (`--stream=false` turns that off); `cloud-harness run --stream` writes it to stderr and keeps stdout to its one JSON line. See [docs/api.md](docs/api.md#get-v1runsidevents) and [docs/cli.md](docs/cli.md#run--chat).
 
@@ -220,7 +236,11 @@ Composer 的审批选择明确作用于**下一轮**；进行中的回合展示�
 既有允许 / 拒绝规则和
 默认安全命令 `ls` / `pwd` / `wc` 仍按原规则处理。本版未增加受限诊断命令自动执行能力。
 
-`cloud-harness retain --days 30` deletes history-index rows older than 30 days. Run rows stay.
+`cloud-harness retain --days 30` deletes history-index rows older than 30 days.
+`sensitive_retention_days` and `secret_retention_days` (or the matching CLI
+flags) also prune classified events; `0` falls back to `retention_days`, and
+`retention_days: 0` disables cleanup. Run rows stay unless `--prune-runs-days`
+is explicitly enabled.
 
 ## Layout
 
@@ -232,7 +252,7 @@ internal/provider          mock and OpenAI-compatible HTTP adapter
 internal/context           prefix, memory, planner, compaction
 internal/history           Chinese bigrams, paths, identifiers
 internal/tools             broker, poll, stdio MCP servers
-internal/security          scoped grants
+internal/security          scoped grants, redaction, data classification
 internal/program           Starlark worker and isolation gate
 internal/storage           store interface
 internal/storage/sqlite    migrations, WAL, FTS5

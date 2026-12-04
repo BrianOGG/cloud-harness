@@ -81,6 +81,9 @@ type Result struct {
 	// UncertainOutcome is true when Execute may have run but returned no
 	// confirmed result. The agent must reconcile instead of recording failure.
 	UncertainOutcome bool
+	// DataClassification is the effective class of the returned data. The agent
+	// folds it into the run's observed maximum before later egress calls.
+	DataClassification security.Classification
 }
 
 // Request is one invocation.
@@ -98,8 +101,10 @@ type Request struct {
 	DefaultAllow     []string
 	ApprovalPossible bool
 	SensitiveSeen    bool
-	Egress           bool
-	Now              time.Time
+	// DataClassification carries the highest class already observed in this run.
+	DataClassification security.Classification
+	Egress             bool
+	Now                time.Time
 }
 
 type requestKeyType struct{}
@@ -148,14 +153,22 @@ func (b *Broker) commandEnvAllowList() []string {
 	return out
 }
 
-// Register adds a local tool. Registering does not authorize it.
-func (b *Broker) Register(spec Spec) {
+// Register adds a local tool. Registering does not authorize it. The data
+// classification is validated before the spec becomes visible; an empty value
+// keeps the backwards-compatible internal default.
+func (b *Broker) Register(spec Spec) error {
+	class, err := security.NormalizeClassification(spec.DataClassification)
+	if err != nil {
+		return err
+	}
+	spec.DataClassification = string(class)
 	b.mu.Lock()
 	if b.reg == nil {
 		b.reg = map[string]Spec{}
 	}
 	b.reg[spec.Name] = spec
 	b.mu.Unlock()
+	return nil
 }
 
 func (b *Broker) spec(name string) (Spec, bool) {
@@ -177,12 +190,13 @@ func (b *Broker) spec(name string) (Spec, bool) {
 // beyond the func field on the value. Callers outside this package should use Invoke.
 // Fact is the authorization slice of a registered tool.
 type Fact struct {
-	Name       string
-	Readonly   bool
-	Idempotent bool
-	Pollable   bool
-	SideEffect string
-	Egress     bool
+	Name               string
+	Readonly           bool
+	Idempotent         bool
+	Pollable           bool
+	SideEffect         string
+	Egress             bool
+	DataClassification security.Classification
 }
 
 // Lookup returns the authorization facts for a registered tool.
@@ -191,9 +205,11 @@ func (b *Broker) Lookup(name string) (Fact, bool) {
 	if !ok {
 		return Fact{}, false
 	}
+	class, _ := security.NormalizeClassification(spec.DataClassification)
 	return Fact{
 		Name: spec.Name, Readonly: spec.Readonly, Idempotent: spec.Idempotent,
 		Pollable: spec.Pollable, SideEffect: spec.SideEffectClass, Egress: spec.EgressScope != "",
+		DataClassification: class,
 	}, true
 }
 
@@ -415,6 +431,11 @@ func (b *Broker) decide(ctx context.Context, req Request) (Spec, security.Decisi
 		return Spec{}, security.Decision{}, err
 	}
 	egress := req.Egress || spec.EgressScope != "" || (!spec.Readonly && strings.HasPrefix(spec.Name, "mcp."))
+	specClass, _ := security.NormalizeClassification(spec.DataClassification)
+	combinedClass := specClass
+	if req.DataClassification != "" {
+		combinedClass = security.HighestClassification(specClass, req.DataClassification)
+	}
 	decision := security.Decide(grants, security.Request{
 		RunID:               req.RunID,
 		SessionID:           req.SessionID,
@@ -428,6 +449,7 @@ func (b *Broker) decide(ctx context.Context, req Request) (Spec, security.Decisi
 		DefaultAllow:        req.DefaultAllow,
 		ApprovalPossible:    req.ApprovalPossible,
 		SensitiveSeen:       req.SensitiveSeen,
+		DataClassification:  combinedClass,
 		Egress:              egress,
 		Now:                 now,
 	})
@@ -460,7 +482,7 @@ func (b *Broker) Invoke(ctx context.Context, req Request) (Result, error) {
 				return Result{}, err
 			}
 			if found {
-				return Result{OK: true, Data: cached}, nil
+				return Result{OK: true, Data: cached, DataClassification: classifyToolData(spec.DataClassification, cached)}, nil
 			}
 		}
 	}
@@ -471,8 +493,9 @@ func (b *Broker) Invoke(ctx context.Context, req Request) (Result, error) {
 		return Result{Error: domain.E(domain.CodeToolError, "tool has no executor")}, nil
 	}
 	data, attachments, err := executeTool(context.WithValue(ctx, requestKey, req), spec, req)
+	class := classifyToolData(spec.DataClassification, data)
 	if err != nil {
-		return Result{Dispatched: true, Data: data, Error: asDomain(err), UncertainOutcome: errors.Is(err, domain.ErrUncertainOutcome)}, nil
+		return Result{Dispatched: true, Data: data, Error: asDomain(err), UncertainOutcome: errors.Is(err, domain.ErrUncertainOutcome), DataClassification: class}, nil
 	}
 	if req.IdempotencyKey != "" {
 		if store, ok := b.charge.(idempotencyStore); ok && len(data) > 0 {
@@ -483,7 +506,19 @@ func (b *Broker) Invoke(ctx context.Context, req Request) (Result, error) {
 			_ = store.SaveIdempotency(ctx, req.RunID, req.Tool, req.IdempotencyKey, data, when)
 		}
 	}
-	return Result{OK: true, Data: data, Dispatched: true, Attachments: attachments}, nil
+	return Result{OK: true, Data: data, Dispatched: true, Attachments: attachments, DataClassification: class}, nil
+}
+
+func classifyToolData(specClass string, data json.RawMessage) security.Classification {
+	declared, _ := security.NormalizeClassification(specClass)
+	if len(data) == 0 {
+		return declared
+	}
+	detected, err := security.ClassifyJSON(data, declared)
+	if err != nil {
+		return security.ClassifyTextAs(declared, string(data))
+	}
+	return detected
 }
 
 func executeTool(ctx context.Context, spec Spec, req Request) (json.RawMessage, []ImageAttachment, error) {

@@ -177,9 +177,13 @@ schedules it again. The attempt count is retained. Success is HTTP 202 with the
 job object. Retrying a job that is not `failed` returns HTTP 409 `conflict`.
 
 Potential API keys, bearer tokens, private keys, passwords, and common credential
-fields are replaced with `[REDACTED]` before turn summaries, searchable history
-documents, and durable summary/compaction memory are saved. Raw run answers and
-the full trace pipeline are outside this basic boundary guard.
+fields are replaced with `[REDACTED]` by the shared security pipeline before
+turn summaries, searchable history documents, durable summary/compaction memory,
+persistent events, trace responses, and default exports are written. Trace
+arguments, results, and denial errors are redacted on read as well, including
+rows created before this boundary existed. Raw database rows remain available to
+the operator-controlled `cloud-harness export RUN_ID --raw` path; that explicit
+mode is not a safe API response and its output must be protected.
 
 ## Timeouts and shutdown
 
@@ -442,6 +446,10 @@ or the run completed, not the text itself: `run.completed` carries the status,
 and the answer is the `final_answer` of `GET /v1/runs/{id}`. A client that
 missed live text therefore loses nothing it needs. After a reconnect it reads
 the remaining events, and when the run has stopped it reads the run view.
+Event payloads pass through structured credential redaction before storage and
+again before SSE replay, so legacy rows cannot reintroduce a key through this
+endpoint. Each stored event also has an internal `public`/`internal`/`sensitive`/
+`secret` classification used by retention; legacy rows are `internal`.
 
 **Live text** is the model response in progress, sent as it is generated:
 
@@ -493,9 +501,10 @@ model response identities and their ordered `batches`; each batch has its
 ordered `calls`. A call contains `id`, `provider_call_id`, `name`, `status`,
 `ordinal`, optional `arguments`, and optional `result`. `arguments` is the
 persisted tool argument JSON, including the command and requested working
-directory when applicable. `result` is the paired persisted
-`{ok, data?, error?}`; `error` has `code`, `message`, and optional `ref`. This
-preserves a denied invocation's recorded error rather than inferring its
+directory when applicable, after structured credential redaction. `result` is
+the paired persisted `{ok, data?, error?}` after the same redaction; `error` has
+`code`, `message`, and optional `ref`. This preserves a denied invocation's
+recorded error rather than inferring its
 outcome from a preceding approval request. A call without a result omits it;
 clients must not invent a successful result from an approval decision.
 

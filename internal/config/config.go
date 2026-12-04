@@ -110,8 +110,13 @@ type Config struct {
 	// HTTPAllowedHosts lists Host header values serve accepts besides loopback
 	// names, as "host" or "host:port".
 	HTTPAllowedHosts []string `json:"http_allowed_hosts,omitempty"`
-	// RetentionDays prunes the history index. Zero keeps every history row.
+	// RetentionDays prunes the history index and is the fallback for classified
+	// event retention. Zero keeps every row.
 	RetentionDays int `json:"retention_days"`
+	// SensitiveRetentionDays and SecretRetentionDays prune events of those
+	// classes. Zero falls back to RetentionDays; RetentionDays zero disables it.
+	SensitiveRetentionDays int `json:"sensitive_retention_days"`
+	SecretRetentionDays    int `json:"secret_retention_days"`
 	// CommandEnvAllow lists extra environment variable names passed to run_command subprocesses.
 	CommandEnvAllow []string `json:"command_env_allow"`
 	// CommandLimits adjusts or disables the resource limits of run_command subprocesses.
@@ -433,6 +438,20 @@ func Load(path string, env func(string) string) (Config, error) {
 		}
 		cfg.RetentionDays = n
 	}
+	if v := env("CLOUD_HARNESS_SENSITIVE_RETENTION_DAYS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return Config{}, domain.E(domain.CodeInvalidArgument, "CLOUD_HARNESS_SENSITIVE_RETENTION_DAYS must be a non-negative integer")
+		}
+		cfg.SensitiveRetentionDays = n
+	}
+	if v := env("CLOUD_HARNESS_SECRET_RETENTION_DAYS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return Config{}, domain.E(domain.CodeInvalidArgument, "CLOUD_HARNESS_SECRET_RETENTION_DAYS must be a non-negative integer")
+		}
+		cfg.SecretRetentionDays = n
+	}
 	if v := env("CLOUD_HARNESS_OWNER"); v != "" {
 		cfg.OwnerID = v
 	}
@@ -515,6 +534,15 @@ func Load(path string, env func(string) string) (Config, error) {
 	if cfg.MemoryConsolidationThreshold < 0 {
 		return Config{}, domain.E(domain.CodeInvalidArgument, "memory_consolidation_threshold must be a non-negative integer")
 	}
+	if cfg.RetentionDays < 0 {
+		return Config{}, domain.E(domain.CodeInvalidArgument, "retention_days must be a non-negative integer")
+	}
+	if cfg.SensitiveRetentionDays < 0 {
+		return Config{}, domain.E(domain.CodeInvalidArgument, "sensitive_retention_days must be a non-negative integer")
+	}
+	if cfg.SecretRetentionDays < 0 {
+		return Config{}, domain.E(domain.CodeInvalidArgument, "secret_retention_days must be a non-negative integer")
+	}
 	if len(cfg.Servers) == 0 && len(cfg.MCPServers) > 0 {
 		cfg.Servers = cfg.MCPServers
 	} else if len(cfg.MCPServers) == 0 && len(cfg.Servers) > 0 {
@@ -529,6 +557,22 @@ func Load(path string, env func(string) string) (Config, error) {
 	}
 	cfg.HTTPAllowedHosts = hosts
 	return cfg, nil
+}
+
+// EffectiveSensitiveRetentionDays resolves the classified-event fallback.
+func (c Config) EffectiveSensitiveRetentionDays() int {
+	if c.SensitiveRetentionDays != 0 {
+		return c.SensitiveRetentionDays
+	}
+	return c.RetentionDays
+}
+
+// EffectiveSecretRetentionDays resolves the classified-event fallback.
+func (c Config) EffectiveSecretRetentionDays() int {
+	if c.SecretRetentionDays != 0 {
+		return c.SecretRetentionDays
+	}
+	return c.RetentionDays
 }
 
 // ValidateRunLimits accepts zero as unlimited and otherwise requires a
@@ -725,22 +769,25 @@ func (c Config) Redacted() map[string]any {
 		})
 	}
 	redacted := map[string]any{
-		"listen":                  c.ListenAddr,
-		"db":                      c.DBPath,
-		"provider":                c.Provider,
-		"openai_base_url":         c.OpenAIBaseURL,
-		"openai_model":            c.OpenAIModel,
-		"openai_disable_images":   c.OpenAIDisableImages,
-		"openai_reasoning_replay": c.OpenAIReasoningReplay,
-		"openai_api_key":          key,
-		"anthropic_base_url":      c.AnthropicBaseURL,
-		"anthropic_model":         c.AnthropicModel,
-		"anthropic_api_key":       anthropicKey,
-		"http_token":              token,
-		"http_allow_insecure":     c.HTTPAllowInsecure,
-		"allow_external":          c.AllowExternal,
-		"owner":                   c.OwnerID,
-		"disable_snapshots":       c.DisableSnapshots,
+		"listen":                   c.ListenAddr,
+		"db":                       c.DBPath,
+		"provider":                 c.Provider,
+		"openai_base_url":          c.OpenAIBaseURL,
+		"openai_model":             c.OpenAIModel,
+		"openai_disable_images":    c.OpenAIDisableImages,
+		"openai_reasoning_replay":  c.OpenAIReasoningReplay,
+		"openai_api_key":           key,
+		"anthropic_base_url":       c.AnthropicBaseURL,
+		"anthropic_model":          c.AnthropicModel,
+		"anthropic_api_key":        anthropicKey,
+		"http_token":               token,
+		"http_allow_insecure":      c.HTTPAllowInsecure,
+		"allow_external":           c.AllowExternal,
+		"owner":                    c.OwnerID,
+		"retention_days":           c.RetentionDays,
+		"sensitive_retention_days": c.SensitiveRetentionDays,
+		"secret_retention_days":    c.SecretRetentionDays,
+		"disable_snapshots":        c.DisableSnapshots,
 	}
 	if len(c.HTTPAllowedHosts) > 0 {
 		redacted["http_allowed_hosts"] = c.HTTPAllowedHosts

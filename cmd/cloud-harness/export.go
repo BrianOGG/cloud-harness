@@ -18,6 +18,7 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 )
 
 type exportDocument struct {
@@ -743,7 +744,11 @@ func decodeExportJSON(raw []byte) (any, error) {
 }
 
 func redactExportJSON(raw []byte, configuredKey string) ([]byte, error) {
-	value, err := decodeExportJSON(raw)
+	redacted, err := security.RedactJSON(raw)
+	if err != nil {
+		return nil, err
+	}
+	value, err := decodeExportJSON(redacted)
 	if err != nil {
 		return nil, err
 	}
@@ -777,6 +782,7 @@ func redactExportValue(value any, configuredKey string) any {
 }
 
 func redactExportText(text, configuredKey string) string {
+	text = security.Redact(text)
 	if configuredKey != "" {
 		text = strings.ReplaceAll(text, configuredKey, "[redacted]")
 	}

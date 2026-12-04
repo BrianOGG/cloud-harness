@@ -27,10 +27,12 @@ func registerPlanFakeBrowser(t *testing.T, m *Manager) {
 func saveBrowserSessionGrants(t *testing.T, ctx context.Context, db storage.Store, sessionID string) {
 	t.Helper()
 	for _, tool := range []string{tools.BrowserNavigateName, tools.BrowserScreenshotName} {
-		if err := db.SaveGrant(ctx, domain.Grant{
-			ID: domain.NewID("grd_"), SessionID: sessionID, Tool: tool, Op: "call", ResourceScope: "https://example.com", State: "active",
-		}, time.Now().UTC()); err != nil {
-			t.Fatal(err)
+		for _, op := range []string{"call", "egress"} {
+			if err := db.SaveGrant(ctx, domain.Grant{
+				ID: domain.NewID("grd_"), SessionID: sessionID, Tool: tool, Op: op, ResourceScope: "https://example.com", State: "active",
+			}, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

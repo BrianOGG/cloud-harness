@@ -27,6 +27,9 @@ baseline denials, examples, and run snapshot behavior.
   "http_allowed_hosts": [],
   "http_allow_insecure": false,
   "disable_snapshots": false,
+  "retention_days": 0,
+  "sensitive_retention_days": 0,
+  "secret_retention_days": 0,
   "auto_compact_turns": 12,
   "auto_compact_tokens": 0,
   "disable_auto_compact": false,
@@ -184,7 +187,9 @@ omitted, the notification contains no approval link.
 | `CLOUD_HARNESS_HTTP_ALLOW_INSECURE` | `false` | Deprecated compatibility setting; non-loopback `serve` still requires `http_token` |
 | `CLOUD_HARNESS_ALLOW_EXTERNAL` | unset | Deprecated legacy compatibility setting; cannot bypass the HTTP token requirement |
 | `CLOUD_HARNESS_OWNER` | `local` | lease owner id |
-| `CLOUD_HARNESS_RETENTION_DAYS` | `0` | history-index age limit; `0` keeps every row |
+| `CLOUD_HARNESS_RETENTION_DAYS` | `0` | history-index age limit and fallback for classified events; `0` keeps every row |
+| `CLOUD_HARNESS_SENSITIVE_RETENTION_DAYS` | `0` | sensitive-event age limit; `0` falls back to `retention_days` |
+| `CLOUD_HARNESS_SECRET_RETENTION_DAYS` | `0` | secret-event age limit; `0` falls back to `retention_days` |
 | `CLOUD_HARNESS_MAX_RUN_TOKENS` | `0` | Input plus output tokens one root run may use, child runs included; `0` is unlimited. See [Run token and cost limits](#run-token-and-cost-limits) |
 | `CLOUD_HARNESS_MAX_RUN_COST_USD` | `0` | Estimated USD one root run may cost, child runs included; `0` is unlimited |
 | `CLOUD_HARNESS_CONFIG` | unset | optional JSON file |
@@ -590,10 +595,14 @@ run in that session finishes. Manual compaction is available through
 failure retry at `POST /v1/compactions/{id}/retry`; see the
 [HTTP API](api.md#session-compaction-and-background-summaries).
 
-Before summaries, searchable history documents, or durable summary/compaction
-memory are written, common credential shapes are replaced with `[REDACTED]`.
-This is a basic boundary guard; complete trace classification and retention
-policy are separate work.
+Before summaries, searchable history documents, durable summary/compaction
+memory, persistent trace events, trace reads, and default exports are written,
+the shared `internal/security` pipeline replaces credential shapes and
+credential-bearing JSON fields with `[REDACTED]`. Persistent events also carry
+one of `public`, `internal`, `sensitive`, or `secret`; legacy events default to
+`internal`. Raw database rows are not rewritten by this read-side guard.
+`cloud-harness export RUN_ID --raw` is the explicit, operator-controlled escape
+hatch and can include credentials; protect its output accordingly.
 
 ## Long-term memory recall and consolidation
 
@@ -636,6 +645,29 @@ context is still over the limit, older tool results are replaced by an excerpt
 with a `ref` for `retrieve_resource` and other long messages keep their start
 and end.
 
+## Data classification and egress
+
+Tool specs declare `DataClassification` as `public`, `internal`, `sensitive`,
+or `secret`; an omitted value is `internal`. Registration rejects unknown
+values. A run remembers the highest class it has observed, including results
+detected by the shared credential scanner, and checkpoints preserve that maximum
+across approval or budget resumes. The legacy sensitive-file-read flag remains
+an additional sensitive signal and is never cleared by a later public/internal
+result.
+
+| Highest observed class | External egress behavior |
+| --- | --- |
+| `public` / `internal` | Existing grants, policy, approval-mode, and readonly defaults apply unchanged. |
+| `sensitive` | Denied unless an active tool-scoped `egress` grant exists or the call can be explicitly approved. A normal call grant or policy allow alone is insufficient. The legacy `SensitiveSeen` file-read guard remains stricter: approval alone never bypasses it; an `egress` grant is required. |
+| `secret` | Always denied for external egress, including when a grant or approval is available. |
+
+Non-egress readonly tools keep their existing defaults regardless of class.
+Browser navigation and screenshots are marked `sensitive` because they can send
+workspace-derived state or return page content to the model; they therefore
+require the same explicit egress grant/approval path. Credential detection can
+upgrade any declared class, so labeling a payload `public` cannot bypass the
+secret boundary.
+
 ## HTTP authentication and non-loopback rule
 
 - `http_token` (or `CLOUD_HARNESS_HTTP_TOKEN`) defaults to `""`. When set, it must be at least 16 characters long; shorter tokens are rejected at config load time.
@@ -650,8 +682,20 @@ and end.
 `retention_days` in the JSON file is the same history-index knob as
 `CLOUD_HARNESS_RETENTION_DAYS` (default `0`, which keeps every row).
 `cloud-harness retain --days N` overrides it for that invocation and deletes
-history-index documents older than N days, keeping runs, events, checkpoints,
-and workspace snapshots unless run pruning is explicitly enabled.
+history-index documents older than N days. Runs, checkpoints, and workspace
+snapshots stay unless run pruning is explicitly enabled.
+
+Classified persistent events have separate age limits:
+`sensitive_retention_days` / `CLOUD_HARNESS_SENSITIVE_RETENTION_DAYS` and
+`secret_retention_days` / `CLOUD_HARNESS_SECRET_RETENTION_DAYS`. A classified
+value of `0` falls back to the effective general `retention_days`; when that is
+also `0`, classified-event cleanup is disabled. The CLI flags
+`--sensitive-retention-days N` and `--secret-retention-days N` override their
+configuration values for one pass and use the same `0` fallback. Deletion uses
+a strict `created_at < cutoff` boundary, so an event exactly at the cutoff is
+retained. `--dry-run` previews history and classified-event counts. The JSON
+report adds `event_retention_days`, `events_before`, and `pruned_events` while
+keeping the existing `pruned` field dedicated to history documents.
 
 Run pruning is enabled separately with `retain --prune-runs-days N`; it defaults
 to `0` and has no configuration-file or environment counterpart. A positive N

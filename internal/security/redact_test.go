@@ -10,7 +10,9 @@ func TestRedactPotentialSecrets(t *testing.T) {
 		"xoxb-1234567890-abcdefghij",
 		"AKIA1234567890ABCDEF",
 		"Bearer abcdefghijklmnopqrstuvwxyz123456",
+		"Bearer shorttoken",
 		"api_key=abcdefghijklmnop123456",
+		"password=shortpass",
 		"password: \"abcdefghijklmnop123456\"",
 		"-----BEGIN PRIVATE KEY-----",
 	} {
