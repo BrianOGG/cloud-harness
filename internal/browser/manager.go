@@ -486,6 +486,73 @@ func (m *Manager) navigate(ctx context.Context, sessionID, url string, user bool
 	return page, err
 }
 
+// AgentClick, AgentType, and AgentScroll are atomic agent-input entries. The
+// session lock is held across both the live-lease check and runtime dispatch,
+// so AcquireControl/DispatchUserInput cannot slip between them. A user lease
+// pauses all agent input; observation remains available.
+func (m *Manager) AgentClick(ctx context.Context, sessionID string, opts ClickOptions) (Page, error) {
+	var page Page
+	err := m.useInteraction(ctx, sessionID, true, func(rt InteractionRuntime) error {
+		var err error
+		page, err = rt.Click(ctx, opts)
+		return err
+	})
+	return page, err
+}
+
+func (m *Manager) AgentType(ctx context.Context, sessionID string, opts TypeOptions) (Page, error) {
+	var page Page
+	err := m.useInteraction(ctx, sessionID, true, func(rt InteractionRuntime) error {
+		var err error
+		page, err = rt.Type(ctx, opts)
+		return err
+	})
+	return page, err
+}
+
+func (m *Manager) AgentScroll(ctx context.Context, sessionID string, opts ScrollOptions) (Page, error) {
+	var page Page
+	err := m.useInteraction(ctx, sessionID, true, func(rt InteractionRuntime) error {
+		var err error
+		page, err = rt.Scroll(ctx, opts)
+		return err
+	})
+	return page, err
+}
+
+// AgentReadDOM is observational and therefore remains available during human
+// control, like Screenshot and frames. It still shares the session/runtime
+// operation lock so it cannot observe a half-dispatched input batch.
+func (m *Manager) AgentReadDOM(ctx context.Context, sessionID string, opts DOMOptions) (DOMSnapshot, error) {
+	var snapshot DOMSnapshot
+	err := m.useInteraction(ctx, sessionID, false, func(rt InteractionRuntime) error {
+		var err error
+		snapshot, err = rt.ReadDOM(ctx, opts)
+		return err
+	})
+	return snapshot, err
+}
+
+func (m *Manager) useInteraction(ctx context.Context, sessionID string, agentInput bool, fn func(InteractionRuntime) error) error {
+	e, err := m.session(ctx, sessionID, true)
+	if err != nil {
+		return err
+	}
+	return e.use(ctx, func(rt Runtime) error {
+		interaction, ok := rt.(InteractionRuntime)
+		if !ok {
+			return domain.E(domain.CodeToolError, "browser runtime does not support agent interaction")
+		}
+		if agentInput {
+			e.expireControlLocked(m.now())
+			if e.control != nil {
+				return agentPausedError()
+			}
+		}
+		return fn(interaction)
+	})
+}
+
 // Screenshot captures the current page as a bounded JPEG artifact.
 func (m *Manager) Screenshot(ctx context.Context, sessionID string, fullPage bool) (Screenshot, error) {
 	e, err := m.session(ctx, sessionID, true)

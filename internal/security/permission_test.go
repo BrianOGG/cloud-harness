@@ -30,7 +30,7 @@ func TestGrantDoesNotWidenScope(t *testing.T) {
 
 func TestBrowserSessionGrantsDoNotMatchChildRuns(t *testing.T) {
 	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
-	for _, tool := range []string{"browser_navigate", "browser_screenshot"} {
+	for _, tool := range []string{"browser_navigate", "browser_screenshot", "browser_click", "browser_type", "browser_scroll", "browser_read_dom"} {
 		grants := []domain.Grant{{ID: "g", SessionID: "ses", Tool: tool, Op: "call", ResourceScope: "https://example.com", State: "active"}}
 		req := Request{RunID: "run_child", SessionID: "ses", ChildRun: true, Tool: tool, SideEffectClass: SideReversible, Resources: []string{"https://example.com"}, Now: now}
 		if decision := Decide(grants, req); decision.Allow {

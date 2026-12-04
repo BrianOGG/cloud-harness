@@ -48,7 +48,7 @@ func TestOriginGlobMatchesDNSLabels(t *testing.T) {
 
 func TestBrowserApprovalModes(t *testing.T) {
 	p := &Policy{Workspace: t.TempDir()}
-	for _, tool := range []string{"browser_navigate", "browser_screenshot"} {
+	for _, tool := range []string{"browser_navigate", "browser_screenshot", "browser_click", "browser_type", "browser_scroll", "browser_read_dom"} {
 		for _, tc := range []struct {
 			mode, origin string
 			want         Effect

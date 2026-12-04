@@ -79,7 +79,7 @@ func ApplyApprovalMode(mode string, policy *Policy, req PolicyRequest, decision 
 		decision.Effect, decision.Source, decision.Rule = EffectAllow, "session_mode", "full-auto session mode"
 		return decision
 	}
-	if req.Tool == "browser_navigate" || req.Tool == "browser_screenshot" {
+	if isBrowserTool(req.Tool) {
 		// Browser network access is never implied by safe mode. workspace-write
 		// adds only literal loopback origins; approvals for a non-loopback origin
 		// are grants evaluated by the broker, not a blanket mode promotion.

@@ -16,6 +16,13 @@ func (r *chromiumRuntime) DispatchInput(ctx context.Context, events []InputEvent
 	}
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
+	return r.dispatchInputLocked(ctx, events)
+}
+
+// dispatchInputLocked is shared by human input and the agent interaction
+// methods. The caller must hold opMu so a multi-event agent action and its
+// post-action page read stay ordered with navigation, screenshots, and input.
+func (r *chromiumRuntime) dispatchInputLocked(ctx context.Context, events []InputEvent) error {
 	if err := r.failure(); err != nil {
 		return err
 	}

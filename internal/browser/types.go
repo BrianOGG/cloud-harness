@@ -1,5 +1,5 @@
 // Package browser supervises session-scoped Chromium instances and exposes a
-// deliberately narrow navigation, screenshot, and screencast interface.
+// deliberately narrow navigation, screenshot, screencast, and input interface.
 package browser
 
 import (
@@ -77,6 +77,60 @@ type Runtime interface {
 	DispatchInput(ctx context.Context, events []InputEvent) error
 	Status(ctx context.Context) (Status, error)
 	Close(ctx context.Context) error
+}
+
+// ClickOptions identifies a viewport click. Button and ClickCount are optional
+// at tool boundaries; the runtime applies the same defaults as human input.
+type ClickOptions struct {
+	X          float64 `json:"x"`
+	Y          float64 `json:"y"`
+	Button     string  `json:"button,omitempty"`
+	ClickCount int     `json:"click_count,omitempty"`
+}
+
+// TypeOptions inserts Unicode text into the currently focused control. Clear
+// first selects the focused editable value with Control+A and Backspace.
+type TypeOptions struct {
+	Text  string `json:"text"`
+	Clear bool   `json:"clear,omitempty"`
+}
+
+// ScrollOptions injects one wheel event. X/Y default to the viewport center
+// when both are zero; both deltas are bounded by the human-input executor.
+type ScrollOptions struct {
+	X      float64 `json:"x,omitempty"`
+	Y      float64 `json:"y,omitempty"`
+	DeltaX float64 `json:"delta_x,omitempty"`
+	DeltaY float64 `json:"delta_y"`
+}
+
+// DOMOptions bounds both traversal work and returned UTF-8 text. Zero values
+// select conservative defaults; callers may lower them but not raise the caps.
+type DOMOptions struct {
+	MaxNodes int `json:"max_nodes,omitempty"`
+	MaxBytes int `json:"max_bytes,omitempty"`
+}
+
+// DOMSnapshot is a compact, model-facing accessibility/text view of the main
+// frame. It intentionally omits scripts, styles, hidden content, password
+// values, and embedded frame documents. Truncated reports any omitted content.
+type DOMSnapshot struct {
+	URL       string `json:"url"`
+	Title     string `json:"title"`
+	Text      string `json:"text"`
+	Truncated bool   `json:"truncated"`
+	Nodes     int    `json:"nodes"`
+}
+
+// InteractionRuntime is optional so older navigation/screenshot test fakes
+// remain valid. chromiumRuntime implements it, and Manager fails with a
+// structured error rather than silently skipping an unsupported operation.
+type InteractionRuntime interface {
+	Runtime
+	Click(ctx context.Context, opts ClickOptions) (Page, error)
+	Type(ctx context.Context, opts TypeOptions) (Page, error)
+	Scroll(ctx context.Context, opts ScrollOptions) (Page, error)
+	ReadDOM(ctx context.Context, opts DOMOptions) (DOMSnapshot, error)
 }
 
 // SessionOptions are the launch settings for one session browser.

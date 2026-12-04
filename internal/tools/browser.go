@@ -13,6 +13,10 @@ import (
 const (
 	BrowserNavigateName   = "browser_navigate"
 	BrowserScreenshotName = "browser_screenshot"
+	BrowserClickName      = "browser_click"
+	BrowserTypeName       = "browser_type"
+	BrowserScrollName     = "browser_scroll"
+	BrowserReadDOMName    = "browser_read_dom"
 )
 
 // RegisterBrowser adds the session-scoped browser tools. The executor receives
@@ -32,7 +36,18 @@ func EnsureBrowser(b *Broker, sessions *browser.Manager) {
 }
 
 func BrowserSpecs(sessions *browser.Manager) []Spec {
-	return []Spec{browserNavigateSpec(sessions), browserScreenshotSpec(sessions)}
+	specs := []Spec{browserNavigateSpec(sessions), browserScreenshotSpec(sessions)}
+	return append(specs, browserInteractionSpecs(sessions)...)
+}
+
+// BrowserToolNames is the complete browser authorization family. Approval
+// resume and child-run policy use it so newly added interaction tools cannot
+// accidentally fall back to invocation-scoped or child-visible grants.
+func BrowserToolNames() []string {
+	return []string{
+		BrowserNavigateName, BrowserScreenshotName, BrowserClickName,
+		BrowserTypeName, BrowserScrollName, BrowserReadDOMName,
+	}
 }
 
 func browserSession(ctx context.Context) (string, error) {
@@ -45,6 +60,26 @@ func browserSession(ctx context.Context) (string, error) {
 
 func browserUnavailable() error {
 	return domain.E(domain.CodeToolError, "browser runtime is unavailable")
+}
+
+func browserCurrentOrigin(sessions *browser.Manager, sessionID string) (string, error) {
+	if sessions == nil || sessionID == "" {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	st, err := sessions.Status(ctx, sessionID)
+	cancel()
+	if err != nil {
+		return "", err
+	}
+	if !st.Active || st.URL == "" {
+		return "", nil
+	}
+	_, origin, err := security.NormalizeHTTPURL(st.URL)
+	if err != nil {
+		return "", nil
+	}
+	return origin, nil
 }
 
 func validateBrowserURL(raw string) (string, string, error) {
@@ -92,25 +127,6 @@ func browserNavigateSpec(sessions *browser.Manager) Spec {
 }
 
 func browserScreenshotSpec(sessions *browser.Manager) Spec {
-	currentOrigin := func(sessionID string) (string, error) {
-		if sessions == nil || sessionID == "" {
-			return "", nil
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		st, err := sessions.Status(ctx, sessionID)
-		cancel()
-		if err != nil {
-			return "", err
-		}
-		if !st.Active || st.URL == "" {
-			return "", nil
-		}
-		_, origin, err := security.NormalizeHTTPURL(st.URL)
-		if err != nil {
-			return "", nil
-		}
-		return origin, nil
-	}
 	return Spec{
 		Name:        BrowserScreenshotName,
 		Description: "Capture a JPEG screenshot of this session's current Chromium page. The JSON result contains url, title, ok, image_persisted, and, when persistence succeeds, image_artifacts metadata; it never contains image bytes. When image_persisted is true, the user can open the screenshot in this tool call's details card in the chat process view. Do not say the image is \"above,\" attached to your reply, or visible to the user when image_persisted is false or absent. Vision-capable models also receive the image as structured image input; text-only models receive only this metadata.",
@@ -118,7 +134,7 @@ func browserScreenshotSpec(sessions *browser.Manager) Spec {
 		DataClassification: string(security.ClassSensitive),
 		Parameters:         json.RawMessage(`{"type":"object","properties":{"full_page":{"type":"boolean","description":"Capture beyond the viewport when true; default false."}},"additionalProperties":false}`),
 		ExtractRequestResources: func(req Request) ([]string, error) {
-			origin, err := currentOrigin(req.SessionID)
+			origin, err := browserCurrentOrigin(sessions, req.SessionID)
 			if err != nil || origin == "" {
 				return nil, err
 			}
@@ -166,5 +182,10 @@ func jsonStringField(raw json.RawMessage, key string) string {
 }
 
 func IsBrowserTool(name string) bool {
-	return name == BrowserNavigateName || name == BrowserScreenshotName
+	switch name {
+	case BrowserNavigateName, BrowserScreenshotName, BrowserClickName, BrowserTypeName, BrowserScrollName, BrowserReadDOMName:
+		return true
+	default:
+		return false
+	}
 }

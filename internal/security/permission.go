@@ -124,7 +124,12 @@ func Decide(grants []domain.Grant, req Request) Decision {
 }
 
 func isBrowserTool(name string) bool {
-	return name == "browser_navigate" || name == "browser_screenshot"
+	switch name {
+	case "browser_navigate", "browser_screenshot", "browser_click", "browser_type", "browser_scroll", "browser_read_dom":
+		return true
+	default:
+		return false
+	}
 }
 
 func egressGrantMatches(g domain.Grant, req Request) bool {
