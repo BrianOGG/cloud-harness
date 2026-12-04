@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -46,6 +47,7 @@ func (s *Server) projectMemories(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
+		body.Content = security.Redact(strings.TrimSpace(body.Content))
 		scope := strings.ToLower(strings.TrimSpace(body.Scope))
 		// Legacy / source-linked confirmation preserves strict project source verification.
 		if body.SessionID != "" || body.RunID != "" {
@@ -112,6 +114,7 @@ func (s *Server) projectMemories(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
+		body.Content = security.Redact(strings.TrimSpace(body.Content))
 		if _, err := store.UpdateScopedMemory(ctx, projectID, r.PathValue("id"), storage.UpdateMemoryPatch{
 			Kind:    body.Kind,
 			Content: body.Content,

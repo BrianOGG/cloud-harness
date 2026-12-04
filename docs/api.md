@@ -118,6 +118,69 @@ Validated human input is dispatched in array order to the same target as the pre
 
 While the user lease is live, agent-initiated browser mutation is paused. In particular the agent `browser_navigate` tool fails with HTTP-independent tool error text `你正在控制，Agent 暂停操作` (the lease error code is `lease_conflict`). Screenshots and live frames remain observational so the operator and agent can continue watching. Human input with a wrong or expired control token also returns `lease_conflict`; no part of that batch is applied.
 
+## Session compaction and background summaries
+
+Turn summaries run after the final answer has been stored and do not delay the
+answer. In `serve` and `chat`, a non-mock provider is also used as the default
+summarizer; a configured `fast` role takes precedence, including a saved custom
+provider. Mock and embedded managers without a summarizer keep the deterministic
+local summary. Summary jobs use `kind: "turn"` and retry automatically on a later
+run while `attempts < 3`.
+
+Multi-turn compaction is a separate persistent job with `kind: "compact"`. It
+compresses older turns into the session's structured compaction summary while
+leaving raw runs, events, and history available for retrieval. Automatic
+compaction is configured with `auto_compact_turns`, `auto_compact_tokens`, and
+`disable_auto_compact`; see [configuration](config.md#conversation-history-and-compaction).
+The following routes use the normal bearer, Host, Origin, JSON, and body-size
+checks.
+
+### POST /v1/sessions/{id}/compact
+
+Validates that the session exists and has conversation history. Returns HTTP
+409 `conflict` when any run in the session is `RUNNING` or `WAITING`. If the
+session already has an open compaction (`pending`, `running`, or `failed`), the
+existing job is reused instead of creating a duplicate. Otherwise a job is
+persisted and scheduled in the background. Success is HTTP 202 with the job
+object directly:
+
+```json
+{
+  "id": "cmpjob_01JEXAMPLE",
+  "session_id": "ses_01JEXAMPLE",
+  "kind": "compact",
+  "status": "pending",
+  "attempts": 0,
+  "last_error": "",
+  "result": "",
+  "created_at": "2026-12-04T19:00:00Z",
+  "updated_at": "2026-12-04T19:00:00Z"
+}
+```
+
+`status` is one of `pending`, `running`, `done`, or `failed`. `attempts` counts
+task attempts, including a failed charge or provider call. `last_error` is empty
+unless the job failed. `result` is the
+redacted summary string once `status` is `done`; for a structured compaction it
+contains the summary JSON as a string.
+
+### GET /v1/compactions/{id}
+
+Returns HTTP 200 and the same job object. A completed job includes its `result`.
+An unknown id, or a turn-summary job id supplied to this endpoint, returns HTTP
+404 `not_found`.
+
+### POST /v1/compactions/{id}/retry
+
+Resets a failed compaction to `pending`, clears its error and old result, and
+schedules it again. The attempt count is retained. Success is HTTP 202 with the
+job object. Retrying a job that is not `failed` returns HTTP 409 `conflict`.
+
+Potential API keys, bearer tokens, private keys, passwords, and common credential
+fields are replaced with `[REDACTED]` before turn summaries, searchable history
+documents, and durable summary/compaction memory are saved. Raw run answers and
+the full trace pipeline are outside this basic boundary guard.
+
 ## Timeouts and shutdown
 
 `serve` allows 10 seconds to read request headers, 30 seconds to read a whole
@@ -137,9 +200,11 @@ cancels every run that is executing, all at the same time. A run that is
 waiting on a child run it delegated to counts as executing, and its child is
 cancelled with it. Each of those runs is recorded as `CANCELLED` with a
 `run.cancelled` event, so none is left `RUNNING`, and open event streams
-receive that event. `serve` then waits up to 5 seconds for the cancelled runs
-to unwind. A run that is `WAITING` for approval, an answer, or budget is not
-touched and can be resumed after a restart.
+receive that event. Background turn-summary and compaction jobs are cancelled
+and joined before the store closes; interrupted jobs remain persisted as
+retryable `pending` or `failed` rows. `serve` then waits up to 5 seconds for the cancelled
+runs and background jobs to unwind. A run that is `WAITING` for approval, an
+answer, or budget is not touched and can be resumed after a restart.
 
 Cancelling a run executes its `Stop` hooks before the run is recorded, as
 `POST /v1/runs/{id}/cancel` does. Shutdown waits for those hooks even past the

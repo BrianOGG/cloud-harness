@@ -11,6 +11,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -33,24 +34,10 @@ Rules:
 5. Keep each memory concise (1-2 sentences, <= 200 characters), written in the user's primary language. Emit at most 4 operations.
 6. If nothing durable was learned, return {"operations":[]}. Return JSON only.`
 
-var (
-	secretPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`),
-		regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b`),
-		regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{20,}`),
-		regexp.MustCompile(`(?i)\b(?:api[_-]?key|access[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd)\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{12,}["']?`),
-	}
-
-	reflectionCuePattern = regexp.MustCompile(`(?i)(记住|以后|今后|不要再|别再|必须|偏好|习惯|默认|风格|规则|约束|原则|喜欢|禁止|以后都|永远|跨项目|全局|注意不要|切记|always|never|prefer|remember|from now on|habit|constraint|rule|style|default|across projects|globally)`)
-)
+var reflectionCuePattern = regexp.MustCompile(`(?i)(记住|以后|今后|不要再|别再|必须|偏好|习惯|默认|风格|规则|约束|原则|喜欢|禁止|以后都|永远|跨项目|全局|注意不要|切记|always|never|prefer|remember|from now on|habit|constraint|rule|style|default|across projects|globally)`)
 
 func containsPotentialSecret(text string) bool {
-	for _, re := range secretPatterns {
-		if re.MatchString(text) {
-			return true
-		}
-	}
-	return false
+	return security.ContainsPotentialSecret(text)
 }
 
 func (m *Manager) reflectionOwner() *Manager {

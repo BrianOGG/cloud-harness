@@ -166,19 +166,30 @@ func (m *Manager) injectModelPlan(ctx context.Context, run storage.Run, leaseVer
 }
 
 func (m *Manager) retryModelSummaries(ctx context.Context, sessionID string) {
-	routing, _ := ctx.Value(modelRoutingKey{}).(config.ModelRouting)
-	if _, _, ok := routing.Profile(config.RoleFast); m.Summarizer == nil || !ok {
-		m.retrySummaries(ctx, sessionID)
-		return
-	}
 	jobs, err := m.Store.ListOpenSummaryJobs(ctx, sessionID)
 	if err != nil {
 		return
 	}
 	for _, job := range jobs {
-		if run, err := m.Store.GetRun(ctx, job.RunID); err == nil {
-			_ = m.runModelSummary(ctx, run, job, run.FinalAnswer)
+		if job.Kind == storage.SummaryJobKindCompact {
+			// A running row after a process restart is recoverable. Reset it
+			// here, then schedule it after the newly started run finishes so
+			// compaction never covers an actively executing turn.
+			if job.Status == storage.SummaryJobRunning {
+				job.Status = storage.SummaryJobPending
+				job.UpdatedAt = m.now()
+				_ = m.Store.UpdateSummaryJob(ctx, job)
+			}
+			continue
 		}
+		if !summaryJobRetryable(job) {
+			continue
+		}
+		run, err := m.Store.GetRun(ctx, job.RunID)
+		if err != nil {
+			continue
+		}
+		_ = m.runOrScheduleSummaryJob(ctx, run, job, run.FinalAnswer)
 	}
 }
 
@@ -188,12 +199,12 @@ func (m *Manager) runModelSummary(ctx context.Context, run storage.Run, job stor
 	}
 	fast, err := m.profiledModel(ctx, run.ID, 0, config.RoleFast)
 	if err != nil {
-		return err
+		return m.failSummaryJob(ctx, job, err)
 	}
 	if fast == nil {
 		return m.runSummaryJob(ctx, run, job, answer)
 	}
-	scoped := &Manager{Store: prepaidSummaryStore{Store: m.Store, runID: run.ID}, Summarizer: fast, Now: m.Now, ModelPrices: m.prices()}
+	scoped := &Manager{Store: prepaidSummaryStore{Store: m.Store, runID: run.ID}, Summarizer: fast, Now: m.Now, ModelPrices: m.prices(), cancelOwner: m}
 	return scoped.runSummaryJob(ctx, run, job, answer)
 }
 

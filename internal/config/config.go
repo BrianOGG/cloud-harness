@@ -118,6 +118,14 @@ type Config struct {
 	CommandLimits CommandLimits `json:"command_limits"`
 	// DisableSnapshots opts out of automatic pre/post workspace snapshots.
 	DisableSnapshots bool `json:"disable_snapshots"`
+	// AutoCompactTurns schedules multi-turn compaction after this many turns
+	// beyond the last compaction. Zero uses the built-in default.
+	AutoCompactTurns int `json:"auto_compact_turns,omitempty"`
+	// AutoCompactTokens optionally schedules compaction when carried history
+	// exceeds this estimated token count. Zero disables the token trigger.
+	AutoCompactTokens int `json:"auto_compact_tokens,omitempty"`
+	// DisableAutoCompact opts out of automatic multi-turn compaction.
+	DisableAutoCompact bool `json:"disable_auto_compact,omitempty"`
 	// Browser configures the session-scoped agent browser runtime.
 	Browser BrowserConfig `json:"browser,omitempty"`
 	// Servers declares local stdio MCP servers.
@@ -376,6 +384,27 @@ func Load(path string, env func(string) string) (Config, error) {
 	if v := env("CLOUD_HARNESS_DISABLE_SNAPSHOTS"); v != "" {
 		cfg.DisableSnapshots = v == "1" || strings.EqualFold(v, "true")
 	}
+	if v := env("CLOUD_HARNESS_AUTO_COMPACT_TURNS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return Config{}, domain.E(domain.CodeInvalidArgument, "CLOUD_HARNESS_AUTO_COMPACT_TURNS must be a non-negative integer")
+		}
+		cfg.AutoCompactTurns = n
+	}
+	if v := env("CLOUD_HARNESS_AUTO_COMPACT_TOKENS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return Config{}, domain.E(domain.CodeInvalidArgument, "CLOUD_HARNESS_AUTO_COMPACT_TOKENS must be a non-negative integer")
+		}
+		cfg.AutoCompactTokens = n
+	}
+	if v := env("CLOUD_HARNESS_DISABLE_AUTO_COMPACT"); v != "" {
+		disabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, domain.E(domain.CodeInvalidArgument, "CLOUD_HARNESS_DISABLE_AUTO_COMPACT must be a boolean")
+		}
+		cfg.DisableAutoCompact = disabled
+	}
 	cfg.AllowExternal = env("CLOUD_HARNESS_ALLOW_EXTERNAL") == "1"
 	if v := env("CLOUD_HARNESS_RETENTION_DAYS"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -456,6 +485,12 @@ func Load(path string, env func(string) string) (Config, error) {
 	}
 	if err := cfg.RuntimeLimits.Validate(); err != nil {
 		return Config{}, err
+	}
+	if cfg.AutoCompactTurns < 0 {
+		return Config{}, domain.E(domain.CodeInvalidArgument, "auto_compact_turns must be a non-negative integer")
+	}
+	if cfg.AutoCompactTokens < 0 {
+		return Config{}, domain.E(domain.CodeInvalidArgument, "auto_compact_tokens must be a non-negative integer")
 	}
 	if len(cfg.Servers) == 0 && len(cfg.MCPServers) > 0 {
 		cfg.Servers = cfg.MCPServers

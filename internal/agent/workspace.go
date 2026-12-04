@@ -100,6 +100,7 @@ func (m *Manager) scopedWorkspaceManager(root, control string) (*Manager, error)
 		DisableRepoMap: m.DisableRepoMap, DisableSnapshots: m.DisableSnapshots,
 		Grants: append([]domain.Grant(nil), m.Grants...), CrashOnTool: m.CrashOnTool,
 		SkipPlanner: m.SkipPlanner, ForcePlanner: m.ForcePlanner, ContextTokenLimit: m.ContextTokenLimit,
+		AutoCompactTurns: m.AutoCompactTurns, AutoCompactTokens: m.AutoCompactTokens, DisableAutoCompact: m.DisableAutoCompact,
 		Summarizer: m.Summarizer, Reflector: m.Reflector, EnableAutoMemory: m.EnableAutoMemory,
 		Depth: m.Depth, AllowedTools: append([]string(nil), m.AllowedTools...),
 		definitionToolLimit: m.definitionToolLimit, failOnToolBudget: m.failOnToolBudget,

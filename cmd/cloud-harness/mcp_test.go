@@ -122,6 +122,15 @@ func (r mcpModelRequest) toolResults() []string {
 	return out
 }
 
+func (r mcpModelRequest) isPosthocSummary() bool {
+	for _, m := range r.Messages {
+		if m.Role == "system" && strings.Contains(string(m.Content), "Return one JSON object with turn_summary") {
+			return true
+		}
+	}
+	return false
+}
+
 func mcpToolCallCompletion(id, name, args string) string {
 	quoted, _ := json.Marshal(args)
 	return `{"id":"cmpl_` + id + `","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"` + id + `","type":"function","function":{"name":"` + name + `","arguments":` + string(quoted) + `}}]}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}`
@@ -163,6 +172,11 @@ func newMCPTestEnv(t *testing.T, script func(mcpModelRequest) string, servers fu
 		var req mcpModelRequest
 		if err := json.Unmarshal(raw, &req); err != nil {
 			t.Errorf("model request: %v", err)
+		}
+		if req.isPosthocSummary() {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, mcpTextCompletion(`{"turn_summary":"fixture summary","memory_delta":[]}`))
+			return
 		}
 		env.mu.Lock()
 		env.requests = append(env.requests, req)

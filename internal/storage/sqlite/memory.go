@@ -193,20 +193,46 @@ func (db *DB) CountTurns(ctx context.Context, sessionID string) (int, error) {
 	return n, err
 }
 
+func normalizeSummaryJob(job storage.SummaryJob) storage.SummaryJob {
+	if job.Kind == "" {
+		job.Kind = storage.SummaryJobKindTurn
+	}
+	if job.Status == "" {
+		job.Status = storage.SummaryJobPending
+	}
+	return job
+}
+
 func (db *DB) SaveSummaryJob(ctx context.Context, job storage.SummaryJob) error {
+	job = normalizeSummaryJob(job)
 	_, err := db.sql.ExecContext(ctx, `
-		INSERT INTO summary_jobs(id, session_id, turn_id, run_id, status, attempts, last_error, created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		job.ID, job.SessionID, job.TurnID, job.RunID, job.Status, job.Attempts, job.LastError,
+		INSERT INTO summary_jobs(id, session_id, turn_id, run_id, kind, status, attempts, last_error, result, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		job.ID, job.SessionID, job.TurnID, job.RunID, job.Kind, job.Status, job.Attempts, job.LastError, job.Result,
 		formatTime(job.CreatedAt), formatTime(job.UpdatedAt))
 	return err
 }
 
+func (db *DB) GetSummaryJob(ctx context.Context, id string) (storage.SummaryJob, error) {
+	var job storage.SummaryJob
+	var created, updated string
+	err := db.sql.QueryRowContext(ctx, `
+		SELECT id, session_id, turn_id, run_id, kind, status, attempts, last_error, result, created_at, updated_at
+		FROM summary_jobs WHERE id = ?`, id).Scan(
+		&job.ID, &job.SessionID, &job.TurnID, &job.RunID, &job.Kind, &job.Status, &job.Attempts, &job.LastError, &job.Result, &created, &updated)
+	if err != nil {
+		return storage.SummaryJob{}, mapErr(err, id)
+	}
+	job.CreatedAt, _ = parseTime(created)
+	job.UpdatedAt, _ = parseTime(updated)
+	return normalizeSummaryJob(job), nil
+}
+
 func (db *DB) ListOpenSummaryJobs(ctx context.Context, sessionID string) ([]storage.SummaryJob, error) {
 	rows, err := db.sql.QueryContext(ctx, `
-		SELECT id, session_id, turn_id, run_id, status, attempts, last_error, created_at, updated_at
+		SELECT id, session_id, turn_id, run_id, kind, status, attempts, last_error, result, created_at, updated_at
 		FROM summary_jobs
-		WHERE session_id = ? AND status != 'done' AND attempts < 3
+		WHERE session_id = ? AND status != 'done'
 		ORDER BY created_at ASC`, sessionID)
 	if err != nil {
 		return nil, err
@@ -216,20 +242,21 @@ func (db *DB) ListOpenSummaryJobs(ctx context.Context, sessionID string) ([]stor
 	for rows.Next() {
 		var job storage.SummaryJob
 		var created, updated string
-		if err := rows.Scan(&job.ID, &job.SessionID, &job.TurnID, &job.RunID, &job.Status, &job.Attempts, &job.LastError, &created, &updated); err != nil {
+		if err := rows.Scan(&job.ID, &job.SessionID, &job.TurnID, &job.RunID, &job.Kind, &job.Status, &job.Attempts, &job.LastError, &job.Result, &created, &updated); err != nil {
 			return nil, err
 		}
 		job.CreatedAt, _ = parseTime(created)
 		job.UpdatedAt, _ = parseTime(updated)
-		out = append(out, job)
+		out = append(out, normalizeSummaryJob(job))
 	}
 	return out, rows.Err()
 }
 
 func (db *DB) UpdateSummaryJob(ctx context.Context, job storage.SummaryJob) error {
+	job = normalizeSummaryJob(job)
 	res, err := db.sql.ExecContext(ctx, `
-		UPDATE summary_jobs SET status = ?, attempts = ?, last_error = ?, updated_at = ? WHERE id = ?`,
-		job.Status, job.Attempts, job.LastError, formatTime(job.UpdatedAt), job.ID)
+		UPDATE summary_jobs SET kind = ?, status = ?, attempts = ?, last_error = ?, result = ?, updated_at = ? WHERE id = ?`,
+		job.Kind, job.Status, job.Attempts, job.LastError, job.Result, formatTime(job.UpdatedAt), job.ID)
 	if err != nil {
 		return err
 	}

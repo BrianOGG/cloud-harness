@@ -224,17 +224,30 @@ type Hit struct {
 	MatchKind string
 }
 
-// SummaryJob is a recoverable post-hoc summary. The run answer is already stored.
+const (
+	SummaryJobKindTurn    = "turn"
+	SummaryJobKindCompact = "compact"
+
+	SummaryJobPending = "pending"
+	SummaryJobRunning = "running"
+	SummaryJobDone    = "done"
+	SummaryJobFailed  = "failed"
+)
+
+// SummaryJob is a recoverable post-hoc summary or multi-turn compaction. The
+// run answer and raw history are already stored; Result is the redacted output.
 type SummaryJob struct {
-	ID        string
-	SessionID string
-	TurnID    string
-	RunID     string
-	Status    string
-	Attempts  int
-	LastError string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID        string    `json:"id"`
+	SessionID string    `json:"session_id"`
+	TurnID    string    `json:"-"`
+	RunID     string    `json:"-"`
+	Kind      string    `json:"kind"`
+	Status    string    `json:"status"`
+	Attempts  int       `json:"attempts"`
+	LastError string    `json:"last_error"`
+	Result    string    `json:"result"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // TurnSummary is a persisted turn summary with its turn timestamp.
@@ -396,6 +409,7 @@ type Store interface {
 	LatestMemory(ctx context.Context, sessionID string) (string, int, error)
 	CountTurns(ctx context.Context, sessionID string) (int, error)
 	SaveSummaryJob(ctx context.Context, job SummaryJob) error
+	GetSummaryJob(ctx context.Context, id string) (SummaryJob, error)
 	ListOpenSummaryJobs(ctx context.Context, sessionID string) ([]SummaryJob, error)
 	UpdateSummaryJob(ctx context.Context, job SummaryJob) error
 }

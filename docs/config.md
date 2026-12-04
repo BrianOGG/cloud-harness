@@ -27,6 +27,9 @@ baseline denials, examples, and run snapshot behavior.
   "http_allowed_hosts": [],
   "http_allow_insecure": false,
   "disable_snapshots": false,
+  "auto_compact_turns": 12,
+  "auto_compact_tokens": 0,
+  "disable_auto_compact": false,
   "command_env_allow": [],
   "command_limits": {},
   "servers": [
@@ -184,6 +187,9 @@ omitted, the notification contains no approval link.
 | `CLOUD_HARNESS_MAX_RUN_COST_USD` | `0` | Estimated USD one root run may cost, child runs included; `0` is unlimited |
 | `CLOUD_HARNESS_CONFIG` | unset | optional JSON file |
 | `CLOUD_HARNESS_DISABLE_SNAPSHOTS` | `false` | Disable automatic workspace snapshots (`1` or `true`); the default captures pre/post snapshots around batches with side effects |
+| `CLOUD_HARNESS_AUTO_COMPACT_TURNS` | `0` | Uncompressed turns that schedule background multi-turn compaction; `0` uses the default of 12 |
+| `CLOUD_HARNESS_AUTO_COMPACT_TOKENS` | `0` | Optional estimated carried-history token threshold for background compaction; `0` disables this trigger |
+| `CLOUD_HARNESS_DISABLE_AUTO_COMPACT` | `false` | Disable automatic multi-turn compaction (`1` or `true`); manual compaction remains available |
 | `CLOUD_HARNESS_COMMAND_LIMITS` | unset | `off`, or `name=value` pairs overriding single `command_limits` fields; see [Command resource limits](#command-resource-limits) |
 | `CLOUD_HARNESS_MODEL_PROFILES` | unset | JSON object replacing `model_profiles` from the file |
 | `CLOUD_HARNESS_MODEL_ROLES` | unset | JSON object replacing `model_roles` from the file |
@@ -392,15 +398,17 @@ Both models use the configured provider, endpoint, and credentials. For example:
 | --- | --- |
 | `planner` | The context planner, on turns that already qualify for planning |
 | `executor` | The main model loop and delegated runs without a child agent `model` override |
-| `fast` | Optional model based turn summaries when a summarizer is supplied, and future lightweight calls such as `/compact` |
+| `fast` | Background turn summaries, memory reflection, and multi-turn/in-run compaction summaries |
 
-Setting a `fast` profile does not replace the default local summary with a
-model call. A child agent with a `model` override uses that model and does not
-switch to the executor profile's backup. Any role you leave unmapped keeps its
-existing default model and retry behavior. With no role mappings, the call and
-event sequence is unchanged. The optional environment variables above each
-replace their entire JSON object; a role must refer to a profile in the
-resulting configuration.
+`serve` and `chat` assemble a summarizer for every non-mock provider. The `fast`
+role is preferred; a profile with `provider_id` resolves that saved custom
+provider. Without a `fast` role, the primary non-mock provider and its default
+model are used. Mock keeps local turn summaries, and an embedded `Manager` with
+no `Summarizer` also keeps the deterministic local fallback. A child agent with
+a `model` override uses that model and does not switch to the executor profile's
+backup. Any role you leave unmapped keeps its existing default model and retry
+behavior. The optional environment variables above each replace their entire
+JSON object; a role must refer to a profile in the resulting configuration.
 
 For a mapped role, HTTP 429 and 5xx responses trigger up to three retries. The
 delay starts at one second and doubles up to a cap of eight seconds (the
@@ -553,6 +561,35 @@ on its own keeps its start and end with a pointer to the full text for
 `context.history` event with the number of turns, messages, and tokens. After
 `/compact`, the compacted summary stands in for the turns it covers and only
 later turns are carried as messages.
+
+After a root turn reaches a terminal state, its post-hoc turn summary is saved
+through a recoverable `summary_jobs` row. Model-backed summaries run in the
+background and never delay the final answer. Failed jobs retain their error and
+are retried on a later run in the same session for up to three attempts. The
+`fast` role is used when configured; otherwise the non-mock primary provider is
+used. Mock and embedded managers without a summarizer use the local summary.
+
+Multi-turn compaction also runs as a persistent background job. Automatic
+compaction is disabled for mock providers without an assembled summarizer. The
+controls are:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `auto_compact_turns` | `0` | `0` uses 12. A positive value schedules compaction after that many turns beyond `compacted_through`. |
+| `auto_compact_tokens` | `0` | Optional estimated token threshold for the carried history. `0` disables this trigger. |
+| `disable_auto_compact` | `false` | Disables both automatic triggers; manual API/CLI compaction still works. |
+
+Only one non-completed compaction job is allowed per session. Later triggers
+reuse it, and an interrupted `running` row is reset and retried after the next
+run in that session finishes. Manual compaction is available through
+`POST /v1/sessions/{id}/compact`, with status at `GET /v1/compactions/{id}` and
+failure retry at `POST /v1/compactions/{id}/retry`; see the
+[HTTP API](api.md#session-compaction-and-background-summaries).
+
+Before summaries, searchable history documents, or durable summary/compaction
+memory are written, common credential shapes are replaced with `[REDACTED]`.
+This is a basic boundary guard; complete trace classification and retention
+policy are separate work.
 
 When a run's context grows past the limit, the run asks a model to summarise
 the turn's older work (the `fast` [model profile](#model-profiles) when one is

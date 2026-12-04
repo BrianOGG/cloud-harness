@@ -81,6 +81,14 @@ type Manager struct {
 	SkipPlanner       bool
 	ForcePlanner      bool
 	ContextTokenLimit int
+	// AutoCompactTurns is the number of turns after the last compaction that
+	// schedules a background multi-turn compaction. Zero uses the default.
+	AutoCompactTurns int
+	// AutoCompactTokens optionally schedules compaction when the carried
+	// history estimate exceeds this many tokens. Zero disables that trigger.
+	AutoCompactTokens int
+	// DisableAutoCompact disables both automatic multi-turn triggers.
+	DisableAutoCompact bool
 	// Summarizer is the post-hoc lightweight model. Nil uses a local summary.
 	Summarizer provider.Provider
 	// Reflector overrides the model used for asynchronous cross-session memory
@@ -117,6 +125,14 @@ type Manager struct {
 	bgWG     sync.WaitGroup
 
 	reflectWG sync.WaitGroup
+
+	summaryMu     sync.Mutex
+	summaryWG     sync.WaitGroup
+	summaryJobs   map[string]context.CancelFunc
+	summaryClosed bool
+
+	sessionMemMu    sync.Mutex
+	sessionMemLocks map[string]*sync.Mutex
 
 	notifyMu      sync.Mutex
 	notifyCancels map[string]map[uint64]context.CancelFunc

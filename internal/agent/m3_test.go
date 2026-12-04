@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	contextpkg "github.com/BrianOGG/cloud-harness/internal/context"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
@@ -67,14 +68,37 @@ func TestPosthocSummaryFailureDoesNotChangeAnswer(t *testing.T) {
 	if _, err := db.GetTurnSummary(ctx, run.TurnID); err == nil {
 		t.Fatal("failed summary was stored")
 	}
+	var failedJob storage.SummaryJob
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		jobs, listErr := db.ListOpenSummaryJobs(ctx, ses.ID)
+		if listErr == nil && len(jobs) == 1 && jobs[0].Status == storage.SummaryJobFailed {
+			failedJob = jobs[0]
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("summary job did not fail: %+v, %v", jobs, listErr)
+		}
+		time.Sleep(time.Millisecond)
+	}
 	m.Summarizer = summaryProvider{text: `{"turn_summary":"port 8080","memory_delta":[{"op":"ADD","fact":"port is 8080"}]}`}
 	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{textOnly("ok")}}
 	if _, err := m.RunMessage(ctx, ses.ID, "next"); err != nil {
 		t.Fatal(err)
 	}
-	summary, err := db.GetTurnSummary(ctx, run.TurnID)
-	if err != nil || summary != "port 8080" {
-		t.Fatalf("retry summary %q %v", summary, err)
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		summary, summaryErr := db.GetTurnSummary(ctx, run.TurnID)
+		if summaryErr == nil && summary == "port 8080" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("retry summary %q %v", summary, summaryErr)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if job, err := db.GetSummaryJob(ctx, failedJob.ID); err != nil || job.Status != storage.SummaryJobDone || job.Attempts != 2 {
+		t.Fatalf("retried job = %+v, error = %v", job, err)
 	}
 	same, _ := db.GetRun(ctx, run.ID)
 	if same.FinalAnswer != "the port is 8080" {

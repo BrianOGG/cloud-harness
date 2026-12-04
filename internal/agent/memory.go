@@ -13,6 +13,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/repomap"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -145,7 +146,7 @@ func contextBudgetFromWindow(contextWindow, maxOutput int) int {
 }
 
 func (m *Manager) indexDoc(ctx context.Context, sourceID, sessionID, text, kind string) {
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(security.Redact(text))
 	if text == "" || m.Store == nil || sourceID == "" {
 		return
 	}
@@ -175,7 +176,7 @@ func (m *Manager) CompactSession(ctx context.Context, sessionID string) (string,
 	if latest.ID == "" {
 		return "", domain.E(domain.CodeInvalidArgument, "session has no run history to compact")
 	}
-	memRaw, _, err := m.Store.LatestMemory(ctx, sessionID)
+	memRaw, memVersion, err := m.Store.LatestMemory(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -229,12 +230,11 @@ func (m *Manager) CompactSession(ctx context.Context, sessionID string) (string,
 	if err != nil {
 		return "", err
 	}
-	summary := contextpkg.NormalizeCompactionSummary(resp.Text())
+	summary := security.Redact(contextpkg.NormalizeCompactionSummary(resp.Text()))
 	if summary == "" {
 		return "", domain.E(domain.CodeProtocol, "compaction returned an empty summary")
 	}
-	mem = contextpkg.Memory{CompactionSummary: summary, CompactedThrough: through}
-	if err := m.Store.SaveMemory(ctx, sessionID, mem.JSON(), `[]`); err != nil {
+	if err := m.saveCompactionMemory(ctx, sessionID, summary, through, memVersion); err != nil {
 		return "", err
 	}
 	if latest.ID != "" {
@@ -244,6 +244,30 @@ func (m *Manager) CompactSession(ctx context.Context, sessionID string) (string,
 		})
 	}
 	return summary, nil
+}
+
+// saveCompactionMemory serializes only the final read-modify-write, never the
+// model call. If a turn summary committed while the model was running, preserve
+// that newer memory document and attach the compaction fields to it.
+func (m *Manager) saveCompactionMemory(ctx context.Context, sessionID, summary, through string, previousVersion int) error {
+	memoryLock := m.sessionMemoryLock(sessionID)
+	memoryLock.Lock()
+	defer memoryLock.Unlock()
+	mem := contextpkg.Memory{CompactionSummary: summary, CompactedThrough: through}
+	raw, version, err := m.Store.LatestMemory(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if version != previousVersion {
+		current, err := contextpkg.ParseMemory(raw)
+		if err != nil {
+			return err
+		}
+		current.CompactionSummary = summary
+		current.CompactedThrough = through
+		mem = current
+	}
+	return m.Store.SaveMemory(ctx, sessionID, security.Redact(mem.JSON()), `[]`)
 }
 
 // historyTurn is one earlier turn of the conversation: what the user said and
@@ -377,26 +401,24 @@ func clipMiddle(text string, maxBytes int, historyID string) string {
 	return clipped
 }
 
-func (m *Manager) retrySummaries(ctx context.Context, sessionID string) {
-	jobs, err := m.Store.ListOpenSummaryJobs(ctx, sessionID)
-	if err != nil {
-		return
-	}
-	for _, job := range jobs {
-		run, err := m.Store.GetRun(ctx, job.RunID)
-		if err != nil {
-			continue
-		}
-		_ = m.runSummaryJob(ctx, run, job, run.FinalAnswer)
-	}
-}
-
 func (m *Manager) persistSummary(ctx context.Context, run storage.Run, summary, refs string, deltas []contextpkg.Delta) error {
-	if strings.TrimSpace(summary) == "" {
+	memoryLock := m.sessionMemoryLock(run.SessionID)
+	memoryLock.Lock()
+	defer memoryLock.Unlock()
+	summary = strings.TrimSpace(security.Redact(summary))
+	if summary == "" {
 		summary = generatedSummary(run.FinalAnswer)
 	}
+	summary = security.Redact(summary)
+	refs = security.Redact(refs)
 	if refs == "" {
 		refs = "[]"
+	}
+	deltas = append([]contextpkg.Delta(nil), deltas...)
+	for i := range deltas {
+		deltas[i].Text = security.Redact(deltas[i].Text)
+		deltas[i].Fact = security.Redact(deltas[i].Fact)
+		deltas[i].Reason = security.Redact(deltas[i].Reason)
 	}
 	raw, _, err := m.Store.LatestMemory(ctx, run.SessionID)
 	if err != nil {
@@ -416,7 +438,7 @@ func (m *Manager) persistSummary(ctx context.Context, run storage.Run, summary, 
 	if err := m.Store.SaveTurnSummary(ctx, run.TurnID, summary, refs); err != nil {
 		return err
 	}
-	if err := m.Store.SaveMemory(ctx, run.SessionID, mem.JSON(), refs); err != nil {
+	if err := m.Store.SaveMemory(ctx, run.SessionID, security.Redact(mem.JSON()), refs); err != nil {
 		return err
 	}
 	m.indexDoc(ctx, "sum_"+run.TurnID, run.SessionID, summary, "summary")
@@ -427,25 +449,38 @@ func (m *Manager) persistSummary(ctx context.Context, run storage.Run, summary, 
 }
 
 func (m *Manager) runSummaryJob(ctx context.Context, run storage.Run, job storage.SummaryJob, answer string) error {
+	if job.Kind == "" {
+		job.Kind = storage.SummaryJobKindTurn
+	}
 	job.Attempts++
+	job.Status = storage.SummaryJobRunning
+	job.LastError = ""
+	job.Result = ""
 	job.UpdatedAt = m.now()
+	persistCtx, cancel := summaryPersistContext(ctx)
+	err := m.Store.UpdateSummaryJob(persistCtx, job)
+	cancel()
+	if err != nil {
+		return err
+	}
 	summary, refs, deltas, err := m.summarize(ctx, run, answer)
 	if err != nil {
-		job.Status = "failed"
-		job.LastError = err.Error()
-		_ = m.Store.UpdateSummaryJob(ctx, job)
-		return err
+		return m.failSummaryJob(ctx, job, err)
 	}
 	run.FinalAnswer = answer
 	if err := m.persistSummary(ctx, run, summary, refs, deltas); err != nil {
-		job.Status = "failed"
-		job.LastError = err.Error()
-		_ = m.Store.UpdateSummaryJob(ctx, job)
-		return err
+		return m.failSummaryJob(ctx, job, err)
 	}
-	job.Status = "done"
+	job.Status = storage.SummaryJobDone
 	job.LastError = ""
-	return m.Store.UpdateSummaryJob(ctx, job)
+	job.Result = strings.TrimSpace(security.Redact(summary))
+	if job.Result == "" {
+		job.Result = security.Redact(generatedSummary(answer))
+	}
+	job.UpdatedAt = m.now()
+	persistCtx, cancel = summaryPersistContext(ctx)
+	defer cancel()
+	return m.Store.UpdateSummaryJob(persistCtx, job)
 }
 
 func (m *Manager) summarize(ctx context.Context, run storage.Run, answer string) (string, string, []contextpkg.Delta, error) {

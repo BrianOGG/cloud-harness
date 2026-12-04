@@ -627,6 +627,7 @@ func (m *Manager) commitAnswer(ctx context.Context, run storage.Run, resp domain
 		finished, err := m.finish(ctx, run, domain.EventFinalAnswer, answer, nil)
 		if err == nil {
 			m.scheduleMemoryReflection(ctx, finished, answer)
+			m.scheduleAutoCompaction(ctx, finished)
 		}
 		return finished, err
 	}
@@ -638,15 +639,15 @@ func (m *Manager) commitAnswer(ctx context.Context, run storage.Run, resp domain
 	now := m.now()
 	job := storage.SummaryJob{
 		ID: domain.NewID("sumjob_"), SessionID: finished.SessionID, TurnID: finished.TurnID, RunID: finished.ID,
-		Status: "pending", CreatedAt: now, UpdatedAt: now,
+		Kind: storage.SummaryJobKindTurn, Status: storage.SummaryJobPending, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := m.Store.SaveSummaryJob(ctx, job); err != nil {
+		m.scheduleAutoCompaction(ctx, finished)
 		return finished, nil
 	}
-	if err := m.runModelSummary(ctx, finished, job, answer); err != nil {
-		return finished, nil
-	}
-	return m.Store.GetRun(ctx, finished.ID)
+	_ = m.runOrScheduleSummaryJob(ctx, finished, job, answer)
+	m.scheduleAutoCompaction(ctx, finished)
+	return finished, nil
 }
 
 func (m *Manager) gate(ctx context.Context, run storage.Run, st *loopState) func(domain.Invocation) domain.GateDecision {

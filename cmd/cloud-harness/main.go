@@ -218,7 +218,8 @@ func cmdCompact(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer func() { _ = db.Close() }()
-	summary, err := mgr.CompactSession(context.Background(), *session)
+	defer func() { stopRuns(mgr, stderr) }()
+	summary, err := mgr.CompactSessionWithJob(context.Background(), *session)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -337,6 +338,11 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 		_ = db.Close()
 		return nil, nil, err
 	}
+	summarizer, err := configuredSummarizer(prov, providerResolver, routing)
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
 	var browserManager *browser.Manager
 	baseDir, baseErr := browser.DefaultBaseDir()
 	if baseErr == nil {
@@ -346,7 +352,31 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 		})
 	}
 	return &agent.Manager{Store: db, Provider: prov, ProviderResolver: providerResolver, Notifier: notifier, ApprovalBaseURL: cfg.Notify.ApprovalBaseURL, OwnerID: cfg.OwnerID, Broker: broker, Browser: browserManager, Workspace: abs, DisableSnapshots: cfg.DisableSnapshots,
-		MaxRunTokens: cfg.MaxRunTokens, MaxRunCostUSD: cfg.MaxRunCostUSD, RuntimeLimits: cfg.RuntimeLimits, ModelPrices: prices, ModelRouting: &routing}, db, nil
+		AutoCompactTurns: cfg.AutoCompactTurns, AutoCompactTokens: cfg.AutoCompactTokens, DisableAutoCompact: cfg.DisableAutoCompact,
+		MaxRunTokens: cfg.MaxRunTokens, MaxRunCostUSD: cfg.MaxRunCostUSD, RuntimeLimits: cfg.RuntimeLimits, ModelPrices: prices, ModelRouting: &routing, Summarizer: summarizer}, db, nil
+}
+
+// configuredSummarizer assembles the production post-hoc model. Mock keeps the
+// deterministic local summary. A fast role selects its profile (including a
+// saved custom provider); without one the primary non-mock provider is used.
+func configuredSummarizer(primary provider.Provider, resolver func(string) (provider.Provider, error), routing config.ModelRouting) (provider.Provider, error) {
+	if primary == nil || primary.Name() == "mock" {
+		return nil, nil
+	}
+	if _, profile, ok := routing.Profile(config.RoleFast); ok && profile.ProviderID != "" {
+		if resolver == nil {
+			return nil, domain.E(domain.CodeProviderConfig, "fast role requires a custom provider resolver")
+		}
+		selected, err := resolver(profile.ProviderID)
+		if err != nil {
+			return nil, err
+		}
+		if selected == nil || selected.Name() == "mock" {
+			return nil, domain.E(domain.CodeProviderConfig, "fast role resolved to an unavailable provider")
+		}
+		return selected, nil
+	}
+	return primary, nil
 }
 
 func cmdEvalSuite(args []string, stdout, stderr io.Writer) int {
@@ -814,6 +844,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer func() { _ = db.Close() }()
+	defer func() { stopRuns(mgr, stderr) }()
 	warnUntrusted(stderr, mgr.Workspace)
 	mcpSet := startMCP(ctx, cfg, mgr, stderr)
 	defer func() { _ = mcpSet.Close() }()
@@ -897,6 +928,7 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer func() { _ = db.Close() }()
+	defer func() { stopRuns(mgr, stderr) }()
 	if args[0] == "recover" || args[0] == "resume" {
 		// These continue a run, so a pending MCP call must find its tool registered.
 		mcpSet := startMCP(ctx, cfg, mgr, stderr)
@@ -1346,6 +1378,7 @@ func cmdChat(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	mgr.EnableAutoMemory = true
 	defer func() { _ = db.Close() }()
 	defer mgr.WaitMemoryReflection()
+	defer func() { stopRuns(mgr, stderr) }()
 	warnUntrusted(stderr, mgr.Workspace)
 	mcpSet := startMCP(ctx, cfg, mgr, stderr)
 	defer func() { _ = mcpSet.Close() }()
@@ -1416,7 +1449,7 @@ func runChat(ctx context.Context, mgr *agent.Manager, sessionID, initialMessage 
 }
 
 func runChatCompact(ctx context.Context, mgr *agent.Manager, sessionID string, stdout, stderr io.Writer) int {
-	summary, err := mgr.CompactSession(ctx, sessionID)
+	summary, err := mgr.CompactSessionWithJob(ctx, sessionID)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1

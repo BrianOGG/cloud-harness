@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -288,20 +289,36 @@ func TestFastProfileRoutesExistingSummaryWithinBudget(t *testing.T) {
 			}
 			m.UseBudget = true
 			m.InitialBudget = domain.Budget{MaxModelCalls: tc.budget}
-			gotCall := false
+			var gotCall atomic.Bool
 			m.Summarizer = providerFunc(func(_ context.Context, req provider.Request) (domain.ModelResponse, error) {
-				gotCall = true
+				gotCall.Store(true)
 				if req.Model != "fast-model" {
 					t.Errorf("summary model = %q", req.Model)
 				}
 				return textOnly(`{"turn_summary":"profiled summary"}`), nil
 			})
 			run, err := m.RunMessage(t.Context(), routingSession(t, m), "question")
-			if err != nil || run.Status != domain.RunCompleted || run.Budget.UsedModelCalls != tc.budget || gotCall != tc.wantCall {
-				t.Fatalf("run = %+v, error = %v, summary called = %t", run, err, gotCall)
+			if err != nil || run.Status != domain.RunCompleted || run.Budget.UsedModelCalls != 1 || (!tc.wantCall && gotCall.Load()) {
+				t.Fatalf("run = %+v, error = %v, summary called = %t", run, err, gotCall.Load())
 			}
-			if summary, err := db.GetTurnSummary(t.Context(), run.TurnID); tc.wantCall && (err != nil || summary != "profiled summary") {
-				t.Fatalf("summary = %q, error = %v", summary, err)
+			if tc.wantCall {
+				deadline := time.Now().Add(2 * time.Second)
+				for {
+					summary, summaryErr := db.GetTurnSummary(t.Context(), run.TurnID)
+					if summaryErr == nil && summary == "profiled summary" {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("summary = %q, error = %v", summary, summaryErr)
+					}
+					time.Sleep(time.Millisecond)
+				}
+				stored, getErr := db.GetRun(t.Context(), run.ID)
+				if getErr != nil || stored.Budget.UsedModelCalls != 2 {
+					t.Fatalf("stored run = %+v, error = %v", stored, getErr)
+				}
+			} else if _, err := db.GetTurnSummary(t.Context(), run.TurnID); err == nil {
+				t.Fatal("exhausted run stored a model summary")
 			}
 		})
 	}

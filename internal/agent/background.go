@@ -193,12 +193,21 @@ func (m *Manager) Executing(runID string) bool {
 // immediate shutdown. A concurrent start either wins and keeps the workspace
 // open, or receives the usual shutdown conflict before creating any run.
 func (m *Manager) PrepareIdleShutdown() bool {
+	if owner := m.summaryOwner(); owner != m {
+		return owner.PrepareIdleShutdown()
+	}
 	m.bgMu.Lock()
 	defer m.bgMu.Unlock()
 	if m.bgActive != 0 {
 		return false
 	}
+	m.summaryMu.Lock()
+	defer m.summaryMu.Unlock()
+	if len(m.summaryJobs) != 0 {
+		return false
+	}
 	m.bgClosed = true
+	m.summaryClosed = true
 	return true
 }
 
@@ -213,14 +222,24 @@ const shutdownRecheck = 20 * time.Millisecond
 // even when ctx ends first, so none is left RUNNING. A run that waits for a
 // person is not executing and is left as it is.
 func (m *Manager) Shutdown(ctx context.Context) error {
+	if owner := m.summaryOwner(); owner != m {
+		return owner.Shutdown(ctx)
+	}
 	m.bgMu.Lock()
 	m.bgClosed = true
 	m.bgMu.Unlock()
+	m.summaryMu.Lock()
+	m.summaryClosed = true
+	for _, cancel := range m.summaryJobs {
+		cancel()
+	}
+	m.summaryMu.Unlock()
 
 	unwound := make(chan struct{})
 	go func() {
 		m.bgWG.Wait()
 		m.reflectWG.Wait()
+		m.summaryWG.Wait()
 		close(unwound)
 	}()
 	ticker := time.NewTicker(shutdownRecheck)
