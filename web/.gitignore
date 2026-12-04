@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 __pycache__/
 dist-ssr
+screenshots/
 *.local
 
 # Editor directories and files

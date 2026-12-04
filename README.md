@@ -203,7 +203,9 @@ Web 会话按 `turn_id` / `run_id` 投影为一轮：用户输入与根运行终
 历史审计仍完整保留；刷新、重连和恢复使用相同规则。真正待审批的操作、用户提问、
 预算暂停与结果待确认继续在折叠区外显示，失败或无最终答复时如实显示状态。
 
-在历史答复下点「存为项目记忆」，填写事实或决定并确认保存。也可以先选中答复中的一句话作为草稿。打开「设置 → 项目记忆」可以查看来源、修改或删除。同库同项目的后续对话会收到最近确认的记忆，最多 12 条、共 4 KiB。只有确认的文本进入项目记忆。
+打开 **设置 → 记忆中心**（`#memory`）可以统一管理跨项目的**全局偏好与约束**以及当前工作区的**项目记忆**：支持手动添加、置顶优先注入、一键项目↔全局升降级、编辑与删除，也可由 Agent 通过内置 `save_memory` 工具及对话后的异步后台反思自动学习沉淀。全局记忆在所有项目与通用对话中自动生效（最多 16 条 / 4 KiB），项目记忆按工作区严格隔离（最多 12 条 / 4 KiB）。
+
+对话页右侧可拖拽工作区侧边栏集成四类实时工具：**文件**（工作区目录浏览、HTML/SVG 独立源预览与上传下载管理）、**端口**（当前工作区本地端口自动发现与隔离代理预览）、**浏览器**（服务端 Chromium 实时画面与人工接管）与**终端**（真实 Linux PTY 交互式 Shell）。
 
 Composer 的审批选择明确作用于**下一轮**；进行中的回合展示自己的运行快照，
 切换偏好不会放行或重放当前调用。模式 ID 与后端权限不变：`ask` 显示“按策略确认”，
@@ -294,6 +296,8 @@ Apache-2.0. See [LICENSE](LICENSE).
 
 ## Docs
 
+- [docs/architecture.md](docs/architecture.md) 原始总体架构设计（v1.1 基线）
+- [docs/ROADMAP.md](docs/ROADMAP.md) 架构逐章落地对照、增量演进与未完成规划（P0/P1/P2）
 - [docs/cli.md](docs/cli.md) rewind modes, preview, confirmation, and safety snapshots
 - [docs/config.md](docs/config.md) configuration
 - [docs/policy.md](docs/policy.md) layered policy, builtin baseline, and workspace file trust
@@ -303,9 +307,11 @@ Apache-2.0. See [LICENSE](LICENSE).
 - [docs/errors.md](docs/errors.md) error codes
 - [docs/state-machine.md](docs/state-machine.md) run and invocation transitions
 - [docs/worker-starlark.md](docs/worker-starlark.md) worker isolation
+- [docs/macos-desktop-plan.md](docs/macos-desktop-plan.md) macOS desktop architecture and distribution
 - [docs/eval/tasks.json](docs/eval/tasks.json) task list
 - [docs/eval/live-suite.md](docs/eval/live-suite.md) real-model eval subset
 - [docs/release.md](docs/release.md) binaries and container image
-- [docs/m5-report.md](docs/m5-report.md) M5 evidence, after that milestone is recorded
+- [web/APP_MAP.md](web/APP_MAP.md) Web UI 路由、浮层、公共组件与业务模块台账
+- [web/FRONTEND_RULES.md](web/FRONTEND_RULES.md) Web UI 视觉与工程规范
 
-Milestone reports `docs/m0-report.md` through `docs/m4-report.md` are the historical records. They are not rewritten when a later milestone lands.
+Historical milestone reports (`m0-report.md` through `m5-report.md`, `m11-*`, and `agnes-acceptance.md`) are archived under [docs/archive/](docs/archive/).

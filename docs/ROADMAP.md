@@ -1,0 +1,133 @@
+# Cloud Harness 架构落地对照与演进规划（ROADMAP）
+
+> **最后更新**：2026-12-04
+> **对照基线**：[总体架构设计 v1.1](architecture.md)
+> **用途**：记录各架构章节的真实落地状态、已超出原设计的增量能力，以及尚未开发到位的缺口与分阶段演进计划，作为后续开发与验收的统一清单。
+
+---
+
+## 一、原始架构 v1.1 逐章落地对照
+
+| 章节 | 核心能力 | 当前状态 | 主要实现路径 | 备注 / 缺口 |
+| :--- | :--- | :--- | :--- | :--- |
+| **§2 核心实体与主流程** | Session / Turn / Run / Step / Invocation / Child Run / Event | **已完成** | `internal/domain/`, `internal/agent/`, `internal/storage/sqlite/` | 完整落地 |
+| **§3.1 上下文装配与 Context Planner** | 稳定前缀 + 动态后缀、确定性触发 Planner、三档精度 | **已完成** | `internal/context/assemble.go`, `internal/context/planner.go`, `internal/agent/memory.go` | 缺真实模型任务集收益校准（见 P2） |
+| **§3.2 三层信息结构与历史检索** | `history_docs` / `turn_summaries` / `session_memories` + FTS5/精确索引 | **部分完成** | `migrations/001_init.sql`, `internal/history/`, `internal/storage/sqlite/history.go` | 缺 **Metadata 过滤**、**可选 Embedding 混合检索**；中文分词仍为 bigram |
+| **§3.3 记忆维护机制** | `finish_turn` 独占提交、`memory_delta` 版本合并、后置轻量摘要 | **部分完成** | `internal/agent/loop.go`, `internal/agent/memory.go`, `internal/context/memory.go` | 生产 `serve` **未注入 `Summarizer`**（退化为本地截断），且 `runModelSummary` 仍同步执行 |
+| **§3.4 上下文窗口与压缩** | 单轮 `compactContext`、多轮 `CompactSession`、Opaque 保护、Cache 友好排序 | **部分完成** | `internal/agent/compaction.go`, `internal/context/compact.go`, `internal/context/assemble.go` | `CompactSession` 仅 CLI `/compact` 手动触发，缺自动阈值触发与 Web UI/HTTP 入口 |
+| **§4.1–4.2 主循环与协议** | 5 类行动语义、Opaque Reasoning 原样存储与回传、`update_plan` | **已完成** | `internal/domain/action.go`, `internal/agent/loop.go`, `internal/provider/` | 完整落地 |
+| **§4.3–4.4 暂停恢复与多工具批次** | 有序 Batch、审批/拒绝/跳过、崩溃不重放 | **部分完成** | `internal/agent/loop.go`, `internal/agent/resume.go`, `internal/agent/child.go` | 根 Run 完整；**子 Run 进入 `WAITING` 会直接失败，尚未支持挂起恢复** |
+| **§5.1–5.2 直接调用与 Starlark 脚本** | Direct Tool Calling、`execute_program` 预授权沙箱、安全重放 | **部分完成** | `internal/tools/broker.go`, `internal/program/`, `internal/agent/script.go` | Linux 可用（cgroup 不可写时退化 `RLIMIT_AS` 8 GiB）；非 Linux 禁用 |
+| **§5.3 Sub-Agent Delegation** | `delegate_task` 独立轨迹/预算向上归集/禁止嵌套委托 | **部分完成** | `internal/agent/child.go`, `internal/agents/` | 缺**子任务暂停审批恢复**与**受控并发扇出** |
+| **§6 Loop Controller** | 预算账本、3 次重复提醒、`A→B→A→B` 无进展阻断、`poll_tool` | **部分完成** | `internal/domain/budget.go`, `internal/runtime/repeat.go`, `internal/tools/poll.go` | 缺**单 Run 运行时间硬上限**；默认预算与重复阻断阈值仍为硬编码常量 |
+| **§7 权限管理与隔离** | Broker 统一入口、分层策略、工作区信任、敏感数据+外发组合拦截 | **部分完成** | `internal/security/`, `internal/tools/broker.go`, `internal/agent/authorizer.go` | `Spec.DataClassification` 字段已声明但未接入策略执行 |
+| **§8 状态机、租约与一致性** | Run/Invocation 状态机、Lease/Heartbeat、`IdempotencyKey`、`StatusProbe`、`UNKNOWN` 核实 | **已完成（局部增强空间）** | `internal/domain/state.go`, `internal/storage/sqlite/`, `internal/tools/local.go` | `write_file`/`edit_file` 已实现 `StatusProbe`；外部 MCP 工具未透传幂等键 |
+| **§9 Trace 与可观测性** | 持久 Event 与 SSE `stream.delta` 分离、`Last-Event-ID`、Trace 树 | **部分完成** | `internal/trace/`, `internal/transport/events.go` | 缺**事件/历史采集层的统一敏感脱敏管道**与**按数据分类的分级保留周期** |
+| **§11 真实评测与配置化** | `eval suite`、参数可配置、MCP 接入 | **部分完成** | `internal/eval/`, `internal/config/`, `internal/tools/stdio_mcp.go` | MCP 已支持 stdio + Streamable HTTP + OAuth；评测与阈值校准仍以 Mock 为主 |
+
+---
+
+## 二、已超出原 v1.1 设计的增量能力
+
+下列能力在原 v1.1 架构文档之后逐步落地，目前已成为产品的核心体验：
+
+1. **跨项目自主记忆体系（Phase 1）**
+   - 迁移 `031_memory_scopes_and_learning.sql` 引入 `Global（跨项目）+ Project（单项目隔离）` 双作用域、5 类语义类型、自动学习来源、置顶与命中计数。
+   - 内置 `save_memory` 工具、跨会话 `retrieve_history(scope="session"|"project"|"all")` 与轮后异步 Mem0 风格反思（`ADD/UPDATE/DELETE/NOOP` + 密钥拦截）。
+   - Web 设置页升级为「记忆中心」（[ProjectMemory.tsx](../web/src/ProjectMemory.tsx)）。
+2. **Focus Canvas Web 工作台与右侧四标签工作区侧边栏**
+   - 极简三浮层画布、模型用量日历热力图、会话归档/回退（Rewind）与 Git 影子快照、扩展思考强度配置、回复指标与缓存命中率显示。
+   - 独立隔离端口预览代理（`:19448` / Tailscale `:8448`）、工作区文件浏览/HTML 实时预览与管理、会话级 Chromium 实时画面与人工接管、真实 Linux PTY 交互式工作区终端。
+3. **Goal 自主续跑与独立验证闭环**
+   - 支持会话级 Goal 定义、预算内自动续跑、独立验证器验收与灵动岛状态控制。
+4. **Skills 与 MCP 扩展体系**
+   - 渐进式 Skill 发现与导入（含 ClawHub 审查），本地 stdio 与远程 Streamable HTTP MCP 服务及 OAuth 2.0 PKCE 授权。
+5. **macOS 原生桌面壳（开发版）**
+   - `desktop/macos/` AppKit + WKWebView 封装与 CI 冒烟验证（详见 [macos-desktop-plan.md](macos-desktop-plan.md)）。
+
+---
+
+## 三、未完成项与后续演进规划
+
+### P0｜通用自进化 Agent 的记忆与整理闭环
+
+#### P0-1：生产级异步 `Summarizer` 与多轮自动压缩 `/compact`
+- **对应架构**：§3.3、§3.4
+- **现状问题**：`cmd/cloud-harness/main.go` 未装配 `Summarizer`，导致 `summary_jobs` 默认走本地字符串截断；`CompactSession` 仅在 CLI 可手动运行。
+- **目标实现**：
+  1. 在 `serve` / `chat` 启动时按配置自动装配轻量模型 `Summarizer`（优先走 `RoleFast`，未配置则回退当前模型且跳过 Mock）。
+  2. 将 `runModelSummary` 改为后台非阻塞协程执行（受 `WaitGroup` 管理并在 `Shutdown` 时收口），失败保留 `summary_jobs` 重试语义。
+  3. 暴露 `POST /v1/sessions/{id}/compact` HTTP 接口并在 Web 对话页提供手动压缩入口；支持当未压缩轮次或上下文估算超过阈值时自动触发 `CompactSession`。
+- **涉及模块**：`cmd/cloud-harness/main.go`、`internal/agent/loop.go`、`internal/agent/memory.go`、`internal/transport/server.go`、`web/src/App.tsx`
+
+#### P0-2：L3 长期记忆全量整理器（Consolidator）与按需召回
+- **对应架构**：§3.2、§3.3（向通用自主学习 Agent 演进的 Phase 2）
+- **现状问题**：单轮异步反思仅看前 30 条记忆，长期积累后会出现语义重复、跨项目共性未提炼、超过 16/12 条注入上限的记忆被截断丢失；反思任务无持久化队列。
+- **目标实现**：
+  1. 新增持久化 `memory_jobs` 队列（复用 `summary_jobs` 模式）记录后台反思与整理任务、重试状态和审计日志。
+  2. 新增全量记忆整理器（支持阈值自动触发 + 「记忆中心」手动「AI 整理记忆」预览/应用）：
+     - 语义合并去重与长条目压缩；
+     - 跨项目模式发现（识别多个项目重复出现的习惯/约束并建议提升为 `global`）；
+     - 长期零命中/过时记忆软归档（可恢复）。
+  3. 为 `project_memories` 建 SQLite FTS5 索引（并预留可选 Embedding 混合检索接口）：置顶约束常驻注入，其余长尾记忆按当前用户输入动态召回 Top-K。
+  4. 为 `SearchHistoryByScope` 补齐 `metadata_json` 过滤能力（按 `kind` / 时间窗筛选）。
+- **涉及模块**：`migrations/032_*.sql`、`internal/storage/sqlite/`、`internal/agent/memory_reflect.go`、`internal/transport/project_memory.go`、`web/src/ProjectMemory.tsx`
+
+#### P0-3：Web 端「模型角色路由」配置界面
+- **对应架构**：§3.1、§3.2、§3.3
+- **现状问题**：`model_profiles` / `model_roles`（`planner` / `executor` / `fast` + `fallback_model`）仅支持改 JSON/环境变量，Web 设置页无法直接指定哪个快速模型负责摘要、反思、压缩与规划。
+- **目标实现**：在「设置 → 模型服务」增加角色路由配置区，支持直接绑定已有模型作为默认执行器、快速整理模型（`fast`）与上下文规划器（`planner`）及失败备用模型。
+- **涉及模块**：`internal/transport/settings.go`、`web/src/Settings.tsx`
+
+---
+
+### P1｜核心编排与通用 Agent 执行力补齐
+
+#### P1-1：子任务（Sub-Agent）暂停审批/提问与受控并发
+- **对应架构**：§4.3、§5.3、§11
+- **现状问题**：子 Run 进入 `WAITING(APPROVAL/USER/BUDGET)` 时在 `internal/agent/child.go` 被直接判为 `FAILED`；且单轮多次 `delegate_task` 只能顺序阻塞执行。
+- **目标实现**：
+  1. 打通子 Run 挂起恢复链：子 Run 进入 `WAITING` 时保持挂起并出现在统一 `/v1/approvals` 队列；用户批准/回答后原地恢复子 Run，子 Run 完成后唤醒父 Run（`WAITING(CHILD) → RUNNING`）。
+  2. 支持同一批多个只读/独立 `delegate_task` 受控并发执行，并发数上限可配置（默认 2~4），严格遵守父 Run 总预算原子扣减。
+- **涉及模块**：`internal/agent/child.go`、`internal/agent/resume.go`、`internal/agent/loop.go`、`internal/transport/approvals.go`
+
+#### P1-2：通用 Agent 浏览器自主交互工具集
+- **对应架构**：§1（通用智能任务定位）、§7（浏览器隔离与授权）
+- **现状问题**：当前 Agent 仅拥有 `browser_navigate` 和 `browser_screenshot` 两个工具，无法自主点击、输入或提取页面 DOM，尽管后端已为人工接管实现了完整 CDP 输入执行器。
+- **目标实现**：复用 `internal/browser/` 的 CDP 执行层，在统一权限审批和人工接管租约互斥保护下，为 Agent 新增受控工具：`browser_click`、`browser_type`、`browser_scroll`、`browser_read_dom`（精简可访问性树/文本提取）。
+- **涉及模块**：`internal/browser/`、`internal/tools/browser.go`、`internal/security/`
+
+#### P1-3：自动化任务中心前端接入（定时 Skill 调度）
+- **现状问题**：后端已完成 `migrations/023_tasks.sql`、`internal/transport/skill_schedules.go`（`/v1/tasks/schedules`）且 `serve` 已启动 `StartSkillScheduler`，但 Web 前端无入口。
+- **目标实现**：以 Focus Canvas 风格在设置或独立任务视图中重新接入定时 Skill 调度管理（新建/编辑/暂停恢复/运行记录收件箱），让 Agent 支持周期性巡检、日报汇总或定时记忆整理。
+- **涉及模块**：`web/src/`（复用现有 `/v1/tasks/schedules` API）
+
+---
+
+### P2｜可靠性加固、安全治理与工程化
+
+#### P2-1：Loop Controller 运行时间上限与全参数配置化
+- **对应架构**：§6.1、§6.2、§11
+- **目标实现**：
+  - 在 `domain.Budget` 增加 `MaxDurationSec`（单 Run 运行时长上限），超时进入可续跑状态或安全终止；
+  - 将 `MaxModelCalls`、`MaxToolCalls`、`MaxScriptCalls`、`MaxChildRuns`、`MaxChildConcurrency`、`RepeatWarningThreshold`、`NoProgressLimit` 全部接入 `internal/config/` 支持配置覆盖。
+
+#### P2-2：事件与历史统一脱敏管道 & `DataClassification` 策略落地
+- **对应架构**：§7、§9
+- **目标实现**：
+  - 在 `trace.Persistent` 与 `indexDoc` 写入边界前接入统一脱敏器（复用并扩展 `containsPotentialSecret` 规则，屏蔽 API Key / Bearer / Private Key / 常见凭证字段）；
+  - 让 `Spec.DataClassification`（`public` / `internal` / `sensitive` / `secret`）真正参与外发策略校验、Trace 脱敏与分类保留周期（`retain`）。
+
+#### P2-3：多协议与外部工具幂等增强
+- **对应架构**：§7、§8.4
+- **目标实现**：
+  - 评估独立原生 Gemini REST/SSE Transport（或保持 OpenAI 兼容层并明示能力边界）；
+  - 为 OpenAI Responses API 可选支持 `previous_response_id` 续接；
+  - 为外部 MCP 工具约定可选幂等键透传（metadata / argument convention）。
+
+#### P2-4：跨平台隔离、真实评测基线与 macOS 分发
+- **对应架构**：§5.2、§11、[macos-desktop-plan.md](macos-desktop-plan.md)
+- **目标实现**：
+  - 定期运行真实模型 `eval suite --live`，基于真实任务数据校准 `Context Planner` 触发条件、`len/4` Token 估算系数、默认预算和无进展阈值；
+  - 完善 macOS 桌面端 M2/M3（Keychain 凭据托管、Developer ID 签名、Apple 公证与 DMG 分发）；
+  - 调研 macOS Seatbelt / Windows Job Objects 下的 `execute_program` 安全沙箱支持。

@@ -6,8 +6,7 @@ and a composer. A turn shows the run's model steps and tool calls above its
 Markdown answer, and asks for approvals, answers, and budget in place. A drawer
 shows a run's budget, trace, and events. Approvals and observability (stats and
 doctor checks) are sidebar pages.
-[FRONTEND_MODULES.md](FRONTEND_MODULES.md) lists the modules and the HTTP API
-each one uses.
+[APP_MAP.md](APP_MAP.md) lists all views, panels, UI primitives, and domain modules, and [FRONTEND_RULES.md](FRONTEND_RULES.md) defines the Focus Canvas design system and engineering gates.
 
 React 19, TypeScript, Vite, and `react-markdown`. Node.js 22 (22.12 or later,
 see `.nvmrc`) and npm.
@@ -24,7 +23,8 @@ src/            app source
   Observability.tsx, RunBudget.tsx, budget.ts, format.ts, Icon.tsx
 public/         files copied into dist/ unchanged
 scripts/        unit tests, the dist check, and the browser acceptance scripts
-screenshots/    acceptance screenshots, by milestone
+APP_MAP.md      view, panel, component, and module catalog
+FRONTEND_RULES.md Focus Canvas UI & CSS engineering rules
 dist/           checked-in production build, embedded into the Go binary by embed.go
 ui_test.go      Go test that serves the embedded dist/ through the HTTP handler
 ```

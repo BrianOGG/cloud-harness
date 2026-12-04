@@ -654,7 +654,7 @@ requires an API key. It lists both nonzero standard prices and a zero Angel
 User Trial Price; billing and availability depend on the account and key.
 This example does not establish a keyless or account-specific free path.
 An eval result also does not establish HTTP application acceptance. See
-[Agnes application acceptance](agnes-acceptance.md) for the isolated
+[Agnes application acceptance](archive/agnes-acceptance.md) for the isolated
 `serve` / Manager / approval / persisted-message checks and their execution
 status.
 
