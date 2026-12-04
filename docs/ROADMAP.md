@@ -117,8 +117,9 @@
   - **M1**：将 `MaxModelCalls`、`MaxToolCalls`、`MaxScriptCalls`、`MaxChildRuns`、`MaxChildConcurrency`、`RepeatWarningThreshold`、`NoProgressLimit` 全部接入 `internal/config/` 支持配置覆盖，并保持默认值兼容；
   - **M8**：在 `domain.Budget` 增加 `MaxDurationSec`（单 Run 运行时长上限），超时进入可续跑状态或安全终止，并补齐时长维度的整体边界测试。
 
-#### P2-2（M4）：事件与历史统一脱敏管道 & `DataClassification` 策略落地
+#### P2-2（M4，已完成）：事件与历史统一脱敏管道 & `DataClassification` 策略落地
 - **对应架构**：§7、§9
+- **已实现**：Trace/SSE/History/默认导出统一结构化脱敏；工具分类校验、run 内最高分类累积、sensitive 外发审批/egress grant、secret 外发拒绝；events 分类列与按分类保留周期。
 - **目标实现**：
   - 在 M2/M3 基础脱敏函数之上，于 `trace.Persistent` 与 `indexDoc` 写入边界前接入统一脱敏管道（屏蔽 API Key / Bearer / Private Key / 常见凭证字段）；
   - 让 `Spec.DataClassification`（`public` / `internal` / `sensitive` / `secret`）真正参与外发策略校验、Trace 脱敏与分类保留周期（`retain`）。
