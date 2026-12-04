@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api } from './api';
 import type { GoalRunLink, SessionGoal } from './api';
 import { Button } from './components/ui/button';
+import { useToast } from './components/ui/toastContext';
 import { Icon } from './Icon';
 import { formatSecondsCompact, formatTokensCompact, goalDraftFrom, openGoalStatus, validateGoalDraft, verdictInfo, waitReasonLabel, type GoalDraft } from './goalUtils';
 import { GoalLimitsFields } from './GoalEditor';
@@ -78,7 +79,7 @@ function GoalDialog({ goal, mode, onClose, onSaved }: {
       <h2>清除目标？</h2>
       <p className="goal-confirm-copy">清除后目标停止续跑，并保留为“已清除”的结果。正在运行的回合不会被取消。</p>
       {error && <p className="goal-card-error" role="alert">{error}</p>}
-      <div className="goal-dialog-actions"><Button type="button" disabled={busy} onClick={close}>取消</Button><Button type="button" variant="primary" disabled={busy} onClick={() => void clear()}>{busy ? '正在清除…' : '确认清除'}</Button></div>
+      <div className="goal-dialog-actions"><Button type="button" disabled={busy} onClick={close}>取消</Button><Button type="button" variant="destructive" disabled={busy} onClick={() => void clear()}>{busy ? '正在清除…' : '确认清除'}</Button></div>
     </> : <>
       <h2>{mode === 'limits' ? '提高上限并继续' : '编辑目标'}</h2>
       <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
@@ -108,6 +109,7 @@ export function GoalCard({ goal, runs, error, onRefresh, onOpenRun, onNewGoal }:
   onOpenRun: (runId: string) => void;
   onNewGoal: () => void;
 }) {
+  const toast = useToast();
   const [expanded, setExpanded] = useState(true);
   const [dialog, setDialog] = useState<'edit' | 'limits' | 'clear' | null>(null);
   const [action, setAction] = useState('');
@@ -115,22 +117,26 @@ export function GoalCard({ goal, runs, error, onRefresh, onOpenRun, onNewGoal }:
   const card = useRef<HTMLElement>(null);
   const info = useMemo(() => verdictInfo(goal, runs), [goal, runs]);
   const open = openGoalStatus(goal.status);
+  const turnPercent = goal.max_turns > 0 ? Math.min(100, (goal.turns_used / goal.max_turns) * 100) : 0;
   const pauseLabel = goal.status === 'paused' && goal.pause_reason ? waitReasonLabel(goal.pause_reason) : goal.status === 'waiting' && goal.pause_reason ? waitReasonLabel(goal.pause_reason) : '';
   const act = async (kind: 'pause' | 'resume') => {
     setAction(kind);
     setActionError('');
     try {
       await (kind === 'pause' ? api.pauseGoal(goal.session_id, goal.version) : api.resumeGoal(goal.session_id, goal.version));
+      toast.show(kind === 'pause' ? '已暂停持久目标' : '已继续执行目标');
       onRefresh();
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : String(reason));
       if (reason instanceof ApiError && reason.status === 409) onRefresh();
     } finally { setAction(''); }
   };
-  return <section ref={card} className="goal-card" aria-label="目标状态" tabIndex={-1}>
+  return <section ref={card} className="goal-card" data-collapsed={!expanded || undefined} aria-label="目标状态" tabIndex={-1}>
     <div className="goal-card-head">
       <button type="button" className="goal-card-title" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <Icon name="goal" size={16} /><span className="goal-card-objective" title={goal.objective}>{goal.objective}</span><Icon name={expanded ? 'down' : 'right'} size={14} />
+        <Icon name="goal" size={16} /><span className="goal-card-objective" title={goal.objective}>{goal.objective}</span>
+        {!expanded && <span className="goal-island-progress"><span className="goal-island-bar" aria-hidden="true"><span style={{ width: `${turnPercent}%` }} /></span><span>{goal.turns_used}/{goal.max_turns}</span></span>}
+        <Icon name={expanded ? 'down' : 'right'} size={14} />
       </button>
       <span className={`goal-badge goal-badge-${goal.status}`}>{statusLabels[goal.status] || goal.status}</span>
     </div>

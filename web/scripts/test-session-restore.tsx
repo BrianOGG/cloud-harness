@@ -147,8 +147,8 @@ try {
     });
     await mount();
     assert.match(container.querySelector('.flash')!.textContent!, /401/);
-    await click('.rail [aria-label="设置"]');
-    const connectionTab = [...container.querySelectorAll<HTMLButtonElement>('[role=radio]')].find(el => el.textContent === '服务连接')!;
+    await click('.sidebar [aria-label="设置"]');
+    const connectionTab = [...container.querySelectorAll<HTMLButtonElement>('nav[aria-label="设置类别"] button')].find(el => el.textContent?.includes('服务连接'))!;
     await act(async () => { connectionTab.click(); });
     await enter('#host-token', 'fixture');
     await act(async () => {
@@ -196,6 +196,8 @@ try {
     await mount();
     await enter('.composer textarea', '继续我的草稿');
     await click('[aria-label="运行详情"]');
+    const changesTab = [...container.querySelectorAll<HTMLButtonElement>('.inspector [role="tab"]')].find(el => el.textContent?.includes('代码变更'))!;
+    await act(async () => { changesTab.click(); });
     await click('.changes-file');
     const comment = [...container.querySelectorAll<HTMLButtonElement>('.changes-detail button')].find(b => b.textContent === '添加行评')!;
     await act(async () => comment.click());
@@ -207,7 +209,9 @@ try {
     assert.match(String(prompt), /menu\.ts（原文件第 2 行）/);
     assert.match(String(prompt), /恢复方向键处理/);
     assert.equal((settings as { approval_mode: string }).approval_mode, 'ask');
-    assert.equal(container.querySelector('.inspector-head code')?.textContent, revised.id);
+    const traceTab = [...container.querySelectorAll<HTMLButtonElement>('.inspector [role="tab"]')].find(el => el.textContent?.includes('运行轨迹'))!;
+    await act(async () => { traceTab.click(); });
+    assert.equal(container.querySelector('.inspector-run-id')?.getAttribute('title'), revised.id);
     assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '继续我的草稿');
     await unmount();
   });

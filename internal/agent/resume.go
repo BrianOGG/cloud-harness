@@ -27,6 +27,7 @@ type PendingInvocation struct {
 	Arguments     json.RawMessage `json:"arguments,omitempty"`
 	Resources     []string        `json:"resources,omitempty"`
 	ResourceScope string          `json:"resource_scope,omitempty"`
+	Reason        string          `json:"reason,omitempty"`
 	// Warnings call out effects that outlast this invocation, such as a write
 	// to AGENTS.md or .agents/**. Every approval surface must show them.
 	Warnings []string `json:"warnings,omitempty"`
@@ -139,6 +140,15 @@ func (m *Manager) WaitInfo(ctx context.Context, run storage.Run) (WaitInfo, erro
 					scope = cmd
 				}
 			}
+			reason := ""
+			if snap, serr := m.loadCheckpoint(ctx, run.ID); serr == nil {
+				reason = snap.ApprovalReasons[waiting.ID]
+				if reason == "" {
+					reason = m.authorizer().ExplainApproval(run, *waiting, snap.ApprovalMode)
+				}
+			} else {
+				reason = m.authorizer().ExplainApproval(run, *waiting, "")
+			}
 			info.PendingInvocation = &PendingInvocation{
 				InvocationID:  waiting.ID,
 				Tool:          waiting.Name,
@@ -146,6 +156,7 @@ func (m *Manager) WaitInfo(ctx context.Context, run storage.Run) (WaitInfo, erro
 				Arguments:     waiting.Arguments,
 				Resources:     resources,
 				ResourceScope: scope,
+				Reason:        reason,
 				Warnings:      m.approvalWarnings(run, *waiting),
 			}
 			return info, nil
@@ -359,21 +370,25 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 	st := &loopState{
 		ruleScope: snap.RuleScope,
 		modelID:   snap.ModelID, model: snap.Model, fallbackModel: snap.FallbackModel, providerID: snap.ProviderID, approvalMode: snap.ApprovalMode, reasoningEffort: snap.ReasoningEffort,
-		sensitive: snap.SensitiveRead,
-		goalID:    snap.GoalID,
-		reminded:  snap.Reminded,
-		obs:       snap.Observations,
-		toolRefs:  snap.ToolRefs,
-		prefixN:   snap.PrefixN,
-		userAt:    snap.UserAt,
-		snapshots: snap.WorkspaceSnapshots,
-		policy:    snap.Policy,
-		hooks:     engine,
+		sensitive:       snap.SensitiveRead,
+		goalID:          snap.GoalID,
+		reminded:        snap.Reminded,
+		obs:             snap.Observations,
+		toolRefs:        snap.ToolRefs,
+		prefixN:         snap.PrefixN,
+		userAt:          snap.UserAt,
+		repoMapLoaded:   snap.RepoMapLoaded,
+		repoMapText:     snap.RepoMapText,
+		snapshots:       snap.WorkspaceSnapshots,
+		policy:          snap.Policy,
+		approvalReasons: snap.ApprovalReasons,
+		hooks:           engine,
 	}
 	st.mcpSelected = snap.MCPSelected
 	if snap.PlanMode {
 		st.planTools = m.registerPlanTools()
 	}
+	ctx = withActiveManager(ctx, m)
 	ctx = context.WithValue(ctx, sessionKey, running.SessionID)
 	ctx = context.WithValue(ctx, runKey, running.ID)
 	switch run.WaitReason {
@@ -420,7 +435,7 @@ func (m *Manager) resumeUser(ctx context.Context, run storage.Run, leaseVersion 
 		return storage.Run{}, err
 	}
 	messages := append([]provider.Message(nil), snap.Messages...)
-	messages = append(messages, assistantFromBatch(batch))
+	messages = append(messages, assistantFromContinuation(batch, snap.Continuation, snap.ContProvider))
 	messages = append(messages, toolResultMessages(batch, st, provider.SupportsModelImages(providerFromContext(ctx, m.Provider), st.model))...)
 	messages = append(messages, provider.Message{Role: "user", Content: "User reply: " + answer, Images: cloneImages(images)})
 	if len(images) > 0 {
@@ -540,17 +555,17 @@ func (m *Manager) resumeApproval(ctx context.Context, run storage.Run, leaseVers
 	if err := m.batchEvent(ctx, run.ID, batch); err != nil {
 		return storage.Run{}, err
 	}
-	messages := append(snap.Messages, assistantFromBatch(batch))
+	messages := append([]provider.Message(nil), snap.Messages...)
+	messages = append(messages, assistantFromContinuation(batch, snap.Continuation, snap.ContProvider))
 	messages = append(messages, toolResultMessages(batch, st, provider.SupportsModelImages(providerFromContext(ctx, m.Provider), st.model))...)
 	if batch.Status == domain.BatchWaitingApproval || batch.Status == domain.BatchNeedsReconciliation {
-		_ = m.saveCheckpoint(ctx, run, snap.Messages, snap.Continuation, snap.ContProvider, st)
 		if batch.Status == domain.BatchWaitingApproval {
 			if err := m.recordPendingApproval(ctx, run, batch); err != nil {
 				return storage.Run{}, err
 			}
-			return m.finish(ctx, run, domain.EventApproval, "", nil)
+			return m.finishWithCheckpoint(ctx, run, domain.EventApproval, "", nil, snap.Messages, snap.Continuation, snap.ContProvider, st)
 		}
-		return m.finish(ctx, run, domain.EventNeedsReconcile, "", domain.E(domain.CodeConflict, "a tool result is unknown and was not replayed"))
+		return m.finishWithCheckpoint(ctx, run, domain.EventNeedsReconcile, "", domain.E(domain.CodeConflict, "a tool result is unknown and was not replayed"), snap.Messages, snap.Continuation, snap.ContProvider, st)
 	}
 	return m.loopFrom(ctx, run, leaseVersion, messages, snap.Continuation, snap.ContProvider, st)
 }
@@ -709,7 +724,8 @@ func (m *Manager) resumeReconcile(ctx context.Context, run storage.Run, leaseVer
 	if batch.Status == domain.BatchNeedsReconciliation {
 		return m.finish(ctx, run, domain.EventNeedsReconcile, "", domain.E(domain.CodeConflict, "still unknown"))
 	}
-	messages := append(snap.Messages, assistantFromBatch(batch))
+	messages := append([]provider.Message(nil), snap.Messages...)
+	messages = append(messages, assistantFromContinuation(batch, snap.Continuation, snap.ContProvider))
 	messages = append(messages, toolResultMessages(batch, st, provider.SupportsModelImages(providerFromContext(ctx, m.Provider), st.model))...)
 	return m.loopFrom(ctx, run, leaseVersion, messages, snap.Continuation, snap.ContProvider, st)
 }
@@ -931,13 +947,30 @@ func (m *Manager) WaitForChild(ctx context.Context, runID string) (storage.Run, 
 	snap, _ := m.loadCheckpoint(ctx, runID)
 	if len(snap.Messages) == 0 {
 		snap.Messages = []provider.Message{{Role: "user", Content: "waiting for child"}}
-		_ = m.saveCheckpoint(ctx, run, snap.Messages, nil, "", nil)
+		return m.finishWithCheckpoint(ctx, run, domain.EventWaitChild, "", nil, snap.Messages, nil, "", nil)
 	}
 	return m.finish(ctx, run, domain.EventWaitChild, "", nil)
 }
 
 func assistantFromBatch(batch domain.Batch) provider.Message {
 	return assistantFromInvocations(batch.Invocations)
+}
+
+func assistantFromContinuation(batch domain.Batch, continuation []domain.ResponseItem, contProvider string) provider.Message {
+	msg := assistantFromBatch(batch)
+	if len(continuation) == 0 {
+		return msg
+	}
+	var text strings.Builder
+	for _, item := range continuation {
+		if item.Kind == domain.ItemText {
+			text.WriteString(item.Text)
+		}
+	}
+	msg.Content = text.String()
+	msg.ContinuationProvider = contProvider
+	msg.Continuation = cloneNonUsageItems(continuation)
+	return msg
 }
 
 func assistantFromInvocations(inv []domain.Invocation) provider.Message {

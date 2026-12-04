@@ -79,7 +79,7 @@ func TestChatImageInputReachesModelWithoutPersistingImageBytes(t *testing.T) {
 		if err := json.Unmarshal(msg.Content, &content); err != nil {
 			t.Fatal(err)
 		}
-		if len(content) != 2 || content[0].Text != "Analyze this" || content[0].Type != "text" || content[1].Type != "image_url" || content[1].ImageURL.URL != "data:image/png;base64,"+cliImageBase64 {
+		if len(content) != 2 || !strings.HasSuffix(content[0].Text, "Analyze this") || content[0].Type != "text" || content[1].Type != "image_url" || content[1].ImageURL.URL != "data:image/png;base64,"+cliImageBase64 {
 			t.Fatalf("model did not receive both text and image: %s", msg.Content)
 		}
 	}

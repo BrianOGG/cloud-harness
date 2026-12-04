@@ -5,37 +5,59 @@ import type { ModelOption, ReasoningEffort } from './api';
 import { Icon } from './Icon';
 import { ModelPickerList } from './ModelPicker';
 
-const standardEfforts = [
+const standardEfforts: EffortOption[] = [
   { id: 'default', label: '默认' },
   { id: 'off', label: '关' },
   { id: 'low', label: '低' },
   { id: 'medium', label: '中' },
   { id: 'high', label: '高' },
-] as const;
+];
+const effortCatalog: { id: ReasoningEffort; label: string; aliases: string[] }[] = [
+  { id: 'off', label: '关', aliases: ['none', 'off'] },
+  { id: 'minimal', label: '极低', aliases: ['minimal'] },
+  { id: 'low', label: '低', aliases: ['low'] },
+  { id: 'medium', label: '中', aliases: ['medium'] },
+  { id: 'high', label: '高', aliases: ['high'] },
+  { id: 'xhigh', label: '超高', aliases: ['xhigh'] },
+  { id: 'max', label: '最高', aliases: ['max'] },
+];
 type EffortOption = { id: ReasoningEffort; label: string };
 
 function getEffortState(model: ModelOption | undefined, value: ReasoningEffort | undefined) {
   const unsupported = model?.thinking === 'unsupported';
   const known = model?.thinking === 'supported';
   const toggle = known && model?.reasoning_type === 'toggle';
+  const explicitEffort = known && model?.reasoning_type === 'effort';
   const values = model?.reasoning_values || [];
-  const options: EffortOption[] = toggle ? [{ id: 'off', label: '关' }, { id: 'default', label: '开' }] : [...standardEfforts];
+  let options: EffortOption[];
+  if (toggle) {
+    options = [{ id: 'off', label: '关' }, { id: 'default', label: '开' }];
+  } else if (explicitEffort) {
+    const matched = effortCatalog
+      .filter((entry) => entry.aliases.some((alias) => values.includes(alias)))
+      .map(({ id, label }) => ({ id, label }));
+    options = [{ id: 'default', label: '默认' }, ...matched];
+  } else {
+    options = [...standardEfforts];
+  }
   const available = (effort: ReasoningEffort) => {
-    if (effort === 'default' || !known || model?.reasoning_type !== 'effort') return true;
-    if (effort === 'off') return values.includes('none') || values.includes('off');
-    if (effort === 'low') return values.includes('low') || values.includes('minimal');
-    return values.includes(effort);
+    if (effort === 'default' || !explicitEffort) return true;
+    const entry = effortCatalog.find((item) => item.id === effort);
+    return Boolean(entry && entry.aliases.some((alias) => values.includes(alias)));
   };
-  const selected = toggle ? (value === 'off' ? 'off' : 'default') : value;
+  let selected = toggle ? (value === 'off' ? 'off' : 'default') : value;
+  if (explicitEffort && selected === 'low' && !available('low') && available('minimal')) {
+    selected = 'minimal';
+  }
   const current = options.find((effort) => effort.id === selected && available(effort.id)) || options.find((effort) => effort.id === 'default')!;
   return { unsupported, options, available, current };
 }
 
 function stopCenter(index: number, count: number, width: number) {
+  if (count <= 1) return width / 2;
   const last = Math.max(14, width - 14);
   if (index === 0) return 14;
   if (index === count - 1) return last;
-  if (count === 5) return width * [0, 0.27, 0.5, 0.73, 1][index];
   return 14 + (last - 14) * index / (count - 1);
 }
 
@@ -132,6 +154,9 @@ export function ReasoningEffortSlider({ value, onChange, disabled, model }: { mo
       {options.map((option, i) => <span key={option.id} className="reasoning-notch" data-effort={option.id} data-available={available(option.id)} data-current={shown.id === option.id} style={{ left: stopCenter(i, options.length, width) }}><span className="reasoning-dot" /></span>)}
       <span className="reasoning-thumb" aria-hidden="true" style={{ left: center, transition: draft?.dragging ? 'none' : undefined }} />
     </div>
+    {!unsupported && options.length > 1 && <div className="reasoning-stops" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
+      {options.map((option) => <button key={option.id} type="button" className="reasoning-stop-label" data-effort={option.id} data-active={shown.id === option.id} disabled={unavailable || !available(option.id)} onClick={() => commit(option.id)}>{option.label}</button>)}
+    </div>}
   </div>;
 }
 
@@ -165,7 +190,7 @@ export function ReasoningEffortPicker({ ref, models, selectedModel, modelsLoadin
       return true;
     },
   }), [triggerDisabled, models.length]);
-  const modelName = selectedModel?.name || (modelsLoading ? '加载中…' : '模型不可用');
+  const modelName = selectedModel?.name || (modelsLoading ? '加载中…' : models.length === 0 ? '未配置模型' : '模型不可用');
   const label = selectedModel && !unsupported ? modelName + ' · ' + current.label : modelName;
 
   const placePopover = () => {
@@ -174,7 +199,7 @@ export function ReasoningEffortPicker({ ref, models, selectedModel, modelsLoadin
     if (!anchor || !panel) return;
     const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
     const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
-    const width = Math.min(258, Math.max(0, viewportWidth - 24));
+    const width = Math.min(286, Math.max(0, viewportWidth - 24));
     const left = Math.max(12, Math.min(viewportWidth - width - 12, anchor.right - width));
     const below = anchor.bottom + 8;
     const top = below + panel.height <= viewportHeight - 12 ? below : Math.max(12, anchor.top - panel.height - 8);

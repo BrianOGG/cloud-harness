@@ -36,7 +36,7 @@ type ReasoningParameters struct {
 
 func ValidReasoningEffort(effort string) bool {
 	switch effort {
-	case "", "default", "off", "low", "medium", "high":
+	case "", "default", "off", "minimal", "low", "medium", "high", "xhigh", "max":
 		return true
 	}
 	return false
@@ -49,17 +49,33 @@ func MapReasoningEffort(protocol, effort string) ReasoningParameters {
 	}
 	switch protocol {
 	case "anthropic":
-		budget := map[string]int{"low": 4000, "medium": 10000, "high": 24000}[effort]
+		budget := map[string]int{
+			"minimal": 1024,
+			"low":     4000,
+			"medium":  10000,
+			"high":    24000,
+			"xhigh":   32000,
+			"max":     48000,
+		}[effort]
 		if budget > 0 {
 			return ReasoningParameters{Thinking: &AnthropicThinking{Type: "enabled", BudgetTokens: budget}}
 		}
 	case "gemini":
-		budget, ok := map[string]int{"off": 0, "low": 1024, "medium": 8192, "high": 24576}[effort]
+		budget, ok := map[string]int{
+			"off":     0,
+			"minimal": 512,
+			"low":     1024,
+			"medium":  8192,
+			"high":    24576,
+			"xhigh":   32768,
+			"max":     32768,
+		}[effort]
 		if ok {
 			return ReasoningParameters{ExtraBody: &GeminiExtraBody{Google: GeminiGoogle{ThinkingConfig: GeminiThinking{ThinkingBudget: budget, IncludeThoughts: false}}}}
 		}
 	default:
-		if effort == "low" || effort == "medium" || effort == "high" {
+		switch effort {
+		case "minimal", "low", "medium", "high", "xhigh", "max":
 			return ReasoningParameters{Effort: effort}
 		}
 	}
@@ -153,7 +169,7 @@ func MapModelReasoning(protocol, effort string, m modelconfig.Model) ReasoningPa
 				value = "off"
 			}
 		}
-		if effort == "low" && !contains("low") {
+		if effort == "low" && !contains("low") && contains("minimal") {
 			value = "minimal"
 		}
 		if !contains(value) {
@@ -162,6 +178,7 @@ func MapModelReasoning(protocol, effort string, m modelconfig.Model) ReasoningPa
 		if protocol == "" || protocol == "openai" {
 			return ReasoningParameters{Effort: value}
 		}
+		return MapReasoningEffort(protocol, effort)
 	}
 	return MapReasoningEffort(protocol, effort)
 }
@@ -200,6 +217,13 @@ func reasoningMetadata(c *ModelsDev, base, protocol, identity, model string, met
 }
 func ModelMetadata(p Provider, model string) modelconfig.Model {
 	switch p := p.(type) {
+	case *ProfileProvider:
+		if model == "" {
+			model = p.Model
+		}
+		if p.Provider != nil {
+			return ModelMetadata(p.Provider, model)
+		}
 	case *OpenAICompatible:
 		if model == "" {
 			model = p.Model
@@ -213,6 +237,11 @@ func ModelMetadata(p Provider, model string) modelconfig.Model {
 			identity = p.BaseURL
 		}
 		return reasoningMetadata(p.ModelsDev, p.BaseURL, protocol, identity, model, p.ModelMetadata, p.Thinking)
+	case *OpenAIResponses:
+		if model == "" {
+			model = p.Model
+		}
+		return reasoningMetadata(p.ModelsDev, p.BaseURL, "openai", p.BaseURL, model, nil, nil)
 	case *Anthropic:
 		if model == "" {
 			model = p.Model

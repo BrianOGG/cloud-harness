@@ -7,7 +7,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	contextpkg "github.com/BrianOGG/cloud-harness/internal/context"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 )
@@ -33,14 +35,17 @@ func (p *repoMapMutatingProvider) Complete(ctx context.Context, req provider.Req
 	return resp, err
 }
 
-func TestRepoMapRefreshesForEachModelRequest(t *testing.T) {
+func TestRepoMapStaysStableWithinRunAndRefreshesNextTurn(t *testing.T) {
 	ctx := context.Background()
 	mock := &provider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: []byte(`{"path":"main.go"}`)}),
-		textOnly("done"),
+		textOnly("done-turn-1"),
+		textOnly("done-turn-2"),
+		textOnly("done-turn-3"),
 	}}
 	m, _, root := testManager(t, mock)
 	m.DisableSnapshots = true
+	m.SkipPlanner = true
 	path := filepath.Join(root, "main.go")
 	if err := os.WriteFile(path, []byte("package sample\nfunc OldSymbol() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -59,11 +64,32 @@ func TestRepoMapRefreshesForEachModelRequest(t *testing.T) {
 	}
 	first := repoMapMessage(t, mock.Requests[0].Messages)
 	second := repoMapMessage(t, mock.Requests[1].Messages)
-	if !strings.Contains(first, "func:OldSymbol") || strings.Contains(first, "func:NewSymbol") {
+	if !strings.Contains(first, "func:OldSymbol") || strings.Contains(first, "lines=") {
 		t.Fatalf("first request has wrong map: %s", first)
 	}
-	if !strings.Contains(second, "func:NewSymbol") || strings.Contains(second, "func:OldSymbol") {
-		t.Fatalf("second request did not refresh map: %s", second)
+	if second != first {
+		t.Fatalf("Repo-Map mutated mid-run and broke prompt cache:\nfirst:\n%s\nsecond:\n%s", first, second)
+	}
+	// Turn 2 scans fresh workspace symbols once at turn start.
+	run2, err := m.RunMessage(ctx, session.ID, "second turn")
+	if err != nil || run2.Status != domain.RunCompleted {
+		t.Fatalf("run2=%+v err=%v", run2, err)
+	}
+	third := repoMapMessage(t, mock.Requests[2].Messages)
+	if !strings.Contains(third, "func:NewSymbol") || strings.Contains(third, "func:OldSymbol") {
+		t.Fatalf("next turn did not refresh Repo-Map: %s", third)
+	}
+	// Editing only body lines without changing symbols keeps Turn 3's Repo-Map byte-identical.
+	if err := os.WriteFile(path, []byte("package sample\n\n// extra comment line 1\n// extra comment line 2\nfunc NewSymbol() {\n\t_ = 42\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run3, err := m.RunMessage(ctx, session.ID, "third turn")
+	if err != nil || run3.Status != domain.RunCompleted {
+		t.Fatalf("run3=%+v err=%v", run3, err)
+	}
+	fourth := repoMapMessage(t, mock.Requests[3].Messages)
+	if fourth != third {
+		t.Fatalf("line-count-only edit changed Repo-Map across turns:\nthird:\n%s\nfourth:\n%s", third, fourth)
 	}
 	for i, req := range mock.Requests {
 		if len(req.Prefix) != 2 || strings.Contains(req.Prefix[0].Content+req.Prefix[1].Content, "Repo-Map:") {
@@ -136,7 +162,7 @@ func TestRepoMapDisabledAndEmptyWorkspace(t *testing.T) {
 				want := []provider.Message{
 					{Role: "system", Content: defaultSystem},
 					{Role: "system", Content: toolDigest("ask")},
-					{Role: "user", Content: "hello"},
+					{Role: "user", Content: "hello", TimeTag: contextpkg.FormatMessageTimeTag(run.CreatedAt, time.Time{})},
 				}
 				if !reflect.DeepEqual(mock.Requests[0].Messages, want) {
 					t.Fatalf("disabled Repo-Map changed the pre-feature request: got=%+v want=%+v", mock.Requests[0].Messages, want)

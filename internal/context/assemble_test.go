@@ -87,3 +87,19 @@ func TestNoProjectRulesByteForByteRegression(t *testing.T) {
 		t.Fatalf("empty assembly changed bytes:\n%s\nerror=%v", got, err)
 	}
 }
+
+func TestAssembleCacheFriendlyPlacesMutableMemoryAfterRecentTurns(t *testing.T) {
+	recent := []Message{
+		{Role: "user", Content: "turn 1"},
+		{Role: "assistant", Content: "answer 1"},
+	}
+	a := AssembleCacheFriendly("sys", "tools", "mem v1", recent, "turn 2")
+	b := AssembleCacheFriendly("sys", "tools", "mem v2", recent, "turn 3")
+	if len(a.DynamicSuffix) != 4 || a.DynamicSuffix[0].Content != "turn 1" || a.DynamicSuffix[1].Content != "answer 1" || a.DynamicSuffix[2].Content != "mem v1" || a.DynamicSuffix[3].Content != "turn 2" {
+		t.Fatalf("unexpected suffix ordering: %+v", a.DynamicSuffix)
+	}
+	// Earlier verbatim turns remain byte-identical ahead of mutable memory.
+	if !reflect.DeepEqual(a.DynamicSuffix[:2], b.DynamicSuffix[:2]) {
+		t.Fatalf("recent prefix shifted across memory updates: %+v vs %+v", a.DynamicSuffix[:2], b.DynamicSuffix[:2])
+	}
+}

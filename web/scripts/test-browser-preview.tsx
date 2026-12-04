@@ -34,7 +34,11 @@ const previewStyles = dom.window.document.createElement('style');
 previewStyles.textContent = readFileSync(new URL('../src/BrowserPreview.css', import.meta.url), 'utf8');
 dom.window.document.head.append(previewStyles);
 const { createRoot } = await import('react-dom/client');
-const { BrowserEntry } = await import('../src/BrowserEntry');
+const { BrowserEntry, BrowserPanel } = await import('../src/BrowserEntry');
+const { extractLocalPortTarget, parsePortTarget } = await import('../src/browserInput');
+const { Markdown } = await import('../src/Markdown');
+const { WorkspaceLinkContext, resolveWorkspaceFileHref } = await import('../src/workspaceLinkContext');
+const { TerminalEmulator, encodeTerminalKey } = await import('../src/terminalEmulator');
 const root = createRoot(document.getElementById('root')!);
 const frame = () => document.querySelector('iframe');
 const image = () => document.querySelector<HTMLImageElement>('.browser-frame img');
@@ -245,10 +249,282 @@ try {
 
   await test('desktop launch sends only the open command and never embeds a preview in the workspace web view', async () => {
     const messages: unknown[] = [];
-    Object.defineProperty(window, 'webkit', { value: { messageHandlers: { workspaceBrowser: { postMessage: (body: unknown) => messages.push(body) } } } });
+    Object.defineProperty(window, 'webkit', { configurable: true, value: { messageHandlers: { workspaceBrowser: { postMessage: (body: unknown) => messages.push(body) } } } });
     await click('内置浏览器');
     assert.deepEqual(messages, ['open']);
     assert.equal(document.querySelector('dialog, iframe'), null);
+    Object.defineProperty(window, 'webkit', { configurable: true, value: undefined });
+  });
+
+  await test('parsePortTarget accepts bare ports, port paths, and localhost URLs only', () => {
+    assert.deepEqual(parsePortTarget('8000'), { port: 8000, path: '/' });
+    assert.deepEqual(parsePortTarget(':5173'), { port: 5173, path: '/' });
+    assert.deepEqual(parsePortTarget('8000/index.html?v=2#hero'), { port: 8000, path: '/index.html?v=2#hero' });
+    assert.deepEqual(parsePortTarget('localhost:3000/app'), { port: 3000, path: '/app' });
+    assert.deepEqual(parsePortTarget('http://127.0.0.1:4173/demo'), { port: 4173, path: '/demo' });
+    assert.deepEqual(parsePortTarget('http://[::1]:5173/'), { port: 5173, path: '/' });
+    assert.equal(parsePortTarget('https://example.com:8000/'), undefined);
+    assert.equal(parsePortTarget('99999'), undefined);
+    assert.deepEqual(extractLocalPortTarget('http://localhost:8000/index.html'), { port: 8000, path: '/index.html' });
+  });
+
+  await test('docked BrowserPanel supports native port preview discovery, iframe mount, disconnect, and agent bridge', async () => {
+    let activePort = 0;
+    let activePath = '/';
+    const targetCalls: Array<{ port: number; path: string }> = [];
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/v1/preview/ports')) {
+          return json({
+            enabled: true,
+            public_url: 'https://preview.example.ts.net:8448',
+            preview_url: activePort > 0 ? `https://preview.example.ts.net:8448${activePath}` : '',
+            active_port: activePort,
+            active_path: activePath,
+            listening_ports: [
+              { port: 8000, process: 'python3', address: '0.0.0.0:8000' },
+              { port: 5173, process: 'node', address: '127.0.0.1:5173' },
+            ],
+          });
+        }
+        if (url.endsWith('/v1/preview/target')) {
+          const body = JSON.parse(String(init?.body)) as { port: number; path?: string };
+          targetCalls.push({ port: body.port, path: body.path || '/' });
+          activePort = body.port;
+          activePath = body.port > 0 ? (body.path || '/') : '/';
+          return json({
+            enabled: true,
+            public_url: 'https://preview.example.ts.net:8448',
+            preview_url: activePort > 0 ? `https://preview.example.ts.net:8448${activePath}` : '',
+            active_port: activePort,
+            active_path: activePath,
+            listening_ports: [
+              { port: 8000, process: 'python3', address: '0.0.0.0:8000' },
+              { port: 5173, process: 'node', address: '127.0.0.1:5173' },
+            ],
+          });
+        }
+        if (url.endsWith('/browser')) {
+          return json({ enabled: true, available: true, active: false, ready: false, control: { owner: 'agent' } });
+        }
+        return json({ error: 'unexpected' }, 404);
+      },
+    });
+    let closed = false;
+    await act(async () => root.render(<StrictMode>
+      <BrowserPanel docked sessionId="ses_fixture" width={540} onClose={() => { closed = true; }} />
+    </StrictMode>));
+    await act(async () => new Promise(resolve => setTimeout(resolve, 15)));
+
+    assert.ok(document.querySelector('aside.browser-dock'), 'expected docked aside');
+    assert.equal(document.querySelector('dialog.browser-preview'), null);
+    assert.equal(frame(), null, 'no iframe before port selected');
+    const portPill = [...document.querySelectorAll<HTMLButtonElement>('.browser-port-pill')].find(el => el.textContent?.includes(':8000'));
+    assert.ok(portPill, 'expected discovered :8000 pill');
+    await act(async () => portPill!.click());
+    await act(async () => new Promise(resolve => setTimeout(resolve, 15)));
+
+    assert.deepEqual(targetCalls, [{ port: 8000, path: '/' }]);
+    assert.equal(frame()?.getAttribute('src'), 'https://preview.example.ts.net:8448/');
+    const externalLink = document.querySelector<HTMLAnchorElement>('.browser-preview-source a');
+    assert.equal(externalLink?.href, 'https://preview.example.ts.net:8448/');
+
+    // Disconnect cleanly returns to empty state.
+    const disconnectBtn = [...document.querySelectorAll<HTMLButtonElement>('.browser-source-btn')].find(el => el.textContent?.includes('断开'));
+    assert.ok(disconnectBtn, 'expected disconnect button');
+    await act(async () => disconnectBtn!.click());
+    await act(async () => new Promise(resolve => setTimeout(resolve, 15)));
+    assert.deepEqual(targetCalls.at(-1), { port: 0, path: '/' });
+    assert.equal(frame(), null);
+
+    await click('关闭预览');
+    assert.equal(closed, true);
+  });
+
+  await test('resolveWorkspaceFileHref and Markdown links trigger preview and download actions', async () => {
+    assert.equal(resolveWorkspaceFileHref('index.html', '/home/u/ws'), 'index.html');
+    assert.equal(resolveWorkspaceFileHref('./dist/report.html#top', '/home/u/ws'), 'dist/report.html');
+    assert.equal(resolveWorkspaceFileHref('file:///workspace/out/page.html', '/home/u/ws'), 'out/page.html');
+    assert.equal(resolveWorkspaceFileHref('file:///home/u/ws/sub/a.svg', '/home/u/ws'), 'sub/a.svg');
+    assert.equal(resolveWorkspaceFileHref('../secret.txt', '/home/u/ws'), undefined);
+    assert.equal(resolveWorkspaceFileHref('/v1/runs', '/home/u/ws'), undefined);
+    assert.equal(resolveWorkspaceFileHref('https://example.com', '/home/u/ws'), undefined);
+
+    const openedFiles: string[] = [];
+    const downloadedFiles: string[] = [];
+    const openedUrls: string[] = [];
+    await act(async () => root.render(<StrictMode>
+      <WorkspaceLinkContext.Provider value={{
+        workspace: '/home/u/ws',
+        openFile: p => openedFiles.push(p),
+        downloadFile: p => downloadedFiles.push(p),
+        openUrl: u => openedUrls.push(u),
+      }}>
+        <Markdown text="查看 [index.html](index.html) 或访问 http://localhost:8000/index.html 与 [官网](https://example.com/docs)" />
+      </WorkspaceLinkContext.Provider>
+    </StrictMode>));
+
+    const openFileBtn = document.querySelector<HTMLButtonElement>('.reply-file-open')!;
+    const dlFileBtn = document.querySelector<HTMLButtonElement>('.reply-file-dl')!;
+    const localUrlLink = document.querySelector<HTMLAnchorElement>('a.reply-local-url')!;
+    const extPreviewBtn = document.querySelector<HTMLButtonElement>('button[aria-label="在内置浏览器中打开"]')!;
+    assert.ok(openFileBtn && dlFileBtn && localUrlLink && extPreviewBtn);
+
+    await act(async () => openFileBtn.click());
+    await act(async () => dlFileBtn.click());
+    await act(async () => localUrlLink.click());
+    await act(async () => extPreviewBtn.click());
+
+    assert.deepEqual(openedFiles, ['index.html']);
+    assert.deepEqual(downloadedFiles, ['index.html']);
+    assert.deepEqual(openedUrls, ['http://localhost:8000/index.html', 'https://example.com/docs']);
+  });
+
+  await test('docked BrowserPanel files tab browses workspace, previews HTML live, toggles source, and creates folder', async () => {
+    const createdDirs: string[] = [];
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/v1/preview/ports')) {
+          return json({ enabled: true, public_url: 'https://preview.example.ts.net:8448', active_port: 0, active_path: '/', listening_ports: [] });
+        }
+        if (url.includes('/v1/workspace-files/tree')) {
+          return json({
+            workspace: '/home/u/ws',
+            path: '',
+            has_parent: false,
+            entries: [
+              { name: 'docs', path: 'docs', is_dir: true, size: 0, mod_time: '2026-12-04T00:00:00Z', kind: 'dir' },
+              { name: 'index.html', path: 'index.html', is_dir: false, size: 128, mod_time: '2026-12-04T00:00:00Z', mime_type: 'text/html', kind: 'html' },
+            ],
+          });
+        }
+        if (url.includes('/v1/workspace-files/content')) {
+          return json({
+            workspace: '/home/u/ws',
+            path: 'index.html',
+            name: 'index.html',
+            size: 128,
+            mod_time: '2026-12-04T00:00:00Z',
+            mime_type: 'text/html; charset=utf-8',
+            kind: 'html',
+            content: '<h1>Pelican Preview</h1>',
+            preview_url: 'https://preview.example.ts.net:8448/__ch_workspace/tok123/index.html',
+          });
+        }
+        if (url.endsWith('/v1/workspace-files/mkdir')) {
+          createdDirs.push(JSON.parse(String(init?.body)).path);
+          return json({ name: 'assets', path: 'assets', is_dir: true, size: 0, mod_time: '2026-12-04T00:00:00Z', kind: 'dir' });
+        }
+        if (url.endsWith('/browser')) {
+          return json({ enabled: true, available: true, active: false, ready: false, control: { owner: 'agent' } });
+        }
+        return json({ error: 'unexpected' }, 404);
+      },
+    });
+
+    await act(async () => root.render(<StrictMode>
+      <BrowserPanel docked sessionId="ses_fixture" intent={{ id: 1, tab: 'files' }} onClose={() => undefined} />
+    </StrictMode>));
+    await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+
+    assert.ok(document.querySelector('.ws-files-shell'), 'expected files panel');
+    const htmlRow = [...document.querySelectorAll<HTMLButtonElement>('.ws-file-main')].find(el => el.textContent?.includes('index.html'));
+    assert.ok(htmlRow, 'expected index.html row');
+
+    // Create folder first.
+    await click('新建文件夹');
+    const dirInput = document.querySelector<HTMLInputElement>('input[aria-label="新文件夹名称"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(dirInput, 'assets');
+      dirInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { dirInput.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
+    assert.deepEqual(createdDirs, ['assets']);
+
+    // Open index.html -> isolated iframe preview -> toggle to source view.
+    await act(async () => htmlRow!.click());
+    await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+    assert.equal(frame()?.getAttribute('src'), 'https://preview.example.ts.net:8448/__ch_workspace/tok123/index.html');
+
+    const sourceRadio = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(el => el.textContent === '源码');
+    assert.ok(sourceRadio, 'expected source toggle');
+    await act(async () => sourceRadio!.click());
+    await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
+    assert.equal(frame(), null);
+    assert.match(document.querySelector('.ws-code-pre')?.textContent || '', /<h1>Pelican Preview<\/h1>/);
+  });
+
+  await test('TerminalEmulator parses ANSI colors, cursor ops, alt screen, and encodes control keys', () => {
+    const emu = new TerminalEmulator(40, 10);
+    emu.write('\x1b]0;dev-shell\x07\x1b[1;32mhello\x1b[0m world\r\nfoo\b\bbar');
+    const snap = emu.snapshot();
+    assert.equal(snap.title, 'dev-shell');
+    assert.equal(snap.lines[0].spans[0].text, 'hello');
+    assert.equal(snap.lines[0].spans[0].style.bold, true);
+    assert.equal(snap.lines[0].spans[0].style.fg, 'ansi-2');
+    assert.equal(snap.lines[1].spans.map(s => s.text).join('').trim(), 'fbar');
+
+    // Alternate screen preserves main buffer on exit.
+    emu.write('\x1b[?1049hALT SCREEN\x1b[?1049l');
+    assert.equal(emu.snapshot().lines[0].spans[0].text, 'hello');
+
+    assert.equal(encodeTerminalKey({ key: 'c', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false }), '\x03');
+    assert.equal(encodeTerminalKey({ key: 'ArrowUp', ctrlKey: false, altKey: false, metaKey: false, shiftKey: false }), '\x1b[A');
+    assert.equal(encodeTerminalKey({ key: 'ArrowUp', ctrlKey: false, altKey: false, metaKey: false, shiftKey: false }, { appCursor: true }), '\x1bOA');
+    assert.equal(encodeTerminalKey({ key: 'Enter', ctrlKey: false, altKey: false, metaKey: false, shiftKey: false }), '\r');
+  });
+
+  await test('docked BrowserPanel terminal tab attaches, streams output, and sends input', async () => {
+    const sentInputs: string[] = [];
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/v1/preview/ports')) {
+          return json({ enabled: true, public_url: 'https://preview.example.ts.net:8448', active_port: 0, active_path: '/', listening_ports: [] });
+        }
+        if (url.endsWith('/v1/terminal/sessions')) {
+          return json({ id: 'term_1', workspace: '/home/u/ws', shell: 'bash', cols: 80, rows: 24, running: true, exit_code: 0 });
+        }
+        if (url.endsWith('/v1/terminal/sessions/term_1/stream')) {
+          const b64 = Buffer.from('ubuntu@ws:~$ echo hi\r\nhi\r\n').toString('base64');
+          const sse = `event: terminal.snapshot\ndata: {"data":"${b64}","running":true,"exit_code":0}\n\n`;
+          return new Response(new ReadableStream({
+            start(controller) { controller.enqueue(new TextEncoder().encode(sse)); },
+          }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        if (url.endsWith('/v1/terminal/sessions/term_1/input')) {
+          sentInputs.push(JSON.parse(String(init?.body)).data);
+          return new Response(null, { status: 204 });
+        }
+        if (url.endsWith('/v1/terminal/sessions/term_1/resize')) {
+          return json({ id: 'term_1', workspace: '/home/u/ws', shell: 'bash', cols: 80, rows: 24, running: true, exit_code: 0 });
+        }
+        if (url.endsWith('/browser')) {
+          return json({ enabled: true, available: true, active: false, ready: false, control: { owner: 'agent' } });
+        }
+        return json({ error: 'unexpected' }, 404);
+      },
+    });
+
+    await act(async () => root.render(<StrictMode>
+      <BrowserPanel docked sessionId="ses_fixture" intent={{ id: 2, tab: 'terminal' }} onClose={() => undefined} />
+    </StrictMode>));
+    await act(async () => new Promise(resolve => setTimeout(resolve, 30)));
+
+    assert.ok(document.querySelector('.ws-term-shell'), 'expected terminal panel');
+    assert.match(document.querySelector('.ws-term-screen')?.textContent || '', /ubuntu@ws:~\$ echo hi/);
+
+    const ctrlCBtn = [...document.querySelectorAll<HTMLButtonElement>('.ws-term-actions button')].find(el => el.textContent?.includes('Ctrl+C'));
+    assert.ok(ctrlCBtn, 'expected Ctrl+C button');
+    await act(async () => ctrlCBtn!.click());
+    await act(async () => new Promise(resolve => setTimeout(resolve, 15)));
+    assert.deepEqual(sentInputs, ['\x03']);
   });
 } finally {
   await act(async () => root.unmount());

@@ -28,6 +28,7 @@ type Budget struct {
 	UsedCachedInputTokens        int64 `json:"used_cached_input_tokens"`
 	UsedCacheCreationInputTokens int64 `json:"used_cache_creation_input_tokens"`
 	UsedReasoningTokens          int64 `json:"used_reasoning_tokens"`
+	UsedModelLatencyMS           int64 `json:"used_model_latency_ms,omitempty"`
 	CacheReported                bool  `json:"cache_reported"`
 	ReasoningReported            bool  `json:"reasoning_reported"`
 	// MaxCostUSD limits the estimated cost from configured model prices.
@@ -45,6 +46,7 @@ type UsageCharge struct {
 	CachedInputTokens        int
 	CacheCreationInputTokens int
 	ReasoningTokens          int
+	LatencyMS                int64
 	CacheReported            bool
 	ReasoningReported        bool
 	CostUSD                  float64
@@ -170,6 +172,7 @@ func (b Budget) AddUsage(u UsageCharge) Budget {
 	b.UsedCachedInputTokens += int64(max(u.CachedInputTokens, 0))
 	b.UsedCacheCreationInputTokens += int64(max(u.CacheCreationInputTokens, 0))
 	b.UsedReasoningTokens += int64(max(u.ReasoningTokens, 0))
+	b.UsedModelLatencyMS += max(u.LatencyMS, 0)
 	b.CacheReported = b.CacheReported || u.CacheReported
 	b.ReasoningReported = b.ReasoningReported || u.ReasoningReported
 	if u.CostKnown {

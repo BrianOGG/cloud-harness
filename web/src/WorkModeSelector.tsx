@@ -26,7 +26,7 @@ export function WorkModeSelector({ value, onChange, disabled, planDisabledReason
     const rect = trigger.current?.getBoundingClientRect();
     if (!rect) return;
     const width = Math.min(280, window.innerWidth - 16);
-    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
     const below = window.innerHeight - rect.bottom - 8;
     const above = below < 210 && rect.top > below;
     setPosition(above
@@ -92,17 +92,15 @@ export function WorkModeSelector({ value, onChange, disabled, planDisabledReason
         className="workspace-menu-item work-mode-item" onClick={() => choose(mode.value)}>
         <Icon name={mode.icon} size={16} />
         <span className="workspace-menu-text"><span className="workspace-menu-name">{mode.label}</span><span className="workspace-menu-path">{blocked ? planDisabledReason : mode.hint}</span></span>
-        <span className="workspace-menu-check">{value === mode.value && <Icon name="check" size={17} />}</span>
+        <span className="workspace-menu-check">{value === mode.value && <Icon name="check" size={16} />}</span>
       </button>;
     })}
   </div>, document.body);
 
   return <>
-    <button ref={trigger} type="button" className="workspace-chip work-mode-chip" disabled={disabled} aria-haspopup="menu" aria-expanded={open}
-      aria-label={`工作模式：${current.label}`} title={`工作模式：${current.label}`} onClick={() => open ? close(true) : setOpen(true)}>
+    <button ref={trigger} type="button" className="composer-icon-btn work-mode-chip" data-mode={value} disabled={disabled} aria-haspopup="menu" aria-expanded={open}
+      aria-label={`工作模式：${current.label}`} title={`工作模式：${current.label} · ${current.hint}`} onClick={() => open ? close(true) : setOpen(true)}>
       <Icon name={current.icon} size={16} />
-      <span className="workspace-chip-name work-mode-label">{current.label}</span>
-      <Icon name="down" size={14} />
     </button>
     {menu}
   </>;

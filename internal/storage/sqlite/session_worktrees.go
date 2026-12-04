@@ -67,9 +67,9 @@ func (db *DB) SetSessionWorktreeTest(ctx context.Context, id, result string) err
 func (db *DB) GetSession(ctx context.Context, id string) (storage.Session, error) {
 	var s storage.Session
 	var created, updated string
-	var workspacePath, base, branch, path, state, result sql.NullString
-	err := db.sql.QueryRowContext(ctx, `SELECT s.id,s.created_at,s.updated_at,s.workspace_path,w.base_sha,w.branch,w.path,w.state,w.test_result
-		FROM sessions s LEFT JOIN session_worktrees w ON w.session_id = s.id WHERE s.id = ?`, id).Scan(&s.ID, &created, &updated, &workspacePath, &base, &branch, &path, &state, &result)
+	var workspacePath, archivedAt, base, branch, path, state, result sql.NullString
+	err := db.sql.QueryRowContext(ctx, `SELECT s.id,s.created_at,s.updated_at,s.workspace_path,s.archived_at,w.base_sha,w.branch,w.path,w.state,w.test_result
+		FROM sessions s LEFT JOIN session_worktrees w ON w.session_id = s.id WHERE s.id = ?`, id).Scan(&s.ID, &created, &updated, &workspacePath, &archivedAt, &base, &branch, &path, &state, &result)
 	if err != nil {
 		return s, mapErr(err, id)
 	}
@@ -78,6 +78,11 @@ func (db *DB) GetSession(ctx context.Context, id string) (storage.Session, error
 	}
 	s.CreatedAt, _ = parseTime(created)
 	s.UpdatedAt, _ = parseTime(updated)
+	if archivedAt.Valid && archivedAt.String != "" {
+		if t, parseErr := parseTime(archivedAt.String); parseErr == nil {
+			s.ArchivedAt = &t
+		}
+	}
 	if path.Valid {
 		s.Worktree = &storage.SessionWorktree{BaseSHA: base.String, Branch: branch.String, Path: path.String, State: state.String, TestResult: result.String}
 	}

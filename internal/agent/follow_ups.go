@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	contextpkg "github.com/BrianOGG/cloud-harness/internal/context"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/hooks"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
@@ -42,7 +43,11 @@ func (m *Manager) applySteering(ctx context.Context, run storage.Run, lease int6
 		}
 		var next []provider.Message
 		committed, err := m.Store.ConsumeSteering(ctx, run, m.owner(), lease, m.now(), *item, rejection, func() ([]byte, error) {
-			next = append(slices.Clone(*messages), provider.Message{Role: "user", Content: item.Content})
+			next = append(slices.Clone(*messages), provider.Message{
+				Role:    "user",
+				Content: item.Content,
+				TimeTag: contextpkg.FormatMessageTimeTag(m.now(), run.CreatedAt),
+			})
 			return marshalCheckpoint(next, nil, "", st)
 		})
 		if err != nil {

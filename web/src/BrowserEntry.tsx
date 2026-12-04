@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type CompositionEvent as ReactCompositionEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { ExternalLink, Globe } from 'lucide-react';
-import { ApiError, api, fetchWithToken, type BrowserControlState, type BrowserStatus } from './api';
+import { ExternalLink, Globe, Monitor, PanelRight, Plug, RefreshCw, Unplug } from 'lucide-react';
+import { ApiError, api, fetchWithToken, type BrowserControlState, type BrowserStatus, type PreviewStatus } from './api';
 import {
+  extractLocalPortTarget,
   isIMEProcessKey,
   isPasteShortcut,
   isPrintableTextKey,
@@ -9,33 +10,116 @@ import {
   modifierBits,
   mouseButtonName,
   normalizeWheelDelta,
+  parseBrowserAddress,
+  parsePortTarget,
   type BrowserInputEvent,
+  type LocalPortTarget,
   type ViewportPoint,
 } from './browserInput';
 import { EventStreamDecoder } from './sse';
 import { Icon } from './Icon';
+import { WorkspaceFilesPanel } from './WorkspaceFilesPanel';
+import { WorkspaceTerminalPanel } from './WorkspaceTerminalPanel';
+import { SegmentedControl } from './components/ui/segmented-control';
+import { Skeleton } from './components/ui/skeleton';
+import { useToast } from './components/ui/toastContext';
 
-function parseAddress(value: string): URL | undefined {
-  let address = value.trim();
-  if (/[\s\\]/u.test(address)) return;
-  if (/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(address)) address = 'http://' + address;
-  if (!/^https?:\/\/[^/]/i.test(address)) return;
-  try {
-    const url = new URL(address);
-    if (url.hostname && !url.username && !url.password) return url;
-  } catch { /* Report invalid input in the form. */ }
+export type DockTab = 'files' | 'port' | 'agent' | 'terminal';
+
+export interface DockIntent {
+  id: number;
+  tab: DockTab;
+  filePath?: string;
+  portTarget?: LocalPortTarget;
+  browserUrl?: string;
 }
 
-export function BrowserEntry({ sessionId }: { sessionId?: string }) {
-  const [open, setOpen] = useState(false);
-  const opener = useRef<HTMLButtonElement>(null);
+export interface BrowserEntryProps {
+  sessionId?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  active?: boolean;
+  buttonRef?: RefObject<HTMLButtonElement | null>;
+}
+
+export interface BrowserPanelProps {
+  sessionId?: string;
+  docked?: boolean;
+  width?: number;
+  resizing?: boolean;
+  onResizeStart?: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  onResizeReset?: () => void;
+  opener?: RefObject<HTMLButtonElement | null>;
+  onClose: () => void;
+  onActivityChange?: (active: boolean) => void;
+  intent?: DockIntent;
+  onTabChange?: (tab: DockTab) => void;
+}
+
+const MODAL_MODE_OPTIONS = [
+  { value: 'port', label: '端口预览' },
+  { value: 'agent', label: 'Agent 浏览器' },
+] as const;
+
+const DOCK_ALL_OPTIONS = [
+  { value: 'files', label: '文件' },
+  { value: 'port', label: '端口' },
+  { value: 'agent', label: '浏览器' },
+  { value: 'terminal', label: '终端' },
+] as const;
+
+const DOCK_NO_PORT_OPTIONS = [
+  { value: 'files', label: '文件' },
+  { value: 'agent', label: '浏览器' },
+  { value: 'terminal', label: '终端' },
+] as const;
+
+const COMMON_DEV_PORTS = new Set([3000, 3001, 4173, 4321, 5000, 5173, 5174, 8000, 8080, 8081, 8888, 9000]);
+
+function orderListeningPorts<T extends { port: number }>(ports: T[], activePort: number): T[] {
+  return [...ports].sort((a, b) => {
+    if (a.port === activePort && b.port !== activePort) return -1;
+    if (b.port === activePort && a.port !== activePort) return 1;
+    const aCommon = COMMON_DEV_PORTS.has(a.port);
+    const bCommon = COMMON_DEV_PORTS.has(b.port);
+    if (aCommon !== bCommon) return aCommon ? -1 : 1;
+    return a.port - b.port;
+  });
+}
+
+function formatPortInput(port: number, path?: string): string {
+  const cleanPath = path && path !== '/' ? path : '';
+  return `${port}${cleanPath}`;
+}
+
+export function BrowserEntry({ sessionId, open: controlledOpen, onOpenChange, active, buttonRef }: BrowserEntryProps) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const localOpener = useRef<HTMLButtonElement>(null);
+  const opener = buttonRef ?? localOpener;
+  const controlled = onOpenChange !== undefined;
+  const isOpen = controlled ? Boolean(controlledOpen) : uncontrolledOpen;
   return <>
-    <button ref={opener} type="button" className="icon-button" aria-label="内置浏览器" title="内置浏览器" onClick={() => {
-      const native = window.webkit?.messageHandlers?.workspaceBrowser;
-      if (native) native.postMessage('open');
-      else setOpen(true);
-    }}><Globe size={14} strokeWidth={1.75} aria-hidden="true" /></button>
-    {open && <BrowserPreview sessionId={sessionId} opener={opener} close={() => setOpen(false)} />}
+    <button
+      ref={opener}
+      type="button"
+      className="icon-button browser-entry-btn"
+      aria-label="内置浏览器"
+      aria-pressed={controlled ? isOpen : undefined}
+      data-open={isOpen || undefined}
+      title={controlled ? (isOpen ? '收起右侧边栏' : '展开右侧边栏（文件 / 端口 / 浏览器 / 终端）') : '内置浏览器'}
+      onClick={() => {
+        const native = window.webkit?.messageHandlers?.workspaceBrowser;
+        if (native) native.postMessage('open');
+        else if (controlled) onOpenChange(!isOpen);
+        else setUncontrolledOpen(true);
+      }}
+    >
+      {controlled
+        ? <PanelRight size={16} strokeWidth={1.75} aria-hidden="true" />
+        : <Globe size={14} strokeWidth={1.75} aria-hidden="true" />}
+      {active && <span className="browser-entry-dot" aria-hidden="true" />}
+    </button>
+    {!controlled && isOpen && <BrowserPanel sessionId={sessionId} opener={opener} onClose={() => setUncontrolledOpen(false)} />}
   </>;
 }
 
@@ -133,12 +217,47 @@ async function streamFrames(id: string, signal: AbortSignal, show: (frame: LiveF
   }
 }
 
-function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; opener: RefObject<HTMLButtonElement | null>; close: () => void }) {
+export function BrowserPanel({
+  sessionId,
+  docked = false,
+  width,
+  resizing = false,
+  onResizeStart,
+  onResizeReset,
+  opener,
+  onClose,
+  onActivityChange,
+  intent,
+  onTabChange,
+}: BrowserPanelProps) {
+  const toast = useToast();
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const portField = useRef<HTMLInputElement>(null);
   const frameBox = useRef<HTMLDivElement>(null);
   const frameImage = useRef<HTMLImageElement>(null);
   const inputCapture = useRef<HTMLTextAreaElement>(null);
+
+  const [mode, setMode] = useState<DockTab>(() => (docked && intent ? intent.tab : 'agent'));
+  const userPickedMode = useRef(Boolean(docked && intent));
+  const [requestedFile, setRequestedFile] = useState<{ path: string; nonce: number }>(() => (
+    intent?.filePath ? { path: intent.filePath, nonce: intent.id } : { path: '', nonce: 0 }
+  ));
+  const pendingIntentRef = useRef<DockIntent | undefined>(intent);
+  const handledIntentId = useRef(0);
+
+  // Port-forwarding preview state
+  const [previewStatus, setPreviewStatus] = useState<PreviewStatus>();
+  const [previewChecked, setPreviewChecked] = useState(false);
+  const [terminalRunning, setTerminalRunning] = useState(false);
+  const [portInput, setPortInput] = useState('');
+  const [portBusy, setPortBusy] = useState(false);
+  const [portScanning, setPortScanning] = useState(false);
+  const [portError, setPortError] = useState('');
+  const [lastPortTarget, setLastPortTarget] = useState<LocalPortTarget>();
+  const [iframeReload, setIframeReload] = useState(0);
+
+  // Agent CDP browser state
   const [address, setAddress] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [index, setIndex] = useState(-1);
@@ -158,25 +277,48 @@ function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; open
   const draggingPointer = useRef<number | undefined>(undefined);
   const canDriveRef = useRef(false);
   const wheelHandler = useRef<((event: WheelEvent) => void) | undefined>(undefined);
+
+  const portPreviewEnabled = Boolean(previewStatus?.enabled);
+  const activeMode: DockTab = mode === 'files'
+    ? (docked ? 'files' : 'agent')
+    : mode === 'terminal'
+      ? (docked ? 'terminal' : 'agent')
+      : (mode === 'port' ? (portPreviewEnabled ? 'port' : 'agent') : 'agent');
   const current = history[index];
   const livePage = hasLivePage(status);
   const controlOwner = status?.control?.owner === 'user' ? 'user' : 'agent';
   const userControls = controlOwner === 'user';
-  const canDrive = userControls && holdingControl;
+  const canDrive = activeMode === 'agent' && userControls && holdingControl;
   const controlReady = Boolean(sessionId && livePage && status?.ready);
   const shownURL = current || realPageURL(status);
+  const shownLocalTarget = extractLocalPortTarget(shownURL);
+  const livePageRef = useRef(livePage);
 
   useEffect(() => {
     canDriveRef.current = canDrive;
   }, [canDrive]);
 
+  useEffect(() => {
+    livePageRef.current = livePage;
+  }, [livePage]);
+
+  useEffect(() => {
+    onActivityChange?.(Boolean(livePage || terminalRunning || (previewStatus?.enabled && previewStatus.active_port > 0)));
+  }, [livePage, onActivityChange, previewStatus?.active_port, previewStatus?.enabled, terminalRunning]);
+
+  useEffect(() => {
+    onTabChange?.(activeMode);
+  }, [activeMode, onTabChange]);
+
   useLayoutEffect(() => {
-    const element = dialog.current!;
-    const returnTarget = opener.current;
+    if (docked) return;
+    const element = dialog.current;
+    if (!element) return;
+    const returnTarget = opener?.current;
     element.showModal();
     field.current?.focus();
     return () => { element.close(); returnTarget?.focus(); };
-  }, [opener]);
+  }, [docked, opener]);
 
   useLayoutEffect(() => {
     const measure = () => setBox(readFrameBox(frameBox.current));
@@ -191,7 +333,38 @@ function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; open
       observer?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, []);
+  }, [activeMode]);
+
+  const refreshPreviewPorts = useCallback(async (manual = false) => {
+    if (manual) setPortScanning(true);
+    try {
+      const next = await api.previewPorts(sessionId);
+      setPreviewStatus(next);
+      if (next.enabled) {
+        if (next.active_port > 0) {
+          const formatted = formatPortInput(next.active_port, next.active_path);
+          setPortInput(prev => document.activeElement === portField.current && prev ? prev : formatted);
+        }
+        if (!userPickedMode.current) {
+          if (next.active_port > 0) setMode('port');
+          else if (docked && !livePageRef.current) setMode('port');
+        }
+      }
+    } catch {
+      // Preview proxy endpoint is optional (disabled or unavailable in older/mock hosts).
+    } finally {
+      setPreviewChecked(true);
+      if (manual) setPortScanning(false);
+    }
+  }, [docked, sessionId]);
+
+  useEffect(() => {
+    void refreshPreviewPorts(false);
+    const timer = window.setInterval(() => {
+      if (activeMode === 'port' || docked) void refreshPreviewPorts(false);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [activeMode, docked, refreshPreviewPorts]);
 
   useEffect(() => {
     if (!sessionId) {
@@ -216,15 +389,15 @@ function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; open
       }
     }
     void poll();
-    const timer = window.setInterval(() => void poll(), 1500);
+    const timer = window.setInterval(() => void poll(), activeMode === 'agent' ? 1500 : 5000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [sessionId]);
+  }, [sessionId, activeMode]);
 
   useEffect(() => {
-    if (!sessionId || !livePage) {
+    if (activeMode !== 'agent' || !sessionId || !livePage) {
       setFrame(undefined);
       return;
     }
@@ -244,9 +417,9 @@ function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; open
       controller.abort();
       setFrame(undefined);
     };
-  }, [sessionId, livePage]);
+  }, [activeMode, sessionId, livePage]);
 
-    const mergeControlState = useCallback((next: BrowserControlState) => {
+  const mergeControlState = useCallback((next: BrowserControlState) => {
     setStatus(previous => previous ? {
       ...previous,
       control: { owner: next.owner, expires_at: next.expires_at },
@@ -491,9 +664,53 @@ function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; open
     const listener = (event: WheelEvent) => wheelHandler.current?.(event);
     element.addEventListener('wheel', listener, { passive: false });
     return () => element.removeEventListener('wheel', listener);
-  }, []);
+  }, [activeMode]);
 
-  async function navigate(next: number, url: string) {
+  const connectPort = useCallback(async (target: LocalPortTarget) => {
+    setPortBusy(true);
+    setPortError('');
+    setLastPortTarget(target);
+    setPortInput(formatPortInput(target.port, target.path));
+    try {
+      const next = await api.previewSetTarget(target.port, target.path, sessionId);
+      setPreviewStatus(next);
+      setIframeReload(n => n + 1);
+      userPickedMode.current = true;
+      setMode('port');
+      toast.show(`已映射到 127.0.0.1:${target.port}`);
+    } catch (reason) {
+      setPortError(reason instanceof Error ? reason.message : '无法连接到该本地端口。');
+    } finally {
+      setPortBusy(false);
+    }
+  }, [sessionId, toast]);
+
+  async function disconnectPort() {
+    setPortBusy(true);
+    setPortError('');
+    try {
+      const next = await api.previewSetTarget(0, '/', sessionId);
+      setPreviewStatus(next);
+      toast.show('已断开端口预览');
+    } catch (reason) {
+      setPortError(reason instanceof Error ? reason.message : '断开端口预览失败。');
+    } finally {
+      setPortBusy(false);
+    }
+  }
+
+  function submitPort(event: FormEvent) {
+    event.preventDefault();
+    const target = parsePortTarget(portInput);
+    if (!target) {
+      setPortError('请输入本地端口号或 localhost 地址，例如 8000 或 http://localhost:5173/app');
+      portField.current?.focus();
+      return;
+    }
+    void connectPort(target);
+  }
+
+  const navigate = useCallback(async (next: number, url: string) => {
     if (!sessionId) return;
     setIndex(next);
     setAddress(url);
@@ -514,11 +731,68 @@ function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; open
       setNotice('');
       setError(reason instanceof Error ? reason.message : '网页打开失败。');
     }
-  }
+  }, [sessionId]);
+
+  // Apply external dock intents (e.g. clicking a file link, localhost URL, or topbar tab button).
+  useEffect(() => {
+    if (!intent || !docked) return;
+    pendingIntentRef.current = intent;
+    if (intent.id === handledIntentId.current) return;
+    if (intent.tab === 'port' && !previewChecked) {
+      // Wait for /v1/preview/ports probe so we know whether port-forwarding is enabled.
+      return;
+    }
+    handledIntentId.current = intent.id;
+    userPickedMode.current = true;
+    if (intent.tab === 'files') {
+      setMode('files');
+      if (intent.filePath) {
+        setRequestedFile({ path: intent.filePath, nonce: intent.id });
+      }
+      return;
+    }
+    if (intent.tab === 'terminal') {
+      setMode('terminal');
+      return;
+    }
+    if (intent.tab === 'port') {
+      if (portPreviewEnabled) {
+        setMode('port');
+        if (intent.portTarget) {
+          void connectPort(intent.portTarget);
+        }
+        return;
+      }
+      // Fallback to Agent browser when port-forwarding gateway is unavailable.
+      setMode('agent');
+      if (intent.browserUrl) {
+        setAddress(intent.browserUrl);
+        if (sessionId) {
+          setHistory(prev => {
+            const nextList = [...prev, intent.browserUrl!];
+            void navigate(nextList.length - 1, intent.browserUrl!);
+            return nextList;
+          });
+        }
+      }
+      return;
+    }
+    setMode('agent');
+    if (intent.browserUrl) {
+      setAddress(intent.browserUrl);
+      if (sessionId) {
+        setHistory(prev => {
+          const nextList = [...prev, intent.browserUrl!];
+          void navigate(nextList.length - 1, intent.browserUrl!);
+          return nextList;
+        });
+      }
+    }
+  }, [connectPort, docked, intent, navigate, portPreviewEnabled, previewChecked, sessionId]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const url = parseAddress(address);
+    const url = parseBrowserAddress(address);
     if (!url) {
       setError('请输入 HTTP 或 HTTPS 网址，地址中不能包含用户名或密码。');
       field.current?.focus();
@@ -569,14 +843,155 @@ function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; open
 
   const emptyMessage = notice || browserStatusMessage(status) || '等待浏览器画面。';
   const waitingForFrame = livePage && !frame;
+  const activePort = previewStatus?.active_port || 0;
+  const activePortPath = previewStatus?.active_path || '/';
+  const previewURL = previewStatus?.preview_url || '';
+  const listeningPorts = orderListeningPorts(previewStatus?.listening_ports || [], activePort);
 
-  return <dialog ref={dialog} className="browser-preview" aria-labelledby="browser-preview-title"
-    onCancel={event => { event.preventDefault(); close(); }}>
-    <div className="browser-preview-body">
-      <div className="browser-preview-heading">
-        <h2 id="browser-preview-title">会话浏览器</h2>
-        <button type="button" className="icon-button" aria-label="关闭预览" title="关闭预览" onClick={close}><Icon name="close" /></button>
+  const externalAgentHref = shownLocalTarget && previewStatus?.enabled && previewStatus.public_url && previewStatus.active_port === shownLocalTarget.port
+    ? `${previewStatus.public_url}${shownLocalTarget.path}`
+    : shownURL;
+
+  const modeOptions = docked
+    ? (portPreviewEnabled ? DOCK_ALL_OPTIONS : DOCK_NO_PORT_OPTIONS)
+    : (portPreviewEnabled ? MODAL_MODE_OPTIONS : null);
+  const panelHeading = docked ? '预览' : (portPreviewEnabled ? '实时预览' : '会话浏览器');
+
+  const content = <div className="browser-preview-body">
+    <div className="browser-preview-heading">
+      <h2 id="browser-preview-title">{panelHeading}</h2>
+      <div className="browser-preview-heading-actions">
+        {modeOptions && <SegmentedControl
+          label="预览模式"
+          value={activeMode}
+          options={modeOptions}
+          onChange={next => {
+            userPickedMode.current = true;
+            setMode(next);
+          }}
+        />}
+        <button type="button" className="icon-button" aria-label="关闭预览" title="关闭预览" onClick={onClose}>
+          <Icon name="close" />
+        </button>
       </div>
+    </div>
+
+    {activeMode === 'files' ? <WorkspaceFilesPanel
+      sessionId={sessionId}
+      requestedPath={requestedFile.path || undefined}
+      requestNonce={requestedFile.nonce}
+      resizing={resizing}
+    /> : activeMode === 'terminal' ? <WorkspaceTerminalPanel
+      sessionId={sessionId}
+      onRunningChange={setTerminalRunning}
+    /> : activeMode === 'port' ? <>
+      <form className="browser-preview-toolbar" onSubmit={submitPort}>
+        <button
+          type="button"
+          className="icon-button"
+          disabled={!activePort || portBusy}
+          aria-label="刷新端口预览"
+          title="刷新端口预览"
+          onClick={() => setIframeReload(n => n + 1)}
+        >
+          <Icon name="refresh" />
+        </button>
+        <input
+          ref={portField}
+          aria-label="本地端口或地址"
+          placeholder="输入端口，如 8000 或 localhost:5173/app"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={portInput}
+          onChange={event => { setPortInput(event.target.value); setPortError(''); }}
+        />
+        <button className="button primary small" type="submit" disabled={portBusy}>
+          {portBusy ? '连接中…' : '预览'}
+        </button>
+      </form>
+
+      <div className="browser-port-bar" aria-label="主机监听端口">
+        <div className="browser-port-pills">
+          {listeningPorts.length > 0 ? listeningPorts.map(item => {
+            const isSelected = activePort === item.port;
+            return <button
+              key={item.port}
+              type="button"
+              className="browser-port-pill"
+              data-active={isSelected || undefined}
+              disabled={portBusy}
+              title={`预览 ${item.address}${item.process ? ` (${item.process})` : ''}`}
+              onClick={() => void connectPort({ port: item.port, path: isSelected ? activePortPath : '/' })}
+            >
+              <span className="browser-port-pill-dot" aria-hidden="true" />
+              <span className="browser-port-pill-num">:{item.port}</span>
+              {item.process && <span className="browser-port-pill-proc">{item.process}</span>}
+            </button>;
+          }) : <span className="browser-port-empty-hint">
+            <Plug size={12} strokeWidth={1.75} aria-hidden="true" />
+            当前工作区未检测到本地服务，可手动输入端口
+          </span>}
+        </div>
+        <button
+          type="button"
+          className="icon-button browser-port-scan-btn"
+          aria-label="扫描本地端口"
+          title="重新扫描本地监听端口"
+          disabled={portScanning}
+          onClick={() => void refreshPreviewPorts(true)}
+        >
+          <RefreshCw size={13} strokeWidth={1.75} className={portScanning ? 'animate-spin' : undefined} aria-hidden="true" />
+        </button>
+      </div>
+
+      {portError && <div className="browser-preview-error-row" role="alert">
+        <span>{portError}</span>
+        {lastPortTarget && <button type="button" className="button small" disabled={portBusy} onClick={() => void connectPort(lastPortTarget)}>重试</button>}
+      </div>}
+
+      {activePort > 0 && previewURL && <div className="browser-preview-source">
+        <span className="browser-port-live-label" title={previewURL}>
+          <span className="browser-port-live-dot" aria-hidden="true" />
+          <bdi>127.0.0.1:{activePort}{activePortPath}</bdi>
+        </span>
+        <div className="browser-preview-source-actions">
+          <button type="button" className="browser-source-btn" disabled={portBusy} onClick={() => void disconnectPort()} title="断开当前端口映射">
+            <Unplug size={13} strokeWidth={1.75} aria-hidden="true" /> 断开
+          </button>
+          <a href={previewURL} target="_blank" rel="noopener noreferrer">
+            新标签页打开 <ExternalLink size={13} strokeWidth={1.75} aria-hidden="true" />
+          </a>
+        </div>
+      </div>}
+
+      <div className="browser-port-viewport" data-resizing={resizing || undefined}>
+        {portBusy ? <div className="browser-port-loading" role="status">
+          <Skeleton className="h-5 w-40" />
+          <Skeleton className="h-44 w-full max-w-[420px] rounded-xl" />
+          <p>正在建立端口映射…</p>
+        </div> : activePort > 0 && previewURL ? <iframe
+          key={`${activePort}:${previewURL}#${iframeReload}`}
+          src={previewURL}
+          title={`本地端口 ${activePort} 实时预览`}
+          className="browser-native-iframe"
+        /> : <div className="browser-port-empty">
+          <Monitor size={24} strokeWidth={1.5} aria-hidden="true" />
+          <h3>本地端口原生预览</h3>
+          <p>直接通过独立端口映射加载主机上的开发服务器，支持 60fps 滚动、热更新和独立新标签页访问。</p>
+          {listeningPorts.length > 0 && <div className="browser-port-empty-actions">
+            {listeningPorts.slice(0, 6).map(item => <button
+              key={item.port}
+              type="button"
+              className="button small"
+              onClick={() => void connectPort({ port: item.port, path: '/' })}
+            >
+              打开 :{item.port}{item.process ? ` · ${item.process}` : ''}
+            </button>)}
+          </div>}
+        </div>}
+      </div>
+    </> : <>
       <form className="browser-preview-toolbar" onSubmit={submit}>
         <button type="button" className="icon-button" disabled={!sessionId || index <= 0} aria-label="上一个预览地址" title="上一个预览地址"
           onClick={() => void navigate(index - 1, history[index - 1])}><Icon name="left" /></button>
@@ -591,7 +1006,19 @@ function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; open
       {error && <p className="browser-preview-error" role="alert">{error}</p>}
       {shownURL && <div className="browser-preview-source">
         <span title={shownURL}>页面来源 <bdi>{new URL(shownURL).origin}</bdi></span>
-        <a href={shownURL} target="_blank" rel="noopener noreferrer">外部打开 <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" /></a>
+        <div className="browser-preview-source-actions">
+          {portPreviewEnabled && shownLocalTarget && <button
+            type="button"
+            className="browser-source-btn accent"
+            disabled={portBusy}
+            onClick={() => void connectPort(shownLocalTarget)}
+          >
+            <Monitor size={13} strokeWidth={1.75} aria-hidden="true" /> 原生预览 (:{shownLocalTarget.port})
+          </button>}
+          <a href={externalAgentHref} target="_blank" rel="noopener noreferrer">
+            外部打开 <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />
+          </a>
+        </div>
       </div>}
       {controlReady && <div className="browser-control" data-owner={controlOwner} role="status">
         <span className="browser-control-owner">{userControls ? '你正在控制' : 'Agent 正在控制'}</span>
@@ -618,6 +1045,31 @@ function BrowserPreview({ sessionId, opener, close }: { sessionId?: string; open
           </div>}
       </div>
       {notice && frame && <p className="browser-preview-note" role="status">{notice}</p>}
-    </div>
+    </>}
+  </div>;
+
+  if (docked) {
+    return <aside
+      className="browser-dock"
+      aria-labelledby="browser-preview-title"
+      style={width ? { width: `${width}px` } : undefined}
+      data-resizing={resizing || undefined}
+    >
+      {onResizeStart && <div
+        className="browser-resize-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整预览侧边栏宽度"
+        title="拖动调整宽度，双击恢复默认"
+        onPointerDown={onResizeStart}
+        onDoubleClick={onResizeReset}
+      />}
+      {content}
+    </aside>;
+  }
+
+  return <dialog ref={dialog} className="browser-preview" aria-labelledby="browser-preview-title"
+    onCancel={event => { event.preventDefault(); onClose(); }}>
+    {content}
   </dialog>;
 }

@@ -30,8 +30,11 @@ type snapshot struct {
 	Reminded           bool                   `json:"reminded,omitempty"`
 	PrefixN            int                    `json:"prefix_n,omitempty"`
 	UserAt             int                    `json:"user_at,omitempty"`
+	RepoMapLoaded      bool                   `json:"repo_map_loaded,omitempty"`
+	RepoMapText        string                 `json:"repo_map_text,omitempty"`
 	WorkspaceSnapshots workspaceSnapshotState `json:"workspace_snapshots,omitempty"`
 	Policy             *security.Policy       `json:"policy,omitempty"`
+	ApprovalReasons    map[string]string      `json:"approval_reasons,omitempty"`
 	MCPSelected        []string               `json:"mcp_selected,omitempty"`
 	PlanMode           bool                   `json:"plan_mode,omitempty"`
 	GoalID             string                 `json:"goal_id,omitempty"`
@@ -92,8 +95,16 @@ func marshalCheckpoint(messages []provider.Message, continuation []domain.Respon
 		snap.Reminded = st.reminded
 		snap.PrefixN = st.prefixN
 		snap.UserAt = st.userAt
+		snap.RepoMapLoaded = st.repoMapLoaded
+		snap.RepoMapText = st.repoMapText
 		snap.WorkspaceSnapshots = st.snapshots
 		snap.Policy = st.policy
+		if len(st.approvalReasons) > 0 {
+			snap.ApprovalReasons = make(map[string]string, len(st.approvalReasons))
+			for k, v := range st.approvalReasons {
+				snap.ApprovalReasons[k] = v
+			}
+		}
 		snap.MCPSelected = st.mcpSelected
 		snap.PlanMode = st.planTools != nil
 		snap.GoalID = st.goalID

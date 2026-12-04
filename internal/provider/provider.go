@@ -17,13 +17,30 @@ type ToolDefinition struct {
 }
 
 // Message is one chat message. ToolCalls and ToolCallID carry direct tool use.
+// TimeTag carries an optional immutable timestamp anchor (e.g. "[2026-12-03 18:45 +08:00]")
+// serialized ahead of non-system text on the wire without mutating Content.
 type Message struct {
-	Role       string            `json:"role"`
-	Content    string            `json:"content"`
-	Images     []Image           `json:"images,omitempty"`
-	ToolCalls  []domain.ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string            `json:"tool_call_id,omitempty"`
-	Ref        string            `json:"ref,omitempty"`
+	Role                 string                `json:"role"`
+	Content              string                `json:"content"`
+	TimeTag              string                `json:"time_tag,omitempty"`
+	Images               []Image               `json:"images,omitempty"`
+	ToolCalls            []domain.ToolCall     `json:"tool_calls,omitempty"`
+	ToolCallID           string                `json:"tool_call_id,omitempty"`
+	Ref                  string                `json:"ref,omitempty"`
+	ContinuationProvider string                `json:"continuation_provider,omitempty"`
+	Continuation         []domain.ResponseItem `json:"continuation,omitempty"`
+}
+
+// WireContent returns the message text sent to a model provider, prepending
+// TimeTag when present on non-system messages.
+func (m Message) WireContent() string {
+	if m.TimeTag == "" || m.Role == "system" {
+		return m.Content
+	}
+	if m.Content == "" {
+		return m.TimeTag
+	}
+	return m.TimeTag + "\n" + m.Content
 }
 
 // Image is an image attached to one user message. Data is transient: checkpoints

@@ -18,6 +18,7 @@ import (
 const modelsDevURL = "https://models.dev/api.json"
 const modelsDevTTL = 24 * time.Hour
 const maxModelsDevBytes = 32 << 20
+const modelsDevCacheVersion = 2
 
 type modelsDevModel struct {
 	ID               string `json:"id"`
@@ -28,7 +29,12 @@ type modelsDevModel struct {
 		Values []string `json:"values"`
 	} `json:"reasoning_options"`
 	Modalities struct{ Input, Output []string } `json:"modalities"`
-	ToolCall   bool                             `json:"tool_call"`
+	Limit      struct {
+		Context int `json:"context"`
+		Input   int `json:"input"`
+		Output  int `json:"output"`
+	} `json:"limit"`
+	ToolCall bool `json:"tool_call"`
 }
 type modelsDevProvider struct {
 	ID     string                    `json:"id"`
@@ -37,8 +43,9 @@ type modelsDevProvider struct {
 }
 type modelsDevDocument map[string]modelsDevProvider
 type modelsDevCache struct {
-	FetchedAt time.Time         `json:"fetched_at"`
-	Providers modelsDevDocument `json:"providers"`
+	SchemaVersion int               `json:"schema_version,omitempty"`
+	FetchedAt     time.Time         `json:"fetched_at"`
+	Providers     modelsDevDocument `json:"providers"`
 }
 type modelsDevEntry struct {
 	provider, api string
@@ -131,7 +138,7 @@ func (c *ModelsDev) Refresh(ctx context.Context) {
 	c.mu.Lock()
 	c.load()
 	now := c.now()
-	if c.cache.Providers != nil && now.Sub(c.cache.FetchedAt) < modelsDevTTL || now.Before(c.retryAfter) {
+	if c.cache.Providers != nil && c.cache.SchemaVersion >= modelsDevCacheVersion && now.Sub(c.cache.FetchedAt) < modelsDevTTL || now.Before(c.retryAfter) {
 		c.mu.Unlock()
 		return
 	}
@@ -163,7 +170,7 @@ func (c *ModelsDev) Refresh(ctx context.Context) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.cache = modelsDevCache{FetchedAt: now, Providers: doc}
+	c.cache = modelsDevCache{SchemaVersion: modelsDevCacheVersion, FetchedAt: now, Providers: doc}
 	c.reindex()
 	if c.directory == "" {
 		return
@@ -251,8 +258,30 @@ func category(m modelsDevModel) string {
 	return "chat"
 }
 
+func pickModelsDevReasoning(found modelsDevModel) (string, []string) {
+	var fallbackType string
+	for _, option := range found.ReasoningOptions {
+		switch option.Type {
+		case "effort":
+			if len(option.Values) > 0 {
+				return "effort", append([]string(nil), option.Values...)
+			}
+			if fallbackType == "" {
+				fallbackType = "effort"
+			}
+		case "toggle":
+			if fallbackType == "" {
+				fallbackType = "toggle"
+			}
+		}
+	}
+	return fallbackType, nil
+}
+
 // Enrich reads the current/stale cache without network I/O. Call Refresh at the
 // settings boundary, never during inference. Supplied IDs are always preserved.
+// Upstream provider-declared specs win over models.dev fallback, and explicit
+// manual overrides are never overwritten.
 func (c *ModelsDev) Enrich(base, protocol string, models []modelconfig.Model) []modelconfig.Model {
 	out := append([]modelconfig.Model{}, models...)
 	if c != nil {
@@ -275,26 +304,67 @@ func (c *ModelsDev) Enrich(base, protocol string, models []modelconfig.Model) []
 		if !ok {
 			continue
 		}
-		if found.Name != "" {
+		if m.DisplayName == "" && found.Name != "" {
+			m.DisplayName = found.Name
+		} else if m.SpecSource == "" && found.Name != "" {
 			m.DisplayName = found.Name
 		}
 		m.Category = category(found)
-		m.Thinking, m.ReasoningType, m.ReasoningValues = "unsupported", "", nil
-		if !found.Reasoning {
+		if m.SpecSource == "manual" {
 			continue
 		}
-		m.Thinking = "supported"
-		for _, option := range found.ReasoningOptions {
-			if option.Type == "toggle" || option.Type == "effort" {
-				m.ReasoningType = option.Type
-				if option.Type == "effort" {
-					m.ReasoningValues = append([]string(nil), option.Values...)
+		hadProvider := m.SpecSource == "provider" || m.SpecSource == "mixed"
+		usedFallback := false
+		if m.ContextWindow == 0 {
+			ctx := found.Limit.Context
+			if ctx <= 0 {
+				ctx = found.Limit.Input
+			}
+			if ctx > 0 && ctx <= modelconfig.MaxTokenLimit {
+				m.ContextWindow = ctx
+				usedFallback = true
+			}
+		}
+		if m.MaxOutputTokens == 0 && found.Limit.Output > 0 && found.Limit.Output <= modelconfig.MaxTokenLimit {
+			m.MaxOutputTokens = found.Limit.Output
+			usedFallback = true
+		}
+		if len(m.InputModalities) == 0 && len(found.Modalities.Input) > 0 {
+			if normalized := modelconfig.NormalizeModalities(found.Modalities.Input); len(normalized) > 0 {
+				m.InputModalities = normalized
+				usedFallback = true
+			}
+		}
+		// Keep explicit provider-supplied reasoning tiers; otherwise apply models.dev.
+		if !(hadProvider && m.ReasoningType != "") {
+			if !found.Reasoning {
+				if !hadProvider || m.Thinking == "" || m.Thinking == "unknown" {
+					m.Thinking, m.ReasoningType, m.ReasoningValues = "unsupported", "", nil
+					usedFallback = true
 				}
-				break // Never union conflicting capability records or option types.
+			} else {
+				m.Thinking = "supported"
+				rt, rv := pickModelsDevReasoning(found)
+				m.ReasoningType, m.ReasoningValues = rt, rv
+				usedFallback = true
+			}
+		}
+		if usedFallback {
+			if hadProvider {
+				m.SpecSource = "mixed"
+			} else {
+				m.SpecSource = "models.dev"
 			}
 		}
 	}
 	return out
+}
+
+func metadataImageInput(metadata map[string]modelconfig.Model, model string) (enabled, known bool) {
+	if m, ok := metadata[model]; ok && len(m.InputModalities) > 0 {
+		return has(m.InputModalities, "image"), true
+	}
+	return false, false
 }
 
 // imageInput reads known input modalities from the local model catalog.

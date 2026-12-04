@@ -90,6 +90,7 @@ func TestPromptAuditBuiltInPromptsNeutral(t *testing.T) {
 		"work summary prefix":    contextpkg.WorkSummaryPrefix,
 		"session summary prefix": contextpkg.SessionSummaryPrefix,
 		"memory":                 (contextpkg.Memory{}).Prompt(),
+		"memory_reflect":         memoryReflectSystemPrompt,
 		"planner":                contextpkg.FormatPlannerPrompt("Find earlier decisions.", nil),
 	}
 	for _, mode := range promptAuditModes {
@@ -227,7 +228,7 @@ func TestPromptAuditToolRegistryNeutral(t *testing.T) {
 	if len(definitions) == 0 {
 		t.Fatal("empty tool catalog")
 	}
-	for _, name := range []string{"read_file", "write_file", "edit_file", "list_dir", "list_files", "grep", "run_command", "git_status", "git_diff", "git_log", "load_skill", "retrieve_history", "retrieve_resource", "delegate_task", "ask_oracle", "update_plan", "execute_program", "poll_tool", "finish_turn", "ask_user"} {
+	for _, name := range []string{"read_file", "write_file", "edit_file", "list_dir", "list_files", "grep", "run_command", "git_status", "git_diff", "git_log", "load_skill", "retrieve_history", "retrieve_resource", "save_memory", "delegate_task", "ask_oracle", "update_plan", "execute_program", "poll_tool", "finish_turn", "ask_user"} {
 		if !offeredTool(provider.Request{Tools: definitions}, name) {
 			t.Errorf("missing registered tool %s", name)
 		}

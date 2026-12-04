@@ -35,25 +35,25 @@ async function selectFullAuto() {
 const confirmation = () => container.querySelector<HTMLDialogElement>('dialog')!;
 const enable = () => confirmation().querySelector<HTMLButtonElement>('.primary')!;
 const expectedModes = [
-  { id: 'ask', label: '按策略确认', icon: 'lucide-circle-help' },
+  { id: 'ask', label: '按策略确认', icon: 'lucide-shield-check' },
   { id: 'safe', label: '读取自动', icon: 'lucide-eye' },
   { id: 'workspace-write', label: '工作区自动', icon: 'lucide-folder-pen' },
   { id: 'full-auto', label: '完全自主', icon: 'lucide-zap' },
 ];
 function assertTrigger(mode: string) {
   const expected = expectedModes.find((item) => item.id === mode)!;
-  assert.equal(trigger().textContent, expected.label);
+  assert.equal(trigger().textContent, '');
   assert.equal(trigger().dataset.mode, mode);
   assert.equal(trigger().title, expected.label + ' · 下一轮生效');
-  assertIcon(trigger().querySelector('svg'), expected.icon);
+  assertIcon(trigger().querySelector('svg'), expected.icon, '16');
 }
-function assertIcon(icon: Element | null, className: string) {
+function assertIcon(icon: Element | null, className: string, size = '14') {
   assert.ok(icon);
   assert.ok(icon.classList.contains(className));
   assert.equal(icon.getAttribute('aria-hidden'), 'true');
   assert.equal(icon.getAttribute('focusable'), 'false');
-  assert.equal(icon.getAttribute('width'), '14');
-  assert.equal(icon.getAttribute('height'), '14');
+  assert.equal(icon.getAttribute('width'), size);
+  assert.equal(icon.getAttribute('height'), size);
   assert.equal(icon.getAttribute('stroke'), 'currentColor');
   assert.equal(icon.getAttribute('stroke-width'), '1.75');
 }

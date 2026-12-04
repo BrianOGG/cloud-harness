@@ -46,6 +46,13 @@ globalThis.fetch = async (input, init) => {
     if (holdDetection) return await new Promise<Response>((resolve) => { deferred = resolve; });
     if (failDetection) return new Response(JSON.stringify({ error: '模型列表获取失败' }), { status: 502 });
     result = detectionOverride || (body?.protocol ? { ...detection, protocol: body.protocol } : detection);
+  } else if (path === '/v1/providers/enrich') {
+    const models = Array.isArray(body?.models) ? body.models as { id: string }[] : [];
+    result = {
+      models: models.map((m) => m.id === 'step-5'
+        ? { id: 'step-5', display_name: 'Step 5', context_window: 1000000, max_output_tokens: 65536, input_modalities: ['text', 'image', 'video'], thinking: 'supported', reasoning_type: 'effort', reasoning_values: ['low', 'medium', 'high', 'xhigh', 'max'], spec_source: 'models.dev' }
+        : m),
+    };
   } else if (path === '/v1/providers') {
     if (method === 'PUT') {
       const value = body!;
@@ -272,6 +279,35 @@ try {
     assert.equal(container.querySelector('[data-model-id="stepaudio-2.5-tts"]')!.closest('details'), null);
     assert.equal(container.querySelector<HTMLInputElement>('[aria-label="启用 stepaudio-2.5-tts"]')!.disabled, true);
   });
+  await test('manual IDs enrich from models.dev and support inline manual spec overrides', async () => {
+    await reset(); await add();
+    await type('#provider-model-search', 'step-5');
+    await click('添加并勾选');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    const row = container.querySelector('[data-model-id="step-5"]')!;
+    assert.ok(row.textContent?.includes('1M 上下文'));
+    assert.ok(row.textContent?.includes('64K 输出'));
+    assert.ok(row.textContent?.includes('图片'));
+    assert.ok(row.textContent?.includes('视频'));
+    assert.ok(row.textContent?.includes('models.dev'));
+    // Open inline spec editor and customize context window + disable video
+    await act(async () => { container.querySelector<HTMLButtonElement>('[aria-label="配置 step-5 规格"]')!.click(); });
+    const editor = container.querySelector('.model-spec-editor')!;
+    assert.ok(editor);
+    const ctxInput = editor.querySelector<HTMLInputElement>('input[type="number"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(ctxInput, '256000');
+      ctxInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const videoBtn = [...editor.querySelectorAll<HTMLButtonElement>('.spec-toggle')].find((b) => b.textContent === '视频')!;
+    await act(async () => { videoBtn.click(); });
+    assert.ok(row.textContent?.includes('256K 上下文'));
+    assert.ok(row.textContent?.includes('手动配置'));
+    await submit();
+    assert.equal(providers[0].catalog?.find((m) => m.id === 'step-5')?.context_window, 256000);
+    assert.equal(providers[0].catalog?.find((m) => m.id === 'step-5')?.spec_source, 'manual');
+    assert.ok(container.querySelector('.provider-enabled-models')?.textContent?.includes('256K 上下文'));
+  });
   await test('manual IDs can be saved without a successful catalog or reasoning choice', async () => {
     await reset(); await add(); await submit(); assert.equal(providers.length, 0);
     assert.ok(container.querySelector('[role="alert"]')?.textContent?.includes('默认'));
@@ -287,15 +323,18 @@ try {
     await slide('Home'); assert.equal(prefs.reasoning_effort, 'off'); assert.equal(slider().getAttribute('aria-valuetext'), '关');
     await slide('End'); assert.equal(prefs.reasoning_effort, 'default');
   });
-  await test('effort reasoning disables missing levels without expanding max to high', async () => {
-    for (const values of [['low', 'high'], ['low', 'medium', 'high'], ['minimal', 'max', 'none'], ['off', 'minimal']]) {
-      await reset(); modelOverrides = { reasoning_type: 'effort', reasoning_values: values, thinking: 'supported' };
+  await test('effort reasoning exposes exact model levels including minimal, xhigh and max without inventing high', async () => {
+    const cases: { values: string[]; expectedStops: string[]; expectedEnd: string }[] = [
+      { values: ['low', 'high'], expectedStops: ['default', 'low', 'high'], expectedEnd: 'high' },
+      { values: ['low', 'medium', 'high', 'xhigh', 'max'], expectedStops: ['default', 'low', 'medium', 'high', 'xhigh', 'max'], expectedEnd: 'max' },
+      { values: ['minimal', 'max', 'none'], expectedStops: ['default', 'off', 'minimal', 'max'], expectedEnd: 'max' },
+      { values: ['off', 'minimal'], expectedStops: ['default', 'off', 'minimal'], expectedEnd: 'minimal' },
+    ];
+    for (const tc of cases) {
+      await reset(); modelOverrides = { reasoning_type: 'effort', reasoning_values: tc.values, thinking: 'supported' };
       localStorage.setItem('cloud-harness.web-session', 'session'); await mount(<App />); await openEffort();
-      const available = (id: string) => slider().querySelector('[data-effort="' + id + '"]')!.getAttribute('data-available') === 'true';
-      assert.equal(available('default'), true); assert.equal(available('low'), true);
-      assert.equal(available('medium'), values.includes('medium')); assert.equal(available('high'), values.includes('high'));
-      assert.equal(available('off'), values.includes('none') || values.includes('off'));
-      await slide('End'); assert.equal(prefs.reasoning_effort, values.includes('high') ? 'high' : 'low');
+      assert.deepEqual([...slider().querySelectorAll('.reasoning-notch')].map((option) => option.getAttribute('data-effort')), tc.expectedStops);
+      await slide('End'); assert.equal(prefs.reasoning_effort, tc.expectedEnd);
     }
   });
   await test('a late discovery cannot replace a manually added default', async () => {

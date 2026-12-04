@@ -54,7 +54,8 @@ async function key(value: string, target: Element = slider()) {
 async function pointer(type: string, at: number, id = 7) {
   const track = container.querySelector<HTMLElement>('.reasoning-track')!;
   track.getBoundingClientRect = () => ({ left: 100, width: 400, top: 0, height: 30, right: 500, bottom: 30, x: 100, y: 0, toJSON() {} });
-  const event = new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, clientX: 100 + at / Number(slider().getAttribute('aria-valuemax')) * 400, button: 0 });
+  const max = Number(slider().getAttribute('aria-valuemax')) || 1;
+  const event = new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, clientX: 100 + at / max * 400, button: 0 });
   Object.defineProperties(event, { pointerId: { value: id }, isPrimary: { value: true } });
   await act(async () => { track.dispatchEvent(event); });
 }
@@ -103,7 +104,7 @@ try {
     const rows: Item[] = [];
     const ids: string[] = [];
     const clears: string[] = [];
-    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!;
+    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === label || b.textContent === label)!;
     const click = (label: string) => act(async () => { button(label).click(); });
     const context = { session: 'session-1', targets: [{ id: 'root-1', running: true }], clearSentDraft: (s: string) => clears.push(s) };
     try {
@@ -121,36 +122,51 @@ try {
         rows[0] = { ...item, content: content ?? item.content, status: content === undefined ? 'cancelled' : 'pending', revision: item.revision + 1 };
         return rows[0];
       };
+      await mount(composer({ value: '', busy: true, skillsEnabled: false, onStop: () => {}, followUp: context, onSubmit: () => assert.fail('ordinary submit while running') }));
+      assert.equal(button('插话发送'), undefined, 'empty busy composer omits steer button');
+      assert.equal(button('排入下一轮'), undefined, 'empty busy composer omits queue button');
+      assert.equal(container.querySelector('.follow-up-tray'), null, 'no tray when no queued items');
+
       await mount(composer({ busy: true, skillsEnabled: false, onStop: () => {}, followUp: context, onSubmit: () => assert.fail('ordinary submit while running') }));
       assert.ok(container.querySelector('button[aria-label="停止运行"]'));
+      assert.ok(button('排入下一轮') && button('排入下一轮').closest('.composer-bar'), 'default queue button sits in composer bottom bar');
+      assert.ok(button('插话发送') && button('插话发送').closest('.composer-bar'), 'manual steer button sits in composer bottom bar');
+      // Enter while running defaults to queue ('next') and retries the pinned follow-up id on failure.
       await key('Enter', container.querySelector('textarea')!);
       assert.match(container.textContent!, /未收到确认/);
       assert.deepEqual(clears, []);
-      await click('补充本轮');
+      await click('排入下一轮');
       assert.deepEqual(clears, ['hello']);
       assert.equal(ids[1], ids[0]);
-      assert.equal(rows[0].mode, 'steer');
+      assert.equal(rows[0].mode, 'next');
       await click('编辑');
       const edit = container.querySelector<HTMLTextAreaElement>('[aria-label="编辑待发消息"]')!;
       await act(async () => {
-        Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(edit, '新的补充');
+        Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(edit, '新的排队消息');
         edit.dispatchEvent(new Event('input', { bubbles: true }));
       });
       await click('保存');
-      assert.equal(rows[0].content, '新的补充');
+      assert.equal(rows[0].content, '新的排队消息');
+      // Revoking removes the cancelled item from the page completely (no lingering 已撤回 box).
       await click('撤回');
       assert.equal(rows[0].status, 'cancelled');
+      assert.equal(container.querySelector('.follow-up-tray'), null, 'revoked message disappears immediately');
       await mount(composer({ followUp: context, busy: true }));
-      assert.match(container.querySelector('details')!.textContent!, /已撤回/);
+      assert.equal(container.querySelector('.follow-up-history'), null, 'cancelled items stay hidden after remount');
+
+      // Manual click on 插话发送 sends mode='steer'.
+      await click('插话发送');
+      assert.equal(rows.at(-1)?.mode, 'steer');
+
       await mount(composer({ busy: true, followUp: { ...context, targets: [...context.targets, { id: 'second', running: true }] } }));
-      assert.equal(button('补充本轮'), undefined);
+      assert.equal(button('插话发送'), undefined);
       await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="目标运行"]')!.click());
       await act(async () => document.querySelector<HTMLButtonElement>('.select-option[data-value="root-1"]')!.click());
-      assert.ok(button('补充本轮'));
+      assert.ok(button('插话发送'));
       // At a user question the primary Enter still answers. Queue is explicit.
       let answers = 0;
       await mount(composer({ followUp: { ...context, targets: [{ id: 'root-1', running: false }] }, onSubmit: () => { answers++; } }));
-      assert.equal(button('补充本轮'), undefined);
+      assert.equal(button('插话发送'), undefined);
       await key('Enter', container.querySelector('textarea')!);
       assert.equal(answers, 1);
       await click('排入下一轮');
@@ -181,17 +197,18 @@ try {
       assert.equal(container.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.disabled, true);
     }
   });
-  await test('clicks and drags snap only to available notches, and save once on release', async () => {
+  await test('clicks and drags snap to dynamic model notches, and save once on release', async () => {
     await mount(<SliderFixture model={{ ...base, reasoning_type: 'effort', reasoning_values: ['low', 'high'] }} />);
     assert.equal(slider().title, '下一轮生效'); assert.equal(slider().getAttribute('aria-label'), '思考强度');
     assert.equal(container.querySelector('input[type="range"], select, datalist'), null);
-    await tap(1); assert.equal(text(), '默认'); assert.deepEqual(changes, []);
-    await tap(1.1); assert.equal(text(), '低'); assert.deepEqual(changes, ['low']);
-    await pointer('pointerdown', 2); await pointer('pointermove', 3);
-    assert.equal(text(), '高'); assert.equal(slider().getAttribute('data-dragging'), 'true'); assert.equal(container.querySelector<HTMLElement>('.reasoning-thumb')!.style.left, '300px');
-    await pointer('pointermove', 3.6); assert.equal(text(), '高'); assert.deepEqual(changes, ['low']);
-    await pointer('pointerup', 3.6); assert.equal(text(), '高'); assert.deepEqual(changes, ['low', 'high']);
-    await tap(2.93); assert.equal(text(), '低'); assert.equal(slider().querySelector('[data-current="true"]')!.getAttribute('data-available'), 'true');
+    assert.equal(slider().getAttribute('aria-valuemax'), '2');
+    await tap(0.2); assert.equal(text(), '默认'); assert.deepEqual(changes, []);
+    await tap(1); assert.equal(text(), '低'); assert.deepEqual(changes, ['low']);
+    await pointer('pointerdown', 1); await pointer('pointermove', 1.6);
+    assert.equal(text(), '高'); assert.equal(slider().getAttribute('data-dragging'), 'true'); assert.equal(container.querySelector<HTMLElement>('.reasoning-thumb')!.style.left, '320px');
+    await pointer('pointermove', 1.9); assert.equal(text(), '高'); assert.deepEqual(changes, ['low']);
+    await pointer('pointerup', 1.9); assert.equal(text(), '高'); assert.deepEqual(changes, ['low', 'high']);
+    await tap(0.8); assert.equal(text(), '低'); assert.equal(slider().querySelector('[data-current="true"]')!.getAttribute('data-available'), 'true');
     await tap(-5); assert.equal(text(), '默认'); await tap(9); assert.equal(text(), '高');
     assert.equal(captures.size, 0);
   });
@@ -204,14 +221,24 @@ try {
     await pointer('pointerdown', 4); await pointer('lostpointercapture', 4);
     assert.equal(text(), '默认'); assert.deepEqual(changes, []);
   });
-  await test('keyboard arrows skip unavailable off and medium levels and stop at boundaries', async () => {
+  await test('keyboard arrows step through exact model effort levels including minimal, xhigh and max', async () => {
     await mount(<SliderFixture model={{ ...base, reasoning_type: 'effort', reasoning_values: ['minimal', 'high'] }} />);
+    assert.deepEqual([...container.querySelectorAll('.reasoning-notch')].map((item) => item.getAttribute('data-effort')), ['default', 'minimal', 'high']);
     await key('ArrowLeft'); assert.deepEqual(changes, []);
-    await key('ArrowRight'); assert.equal(text(), '低');
+    await key('ArrowRight'); assert.equal(text(), '极低');
     await key('ArrowRight'); assert.equal(text(), '高');
-    await key('ArrowRight'); assert.deepEqual(changes, ['low', 'high']);
-    await key('ArrowLeft'); assert.equal(text(), '低');
+    await key('ArrowRight'); assert.deepEqual(changes, ['minimal', 'high']);
+    await key('ArrowLeft'); assert.equal(text(), '极低');
     await key('Home'); assert.equal(text(), '默认'); await key('End'); assert.equal(text(), '高');
+
+    // StepFun step-5 style 5-level model (low/medium/high/xhigh/max) + clickable stop labels.
+    await mount(<SliderFixture model={{ ...base, reasoning_type: 'effort', reasoning_values: ['low', 'medium', 'high', 'xhigh', 'max'] }} />);
+    assert.deepEqual([...container.querySelectorAll('.reasoning-notch')].map((item) => item.getAttribute('data-effort')), ['default', 'low', 'medium', 'high', 'xhigh', 'max']);
+    assert.deepEqual([...container.querySelectorAll('.reasoning-stop-label')].map((item) => item.textContent), ['默认', '低', '中', '高', '超高', '最高']);
+    await act(async () => { container.querySelector<HTMLButtonElement>('.reasoning-stop-label[data-effort="xhigh"]')!.click(); });
+    assert.equal(text(), '超高');
+    await key('End'); assert.equal(text(), '最高');
+    assert.deepEqual(changes, ['xhigh', 'max']);
   });
   await test('toggle has exactly off/on, normalizes legacy efforts visually, and stores off/default', async () => {
     await mount(<SliderFixture model={{ ...base, reasoning_type: 'toggle' }} initial="high" />);

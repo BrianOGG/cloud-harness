@@ -58,14 +58,14 @@ func TestRepoMapCLITruncation(t *testing.T) {
 	writeRepoMapTestFile(t, root, "c.py", "def c():\n")
 
 	var stdout, stderr bytes.Buffer
-	if code := Main([]string{"repomap", "--dir", root, "--max-bytes", "70"}, &stdout, &stderr); code != 0 {
+	if code := Main([]string{"repomap", "--dir", root, "--max-bytes", "50"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("repomap exited %d: stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "a.py") || strings.Contains(stdout.String(), "b.py") || strings.Contains(stdout.String(), "c.py") || !strings.Contains(stdout.String(), "# TRUNCATED omitted_files=2") {
 		t.Fatalf("unexpected truncated output: %q", stdout.String())
 	}
-	if stdout.Len() > 70 {
-		t.Fatalf("output is %d bytes, limit is 70: %q", stdout.Len(), stdout.String())
+	if stdout.Len() > 50 {
+		t.Fatalf("output is %d bytes, limit is 50: %q", stdout.Len(), stdout.String())
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("unexpected stderr: %s", stderr.String())

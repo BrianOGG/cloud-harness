@@ -129,11 +129,12 @@ func TestScanRetainsSupportedFileWithoutSymbols(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Files) != 1 || result.Files[0].Path != "empty.py" || len(result.Files[0].Symbols) != 0 {
+	if len(result.Files) != 1 || result.Files[0].Path != "empty.py" || result.Files[0].Lines != 2 || len(result.Files[0].Symbols) != 0 {
 		t.Fatalf("files=%+v, want path and line count only", result.Files)
 	}
-	if !strings.Contains(result.Render(DefaultMaxBytes).Text, "empty.py\tlines=2") {
-		t.Fatalf("rendered=%q", result.Render(DefaultMaxBytes).Text)
+	rendered := result.Render(DefaultMaxBytes).Text
+	if rendered != "empty.py\n" || strings.Contains(rendered, "lines=") {
+		t.Fatalf("rendered=%q, want stable path without volatile line counts", rendered)
 	}
 }
 

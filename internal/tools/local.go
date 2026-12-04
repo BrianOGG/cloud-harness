@@ -963,7 +963,7 @@ func runCommandSpec(b *Broker, abs string) Spec {
 		SideEffectClass: securityNone,
 		Parameters: strictSchema(map[string]schemaProp{
 			"command": {Type: "string", Description: "Command and arguments, for example: ls"},
-			"cwd":     {Type: "string", Description: "Optional working directory; full-auto also permits existing absolute directories outside the workspace. Harness control directories are forbidden."},
+			"cwd":     {Type: "string", Description: "Optional working directory; omit to use the workspace root. Full-auto also permits existing absolute directories outside the workspace. Harness control directories are forbidden."},
 		}, "command"),
 		ExtractRequestResources: func(req Request) ([]string, error) {
 			return commandResourcesForMode(abs, stringField(req.Args, "cwd"), stringField(req.Args, "command"), req.ApprovalMode)
@@ -1537,6 +1537,9 @@ func CommandWorkDir(root, cwd, mode string) (string, error) {
 	}
 	info, err := os.Stat(workDir)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", domain.E(domain.CodeInvalidArgument, fmt.Sprintf("cwd %q does not exist; omit cwd to use the workspace root", cwd))
+		}
 		return "", domain.E(domain.CodeToolError, err.Error())
 	}
 	if !info.IsDir() {

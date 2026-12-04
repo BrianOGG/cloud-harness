@@ -100,14 +100,15 @@ func (m *Manager) scopedWorkspaceManager(root, control string) (*Manager, error)
 		DisableRepoMap: m.DisableRepoMap, DisableSnapshots: m.DisableSnapshots,
 		Grants: append([]domain.Grant(nil), m.Grants...), CrashOnTool: m.CrashOnTool,
 		SkipPlanner: m.SkipPlanner, ForcePlanner: m.ForcePlanner, ContextTokenLimit: m.ContextTokenLimit,
-		Summarizer: m.Summarizer, Depth: m.Depth, AllowedTools: append([]string(nil), m.AllowedTools...),
+		Summarizer: m.Summarizer, Reflector: m.Reflector, EnableAutoMemory: m.EnableAutoMemory,
+		Depth: m.Depth, AllowedTools: append([]string(nil), m.AllowedTools...),
 		definitionToolLimit: m.definitionToolLimit, failOnToolBudget: m.failOnToolBudget,
 		childModelOverride: m.childModelOverride,
 		cancelOwner:        m, Stream: m.Stream,
 	}
 	if m.Broker != nil {
-		broker, err := m.Broker.ForkWorkspace(root, "retrieve_resource", "retrieve_history",
-			domain.ToolPoll, domain.ToolExecuteProgram, domain.ToolDelegateTask, tools.LoadSkillName)
+		broker, err := m.Broker.ForkWorkspace(root, "retrieve_resource", "retrieve_history", domain.ToolSaveMemory,
+			domain.ToolPoll, domain.ToolExecuteProgram, domain.ToolDelegateTask, tools.LoadSkillName, GoalToolGet, GoalToolUpdate)
 		if err != nil {
 			return nil, err
 		}

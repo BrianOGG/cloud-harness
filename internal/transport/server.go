@@ -63,8 +63,11 @@ type Server struct {
 	HeartbeatInterval time.Duration
 	PollInterval      time.Duration
 	Stats             http.HandlerFunc
+	Usage             http.HandlerFunc
 	Doctor            http.HandlerFunc
 	MCP               *tools.MCPSet
+	Preview           *PreviewProxy
+	Terminals         *TerminalManager
 	WorkspaceRoots    *workspaceroot.Roots
 	MCPFile           config.MCPFile
 	// DesktopAddr is the bound native helper socket, supplied after Listen.
@@ -80,6 +83,7 @@ type Server struct {
 
 	uploads    imageUploads
 	streamOnce sync.Once
+	termOnce   sync.Once
 	hub        *trace.Hub
 }
 
@@ -175,6 +179,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /v1/models", s.models)
 	mux.HandleFunc("GET /v1/project-files", s.projectFiles)
+	mux.HandleFunc("GET /v1/workspace-files/tree", s.workspaceFilesTree)
+	mux.HandleFunc("GET /v1/workspace-files/content", s.workspaceFileContent)
+	mux.HandleFunc("GET /v1/workspace-files/raw", s.workspaceFileRaw)
+	mux.HandleFunc("POST /v1/workspace-files/mkdir", s.workspaceFileMkdir)
+	mux.HandleFunc("POST /v1/workspace-files/upload", s.workspaceFileUpload)
+	mux.HandleFunc("PATCH /v1/workspace-files/rename", s.workspaceFileRename)
+	mux.HandleFunc("DELETE /v1/workspace-files", s.workspaceFileDelete)
 	mux.HandleFunc("GET /v1/workspace-roots", s.workspaceRoots)
 	mux.HandleFunc("GET /v1/workspace-dirs", s.workspaceDirs)
 	mux.HandleFunc("GET /v1/skills", s.skills)
@@ -188,6 +199,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/providers/{id}", s.deleteCustomProvider)
 	mux.HandleFunc("POST /v1/providers/{id}/test", s.testCustomProvider)
 	mux.HandleFunc("POST /v1/providers/detect", s.detectCustomProvider)
+	mux.HandleFunc("POST /v1/providers/enrich", s.enrichCustomModels)
 	mux.HandleFunc("POST /v1/providers/{id}/refresh-models", s.refreshCustomProviderModels)
 	mux.HandleFunc("GET /v1/sessions/{id}/settings", s.sessionSettings)
 	mux.HandleFunc("PUT /v1/sessions/{id}/settings", s.sessionSettings)
@@ -198,6 +210,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /approval", serveApprovalPage)
 	mux.HandleFunc("GET /v1/sessions", s.listSessions)
 	mux.HandleFunc("POST /v1/sessions", s.createSession)
+	mux.HandleFunc("PATCH /v1/sessions/{id}", s.updateSession)
+	mux.HandleFunc("DELETE /v1/sessions/{id}", s.deleteSession)
+	mux.HandleFunc("GET /v1/sessions/{id}/rewind", s.previewSessionRewind)
+	mux.HandleFunc("POST /v1/sessions/{id}/rewind", s.rewindSession)
 	mux.HandleFunc("GET /v1/sessions/{id}/runs", s.listSessionRuns)
 	mux.HandleFunc("GET /v1/sessions/{id}/preferences", s.sessionSettings)
 	mux.HandleFunc("PUT /v1/sessions/{id}/preferences", s.sessionSettings)
@@ -219,9 +235,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/sessions/{id}/browser/control/release", s.browserControlRelease)
 	mux.HandleFunc("POST /v1/sessions/{id}/browser/input", s.browserInput)
 	mux.HandleFunc("GET /v1/sessions/{id}/browser/frames", s.browserFrames)
+	mux.HandleFunc("GET /v1/preview/ports", s.previewPorts)
+	mux.HandleFunc("PUT /v1/preview/target", s.previewSetTarget)
+	mux.HandleFunc("POST /v1/terminal/sessions", s.terminalCreate)
+	mux.HandleFunc("GET /v1/terminal/sessions/{id}/stream", s.terminalStream)
+	mux.HandleFunc("POST /v1/terminal/sessions/{id}/input", s.terminalInput)
+	mux.HandleFunc("POST /v1/terminal/sessions/{id}/resize", s.terminalResize)
+	mux.HandleFunc("DELETE /v1/terminal/sessions/{id}", s.terminalDelete)
 	mux.HandleFunc("GET /v1/approvals", s.approvals)
 	if s.Stats != nil {
 		mux.HandleFunc("GET /v1/stats", s.Stats)
+	}
+	if s.Usage != nil {
+		mux.HandleFunc("GET /v1/usage", s.Usage)
 	}
 	s.followUpRoutes(mux)
 	s.mcpRoutes(mux)
@@ -375,6 +401,7 @@ type sessionView struct {
 	WorkspaceExists bool             `json:"workspace_exists"`
 	CreatedAt       time.Time        `json:"created_at"`
 	UpdatedAt       time.Time        `json:"updated_at"`
+	ArchivedAt      *time.Time       `json:"archived_at,omitempty"`
 	RunCount        int              `json:"run_count"`
 	LatestRunStatus domain.RunStatus `json:"latest_run_status,omitempty"`
 	LatestRunAt     *time.Time       `json:"latest_run_at,omitempty"`
@@ -391,11 +418,51 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 		workspace := s.workspaceForSessionRecord(session.WorkspacePath, session.WorktreePath)
 		out = append(out, sessionView{
 			ID: session.ID, Title: session.Title, Workspace: workspace, WorkspaceExists: workspaceDirExists(workspace),
-			CreatedAt: session.CreatedAt, UpdatedAt: session.UpdatedAt,
+			CreatedAt: session.CreatedAt, UpdatedAt: session.UpdatedAt, ArchivedAt: session.ArchivedAt,
 			RunCount: session.RunCount, LatestRunStatus: session.LatestRunStatus, LatestRunAt: session.LatestRunAt,
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Archived *bool `json:"archived"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if body.Archived == nil {
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "archived is required"))
+		return
+	}
+	updated, err := s.Manager.Store.SetSessionArchived(r.Context(), id, *body.Archived)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	resp := map[string]any{
+		"id":       updated.ID,
+		"archived": updated.ArchivedAt != nil,
+	}
+	if updated.ArchivedAt != nil {
+		resp["archived_at"] = updated.ArchivedAt
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.Manager.Store.DeleteSession(r.Context(), id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if s.Manager != nil && s.Manager.Browser != nil {
+		s.Manager.Browser.CloseSession(r.Context(), id)
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) listSessionRuns(w http.ResponseWriter, r *http.Request) {
@@ -475,12 +542,9 @@ func (s *Server) prepareRunRequest(ctx context.Context, sessionID string, body r
 		return "", agent.RunOptions{}, err
 	}
 	if body.ModelID == "" {
-		if prefs.ModelID == "" {
-			body.ModelID = "default"
-		} else {
-			body.ModelID = prefs.ModelID
-		}
+		body.ModelID = prefs.ModelID
 	}
+	body.ModelID = s.resolveModelID(body.ModelID)
 	if body.ApprovalMode == "" {
 		body.ApprovalMode = prefs.ApprovalMode
 		if body.ApprovalMode == "" {
@@ -1016,6 +1080,15 @@ func (s *Server) runView(ctx context.Context, run storage.Run) view {
 		v.Workspace = s.workspaceForRun(run)
 	}
 	v.WorkspaceExists = workspaceDirExists(v.Workspace)
+	if v.Budget.UsedModelLatencyMS == 0 && v.Budget.UsedOutputTokens > 0 && s.Manager != nil && s.Manager.Store != nil {
+		if reader, ok := s.Manager.Store.(interface {
+			RunModelLatencyMS(context.Context, string) (int64, error)
+		}); ok {
+			if latencyMS, err := reader.RunModelLatencyMS(ctx, run.ID); err == nil && latencyMS > 0 {
+				v.Budget.UsedModelLatencyMS = latencyMS
+			}
+		}
+	}
 	if run.Status == domain.RunWaiting && s.Manager != nil {
 		if info, err := s.Manager.WaitInfo(ctx, run); err == nil {
 			v.Question = info.Question

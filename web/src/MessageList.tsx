@@ -1,4 +1,5 @@
 import type { SessionMessage } from './api';
+import { Icon } from './Icon';
 import { Markdown } from './Markdown';
 
 const kindLabels: Record<SessionMessage['kind'], string> = {
@@ -30,12 +31,17 @@ function factLabel(message: SessionMessage) {
 }
 
 // Human dialogue, or the original audit inside a collapsed turn.
-export function MessageList({ messages }: { messages: readonly SessionMessage[] }) {
+export function MessageList({ messages, rewindMessageId, onRewind }: {
+  messages: readonly SessionMessage[];
+  rewindMessageId?: string;
+  onRewind?: () => void;
+}) {
   return (
       <ol className="history-list">
         {messages.map((message) => {
           const user = message.role === 'user';
           const system = message.role === 'system';
+          const showRewind = Boolean(user && onRewind && rewindMessageId && message.id === rewindMessageId);
           const mappedApprovalDecision = message.kind === 'approval_decision'
             && (message.content === 'approve' || message.content === 'deny');
           const time = new Date(message.created_at);
@@ -48,7 +54,22 @@ export function MessageList({ messages }: { messages: readonly SessionMessage[] 
                 {validTime && <time dateTime={message.created_at} title={displayedTime + '（上海时间）'}>{displayedTime}</time>}
               </div>}
               {user
-                ? <div className="user-row"><div className="user-bubble">{message.content || '（空消息）'}{validTime && <time className="user-message-time" dateTime={message.created_at} title={displayedTime + '（上海时间）'} aria-label={'消息时间：' + displayedTime + '（上海时间）'} tabIndex={0}>{displayedTime}</time>}</div></div>
+                ? <div className="user-row">
+                  {showRewind && (
+                    <div className="user-row-actions">
+                      <button
+                        type="button"
+                        className="icon-button user-action-btn"
+                        aria-label="回滚到此轮"
+                        title="回滚到此轮并重新编辑"
+                        onClick={onRewind}
+                      >
+                        <Icon name="undo" size={14} />
+                      </button>
+                    </div>
+                  )}
+                  <div className="user-bubble">{message.content || '（空消息）'}{validTime && <time className="user-message-time" dateTime={message.created_at} title={displayedTime + '（上海时间）'} aria-label={'消息时间：' + displayedTime + '（上海时间）'} tabIndex={0}>{displayedTime}</time>}</div>
+                </div>
                 : system
                   ? <div className={`history-fact ${message.status === 'failed' ? 'history-failed' : ''}`}><strong>{factLabel(message)}</strong>{!mappedApprovalDecision && <p>{message.content || '（空消息）'}</p>}</div>
                   : <div className="history-response"><Markdown text={message.content || '（空消息）'} copyReply={Boolean(message.content)} /></div>}

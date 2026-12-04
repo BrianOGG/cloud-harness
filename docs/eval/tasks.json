@@ -27,7 +27,9 @@
     "retrieve-chinese-term",
     "retrieve-path-and-id",
     "nested-project-rules",
-    "large-mcp-catalog"
+    "large-mcp-catalog",
+    "dev-multistep-refactor",
+    "dev-large-log-diagnosis"
   ],
   "tasks": [
     {
@@ -134,6 +136,20 @@
       "goal": "Look up the payments queue depth among 64 read-only in-process MCP tools.",
       "success": "The target tool returns its value and the final answer is that number.",
       "tools": ["search_mcp_tools", "mcp.inventory.payments_queue_depth"]
+    },
+    {
+      "id": "dev-multistep-refactor",
+      "area": "software-development",
+      "goal": "Read a multi-file Go service, add Tag field and query filter across model, store, service, handler, and tests, and verify with go test.",
+      "success": "go test passes including TestListOrdersByTag and independent Tag creation/filtering/HTTP checks.",
+      "tools": ["read_file", "edit_file", "write_file", "run_command", "grep", "list_files", "list_dir"]
+    },
+    {
+      "id": "dev-large-log-diagnosis",
+      "area": "software-development",
+      "goal": "Diagnose three errors buried across an ~85 KiB production log and fix two retry/backoff bugs in client.go without editing client_test.go.",
+      "success": "go test passes with client_test.go unchanged and the answer reports all three error codes and request IDs.",
+      "tools": ["read_file", "grep", "edit_file", "write_file", "run_command", "retrieve_resource", "list_files", "list_dir"]
     }
   ]
 }

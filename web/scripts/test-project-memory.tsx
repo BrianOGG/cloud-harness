@@ -12,9 +12,11 @@ for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event']
 }
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const { createRoot } = await import('react-dom/client');
-const { ConfirmMemory, ProjectMemories } = await import('../src/ProjectMemory');
+const memoryModule = await import('../src/ProjectMemory');
+const { ProjectMemories } = memoryModule;
 
-await test('saving a conversation memory is explicit and its source survives a correction', async () => {
+await test('project memories are managed in Settings without manual chat-side creation', async () => {
+  assert.equal('ConfirmMemory' in memoryModule, false, 'manual chat-side memory promotion button should be removed');
   const container = document.getElementById('root')!;
   const root = createRoot(container);
   const click = async (label: string) => {
@@ -29,7 +31,15 @@ await test('saving a conversation memory is explicit and its source survives a c
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
   };
-  let saved: ProjectMemory | undefined;
+  let saved: ProjectMemory | undefined = {
+    id: 'mem',
+    kind: 'fact',
+    content: 'auto recorded fact',
+    source_session_id: 'session',
+    source_run_id: 'run',
+    source_available: true,
+    updated_at: '2026-01-01T00:00:00Z',
+  };
   let failDelete = true;
   const calls: string[] = [];
   globalThis.fetch = async (input, init) => {
@@ -38,14 +48,9 @@ await test('saving a conversation memory is explicit and its source survives a c
     assert.equal(String(input), '/v1/project-memories' + (['PUT', 'DELETE'].includes(method) ? '/mem' : ''));
     if (method === 'GET') return Response.json(saved ? [saved] : []);
     const body = init?.body && JSON.parse(String(init.body));
-    if (method === 'POST') {
-      assert.deepEqual(body, { kind: 'fact', content: 'manual fact', source_session_id: 'session', source_run_id: 'run' });
-      saved = { id: 'mem', ...body, source_available: true, updated_at: '2026-01-01T00:00:00Z' };
-      return Response.json(saved, { status: 201 });
-    }
     if (method === 'PUT') {
       assert.deepEqual(body, { kind: 'fact', content: 'corrected fact' });
-      saved = { ...saved, ...body };
+      saved = { ...saved!, ...body };
     } else if (method === 'DELETE') {
       if (failDelete) return Response.json({ error: '删除失败' }, { status: 503 });
       saved = undefined;
@@ -53,23 +58,6 @@ await test('saving a conversation memory is explicit and its source survives a c
     return new Response(null, { status: 204 });
   };
   try {
-    await act(async () => root.render(<><article><div className="turn-final">selected passage · private fixture</div>
-      <ConfirmMemory sessionId="session" runId="run" /></article></>));
-    await click('存为项目记忆');
-    assert.equal(container.querySelector('textarea')!.value, '');
-    await click('取消');
-    const text = container.querySelector('.turn-final')!.firstChild!;
-    const range = document.createRange();
-    range.setStart(text, 0);
-    range.setEnd(text, 'selected passage'.length);
-    window.getSelection()!.removeAllRanges();
-    window.getSelection()!.addRange(range);
-    assert.equal(window.getSelection()!.toString(), 'selected passage');
-    await click('存为项目记忆');
-    assert.equal(container.querySelector('textarea')!.value, 'selected passage');
-    await content('manual fact');
-    assert.deepEqual(calls, []);
-    await click('确认保存');
     await act(async () => root.render(<ProjectMemories />));
     const link = () => new URL(container.querySelector('a')!.href);
     assert.equal(link().searchParams.get('run'), 'run');
@@ -84,8 +72,96 @@ await test('saving a conversation memory is explicit and its source survives a c
     assert.match(container.querySelector('.memory-actions [role="alert"]')!.textContent!, /删除失败/);
     failDelete = false;
     await click('重试删除');
-    assert.deepEqual(calls, ['POST', 'GET', 'PUT', 'DELETE', 'DELETE']);
+    assert.deepEqual(calls, ['GET', 'PUT', 'DELETE', 'DELETE']);
     assert.ok(container.textContent?.includes('还没有项目记忆'));
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+await test('memory center supports creating global preferences, filtering, pinning, and scope promotion', async () => {
+  const container = document.getElementById('root')!;
+  const root = createRoot(container);
+  const click = async (label: string) => {
+    const button = [...container.querySelectorAll('button')].find(b => b.textContent?.trim().startsWith(label));
+    assert.ok(button && !button.disabled, label);
+    await act(async () => button.click());
+  };
+  const setTextarea = async (value: string) => {
+    const field = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+
+  const rows: ProjectMemory[] = [{
+    id: 'mem_proj',
+    scope: 'project',
+    kind: 'lesson',
+    content: '不要修改 8443 端口',
+    origin: 'auto',
+    pinned: false,
+    hit_count: 3,
+    source_session_id: 'ses_1',
+    source_run_id: 'run_1',
+    source_available: true,
+    updated_at: '2026-12-04T00:00:00Z',
+  }];
+  const putPayloads: unknown[] = [];
+  const postPayloads: unknown[] = [];
+
+  globalThis.fetch = async (input, init) => {
+    const method = init?.method || 'GET';
+    const url = String(input);
+    if (method === 'GET' && url === '/v1/project-memories') {
+      return Response.json(rows);
+    }
+    if (method === 'POST' && url === '/v1/project-memories') {
+      const body = JSON.parse(String(init?.body));
+      postPayloads.push(body);
+      const created: ProjectMemory = {
+        id: 'mem_global_new',
+        scope: body.scope,
+        kind: body.kind,
+        content: body.content,
+        origin: 'manual',
+        pinned: Boolean(body.pinned),
+        hit_count: 0,
+        source_session_id: '',
+        source_run_id: '',
+        source_available: false,
+        updated_at: '2026-12-04T01:00:00Z',
+      };
+      rows.unshift(created);
+      return Response.json(created, { status: 201 });
+    }
+    if (method === 'PUT' && url === '/v1/project-memories/mem_proj') {
+      const body = JSON.parse(String(init?.body));
+      putPayloads.push(body);
+      const target = rows.find(r => r.id === 'mem_proj')!;
+      Object.assign(target, body);
+      return new Response(null, { status: 204 });
+    }
+    assert.fail(`unexpected request: ${method} ${url}`);
+  };
+
+  try {
+    await act(async () => root.render(<ProjectMemories />));
+    assert.ok(container.textContent?.includes('自动学习'));
+    assert.ok(container.textContent?.includes('已命中 3 次'));
+
+    // Create a global preference from the Memory Center form.
+    await click('添加记忆');
+    await setTextarea('回复始终使用简洁中文');
+    await click('确认保存');
+    assert.equal(postPayloads.length, 1);
+    assert.deepEqual(postPayloads[0], { scope: 'global', kind: 'preference', content: '回复始终使用简洁中文', pinned: true });
+    assert.ok(container.textContent?.includes('回复始终使用简洁中文'));
+
+    // Promote the project lesson to global.
+    await click('提升为全局');
+    assert.deepEqual(putPayloads[0], { kind: 'lesson', content: '不要修改 8443 端口', scope: 'global' });
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

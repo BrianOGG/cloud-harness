@@ -189,10 +189,15 @@ type anthropicMessage struct {
 	Content []json.RawMessage `json:"content"`
 }
 
+type anthropicCacheControl struct {
+	Type string `json:"type"`
+}
+
 type anthropicTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	InputSchema json.RawMessage `json:"input_schema"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description,omitempty"`
+	InputSchema  json.RawMessage        `json:"input_schema"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
 }
 
 type anthropicBlock struct {
@@ -226,6 +231,9 @@ func buildAnthropicRequest(model string, maxTokens int, req Request, names *wire
 		}
 		out.Tools = append(out.Tools, anthropicTool{Name: names.wire(def.Name), Description: def.Description, InputSchema: params})
 	}
+	if len(out.Tools) > 0 {
+		out.Tools[len(out.Tools)-1].CacheControl = &anthropicCacheControl{Type: "ephemeral"}
+	}
 	useContinuation := len(req.Continuation) > 0 && (req.ContinuationProvider == "" || req.ContinuationProvider == p_name_anthropic)
 	assistantIdx := -1
 	if useContinuation {
@@ -248,6 +256,19 @@ func buildAnthropicRequest(model string, maxTokens int, req Request, names *wire
 	for i, msg := range req.Messages {
 		if msg.Role == "system" {
 			continue
+		}
+		if msg.Role == "assistant" && len(msg.Continuation) > 0 && (msg.ContinuationProvider == "" || msg.ContinuationProvider == p_name_anthropic) {
+			if err := flush(); err != nil {
+				return anthropicRequest{}, err
+			}
+			blocks, err := anthropicContinuationBlocks(msg.Continuation, names)
+			if err != nil {
+				return anthropicRequest{}, err
+			}
+			if len(blocks) > 0 {
+				out.Messages = append(out.Messages, anthropicMessage{Role: "assistant", Content: blocks})
+				continue
+			}
 		}
 		if i == assistantIdx {
 			if err := flush(); err != nil {
@@ -307,7 +328,28 @@ func buildAnthropicRequest(model string, maxTokens int, req Request, names *wire
 	if len(out.Messages) == 0 {
 		return anthropicRequest{}, domain.E(domain.CodeInvalidArgument, "anthropic request has no messages")
 	}
+	applyAnthropicMessageCacheControl(out.Messages)
 	return out, nil
+}
+
+// applyAnthropicMessageCacheControl places an ephemeral cache breakpoint on the
+// last user/tool_result turn so Anthropic caches the full growing prefix across steps.
+func applyAnthropicMessageCacheControl(messages []anthropicMessage) {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role != "user" || len(messages[i].Content) == 0 {
+			continue
+		}
+		last := len(messages[i].Content) - 1
+		var block map[string]any
+		if err := json.Unmarshal(messages[i].Content[last], &block); err != nil {
+			return
+		}
+		block["cache_control"] = map[string]string{"type": "ephemeral"}
+		if updated, err := json.Marshal(block); err == nil {
+			messages[i].Content[last] = updated
+		}
+		return
+	}
 }
 
 func anthropicSystem(messages []Message) string {
@@ -392,9 +434,9 @@ func anthropicAssistantBlocks(msg Message, names *wireToolNames) ([]json.RawMess
 func anthropicUserBlocks(msg Message, names *wireToolNames) ([]json.RawMessage, error) {
 	_ = names
 	var blocks []json.RawMessage
-	if msg.Content != "" {
+	if text := msg.WireContent(); text != "" {
 		var err error
-		blocks, err = addAnthropicBlock(blocks, anthropicBlock{Type: "text", Text: msg.Content})
+		blocks, err = addAnthropicBlock(blocks, anthropicBlock{Type: "text", Text: text})
 		if err != nil {
 			return nil, err
 		}
@@ -427,6 +469,12 @@ func (p *Anthropic) SupportsModelImages(model string) bool {
 	if model == "" {
 		model = p.Model
 	}
+	if p.DisableImages {
+		return false
+	}
+	if supports, known := metadataImageInput(p.ModelMetadata, model); known {
+		return supports
+	}
 	supports, known := p.ModelsDev.imageInput(p.BaseURL, model)
-	return !p.DisableImages && (!known || supports)
+	return !known || supports
 }

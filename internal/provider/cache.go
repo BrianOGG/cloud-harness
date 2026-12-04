@@ -50,7 +50,11 @@ func (p *PrefixCache) Complete(ctx context.Context, req Request) (domain.ModelRe
 func estimateTokens(msgs []Message) int {
 	n := 0
 	for _, m := range msgs {
-		n += (len(m.Content)+3)/4 + 4
+		bytes := len(m.Content)
+		if m.TimeTag != "" {
+			bytes += len(m.TimeTag) + 1
+		}
+		n += (bytes+3)/4 + 4
 	}
 	if n < 1 {
 		return 1

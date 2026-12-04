@@ -127,7 +127,7 @@ func MainWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 const usage = `Cloud Harness M5
 
   cloud-harness version
-  cloud-harness serve [--worktree] [--addr 127.0.0.1:19421] [--http-token TOKEN] [--http-allowed-hosts HOST[,HOST]] [--db path] [--workspace dir] [--workspace-root DIR]... [--provider mock|openai|openai-responses|anthropic]
+  cloud-harness serve [--worktree] [--addr 127.0.0.1:19421] [--preview-addr 127.0.0.1:19448] [--preview-public-url URL] [--http-token TOKEN] [--http-allowed-hosts HOST[,HOST]] [--db path] [--workspace dir] [--workspace-root DIR]... [--provider mock|openai|openai-responses|anthropic]
   cloud-harness run --message TEXT [--plan] [--stream] [--worktree] [--no-repomap] [--db path] [--workspace dir] [--provider mock|openai|openai-responses|anthropic]
   cloud-harness chat [--message TEXT] [--session ID] [--stream=false] [--worktree] [--db path] [--workspace dir] [--provider mock|openai|openai-responses|anthropic]
   cloud-harness compact --session ID [--db path] [--workspace dir] [--provider mock|openai|openai-responses|anthropic]
@@ -344,6 +344,9 @@ func cmdEvalSuite(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	c := addCommon(fs)
 	live := fs.Bool("live", false, "run the real-model task subset")
+	customProvider := fs.String("custom-provider", "", "saved custom provider name or ID from compatible-providers.json")
+	modelOverride := fs.String("model", "", "override model ID when running live eval")
+	tasksFlag := fs.String("tasks", "", "comma-separated subset of eval task IDs to run")
 	outPath := fs.String("out", "", "write suite report JSON to file")
 	comparePath := fs.String("compare", "", "compare suite report against baseline JSON file")
 	if err := fs.Parse(args); err != nil {
@@ -354,11 +357,31 @@ func cmdEvalSuite(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if c.provider == "" && !*live {
+	var prov provider.Provider
+	if strings.TrimSpace(*customProvider) != "" {
+		prov, err = resolveEvalCustomProvider(&cfg, strings.TrimSpace(*customProvider), strings.TrimSpace(*modelOverride))
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+	} else if strings.TrimSpace(*modelOverride) != "" {
+		if cfg.Provider == "anthropic" {
+			cfg.AnthropicModel = strings.TrimSpace(*modelOverride)
+		} else {
+			cfg.OpenAIModel = strings.TrimSpace(*modelOverride)
+		}
+	}
+	if c.provider == "" && prov == nil && !*live {
 		cfg.Provider = "mock"
 	}
 	if c.db == "" {
 		cfg.DBPath = filepath.Join(os.TempDir(), "cloud-harness-eval-suite.db")
+	}
+	var selectedTasks []string
+	for _, part := range strings.Split(*tasksFlag, ",") {
+		if name := strings.TrimSpace(part); name != "" {
+			selectedTasks = append(selectedTasks, name)
+		}
 	}
 	var baseline eval.SuiteReport
 	hasCompare := strings.TrimSpace(*comparePath) != ""
@@ -371,9 +394,13 @@ func cmdEvalSuite(args []string, stdout, stderr io.Writer) int {
 	}
 	var report eval.SuiteReport
 	if *live {
-		report, err = eval.LiveSuite(context.Background(), cfg, c.workspace)
+		report, err = eval.LiveSuiteWithOptions(context.Background(), eval.SuiteOptions{
+			Config: cfg, Workspace: c.workspace, Provider: prov, Tasks: selectedTasks,
+		})
 	} else {
-		report, err = eval.Suite(context.Background(), cfg, c.workspace)
+		report, err = eval.SuiteWithOptions(context.Background(), eval.SuiteOptions{
+			Config: cfg, Workspace: c.workspace, Provider: prov, Tasks: selectedTasks,
+		})
 	}
 	if err != nil {
 		if report.Tasks > 0 {
@@ -463,6 +490,8 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	mergeGate := fs.String("worktree-test-command", defaultGate, "required test command for session worktree merges (arguments separated by spaces; no shell)")
 	allowedHosts := fs.String("http-allowed-hosts", "", "comma-separated extra Host header values accepted by the HTTP API")
+	previewAddr := fs.String("preview-addr", os.Getenv("CLOUD_HARNESS_PREVIEW_ADDR"), "loopback listen address for isolated local port preview proxy (e.g. 127.0.0.1:19448)")
+	previewPublicURL := fs.String("preview-public-url", os.Getenv("CLOUD_HARNESS_PREVIEW_PUBLIC_URL"), "public origin URL of the preview proxy (e.g. https://host.ts.net:8448)")
 	var workspaceRootFlags multiStringFlag
 	fs.Var(&workspaceRootFlags, "workspace-root", "absolute directory users may browse and select as a workspace (repeatable; replaces the default home root)")
 	if err := fs.Parse(args); err != nil {
@@ -545,6 +574,39 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer func() { _ = listener.Close() }()
+	var (
+		previewProxy    *transport.PreviewProxy
+		previewListener net.Listener
+		previewSrv      *http.Server
+	)
+	if addr := strings.TrimSpace(*previewAddr); addr != "" {
+		previewLoopback, lbErr := config.IsLoopback(addr)
+		if lbErr != nil {
+			_, _ = fmt.Fprintln(stderr, "invalid --preview-addr:", lbErr)
+			return 1
+		}
+		if !previewLoopback {
+			_, _ = fmt.Fprintln(stderr, "--preview-addr must bind to a loopback address (expose via Tailscale Serve or reverse proxy)")
+			return 1
+		}
+		excluded := []int{}
+		if tcpAddr, ok := listener.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
+			excluded = append(excluded, tcpAddr.Port)
+		}
+		previewListener, err = net.Listen("tcp", addr)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, "preview proxy listen:", err)
+			return 1
+		}
+		defer func() { _ = previewListener.Close() }()
+		previewProxy = transport.NewPreviewProxy(transport.PreviewProxyOptions{
+			ListenAddr:    previewListener.Addr().String(),
+			PublicURL:     strings.TrimSpace(*previewPublicURL),
+			ExcludedPorts: excluded,
+		})
+		previewProxy.SetListenAddr(previewListener.Addr().String())
+		previewSrv = previewProxy.NewHTTPServer(previewListener.Addr().String())
+	}
 	var desktopAddr string
 	if *desktop {
 		desktopAddr = listener.Addr().String()
@@ -555,6 +617,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
+	mgr.EnableAutoMemory = true
 	defer func() { _ = db.Close() }()
 	warnUntrusted(stderr, mgr.Workspace)
 	mcpSet := startMCP(ctx, cfg, mgr, stderr)
@@ -588,12 +651,16 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if catalog == nil {
 		catalog = provider.NewModelsDev(providerStore.Directory)
 	}
+	terminals := transport.NewTerminalManager()
+	defer terminals.Close()
 	apiServer := &transport.Server{
 		GitHub:        githubClient,
 		WorktreeMerge: sessionMergeOptions(mgr.Provider, db, *mergeGate),
 		ModelsDev:     catalog,
-		Manager:       mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Doctor: diagnostics.doctor, WorkspaceRoots: &workspaceRoots,
+		Manager:       mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Usage: diagnostics.usage, Doctor: diagnostics.doctor, WorkspaceRoots: &workspaceRoots,
 		MCP:          mcpSet,
+		Preview:      previewProxy,
+		Terminals:    terminals,
 		MCPFile:      config.ActiveMCPFile(providerStore.Directory),
 		DesktopAddr:  desktopAddr,
 		LoopbackBind: loopback, AllowedHosts: cfg.HTTPAllowedHosts,
@@ -611,7 +678,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		apiServer.RunGoalQueue(queueCtx)
 	}()
 	defer func() { stopQueue(); <-queueStopped; <-goalStopped }()
-	errCh := make(chan error, 1)
+	errCh := make(chan error, 2)
 	if *desktop {
 		desktopReady <- mgr.PrepareIdleShutdown
 		if err := json.NewEncoder(stdout).Encode(map[string]any{"protocol": 1, "url": "http://" + cfg.ListenAddr}); err != nil {
@@ -620,19 +687,32 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	} else {
 		safe, _ := json.Marshal(cfg.Redacted())
 		_, _ = fmt.Fprintf(stdout, "listening on http://%s %s\n", cfg.ListenAddr, safe)
+		if previewListener != nil {
+			_, _ = fmt.Fprintf(stdout, "preview proxy listening on http://%s\n", previewListener.Addr().String())
+		}
 	}
 	stopScheduler := apiServer.StartSkillScheduler(ctx, stderr)
 	defer stopScheduler()
 	go func() { errCh <- srv.Serve(listener) }()
+	if previewSrv != nil && previewListener != nil {
+		go func() { errCh <- previewSrv.Serve(previewListener) }()
+	}
+	shutdownAll := func() {
+		shutdownServe(srv)
+		if previewSrv != nil {
+			shutdownServe(previewSrv)
+		}
+	}
 	select {
 	case <-ctx.Done():
 		stopScheduler()
 		stopRuns(mgr, stderr)
-		shutdownServe(srv)
+		shutdownAll()
 		return 0
 	case err := <-errCh:
 		stopScheduler()
 		stopRuns(mgr, stderr)
+		shutdownAll()
 		if err != nil && err != http.ErrServerClosed {
 			_, _ = fmt.Fprintln(stderr, err)
 			return 1
@@ -663,21 +743,23 @@ func shutdownServe(srv *http.Server) {
 }
 
 func configuredModelOptions(cfg config.Config) []transport.ModelOption {
-	model, engine := cfg.OpenAIModel, cfg.Provider
+	out := []transport.ModelOption{}
+	engine := cfg.Provider
+	if engine == "" || engine == "mock" {
+		return out
+	}
+	model := cfg.OpenAIModel
 	if engine == "anthropic" {
-		model, engine = cfg.AnthropicModel, "anthropic"
+		model = cfg.AnthropicModel
 	}
 	if model == "" {
 		model = config.DefaultModel
-	}
-	if engine == "" {
-		engine = "openai"
 	}
 	fallback := ""
 	if profile, ok := cfg.ModelProfiles[cfg.ModelRoles.Executor]; ok {
 		model, fallback = profile.Model, profile.FallbackModel
 	}
-	out := []transport.ModelOption{{ID: "default", Name: "默认 · " + model, Model: model, FallbackModel: fallback, Provider: engine}}
+	out = append(out, transport.ModelOption{ID: "default", Name: "默认 · " + model, Model: model, FallbackModel: fallback, Provider: engine})
 	names := make([]string, 0, len(cfg.ModelProfiles))
 	for name := range cfg.ModelProfiles {
 		names = append(names, name)
@@ -1183,6 +1265,8 @@ func cmdEval(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	c := addCommon(fs)
 	task := fs.String("task", "", "eval task id")
+	customProvider := fs.String("custom-provider", "", "saved custom provider name or ID from compatible-providers.json")
+	modelOverride := fs.String("model", "", "override model ID when running live eval")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -1195,11 +1279,19 @@ func cmdEval(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
+	var prov provider.Provider
+	if strings.TrimSpace(*customProvider) != "" {
+		prov, err = resolveEvalCustomProvider(&cfg, strings.TrimSpace(*customProvider), strings.TrimSpace(*modelOverride))
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
 	if c.db == "" {
 		cfg.DBPath = filepath.Join(os.TempDir(), "cloud-harness-eval.db")
 	}
 	ctx := context.Background()
-	result, err := eval.Run(ctx, eval.Options{Task: *task, Config: cfg, Workspace: c.workspace})
+	result, err := eval.Run(ctx, eval.Options{Task: *task, Config: cfg, Workspace: c.workspace, Provider: prov})
 	_ = writeJSON(stdout, result)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -1238,7 +1330,9 @@ func cmdChat(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
+	mgr.EnableAutoMemory = true
 	defer func() { _ = db.Close() }()
+	defer mgr.WaitMemoryReflection()
 	warnUntrusted(stderr, mgr.Workspace)
 	mcpSet := startMCP(ctx, cfg, mgr, stderr)
 	defer func() { _ = mcpSet.Close() }()
@@ -1529,4 +1623,59 @@ func customModelProvider(custom config.CustomProvider) provider.Provider {
 		base += "/openai"
 	}
 	return &provider.OpenAICompatible{BaseURL: base, APIKey: custom.APIKey, Model: custom.Model, Protocol: custom.Protocol, CapabilityID: "custom:" + custom.ID, Thinking: thinking, ModelMetadata: metadata}
+}
+
+func resolveEvalCustomProvider(cfg *config.Config, nameOrID, modelOverride string) (provider.Provider, error) {
+	store, err := config.NewCustomProviderStore()
+	if err != nil {
+		return nil, err
+	}
+	var custom config.CustomProvider
+	if got, err := store.Get(nameOrID); err == nil {
+		custom = got
+	} else {
+		list, listErr := store.List()
+		if listErr != nil {
+			return nil, listErr
+		}
+		var matchID string
+		for _, item := range list {
+			if strings.EqualFold(strings.TrimSpace(item.Name), nameOrID) {
+				matchID = item.ID
+				break
+			}
+		}
+		if matchID == "" {
+			return nil, fmt.Errorf("custom provider %q not found", nameOrID)
+		}
+		custom, err = store.Get(matchID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if modelOverride != "" {
+		custom.Model = modelOverride
+	}
+	base := strings.TrimRight(custom.BaseURL, "/")
+	switch custom.Protocol {
+	case "anthropic":
+		cfg.Provider = "anthropic"
+		cfg.AnthropicBaseURL = strings.TrimSuffix(base, "/v1")
+		cfg.AnthropicAPIKey = custom.APIKey
+		cfg.AnthropicModel = custom.Model
+	case "gemini":
+		cfg.Provider = "openai"
+		cfg.OpenAIBaseURL = base + "/openai"
+		cfg.OpenAIAPIKey = custom.APIKey
+		cfg.OpenAIModel = custom.Model
+	default:
+		cfg.Provider = "openai"
+		cfg.OpenAIBaseURL = base
+		cfg.OpenAIAPIKey = custom.APIKey
+		cfg.OpenAIModel = custom.Model
+	}
+	prov := customModelProvider(custom)
+	catalog := provider.NewModelsDev(store.Directory)
+	provider.SetModelCatalog(prov, catalog)
+	return prov, nil
 }

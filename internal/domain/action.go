@@ -23,6 +23,7 @@ const (
 	ToolUpdatePlan       = "update_plan"
 	ToolRetrieveHistory  = "retrieve_history"
 	ToolRetrieveResource = "retrieve_resource"
+	ToolSaveMemory       = "save_memory"
 	ToolExecuteProgram   = "execute_program"
 	ToolDelegateTask     = "delegate_task"
 	ToolPoll             = "poll_tool"

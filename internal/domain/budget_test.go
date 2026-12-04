@@ -9,14 +9,15 @@ import (
 func TestBudgetAddUsageTracksBreakdownAndReportedFields(t *testing.T) {
 	b := Budget{}.AddUsage(UsageCharge{
 		InputTokens: 100, OutputTokens: 40, CachedInputTokens: 30,
-		CacheCreationInputTokens: 12, ReasoningTokens: 9, CacheReported: true,
+		CacheCreationInputTokens: 12, ReasoningTokens: 9, LatencyMS: 1250, CacheReported: true,
 	})
-	b = b.AddUsage(UsageCharge{InputTokens: 5, OutputTokens: 2, ReasoningReported: true, CostKnown: true})
+	b = b.AddUsage(UsageCharge{InputTokens: 5, OutputTokens: 2, LatencyMS: 350, ReasoningReported: true, CostKnown: true})
 	if b.PricedModelCalls != 1 || b.UsedCostUSD != 0 {
 		t.Fatalf("expected one known-zero cost and one unknown cost: %+v", b)
 	}
 	if b.UsedInputTokens != 105 || b.UsedOutputTokens != 42 || b.UsedCachedInputTokens != 30 ||
-		b.UsedCacheCreationInputTokens != 12 || b.UsedReasoningTokens != 9 || !b.CacheReported || !b.ReasoningReported {
+		b.UsedCacheCreationInputTokens != 12 || b.UsedReasoningTokens != 9 || b.UsedModelLatencyMS != 1600 ||
+		!b.CacheReported || !b.ReasoningReported {
 		t.Fatalf("budget usage breakdown=%+v", b)
 	}
 }

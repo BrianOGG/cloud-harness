@@ -7,8 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint src",
-    "test": "tsx scripts/test-sse.ts && tsx scripts/test-sse-http.ts && tsx scripts/test-events.ts && tsx scripts/test-timeline.ts && tsx scripts/test-observability.ts && tsx scripts/test-proxy.ts && tsx scripts/test-session-history.ts && tsx scripts/test-session-history-http.ts && npm run test:session-restore && npm run test:chat-preferences && npm run test:transcript && npm run test:approval-mode && npm run test:select && npm run test:model-config && npm run test:composer-controls && npm run test:skills && npm run test:run-changes && npm run test:browser-input && npm run test:browser-preview && npm run test:tool-images && npm run test:session-workspace && npm run test:workspace-picker && npm run test:periodic-tasks && npm run test:goal-mode",
-    "test:periodic-tasks": "tsx --tsconfig tsconfig.app.json scripts/test-periodic-tasks.tsx",
+    "test": "tsx scripts/test-sse.ts && tsx scripts/test-sse-http.ts && tsx scripts/test-events.ts && tsx scripts/test-timeline.ts && tsx scripts/test-observability.ts && tsx scripts/test-proxy.ts && tsx scripts/test-session-history.ts && tsx scripts/test-session-history-http.ts && npm run test:session-restore && npm run test:chat-preferences && npm run test:transcript && npm run test:approval-mode && npm run test:select && npm run test:model-config && npm run test:composer-controls && npm run test:skills && npm run test:run-changes && npm run test:browser-input && npm run test:browser-preview && npm run test:tool-images && npm run test:session-workspace && npm run test:workspace-picker && npm run test:goal-mode && npm run test:focus-canvas-ui",
+    "test:focus-canvas-ui": "tsx --tsconfig tsconfig.app.json scripts/test-focus-canvas-ui.tsx",
     "test:sse-http": "tsx scripts/test-sse-http.ts",
     "test:session-history": "tsx scripts/test-session-history.ts",
     "test:session-history-http": "tsx scripts/test-session-history-http.ts",
@@ -31,16 +31,24 @@
     "test:browser-input": "tsx --tsconfig tsconfig.app.json scripts/test-browser-input.ts"
   },
   "dependencies": {
+    "@radix-ui/react-alert-dialog": "1.2.1",
+    "@radix-ui/react-dialog": "1.3.1",
+    "@radix-ui/react-popover": "1.3.1",
     "@radix-ui/react-radio-group": "1.3.8",
     "@radix-ui/react-select": "2.2.6",
+    "@radix-ui/react-separator": "1.2.0",
     "@radix-ui/react-slot": "1.2.3",
+    "@radix-ui/react-tabs": "1.2.1",
+    "@radix-ui/react-tooltip": "1.4.1",
     "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
     "lucide-react": "0.468.0",
     "motion": "12.23.24",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "tailwind-merge": "3.7.3"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

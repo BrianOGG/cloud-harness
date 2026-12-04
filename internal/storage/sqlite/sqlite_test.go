@@ -32,7 +32,7 @@ func TestMigrationWALAndForeignKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	ver, err := db.SchemaVersion(ctx)
-	if err != nil || ver != 28 {
+	if err != nil || ver != 31 {
 		t.Fatalf("version %d %v", ver, err)
 	}
 	mode, err := db.JournalMode(ctx)
@@ -59,7 +59,7 @@ func TestMigrationWALAndForeignKeys(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	ver, err = db.SchemaVersion(ctx)
-	if err != nil || ver != 28 {
+	if err != nil || ver != 31 {
 		t.Fatalf("reopen version %d %v", ver, err)
 	}
 	got, err := db.GetSession(ctx, "ses_1")
@@ -636,5 +636,92 @@ func TestPruneRunsRollbackOnFKViolation(t *testing.T) {
 	// Because of rollback, run_fk_old must still exist!
 	if _, err := db.GetRun(ctx, "run_fk_old"); err != nil {
 		t.Fatalf("run_fk_old should remain intact due to rollback, got: %v", err)
+	}
+}
+
+func TestSessionArchiveAndDelete(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t)
+	now := time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC)
+
+	if err := db.CreateSession(ctx, storage.Session{ID: "ses_target", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateSession(ctx, storage.Session{ID: "ses_keep", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveSessionPreferences(ctx, storage.SessionPreferences{SessionID: "ses_target", ApprovalMode: "ask", ModelID: "custom:p/m", ReasoningEffort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateTurn(ctx, storage.Turn{ID: "trn_1", SessionID: "ses_target", UserInput: "hello", Status: "completed", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	run := storage.Run{ID: "run_active", SessionID: "ses_target", TurnID: "trn_1", Status: domain.RunRunning, Budget: domain.DefaultBudget(), Version: 1, CreatedAt: now, UpdatedAt: now}
+	if err := db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AppendEvent(ctx, storage.Event{ID: "ev_1", RunID: run.ID, Type: "run.started", Payload: json.RawMessage(`{}`), Persistent: true, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveCheckpoint(ctx, run.ID, 1, []byte(`{}`), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveMemory(ctx, "ses_target", `{"k":"v"}`, "trn_1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.IndexHistory(ctx, storage.HistoryDoc{SourceID: "doc_1", SessionID: "ses_target", RawText: "hello world", Metadata: json.RawMessage(`{}`), CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Archive preserves updated_at and appears in GetSession & ListSessions.
+	archived, err := db.SetSessionArchived(ctx, "ses_target", true)
+	if err != nil || archived.ArchivedAt == nil || !archived.UpdatedAt.Equal(now) {
+		t.Fatalf("archive failed: %+v err=%v", archived, err)
+	}
+	list, err := db.ListSessions(ctx)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list=%+v err=%v", list, err)
+	}
+	foundArchived := false
+	for _, item := range list {
+		if item.ID == "ses_target" && item.ArchivedAt != nil {
+			foundArchived = true
+		}
+	}
+	if !foundArchived {
+		t.Fatalf("ListSessions did not include archived_at: %+v", list)
+	}
+
+	// Unarchive clears archived_at.
+	restored, err := db.SetSessionArchived(ctx, "ses_target", false)
+	if err != nil || restored.ArchivedAt != nil {
+		t.Fatalf("unarchive failed: %+v err=%v", restored, err)
+	}
+
+	// Active run blocks permanent deletion with Conflict.
+	if err := db.DeleteSession(ctx, "ses_target"); !domain.IsCode(err, domain.CodeConflict) {
+		t.Fatalf("expected conflict for active run, got %v", err)
+	}
+
+	// Complete the run, then delete cascades cleanly and keeps other sessions intact.
+	run.Status = domain.RunCompleted
+	run.Version = 2
+	if err := db.CompareAndSwapRun(ctx, run, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteSession(ctx, "ses_target"); err != nil {
+		t.Fatalf("delete session failed: %v", err)
+	}
+	if _, err := db.GetSession(ctx, "ses_target"); !domain.IsCode(err, domain.CodeNotFound) {
+		t.Fatalf("expected deleted session not found, got %v", err)
+	}
+	if _, err := db.GetSession(ctx, "ses_keep"); err != nil {
+		t.Fatalf("unrelated session affected: %v", err)
+	}
+	if violations, err := db.ForeignKeyCheck(ctx); err != nil || len(violations) != 0 {
+		t.Fatalf("foreign key check after delete: %+v err=%v", violations, err)
+	}
+	if err := db.DeleteSession(ctx, "ses_missing"); !domain.IsCode(err, domain.CodeNotFound) {
+		t.Fatalf("expected not found for missing session, got %v", err)
 	}
 }

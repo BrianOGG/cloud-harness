@@ -4,7 +4,7 @@ import { Icon, type IconName } from './Icon';
 import { approvalModeLabel, approvalModes } from './approval';
 
 const modeIcons: Record<string, IconName> = {
-  ask: 'question',
+  ask: 'shield',
   safe: 'eye',
   'workspace-write': 'folder-edit',
   'full-auto': 'bolt',
@@ -39,10 +39,10 @@ export function ApprovalModeMenu({ value, onChange, disabled }: { value: string;
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
   }, [open]);
   return <div className="approval-mode" ref={ref}>
-    <button ref={button} type="button" className="approval-mode-trigger" data-mode={value} aria-label="审批模式" aria-expanded={open} disabled={disabled} title={`${approvalModeLabel(value)} · 下一轮生效`} onClick={event => {
+    <button ref={button} type="button" className="composer-icon-btn approval-mode-trigger" data-mode={value} aria-label="审批模式" aria-expanded={open} disabled={disabled} title={`${approvalModeLabel(value)} · 下一轮生效`} onClick={event => {
       setOpenedBy(open ? null : event.detail > 0 ? 'pointer' : 'keyboard');
     }}>
-      <Icon name={modeIcons[value] || 'question'} /><span>{approvalModeLabel(value)}</span><Icon name="down" />
+      <Icon name={modeIcons[value] || 'shield'} size={16} />
     </button>
     {open && <div className="approval-mode-popover" data-opened-by={openedBy} role="group" aria-label="选择下一轮审批模式" onKeyDown={event => {
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;

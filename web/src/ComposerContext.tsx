@@ -112,11 +112,11 @@ export function ContextMenu({ context, onContext, imagesAllowed, disabled, menti
   const choose = (action: () => void) => { setOpen(false); toggle.current?.focus(); action(); };
   return <div className="context-menu" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
     onKeyDown={event => { if (event.key === 'Escape' && open) { event.preventDefault(); choose(() => {}); } }}>
-    <button type="button" className="ghost-button" ref={toggle} disabled={disabled} aria-expanded={open} aria-label="添加上下文" title="添加上下文"
-      onClick={() => setOpen(!open)}><Icon name="attach" /></button>
+    <button type="button" className="composer-icon-btn attach-trigger" ref={toggle} disabled={disabled} aria-expanded={open} aria-label="添加上下文" title="上传附件或引用项目文件"
+      onClick={() => setOpen(!open)}><Icon name="attach" size={16} /></button>
     {open && <div className="context-options">
-      <button type="button" disabled={!imagesAllowed} title={imagesAllowed ? '上传截图或照片' : '当前模型不支持图片'} onClick={() => choose(() => input.current?.click())}><Icon name="image" />上传图片</button>
-      <button type="button" onClick={() => choose(mention)}><Icon name="skill" />引用项目文件</button>
+      <button type="button" disabled={!imagesAllowed} title={imagesAllowed ? '上传图片附件' : '当前模型不支持图片'} onClick={() => choose(() => input.current?.click())}><Icon name="image" size={15} />上传图片附件</button>
+      <button type="button" onClick={() => choose(mention)}><Icon name="skill" size={15} />引用工作区文件</button>
     </div>}
     <input type="file" ref={input} multiple accept={imageAccept} hidden aria-label="上传截图或照片" onChange={event => {
       const images = [...context.images, ...Array.from(event.target.files ?? [])];

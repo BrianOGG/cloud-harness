@@ -212,3 +212,33 @@ func TestMemoryDeltaIDsUniqueAcrossTurns(t *testing.T) {
 		t.Fatalf("second fact was modified by update to first fact: %+v", mem.Facts[1])
 	}
 }
+
+func TestMemoryDeduplicatesAndCapsGrowth(t *testing.T) {
+	var mem Memory
+	var err error
+	for i := 0; i < 40; i++ {
+		mem, err = ApplyDelta(mem, []Delta{
+			{Op: "ADD", Section: "facts", Text: "fact-" + itoa(i%30), Source: "trn"},
+			{Op: "ADD", Section: "decisions", Text: "dec-" + itoa(i%20), Reason: "why"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(mem.Facts) > maxSessionFacts {
+		t.Fatalf("facts exceeded cap: %d > %d", len(mem.Facts), maxSessionFacts)
+	}
+	if len(mem.Decisions) > maxSessionDecisions {
+		t.Fatalf("decisions exceeded cap: %d > %d", len(mem.Decisions), maxSessionDecisions)
+	}
+	// Re-adding an existing fact does not create a duplicate.
+	before := len(mem.Facts)
+	lastText := mem.Facts[len(mem.Facts)-1].Text
+	mem, err = ApplyDelta(mem, []Delta{{Op: "ADD", Section: "facts", Text: lastText, Source: "trn_new"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mem.Facts) != before {
+		t.Fatalf("duplicate fact was appended: %d -> %d", before, len(mem.Facts))
+	}
+}

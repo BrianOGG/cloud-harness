@@ -210,7 +210,9 @@ func (m *Manager) registerGoalTools() {
 			Name: GoalToolGet, Description: "Read the current session goal, its limits, usage, remaining budget, and blocker streak.",
 			Readonly: true, Idempotent: true, SideEffectClass: "none",
 			Parameters: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-			Execute:    m.executeGetGoal,
+			Execute: func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+				return m.activeManager(ctx).executeGetGoal(ctx, args)
+			},
 		})
 	}
 	if !m.Broker.Has(GoalToolUpdate) {
@@ -218,7 +220,9 @@ func (m *Manager) registerGoalTools() {
 			Name: GoalToolUpdate, Description: "Record this goal run's completion or blocked report. Complete needs evidence for every success criterion. Blocked needs the repeated blocker. The runner applies the report only after the run completes; the model cannot pause, resume, or change limits.",
 			Required: []string{"status", "summary"}, Readonly: true, Idempotent: false, SideEffectClass: "none",
 			Parameters: json.RawMessage(`{"type":"object","properties":{"status":{"type":"string","enum":["complete","blocked"]},"summary":{"type":"string"},"blocker":{"type":"string"},"evidence":{"type":"array","description":"Required with complete. Use one item for every success-criterion line; copy the criterion into criterion and give concrete observed evidence in evidence.","items":{"type":"object","properties":{"criterion":{"type":"string"},"evidence":{"type":"string"}},"required":["criterion","evidence"],"additionalProperties":false}}},"required":["status","summary"],"additionalProperties":false}`),
-			Execute:    m.executeUpdateGoal,
+			Execute: func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+				return m.activeManager(ctx).executeUpdateGoal(ctx, args)
+			},
 		})
 	}
 }

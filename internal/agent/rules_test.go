@@ -204,7 +204,9 @@ func TestNoProjectRulesRunByteForByteAndNoLateInjection(t *testing.T) {
 		t.Fatalf("run=%+v err=%v", run, err)
 	}
 	wantMessages, _ := json.Marshal([]provider.Message{
-		{Role: "system", Content: defaultSystem}, {Role: "system", Content: toolDigest("ask")}, {Role: "user", Content: "hello"},
+		{Role: "system", Content: defaultSystem},
+		{Role: "system", Content: toolDigest("ask")},
+		{Role: "user", Content: "hello", TimeTag: contextpkg.FormatMessageTimeTag(run.CreatedAt, time.Time{})},
 	})
 	gotMessages, _ := json.Marshal(mock.Requests[0].Messages)
 	wantPrefix, _ := json.Marshal([]provider.Message{{Role: "system", Content: defaultSystem}, {Role: "system", Content: toolDigest("ask")}})

@@ -32,6 +32,8 @@ var expectedChoices = map[string]ToolExpectation{
 	"recover-mid-batch":       {RequiredAny: [][]string{{"read_file"}, {"write_file"}}},
 	"planner-compare":         {RequiredAny: [][]string{{"retrieve_history"}}},
 	"cache-baseline":          {RequiredAny: [][]string{{"read_file"}}},
+	multiStepRefactorTask:     {[][]string{{"read_file"}, {"edit_file", "write_file"}, {"run_command"}}, []string{"grep", "list_files", "list_dir"}},
+	largeLogDiagnosisTask:     {[][]string{{"read_file", "grep"}, {"edit_file", "write_file"}}, []string{"run_command", "retrieve_resource", "list_files", "list_dir"}},
 }
 
 func (e ToolExpectation) matches(chosen []string) bool {
@@ -53,10 +55,14 @@ type Tokens struct {
 
 type TaskMetrics struct {
 	Tokens
-	LatencyMS     int64            `json:"latency_ms"`
-	Expected      *ToolExpectation `json:"expected_tools"`
-	Chosen        []string         `json:"chosen_tools"`
-	ChoiceCorrect *bool            `json:"tool_choice_correct"`
+	CachedInputTokens int              `json:"cached_input_tokens,omitempty"`
+	ModelCalls        int              `json:"model_calls,omitempty"`
+	ToolCalls         int              `json:"tool_calls,omitempty"`
+	Compactions       int              `json:"compactions,omitempty"`
+	LatencyMS         int64            `json:"latency_ms"`
+	Expected          *ToolExpectation `json:"expected_tools"`
+	Chosen            []string         `json:"chosen_tools"`
+	ChoiceCorrect     *bool            `json:"tool_choice_correct"`
 }
 
 // The trace holds one model response per recorded call. A failed provider
@@ -65,6 +71,7 @@ type TaskMetrics struct {
 type coverage struct {
 	responses, complete, withInput, withOutput int
 	repeatedCalls                              int
+	compactions                                int
 	choices                                    []string
 }
 
@@ -83,6 +90,9 @@ func (r *Result) observeRun(ctx context.Context, db *sqlite.DB, run storage.Run)
 		r.coverage.responses++
 		if row.Complete {
 			r.coverage.complete++
+		}
+		if row.Action == domain.ActionCompact {
+			r.coverage.compactions++
 		}
 		// The persisted integer counter cannot distinguish a missing value
 		// from an explicit zero, even when the other counter is present.
@@ -138,7 +148,13 @@ func addUsage(total *domain.Usage, u domain.Usage) {
 }
 
 func (r Result) measurements(wallMS int64, err error) TaskMetrics {
-	m := TaskMetrics{LatencyMS: wallMS}
+	m := TaskMetrics{
+		CachedInputTokens: r.Usage.CachedInputTokens,
+		ModelCalls:        r.ModelCalls,
+		ToolCalls:         len(r.ToolCalls),
+		Compactions:       r.coverage.compactions,
+		LatencyMS:         wallMS,
+	}
 	expect, hasRubric := expectedChoices[r.Task]
 	if hasRubric {
 		m.Expected = &expect

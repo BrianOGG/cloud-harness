@@ -3,11 +3,18 @@ import type { JSDOM } from 'jsdom';
 export function installRadixTestGlobals(dom: JSDOM) {
   const win = dom.window as unknown as Record<string, unknown>;
   const keys = [
-    'window', 'document', 'localStorage', 'Node', 'Element', 'HTMLElement', 'DocumentFragment',
+    'window', 'document', 'localStorage', 'Node', 'NodeFilter', 'Element', 'HTMLElement', 'SVGElement', 'DocumentFragment',
     'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'FocusEvent', 'MutationObserver', 'FormData', 'getComputedStyle',
   ];
   for (const key of keys) {
     if (win[key]) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: win[key] });
+  }
+  if (!('PointerEvent' in globalThis)) {
+    const PointerEventShim = dom.window.MouseEvent;
+    Object.defineProperty(globalThis, 'PointerEvent', { configurable: true, writable: true, value: PointerEventShim });
+    if (!('PointerEvent' in dom.window)) {
+      Object.defineProperty(dom.window, 'PointerEvent', { configurable: true, writable: true, value: PointerEventShim });
+    }
   }
   if (!('ResizeObserver' in globalThis)) {
     class ResizeObserverShim { observe() {} unobserve() {} disconnect() {} }

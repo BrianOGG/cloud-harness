@@ -58,6 +58,22 @@ type OpenAICompatible struct {
 
 func (p *OpenAICompatible) Name() string { return "openai" }
 
+func extractOpenAIReasoning(items []domain.ResponseItem, providerName string) string {
+	var reasoning strings.Builder
+	for _, item := range items {
+		if item.Kind != domain.ItemOpaque || item.Opaque == nil {
+			continue
+		}
+		if item.Opaque.Provider != "" && item.Opaque.Provider != "openai" && item.Opaque.Provider != providerName {
+			continue
+		}
+		if item.Opaque.Kind == "reasoning_content" {
+			reasoning.Write(item.Opaque.Payload)
+		}
+	}
+	return reasoning.String()
+}
+
 // implicitInlineReasoningRisk is limited to the Agnes-style thinking mode
 // whose chat template can open reasoning out of band and close it with an
 // orphan </think>. Ordinary compatible streams are published live; explicit
@@ -84,6 +100,9 @@ func (p *OpenAICompatible) SupportsModelImages(model string) bool {
 	}
 	if p.DisableImages {
 		return false
+	}
+	if supports, known := metadataImageInput(p.ModelMetadata, model); known {
+		return supports
 	}
 	if supports, known := p.ModelsDev.imageInput(p.BaseURL, model); known && !supports {
 		return false
@@ -164,13 +183,14 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request) (_ domain.
 	names := newWireToolNames(req.Tools)
 	for _, msg := range req.Messages {
 		cm := chatMessage{Role: msg.Role, ToolCallID: msg.ToolCallID}
-		if msg.Content != "" {
-			cm.Content = msg.Content
+		text := msg.WireContent()
+		if text != "" {
+			cm.Content = text
 		}
 		if len(msg.Images) > 0 {
 			content := make([]chatContentBlock, 0, len(msg.Images)+1)
-			if msg.Content != "" {
-				content = append(content, chatContentBlock{Type: "text", Text: msg.Content})
+			if text != "" {
+				content = append(content, chatContentBlock{Type: "text", Text: text})
 			}
 			for _, image := range msg.Images {
 				content = append(content, chatContentBlock{
@@ -193,6 +213,14 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request) (_ domain.
 					Arguments string `json:"arguments,omitempty"`
 				}{Name: names.wire(call.Name), Arguments: args},
 			})
+		}
+		// Replay per-message reasoning_content for every assistant step within the
+		// active turn so earlier assistant messages stay byte-identical for KV-cache reuse.
+		if msg.Role == "assistant" && replayMode == ReasoningReplayMessage && len(msg.Continuation) > 0 &&
+			(msg.ContinuationProvider == "" || msg.ContinuationProvider == "openai" || msg.ContinuationProvider == p.Name()) {
+			if rc := extractOpenAIReasoning(msg.Continuation, p.Name()); rc != "" {
+				cm.ReasoningContent = rc
+			}
 		}
 		body.Messages = append(body.Messages, cm)
 	}
@@ -237,7 +265,9 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request) (_ domain.
 			placed := false
 			for i := len(body.Messages) - 1; i >= 0; i-- {
 				if body.Messages[i].Role == "assistant" {
-					body.Messages[i].ReasoningContent = rc
+					if body.Messages[i].ReasoningContent == "" {
+						body.Messages[i].ReasoningContent = rc
+					}
 					placed = true
 					break
 				}

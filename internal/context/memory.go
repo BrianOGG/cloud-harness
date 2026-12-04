@@ -1,6 +1,15 @@
 package context
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
+
+const (
+	maxSessionFacts     = 24
+	maxSessionDecisions = 16
+	maxSessionListItems = 20
+)
 
 // Fact is one sourced statement in session memory.
 type Fact struct {
@@ -114,19 +123,52 @@ func add(m *Memory, d Delta) error {
 	}
 	switch d.Section {
 	case "facts", "":
-		if d.Text == "" {
+		text := strings.TrimSpace(d.Text)
+		if text == "" {
 			return errDelta("fact text is empty")
 		}
+		for i := range m.Facts {
+			if strings.TrimSpace(m.Facts[i].Text) == text {
+				if d.Source != "" {
+					m.Facts[i].Source = d.Source
+				}
+				return nil
+			}
+		}
 		m.Facts = append(m.Facts, Fact{ID: id, Text: d.Text, Source: d.Source})
+		if len(m.Facts) > maxSessionFacts {
+			m.Facts = m.Facts[len(m.Facts)-maxSessionFacts:]
+		}
 	case "decisions":
+		text := strings.TrimSpace(d.Text)
+		for i := range m.Decisions {
+			if text != "" && strings.TrimSpace(m.Decisions[i].Text) == text {
+				if d.Reason != "" {
+					m.Decisions[i].Reason = d.Reason
+				}
+				if d.Source != "" {
+					m.Decisions[i].Source = d.Source
+				}
+				return nil
+			}
+		}
 		m.Decisions = append(m.Decisions, Decision{ID: id, Text: d.Text, Reason: d.Reason, Source: d.Source})
+		if len(m.Decisions) > maxSessionDecisions {
+			m.Decisions = m.Decisions[len(m.Decisions)-maxSessionDecisions:]
+		}
 	case "pending":
 		if d.Text != "" && !contains(m.Pending, d.Text) {
 			m.Pending = append(m.Pending, d.Text)
+			if len(m.Pending) > maxSessionListItems {
+				m.Pending = m.Pending[len(m.Pending)-maxSessionListItems:]
+			}
 		}
 	case "references":
 		if d.Text != "" && !contains(m.References, d.Text) {
 			m.References = append(m.References, d.Text)
+			if len(m.References) > maxSessionListItems {
+				m.References = m.References[len(m.References)-maxSessionListItems:]
+			}
 		}
 	case "goal":
 		m.Goal = d.Text

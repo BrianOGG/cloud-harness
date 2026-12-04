@@ -2,10 +2,13 @@ import type { Budget } from './api';
 import { getBudgetCounters } from './budget';
 import { Icon } from './Icon';
 
+const secondaryLabels = new Set(['脚本调用', '子任务']);
+
 export function RunBudget({ budget }: { budget: Budget }) {
+  const visible = getBudgetCounters(budget).filter(({ label, used }) => !secondaryLabels.has(label) || used > 0);
   return (
     <div className="budget-grid" aria-label="运行预算">
-      {getBudgetCounters(budget).map(({ label, used, max, icon, usedText, maxText, details, title }) => {
+      {visible.map(({ label, used, max, icon, usedText, maxText, details, title }) => {
         const ratio = max > 0 ? Math.min(100, Math.round((used / max) * 100)) : 0;
         return (
           <div className="budget-stat" key={label} title={title}>

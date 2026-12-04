@@ -168,7 +168,7 @@ func (m Map) Render(maxBytes int) Rendered {
 }
 
 func formatFile(file File) string {
-	parts := []string{file.Path, fmt.Sprintf("lines=%d", file.Lines)}
+	parts := []string{file.Path}
 	if file.Package != "" {
 		parts = append(parts, "package="+file.Package)
 	}

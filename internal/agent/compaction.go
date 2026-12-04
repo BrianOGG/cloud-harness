@@ -55,7 +55,11 @@ func (m *Manager) compactionModel(ctx context.Context, runID string, leaseVersio
 // returned as the budget error with the context unchanged, so the run waits
 // for more budget instead of losing detail to the fallback.
 func (m *Manager) compactContext(ctx context.Context, run storage.Run, leaseVersion int64, messages []provider.Message, st *loopState) ([]provider.Message, error) {
-	limit := m.tokenLimit()
+	modelName := ""
+	if st != nil {
+		modelName = st.model
+	}
+	limit := m.tokenLimitFor(ctx, modelName)
 	view := toContext(messages)
 	before := contextpkg.Estimate(view)
 	if before <= limit {
@@ -98,8 +102,12 @@ func (m *Manager) summarizeWork(ctx context.Context, run storage.Run, leaseVersi
 		}
 	}
 	span := view[start:end]
+	modelName := ""
+	if st != nil {
+		modelName = st.model
+	}
 	// The transcript stays under about three quarters of the context limit.
-	perMessage := contextpkg.SummaryMessageCap(span, m.tokenLimit()*3)
+	perMessage := contextpkg.SummaryMessageCap(span, m.tokenLimitFor(ctx, modelName)*3)
 	request := "The user's request this work is for:\n" + contextpkg.ClipMiddle(view[st.userAt].Content, 2000) +
 		"\n\nEarlier work to compress:\n" + contextpkg.SummaryTranscript(span, st.toolRefs, perMessage)
 	started := time.Now()

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
+	"github.com/BrianOGG/cloud-harness/internal/provider"
 )
 
 // SuiteTasks are the fixed evaluation tasks in docs/eval/tasks.json.
@@ -29,6 +30,8 @@ var SuiteTasks = []string{
 	"cache-baseline",
 	nestedRulesTask,
 	catalogTask,
+	multiStepRefactorTask,
+	largeLogDiagnosisTask,
 }
 
 // SuiteReport is the effect-evaluation summary for one scripted pass.
@@ -211,12 +214,35 @@ func CompareSuiteReports(baseline, current SuiteReport) SuiteComparison {
 	return cmp
 }
 
+// SuiteOptions configures a suite execution (used by CLI custom-provider / subset runs).
+type SuiteOptions struct {
+	Config    config.Config
+	Workspace string
+	Provider  provider.Provider
+	Tasks     []string
+}
+
 // Suite runs the scripted tasks and returns only metrics the runs produced.
 func Suite(ctx context.Context, cfg config.Config, workspace string) (SuiteReport, error) {
-	return suite(ctx, cfg, workspace, SuiteTasks)
+	return SuiteWithOptions(ctx, SuiteOptions{Config: cfg, Workspace: workspace, Tasks: SuiteTasks})
+}
+
+// SuiteWithOptions runs scripted or configured tasks with explicit options.
+func SuiteWithOptions(ctx context.Context, opt SuiteOptions) (SuiteReport, error) {
+	return suiteWithOptions(ctx, opt)
 }
 
 func suite(ctx context.Context, cfg config.Config, workspace string, tasks []string) (SuiteReport, error) {
+	return suiteWithOptions(ctx, SuiteOptions{Config: cfg, Workspace: workspace, Tasks: tasks})
+}
+
+func suiteWithOptions(ctx context.Context, opt SuiteOptions) (SuiteReport, error) {
+	cfg := opt.Config
+	workspace := opt.Workspace
+	tasks := opt.Tasks
+	if len(tasks) == 0 {
+		tasks = SuiteTasks
+	}
 	report := SuiteReport{
 		TaskPass: map[string]bool{}, TaskMetrics: map[string]TaskMetrics{},
 		Benchmark: benchmark(cfg),
@@ -227,7 +253,7 @@ func suite(ctx context.Context, cfg config.Config, workspace string, tasks []str
 		if workspace != "" {
 			taskWS = filepath.Join(workspace, task)
 		}
-		result, err := Run(ctx, Options{Task: task, Config: cfg, Workspace: taskWS})
+		result, err := Run(ctx, Options{Task: task, Config: cfg, Workspace: taskWS, Provider: opt.Provider})
 		report.TaskMetrics[task] = result.Measurements
 		report.Tasks++
 		report.WallMS += result.Measurements.LatencyMS

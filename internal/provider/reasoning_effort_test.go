@@ -14,7 +14,7 @@ import (
 
 func TestReasoningEffortMappingAndWire(t *testing.T) {
 	for _, protocol := range []string{"openai", "anthropic", "gemini"} {
-		for _, effort := range []string{"default", "off", "low", "medium", "high"} {
+		for _, effort := range []string{"default", "off", "minimal", "low", "medium", "high", "xhigh", "max"} {
 			t.Run(protocol+"/"+effort, func(t *testing.T) {
 				called := false
 				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +36,7 @@ func TestReasoningEffortMappingAndWire(t *testing.T) {
 							t.Error("unexpected Gemini fields")
 						}
 					case "anthropic":
-						budget := map[string]int{"low": 4000, "medium": 10000, "high": 24000}[effort]
+						budget := map[string]int{"minimal": 1024, "low": 4000, "medium": 10000, "high": 24000, "xhigh": 32000, "max": 48000}[effort]
 						if budget == 0 {
 							if _, ok := body["thinking"]; ok {
 								t.Error("default/off must omit thinking")
@@ -65,7 +65,7 @@ func TestReasoningEffortMappingAndWire(t *testing.T) {
 								t.Error("default must preserve service defaults")
 							}
 						} else {
-							budget := map[string]int{"off": 0, "low": 1024, "medium": 8192, "high": 24576}[effort]
+							budget := map[string]int{"off": 0, "minimal": 512, "low": 1024, "medium": 8192, "high": 24576, "xhigh": 32768, "max": 32768}[effort]
 							want := map[string]any{"google": map[string]any{"thinking_config": map[string]any{"thinking_budget": float64(budget), "include_thoughts": false}}}
 							if !reflect.DeepEqual(body["extra_body"], want) {
 								t.Errorf("Gemini config=%v", body["extra_body"])
@@ -214,9 +214,13 @@ func TestCatalogReasoningWire(t *testing.T) {
 		{name: "Step 3.5 low", kind: "effort", effort: "low", want: "low", values: []string{"low", "high"}},
 		{name: "Step 3.5 missing medium", kind: "effort", effort: "medium", values: []string{"low", "high"}},
 		{name: "Step 3.5 missing off", kind: "effort", effort: "off", values: []string{"low", "high"}},
-		{name: "Step 5 medium", kind: "effort", effort: "medium", want: "medium", values: []string{"low", "medium", "high"}},
-		{name: "Step 5 high", kind: "effort", effort: "high", want: "high", values: []string{"low", "medium", "high"}},
+		{name: "Step 5 medium", kind: "effort", effort: "medium", want: "medium", values: []string{"low", "medium", "high", "xhigh", "max"}},
+		{name: "Step 5 high", kind: "effort", effort: "high", want: "high", values: []string{"low", "medium", "high", "xhigh", "max"}},
+		{name: "Step 5 xhigh", kind: "effort", effort: "xhigh", want: "xhigh", values: []string{"low", "medium", "high", "xhigh", "max"}},
+		{name: "Step 5 max", kind: "effort", effort: "max", want: "max", values: []string{"low", "medium", "high", "xhigh", "max"}},
+		{name: "minimal direct", kind: "effort", effort: "minimal", want: "minimal", values: []string{"minimal", "max", "none"}},
 		{name: "minimal alias", kind: "effort", effort: "low", want: "minimal", values: []string{"minimal", "max", "none"}},
+		{name: "max direct", kind: "effort", effort: "max", want: "max", values: []string{"minimal", "max", "none"}},
 		{name: "off alias", kind: "effort", effort: "off", want: "none", values: []string{"minimal", "max", "none"}},
 		{name: "max is not high", kind: "effort", effort: "high", values: []string{"minimal", "max", "none"}},
 	} {

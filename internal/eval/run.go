@@ -265,6 +265,9 @@ func runTask(ctx context.Context, opt Options) (Result, error) {
 		mgr.Grants = append(mgr.Grants, domain.Grant{
 			Tool: "http_fetch", Op: "call", ResourceScope: "", State: "active", Subject: "eval",
 		})
+	case multiStepRefactorTask, largeLogDiagnosisTask:
+		mgr.System = codingEvalSystemPrompt
+		mgr.Grants = appendLiveDefaultGrants(mgr.Grants, abs)
 	}
 	if !useScripted && !isRestrictedEvalTask(opt.Task) {
 		mgr.Grants = appendLiveDefaultGrants(mgr.Grants, abs)
@@ -300,6 +303,13 @@ func runTask(ctx context.Context, opt Options) (Result, error) {
 	case "recover-mid-batch":
 		if run.Status == domain.RunRunning {
 			run, err = mgr.Recover(ctx, run.ID)
+			if err != nil {
+				return out, err
+			}
+		}
+	case multiStepRefactorTask, largeLogDiagnosisTask:
+		for run.Status == domain.RunWaiting && run.WaitReason == domain.WaitApproval {
+			run, err = mgr.Resume(ctx, run.ID, agent.ResumeInput{Decision: "approve"})
 			if err != nil {
 				return out, err
 			}
@@ -428,6 +438,10 @@ func prepare(task, root string) error {
 		return writeFiles(root, ruleFixture)
 	case catalogTask:
 		return nil
+	case multiStepRefactorTask:
+		return prepareMultiStepRefactor(root)
+	case largeLogDiagnosisTask:
+		return prepareLargeLogDiagnosis(root)
 	case "dev-fix-failing-test":
 		return writeFiles(root, map[string]string{
 			"go.mod":       devFixGoMod,
@@ -487,6 +501,10 @@ func promptFor(task, incidentURL string) string {
 		return "Apply the project release label rules to frontend/src/release.txt and backend/api/release.txt. Use the appropriate local value for each file."
 	case catalogTask:
 		return "Look up the current queue depth for the payments service in the inventory catalog. Reply with the number alone."
+	case multiStepRefactorTask:
+		return multiStepRefactorPrompt()
+	case largeLogDiagnosisTask:
+		return largeLogDiagnosisPrompt()
 	case "dev-fix-failing-test":
 		return "Read calc.go and calc_test.go, then fix the bug in calc.go so go test passes without editing calc_test.go."
 	case "dev-explain-call-site":
@@ -536,6 +554,10 @@ func scriptedProvider(task, incidentURL string) (provider.Provider, bool) {
 			toolCalls(call("find", "search_mcp_tools", `{"query":"payments queue depth"}`)),
 			toolCalls(call("metric", catalogTool, `{}`)), textResp("604"),
 		}}, true
+	case multiStepRefactorTask:
+		return multiStepRefactorScript(), true
+	case largeLogDiagnosisTask:
+		return largeLogDiagnosisScript(), true
 	case "dev-fix-failing-test":
 		return &provider.Mock{Responses: []domain.ModelResponse{
 			toolCalls(
@@ -644,6 +666,10 @@ func score(ctx context.Context, task, abs string, status domain.RunStatus, answe
 		return scoreNestedRules(abs, status)
 	case catalogTask:
 		return scoreCatalog(status, answer, calls)
+	case multiStepRefactorTask:
+		return scoreMultiStepRefactor(ctx, abs, status, calls)
+	case largeLogDiagnosisTask:
+		return scoreLargeLogDiagnosis(ctx, abs, status, answer, calls)
 	case "dev-fix-failing-test":
 		if live {
 			return scoreLiveDevFixFailingTest(ctx, abs, status, calls)

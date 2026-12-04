@@ -183,3 +183,81 @@ func TestModelsDevMetadataJSONIsBackwardCompatible(t *testing.T) {
 		t.Fatalf("optional metadata changed legacy JSON: %s", raw)
 	}
 }
+
+func TestModelsDevFallbackSpecsPriorityAndManualOverride(t *testing.T) {
+	c := fixtureModelsDev(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{
+			"anthropic": {
+				"id": "anthropic",
+				"api": "https://api.anthropic.com",
+				"models": {
+					"claude-sonnet-4-6": {
+						"id": "claude-sonnet-4-6",
+						"name": "Claude Sonnet 4.6",
+						"reasoning": true,
+						"reasoning_options": [
+							{"type": "toggle"},
+							{"type": "effort", "values": ["low", "medium", "high", "max"]}
+						],
+						"modalities": {"input": ["text", "image", "pdf"], "output": ["text"]},
+						"limit": {"context": 1000000, "output": 128000},
+						"tool_call": true
+					}
+				}
+			},
+			"stepfun": {
+				"id": "stepfun",
+				"api": "https://api.stepfun.com/v1",
+				"models": {
+					"step-5": {
+						"id": "step-5",
+						"name": "Step 5",
+						"reasoning": true,
+						"reasoning_options": [{"type": "effort", "values": ["low", "medium", "high", "xhigh", "max"]}],
+						"modalities": {"input": ["text", "image", "video"], "output": ["text"]},
+						"limit": {"context": 1000000, "output": 65536},
+						"tool_call": true
+					}
+				}
+			}
+		}`)
+	})
+	c.Refresh(t.Context())
+
+	// 1. Bare ID falls back completely to models.dev, preferring effort over toggle.
+	claude := c.Enrich("https://api.anthropic.com", "anthropic", []modelconfig.Model{{ID: "claude-sonnet-4-6"}})[0]
+	if claude.ContextWindow != 1000000 || claude.MaxOutputTokens != 128000 || claude.SpecSource != "models.dev" ||
+		claude.ReasoningType != "effort" || !reflect.DeepEqual(claude.ReasoningValues, []string{"low", "medium", "high", "max"}) ||
+		!reflect.DeepEqual(claude.InputModalities, []string{"text", "image", "pdf"}) {
+		t.Fatalf("models.dev fallback failed: %+v", claude)
+	}
+
+	// 2. Partial provider-declared specs stay intact while models.dev fills missing ones -> spec_source=mixed.
+	mixed := c.Enrich("https://api.stepfun.com/v1", "openai", []modelconfig.Model{{
+		ID:            "step-5",
+		ContextWindow: 256000,
+		SpecSource:    "provider",
+	}})[0]
+	if mixed.ContextWindow != 256000 || mixed.MaxOutputTokens != 65536 || mixed.SpecSource != "mixed" ||
+		!reflect.DeepEqual(mixed.InputModalities, []string{"text", "image", "video"}) {
+		t.Fatalf("provider+models.dev merge failed: %+v", mixed)
+	}
+
+	// 3. Explicit manual override is never clobbered by models.dev and drives runtime image support.
+	manual := c.Enrich("https://api.stepfun.com/v1", "openai", []modelconfig.Model{{
+		ID:              "step-5",
+		ContextWindow:   128000,
+		MaxOutputTokens: 8192,
+		InputModalities: []string{"text"},
+		Thinking:        "unsupported",
+		SpecSource:      "manual",
+	}})[0]
+	if manual.ContextWindow != 128000 || manual.MaxOutputTokens != 8192 || manual.Thinking != "unsupported" ||
+		manual.SpecSource != "manual" || !reflect.DeepEqual(manual.InputModalities, []string{"text"}) {
+		t.Fatalf("manual override clobbered: %+v", manual)
+	}
+	p := &OpenAICompatible{BaseURL: "https://api.stepfun.com/v1", Model: "step-5", ModelsDev: c, ModelMetadata: map[string]modelconfig.Model{"step-5": manual}}
+	if p.SupportsModelImages("step-5") {
+		t.Fatal("manual text-only modality override should disable image input")
+	}
+}

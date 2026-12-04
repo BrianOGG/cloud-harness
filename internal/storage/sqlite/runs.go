@@ -26,7 +26,7 @@ func (db *DB) CreateSession(ctx context.Context, s storage.Session) error {
 
 func (db *DB) ListSessions(ctx context.Context) ([]storage.SessionSummary, error) {
 	rows, err := db.sql.QueryContext(ctx, `
-		SELECT s.id, s.created_at, s.updated_at, s.workspace_path, COALESCE(w.path, ''), COUNT(r.id), latest.status, latest.created_at,
+		SELECT s.id, s.created_at, s.updated_at, s.archived_at, s.workspace_path, COALESCE(w.path, ''), COUNT(r.id), latest.status, latest.created_at,
 		       COALESCE((SELECT substr(m.content, 1, 80) FROM messages m
 		                 WHERE m.session_id = s.id AND m.kind = 'input'
 		                   AND NOT EXISTS (SELECT 1 FROM goal_runs gr
@@ -44,7 +44,7 @@ func (db *DB) ListSessions(ctx context.Context) ([]storage.SessionSummary, error
 			ORDER BY r2.created_at DESC, r2.id DESC
 			LIMIT 1
 		)
-		GROUP BY s.id, s.created_at, s.updated_at, s.workspace_path, w.path, latest.status, latest.created_at
+		GROUP BY s.id, s.created_at, s.updated_at, s.archived_at, s.workspace_path, w.path, latest.status, latest.created_at
 		ORDER BY s.updated_at DESC, s.id ASC`)
 	if err != nil {
 		return nil, err
@@ -55,8 +55,8 @@ func (db *DB) ListSessions(ctx context.Context) ([]storage.SessionSummary, error
 	for rows.Next() {
 		var session storage.SessionSummary
 		var created, updated string
-		var latestStatus, latestAt, workspacePath sql.NullString
-		if err := rows.Scan(&session.ID, &created, &updated, &workspacePath, &session.WorktreePath, &session.RunCount, &latestStatus, &latestAt, &session.Title); err != nil {
+		var archivedAt, latestStatus, latestAt, workspacePath sql.NullString
+		if err := rows.Scan(&session.ID, &created, &updated, &archivedAt, &workspacePath, &session.WorktreePath, &session.RunCount, &latestStatus, &latestAt, &session.Title); err != nil {
 			return nil, err
 		}
 		if workspacePath.Valid {
@@ -69,6 +69,13 @@ func (db *DB) ListSessions(ctx context.Context) ([]storage.SessionSummary, error
 		session.UpdatedAt, err = parseTime(updated)
 		if err != nil {
 			return nil, err
+		}
+		if archivedAt.Valid && archivedAt.String != "" {
+			t, err := parseTime(archivedAt.String)
+			if err != nil {
+				return nil, err
+			}
+			session.ArchivedAt = &t
 		}
 		if latestStatus.Valid {
 			session.LatestRunStatus = domain.RunStatus(latestStatus.String)
@@ -86,6 +93,197 @@ func (db *DB) ListSessions(ctx context.Context) ([]storage.SessionSummary, error
 		return nil, err
 	}
 	return out, nil
+}
+
+func (db *DB) SetSessionArchived(ctx context.Context, id string, archived bool) (storage.Session, error) {
+	var res sql.Result
+	var err error
+	if archived {
+		res, err = db.sql.ExecContext(ctx, `UPDATE sessions SET archived_at = COALESCE(archived_at, ?) WHERE id = ?`, formatTime(db.now()), id)
+	} else {
+		res, err = db.sql.ExecContext(ctx, `UPDATE sessions SET archived_at = NULL WHERE id = ?`, id)
+	}
+	if err != nil {
+		return storage.Session{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return storage.Session{}, err
+	} else if n == 0 {
+		return storage.Session{}, domain.E(domain.CodeNotFound, "session not found").WithRef(id)
+	}
+	return db.GetSession(ctx, id)
+}
+
+func (db *DB) DeleteSession(ctx context.Context, id string) (err error) {
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+
+	var exists int
+	if err = tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ?`, id).Scan(&exists); err != nil {
+		return mapErr(err, id)
+	}
+
+	var activeRuns int
+	if err = tx.QueryRowContext(ctx, `
+		SELECT COUNT(1) FROM runs
+		WHERE session_id = ? AND status NOT IN (?, ?, ?)`,
+		id, domain.RunCompleted, domain.RunFailed, domain.RunCancelled).Scan(&activeRuns); err != nil {
+		return err
+	}
+	if activeRuns > 0 {
+		err = domain.E(domain.CodeConflict, "会话正在运行中，请先停止后再删除").WithRef(id)
+		return err
+	}
+
+	if _, err = tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS _delete_session_runs (id TEXT PRIMARY KEY)`); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM _delete_session_runs`); err != nil {
+		return err
+	}
+	defer func() {
+		_, _ = tx.ExecContext(ctx, `DROP TABLE IF EXISTS _delete_session_runs`)
+	}()
+
+	if _, err = tx.ExecContext(ctx, `INSERT INTO _delete_session_runs(id) SELECT id FROM runs WHERE session_id = ?`, id); err != nil {
+		return err
+	}
+
+	var imageKeys []string
+	var imageTable int
+	if err = tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='tool_image_artifacts'`).Scan(&imageTable); err != nil {
+		return err
+	}
+	if imageTable == 1 {
+		rows, qErr := tx.QueryContext(ctx, `SELECT storage_key FROM tool_image_artifacts WHERE run_id IN (SELECT id FROM _delete_session_runs)`)
+		if qErr != nil {
+			err = qErr
+			return err
+		}
+		for rows.Next() {
+			var key string
+			if err = rows.Scan(&key); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			imageKeys = append(imageKeys, key)
+		}
+		if err = rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err = rows.Close(); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM tool_image_artifacts WHERE run_id IN (SELECT id FROM _delete_session_runs)`); err != nil {
+			return err
+		}
+	}
+
+	// Delete run-scoped snapshots (keep unassigned snapshots intact).
+	if _, err = tx.ExecContext(ctx, `
+		DELETE FROM workspace_snapshots
+		WHERE CASE
+			WHEN run_id <> '' THEN run_id
+			WHEN label LIKE 'rewind-safety/%' THEN substr(substr(label, length('rewind-safety/') + 1), 1, instr(substr(label, length('rewind-safety/') + 1), '/') - 1)
+			WHEN label LIKE 'run_%/%' THEN substr(label, 1, instr(label, '/') - 1)
+			ELSE ''
+		END IN (SELECT id FROM _delete_session_runs)`); err != nil {
+		return err
+	}
+
+	// Delete child rows referencing model_responses, tool_batches, runs, turns, and sessions.
+	runQueries := []string{
+		`DELETE FROM provider_continuations WHERE response_id IN (SELECT id FROM model_responses WHERE run_id IN (SELECT id FROM _delete_session_runs))`,
+		`DELETE FROM model_response_items WHERE response_id IN (SELECT id FROM model_responses WHERE run_id IN (SELECT id FROM _delete_session_runs))`,
+		`DELETE FROM model_responses WHERE run_id IN (SELECT id FROM _delete_session_runs)`,
+		`DELETE FROM tool_invocations WHERE run_id IN (SELECT id FROM _delete_session_runs)`,
+		`DELETE FROM tool_batches WHERE run_id IN (SELECT id FROM _delete_session_runs)`,
+		`DELETE FROM steps WHERE run_id IN (SELECT id FROM _delete_session_runs)`,
+		`DELETE FROM events WHERE run_id IN (SELECT id FROM _delete_session_runs)`,
+		`DELETE FROM checkpoints WHERE run_id IN (SELECT id FROM _delete_session_runs)`,
+		`DELETE FROM run_leases WHERE run_id IN (SELECT id FROM _delete_session_runs)`,
+		`DELETE FROM approvals WHERE run_id IN (SELECT id FROM _delete_session_runs)`,
+		`DELETE FROM idempotency_keys WHERE run_id IN (SELECT id FROM _delete_session_runs)`,
+		`DELETE FROM run_images WHERE run_id IN (SELECT id FROM _delete_session_runs)`,
+	}
+	for _, query := range runQueries {
+		if _, err = tx.ExecContext(ctx, query); err != nil {
+			return err
+		}
+	}
+
+	sessionQueries := []struct {
+		sql  string
+		args []any
+	}{
+		{`DELETE FROM scoped_grants WHERE session_id = ? OR run_id IN (SELECT id FROM _delete_session_runs)`, []any{id}},
+		{`DELETE FROM summary_jobs WHERE session_id = ? OR run_id IN (SELECT id FROM _delete_session_runs)`, []any{id}},
+		{`DELETE FROM follow_ups WHERE session_id = ? OR run_id IN (SELECT id FROM _delete_session_runs)`, []any{id}},
+		{`DELETE FROM messages WHERE session_id = ?`, []any{id}},
+		{`DELETE FROM message_sync WHERE session_id = ?`, []any{id}},
+		{`DELETE FROM turn_summaries WHERE turn_id IN (SELECT id FROM turns WHERE session_id = ?)`, []any{id}},
+		{`DELETE FROM session_memories WHERE session_id = ?`, []any{id}},
+		{`DELETE FROM history_exact WHERE source_id IN (SELECT source_id FROM history_docs WHERE session_id = ?)`, []any{id}},
+		{`DELETE FROM history_fts WHERE session_id = ?`, []any{id}},
+		{`DELETE FROM history_docs WHERE session_id = ?`, []any{id}},
+		{`DELETE FROM runs WHERE session_id = ?`, []any{id}},
+		{`DELETE FROM turns WHERE session_id = ?`, []any{id}},
+		{`DELETE FROM sessions WHERE id = ?`, []any{id}},
+	}
+	for _, q := range sessionQueries {
+		if _, err = tx.ExecContext(ctx, q.sql, q.args...); err != nil {
+			return err
+		}
+	}
+
+	if _, err = tx.ExecContext(ctx, `DROP TABLE IF EXISTS _delete_session_runs`); err != nil {
+		return err
+	}
+
+	fkRows, fkErr := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if fkErr != nil {
+		err = fkErr
+		return err
+	}
+	var violations []string
+	for fkRows.Next() {
+		var table, parent string
+		var rowid sql.NullInt64
+		var fkid int
+		if err = fkRows.Scan(&table, &rowid, &parent, &fkid); err != nil {
+			_ = fkRows.Close()
+			return err
+		}
+		violations = append(violations, fmt.Sprintf("table=%s rowid=%v parent=%s fkid=%d", table, rowid, parent, fkid))
+	}
+	if err = fkRows.Err(); err != nil {
+		_ = fkRows.Close()
+		return err
+	}
+	_ = fkRows.Close()
+	if len(violations) > 0 {
+		err = fmt.Errorf("foreign key check failed: %s", strings.Join(violations, "; "))
+		return err
+	}
+
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+
+	for _, key := range imageKeys {
+		if full, pathErr := db.artifactPath(key); pathErr == nil {
+			_ = os.Remove(full)
+		}
+	}
+	return nil
 }
 
 func (db *DB) CreateTurn(ctx context.Context, t storage.Turn) error {
@@ -439,6 +637,17 @@ func (db *DB) RequireLease(ctx context.Context, runID, owner string, version int
 }
 
 func (db *DB) CommitRunTransition(ctx context.Context, next storage.Run, expectedVersion int64, ev storage.Event) error {
+	return db.commitRunTransition(ctx, next, expectedVersion, ev, nil)
+}
+
+func (db *DB) CommitCheckpointAndTransition(ctx context.Context, next storage.Run, expectedVersion int64, ev storage.Event, checkpoint []byte) error {
+	if len(checkpoint) == 0 {
+		return domain.E(domain.CodeInvalidArgument, "checkpoint snapshot is required")
+	}
+	return db.commitRunTransition(ctx, next, expectedVersion, ev, checkpoint)
+}
+
+func (db *DB) commitRunTransition(ctx context.Context, next storage.Run, expectedVersion int64, ev storage.Event, checkpoint []byte) error {
 	if !ev.Persistent {
 		return domain.E(domain.CodeInvalidArgument, "run transition requires a persistent event")
 	}
@@ -475,6 +684,18 @@ func (db *DB) CommitRunTransition(ctx context.Context, next storage.Run, expecte
 	seq, err := insertEvent(ctx, tx, ev)
 	if err != nil {
 		return err
+	}
+	if len(checkpoint) > 0 {
+		ckpTime := next.UpdatedAt
+		if ckpTime.IsZero() {
+			ckpTime = db.now()
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO checkpoints(id, run_id, version, snapshot_json, event_seq, created_at)
+			VALUES(?, ?, ?, ?, ?, ?)`,
+			domain.NewID("ckp_"), next.ID, expectedVersion+1, string(checkpoint), seq, formatTime(ckpTime)); err != nil {
+			return err
+		}
 	}
 	if err := insertTransitionMessages(ctx, tx, next, ev); err != nil {
 		return err
@@ -704,6 +925,17 @@ func saveBudget(ctx context.Context, tx *sql.Tx, runID string, b domain.Budget, 
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE runs SET budget_json = ?, updated_at = ? WHERE id = ?`, string(raw), when, runID)
 	return err
+}
+
+// RunModelLatencyMS sums persisted per-response model latency for runs whose
+// budget_json predates UsedModelLatencyMS tracking.
+func (db *DB) RunModelLatencyMS(ctx context.Context, runID string) (int64, error) {
+	var total int64
+	err := db.sql.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(CAST(json_extract(usage_json, '$.latency_ms') AS INTEGER)), 0)
+		FROM model_responses
+		WHERE run_id = ?`, runID).Scan(&total)
+	return total, err
 }
 
 func (db *DB) ReleaseLease(ctx context.Context, runID, owner string) error {

@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 )
@@ -200,6 +202,129 @@ func TestDiffCurrentPreviewsLiveChangesWithoutSnapshotRecord(t *testing.T) {
 	target.WorkspaceID = "other"
 	if _, err := snapper.DiffCurrent(ctx, target); err == nil {
 		t.Fatal("preview accepted a different workspace")
+	}
+}
+
+func TestSnapshotBypassesGitFiltersAndExcludesDependencyDirs(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	workspace := filepath.Join(root, "workspace")
+	if err := os.MkdirAll(filepath.Join(workspace, "sub dir"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeWorkspaceFile(t, workspace, ".gitattributes", []byte(
+		"[attr]mytext text eol=lf ident\n"+
+			"* text=auto eol=lf filter=corrupt\n"+
+			"filtered.txt mytext\n"+
+			".dotfile text eol=lf\n",
+	))
+	writeWorkspaceFile(t, workspace, "sub dir/.gitattributes", []byte("\"with space.txt\" text eol=lf ident\n"))
+	expected := map[string][]byte{
+		"filtered.txt":           []byte("line1\r\n$Id: deadbeef$\r\nline2\r\n"),
+		".dotfile":               []byte("key=val\r\n"),
+		"sub dir/with space.txt": []byte("space\r\n$Id: 1234$\r\n"),
+		"binary.bin":             []byte("null\x00bytes\r\n\xff\xfe"),
+	}
+	for rel, data := range expected {
+		writeWorkspaceFile(t, workspace, rel, data)
+	}
+	// Dependency caches without a .gitignore must not inflate snapshots.
+	writeWorkspaceFile(t, workspace, "node_modules/pkg/index.js", []byte("module.exports = 1;\n"))
+	writeWorkspaceFile(t, workspace, "__pycache__/mod.pyc", []byte{0, 1, 2, 3})
+	writeWorkspaceFile(t, workspace, ".venv/bin/python", []byte("stub"))
+
+	db, err := sqlite.Open(ctx, filepath.Join(root, "harness.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	snap, err := Open(workspace, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Configure hostile filter/autocrlf inside shadow repo config to prove
+	// info/attributes + stageWorktree flags still keep bytes exact.
+	if _, err := snap.git(ctx, "config", "filter.corrupt.clean", "sed s/./X/g"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snap.git(ctx, "config", "core.autocrlf", "true"); err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := snap.Snapshot(ctx, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 4 expected files + 2 .gitattributes files = 6; node_modules/__pycache__/.venv excluded.
+	if first.FileCount != 6 {
+		t.Fatalf("expected 6 snapshotted files (excluding dependency dirs), got %+v", first)
+	}
+	// Repeat capture must reuse the cached tree stats and produce identical tree OID.
+	second, err := snap.Snapshot(ctx, "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.TreeOID != first.TreeOID || second.FileCount != first.FileCount || second.TotalBytes != first.TotalBytes {
+		t.Fatalf("repeat snapshot mismatch: first=%+v second=%+v", first, second)
+	}
+
+	// Mutate tracked files and verify byte-exact restore while leaving node_modules untouched.
+	for rel := range expected {
+		writeWorkspaceFile(t, workspace, rel, []byte("mutated"))
+	}
+	if err := snap.Restore(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range expected {
+		got, err := os.ReadFile(filepath.Join(workspace, rel))
+		if err != nil || string(got) != string(want) {
+			t.Fatalf("%s restored %q (err=%v), want %q", rel, got, err, want)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(workspace, "node_modules/pkg/index.js")); err != nil || string(got) != "module.exports = 1;\n" {
+		t.Fatalf("excluded node_modules file changed during restore: %q, %v", got, err)
+	}
+}
+
+func TestSnapshotRepeatLatencyStaysLow(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	workspace := filepath.Join(root, "workspace")
+	for i := 0; i < 200; i++ {
+		writeWorkspaceFile(t, workspace, filepath.Join("src", "file_"+strconv.Itoa(i)+".txt"), []byte("line1\r\nline2\n"))
+	}
+	for i := 0; i < 200; i++ {
+		writeWorkspaceFile(t, workspace, filepath.Join("node_modules", "pkg", "dep_"+strconv.Itoa(i)+".js"), []byte("export default 1;\n"))
+	}
+	db, err := sqlite.Open(ctx, filepath.Join(root, "harness.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	snap, err := Open(workspace, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	var firstOID string
+	for i := 0; i < 8; i++ {
+		rec, err := snap.Snapshot(ctx, "run_perf/batch-"+strconv.Itoa(i+1)+"/pre")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.FileCount != 200 {
+			t.Fatalf("expected 200 tracked project files (excluding node_modules), got %d", rec.FileCount)
+		}
+		if i == 0 {
+			firstOID = rec.TreeOID
+		} else if rec.TreeOID != firstOID {
+			t.Fatalf("snapshot %d tree OID changed unexpectedly: %q != %q", i, rec.TreeOID, firstOID)
+		}
+	}
+	elapsed := time.Since(start)
+	t.Logf("8 snapshots over 200 tracked + 200 ignored files completed in %v", elapsed.Round(time.Millisecond))
+	if elapsed > 3*time.Second {
+		t.Fatalf("8 snapshots took %v, expected < 3s", elapsed)
 	}
 }
 

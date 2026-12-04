@@ -58,13 +58,16 @@ type RecordStore interface {
 
 // Snapshotter binds one absolute workspace path to a shadow repository.
 type Snapshotter struct {
-	workspace   string
-	workspaceID string
-	shadowDir   string
-	gitBin      string
-	gitErr      error
-	store       RecordStore
-	mu          *sync.Mutex
+	workspace      string
+	workspaceID    string
+	shadowDir      string
+	gitBin         string
+	gitErr         error
+	store          RecordStore
+	mu             *sync.Mutex
+	lastTreeOID    string
+	lastFileCount  int64
+	lastTotalBytes int64
 }
 
 // All handles for the same shadow repository share a lock, including Open's
@@ -165,27 +168,26 @@ func (s *Snapshotter) snapshotLocked(ctx context.Context, label string) (storage
 		return storage.WorkspaceSnapshot{}, err
 	}
 	started := time.Now().UTC()
-	if _, err := s.git(ctx, "add", "-A", "--", "."); err != nil {
-		return storage.WorkspaceSnapshot{}, err
-	}
-	if err := s.replaceFilteredBlobs(ctx); err != nil {
-		return storage.WorkspaceSnapshot{}, err
-	}
-	out, err := s.git(ctx, "write-tree")
+	treeOID, err := s.stageWorktree(ctx)
 	if err != nil {
 		return storage.WorkspaceSnapshot{}, err
 	}
-	treeOID := strings.TrimSpace(string(out))
-	if treeOID == "" {
-		return storage.WorkspaceSnapshot{}, errors.New("git write-tree returned an empty tree OID")
-	}
-	entries, err := s.treeEntries(ctx, treeOID)
-	if err != nil {
-		return storage.WorkspaceSnapshot{}, err
-	}
-	var totalBytes int64
-	for _, entry := range entries {
-		totalBytes += entry.size
+	var fileCount, totalBytes int64
+	if treeOID == s.lastTreeOID {
+		fileCount = s.lastFileCount
+		totalBytes = s.lastTotalBytes
+	} else {
+		entries, err := s.treeEntries(ctx, treeOID)
+		if err != nil {
+			return storage.WorkspaceSnapshot{}, err
+		}
+		fileCount = int64(len(entries))
+		for _, entry := range entries {
+			totalBytes += entry.size
+		}
+		s.lastTreeOID = treeOID
+		s.lastFileCount = fileCount
+		s.lastTotalBytes = totalBytes
 	}
 	rec := storage.WorkspaceSnapshot{
 		ID:               domain.NewID("snap_"),
@@ -193,7 +195,7 @@ func (s *Snapshotter) snapshotLocked(ctx context.Context, label string) (storage
 		WorkspacePath:    s.workspace,
 		TreeOID:          treeOID,
 		Label:            label,
-		FileCount:        int64(len(entries)),
+		FileCount:        fileCount,
 		TotalBytes:       totalBytes,
 		CaptureStartedAt: started,
 		CreatedAt:        time.Now().UTC(),
@@ -363,19 +365,9 @@ func (s *Snapshotter) DiffCurrent(ctx context.Context, target storage.WorkspaceS
 		if target.WorkspaceID != s.workspaceID {
 			return storage.WorkspaceSnapshot{}, errors.New("snapshot belongs to a different workspace")
 		}
-		if _, err := s.git(ctx, "add", "-A", "--", "."); err != nil {
-			return storage.WorkspaceSnapshot{}, err
-		}
-		if err := s.replaceFilteredBlobs(ctx); err != nil {
-			return storage.WorkspaceSnapshot{}, err
-		}
-		out, err := s.git(ctx, "write-tree")
+		oid, err := s.stageWorktree(ctx)
 		if err != nil {
 			return storage.WorkspaceSnapshot{}, err
-		}
-		oid := strings.TrimSpace(string(out))
-		if oid == "" {
-			return storage.WorkspaceSnapshot{}, errors.New("git write-tree returned an empty tree OID")
 		}
 		return storage.WorkspaceSnapshot{WorkspaceID: s.workspaceID, TreeOID: oid}, nil
 	}()
@@ -429,60 +421,28 @@ func (s *Snapshotter) treeEntries(ctx context.Context, treeOID string, paths ...
 	return entries, nil
 }
 
-// git add applies clean filters while building its index. Replacing those
-// blobs with the original working-tree bytes keeps restore byte-exact while
-// retaining git add's path selection and ignore behavior.
-func (s *Snapshotter) replaceFilteredBlobs(ctx context.Context) error {
-	raw, err := s.git(ctx, "ls-files", "--stage", "-z")
+// stageWorktree stages the live workspace into the isolated shadow index and
+// writes its immutable tree OID. Shadow info/attributes plus explicit -c flags
+// disable clean/EOL/ident/encoding filters so git add hashes raw working-tree
+// bytes directly while preserving Git's stat cache and ignore semantics.
+func (s *Snapshotter) stageWorktree(ctx context.Context) (string, error) {
+	if _, err := s.git(ctx,
+		"-c", "core.autocrlf=false",
+		"-c", "core.eol=lf",
+		"-c", "core.safecrlf=false",
+		"add", "-A", "--", ".",
+	); err != nil {
+		return "", err
+	}
+	out, err := s.git(ctx, "write-tree")
 	if err != nil {
-		return err
+		return "", err
 	}
-	if len(raw) == 0 {
-		return nil
+	treeOID := strings.TrimSpace(string(out))
+	if treeOID == "" {
+		return "", errors.New("git write-tree returned an empty tree OID")
 	}
-	for _, record := range bytes.Split(bytes.TrimSuffix(raw, []byte{0}), []byte{0}) {
-		parts := bytes.SplitN(record, []byte{'\t'}, 2)
-		if len(parts) != 2 {
-			return errors.New("git returned malformed index entry")
-		}
-		meta := strings.Fields(string(parts[0]))
-		if len(meta) != 3 || meta[2] != "0" {
-			return errors.New("git returned malformed or unmerged index entry")
-		}
-		if meta[0] == "160000" {
-			continue
-		}
-		path := string(parts[1])
-		full, err := s.safeWorkspacePath(path)
-		if err != nil {
-			return err
-		}
-		var content []byte
-		if meta[0] == "120000" {
-			link, err := os.Readlink(full)
-			if err != nil {
-				return fmt.Errorf("read symlink %q: %w", path, err)
-			}
-			content = []byte(link)
-		} else {
-			content, err = os.ReadFile(full)
-			if err != nil {
-				return fmt.Errorf("read snapshot file %q: %w", path, err)
-			}
-		}
-		blob, err := s.gitInput(ctx, content, "hash-object", "-w", "--no-filters", "--stdin")
-		if err != nil {
-			return err
-		}
-		oid := strings.TrimSpace(string(blob))
-		if oid == "" {
-			return fmt.Errorf("git hash-object returned an empty object ID for %q", path)
-		}
-		if _, err := s.git(ctx, "update-index", "--add", "--cacheinfo", meta[0], oid, path); err != nil {
-			return err
-		}
-	}
-	return nil
+	return treeOID, nil
 }
 
 func (s *Snapshotter) restoreEntry(ctx context.Context, entry treeEntry) error {
@@ -659,6 +619,16 @@ func (s *Snapshotter) requireGit() error {
 	return nil
 }
 
+var shadowDefaultExcludes = []string{
+	".cloud-harness/",
+	"node_modules/",
+	"__pycache__/",
+	".venv/",
+	"venv/",
+}
+
+const shadowAttributesRule = "* -text -eol -ident -filter -working-tree-encoding"
+
 func (s *Snapshotter) ensureGit(ctx context.Context) error {
 	if err := s.requireGit(); err != nil {
 		return err
@@ -669,38 +639,68 @@ func (s *Snapshotter) ensureGit(ctx context.Context) error {
 	if _, err := os.Stat(filepath.Join(s.shadowDir, "HEAD")); errors.Is(err, os.ErrNotExist) {
 		if _, err := s.git(ctx, "init", "--quiet"); err != nil {
 			return err
-		} else if err := s.writeExclude(); err != nil {
-			return err
 		}
 	} else if err != nil {
 		return err
-	} else if err := s.writeExclude(); err != nil {
+	}
+	excludeChanged, err := s.writeExclude()
+	if err != nil {
 		return err
+	}
+	attrsChanged, err := s.writeAttributes()
+	if err != nil {
+		return err
+	}
+	// If rules were added or upgraded on an existing shadow repo, reset the
+	// shadow index so previously indexed ignored/filtered paths drop cleanly.
+	if excludeChanged || attrsChanged {
+		if err := os.Remove(filepath.Join(s.shadowDir, "index")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("reset shadow index: %w", err)
+		}
+		s.lastTreeOID = ""
 	}
 	return nil
 }
 
-func (s *Snapshotter) writeExclude() error {
-	path := filepath.Join(s.shadowDir, "info", "exclude")
+func (s *Snapshotter) writeExclude() (bool, error) {
+	return ensureInfoLines(filepath.Join(s.shadowDir, "info", "exclude"), shadowDefaultExcludes)
+}
+
+func (s *Snapshotter) writeAttributes() (bool, error) {
+	return ensureInfoLines(filepath.Join(s.shadowDir, "info", "attributes"), []string{shadowAttributesRule})
+}
+
+func ensureInfoLines(path string, required []string) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return err
+		return false, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return false, err
 	}
+	existing := make(map[string]struct{})
 	for _, line := range strings.Split(string(data), "\n") {
-		if strings.TrimSpace(line) == ".cloud-harness/" {
-			return nil
+		existing[strings.TrimSpace(line)] = struct{}{}
+	}
+	var missing []string
+	for _, rule := range required {
+		if _, ok := existing[rule]; !ok {
+			missing = append(missing, rule)
 		}
+	}
+	if len(missing) == 0 {
+		return false, nil
 	}
 	var b strings.Builder
 	b.Write(data)
 	if len(data) > 0 && data[len(data)-1] != '\n' {
 		b.WriteByte('\n')
 	}
-	b.WriteString(".cloud-harness/\n")
-	return os.WriteFile(path, []byte(b.String()), 0644)
+	for _, rule := range missing {
+		b.WriteString(rule)
+		b.WriteByte('\n')
+	}
+	return true, os.WriteFile(path, []byte(b.String()), 0644)
 }
 
 func (s *Snapshotter) git(ctx context.Context, args ...string) ([]byte, error) {

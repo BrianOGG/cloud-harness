@@ -99,10 +99,13 @@ func (m *Manager) askOracle(ctx context.Context, runID string, leaseVersion int6
 	persist := context.WithoutCancel(ctx)
 	if lastModel != "" {
 		usage := m.usageForModel(lastModel, resp)
+		elapsed := time.Since(started).Milliseconds()
+		if usage.LatencyMS == 0 {
+			usage.LatencyMS = elapsed
+		}
 		hasUsage := usage.InputTokens > 0 || usage.OutputTokens > 0 || usage.CachedInputTokens > 0 ||
 			usage.CacheCreationInputTokens > 0 || usage.ReasoningTokens > 0 || usage.CacheReported || usage.ReasoningReported
 		m.chargeUsage(persist, runID, usage)
-		elapsed := time.Since(started).Milliseconds()
 		event := map[string]any{
 			"question_length": input.QuestionLength, "code_bytes": input.CodeBytes, "model": usage.Model,
 			"input_tokens": usage.InputTokens, "output_tokens": usage.OutputTokens,

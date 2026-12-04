@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -24,10 +25,31 @@ import (
 )
 
 type sessionKeyType struct{}
+type activeManagerKey struct{}
 
 var sessionKey sessionKeyType
 
-const maxPlanBytes = 32 * 1024
+func withActiveManager(ctx context.Context, m *Manager) context.Context {
+	if m == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, activeManagerKey{}, m)
+}
+
+func (m *Manager) activeManager(ctx context.Context) *Manager {
+	if ctx != nil {
+		if active, ok := ctx.Value(activeManagerKey{}).(*Manager); ok && active != nil {
+			return active
+		}
+	}
+	return m
+}
+
+const (
+	maxPlanBytes            = 32 * 1024
+	maxToolMessageBytes     = 32 << 10
+	maxRetrieveMessageBytes = 64 << 10
+)
 
 func executeUpdatePlan(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
 	var body struct {
@@ -75,7 +97,9 @@ func (m *Manager) ensureTools() {
 		})
 	}
 	if !m.Broker.Has(tools.LoadSkillName) {
-		m.Broker.Register(tools.LoadSkillSpec(m.Workspace))
+		m.Broker.Register(tools.LoadSkillSpecFunc(func(ctx context.Context) string {
+			return m.activeManager(ctx).Workspace
+		}))
 	}
 	if !m.Broker.Has("retrieve_resource") {
 		m.Broker.Register(tools.Spec{
@@ -83,6 +107,7 @@ func (m *Manager) ensureTools() {
 			Required: []string{"id"}, Readonly: true, Idempotent: true, SideEffectClass: "none",
 			Parameters: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"},"precision":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
 			Execute: func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+				mgr := m.activeManager(ctx)
 				session, _ := ctx.Value(sessionKey).(string)
 				var body struct {
 					ID        string `json:"id"`
@@ -91,40 +116,53 @@ func (m *Manager) ensureTools() {
 				if err := json.Unmarshal(args, &body); err != nil || body.ID == "" {
 					return nil, domain.E(domain.CodeInvalidArgument, "id is required")
 				}
-				doc, err := m.Store.GetHistory(ctx, body.ID)
+				doc, err := mgr.Store.GetHistory(ctx, body.ID)
 				if err != nil {
 					return nil, err
 				}
-				if doc.SessionID != session {
+				if doc.SessionID != session && mgr.Depth > 0 {
 					return nil, domain.E(domain.CodeAuthDenied, "history row is outside this session")
 				}
 				return json.Marshal(map[string]string{
-					"id": doc.SourceID, "precision": body.Precision, "text": contextpkg.Present(doc.RawText, body.Precision),
+					"id": doc.SourceID, "session_id": doc.SessionID, "precision": body.Precision, "text": contextpkg.Present(doc.RawText, body.Precision),
 				})
 			},
 		})
 	}
 	if !m.Broker.Has("retrieve_history") {
 		m.Broker.Register(tools.Spec{
-			Name: "retrieve_history", Description: "Search this session's history index.",
+			Name: "retrieve_history", Description: "Search conversation history across the current session (default), the current project, or all sessions.",
 			Required: []string{"query"}, Readonly: true, Idempotent: true, SideEffectClass: "none",
-			Parameters: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}`),
+			Parameters: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"Keywords, identifiers, or paths to search."},"scope":{"type":"string","enum":["session","project","all"],"description":"Search scope: session (default), project (all sessions in this workspace), or all (cross-project)."}},"required":["query"],"additionalProperties":false}`),
 			Execute: func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+				mgr := m.activeManager(ctx)
 				session, _ := ctx.Value(sessionKey).(string)
-				if session == "" || m.Store == nil {
+				if session == "" || mgr.Store == nil {
 					return nil, domain.E(domain.CodeToolError, "history is unavailable")
 				}
 				var body struct {
 					Query string `json:"query"`
+					Scope string `json:"scope"`
 				}
 				if err := json.Unmarshal(args, &body); err != nil {
 					return nil, domain.E(domain.CodeInvalidArgument, "query is required")
 				}
-				hits, err := m.Store.SearchHistory(ctx, session, body.Query, 10)
+				hits, err := mgr.Store.SearchHistoryByScope(ctx, body.Scope, session, mgr.currentProjectID(ctx), body.Query, 10)
 				if err != nil {
 					return nil, err
 				}
 				return json.Marshal(hits)
+			},
+		})
+	}
+	if !m.Broker.Has(domain.ToolSaveMemory) {
+		m.Broker.Register(tools.Spec{
+			Name:        domain.ToolSaveMemory,
+			Description: "Persist, update, or delete a durable long-term memory. Use scope='global' for cross-project user preferences, constraints, and habits; use scope='project' for workspace-specific facts, decisions, or lessons. Never store secrets or credentials.",
+			Readonly:    true, Idempotent: true, SideEffectClass: "none",
+			Parameters: json.RawMessage(`{"type":"object","properties":{"op":{"type":"string","enum":["add","update","delete"],"description":"Operation to perform (default: add)."},"scope":{"type":"string","enum":["global","project"],"description":"Memory scope: global applies across all projects; project applies only to the current workspace."},"kind":{"type":"string","enum":["preference","constraint","fact","decision","lesson"],"description":"Category of memory."},"content":{"type":"string","description":"Concise durable memory statement (1 to 500 characters). Required for add and update."},"id":{"type":"string","description":"Existing memory id. Required for update and delete."},"pinned":{"type":"boolean","description":"Pin high-priority constraints or preferences so they are always injected first."}},"additionalProperties":false}`),
+			Execute: func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+				return m.activeManager(ctx).executeSaveMemory(ctx, args)
 			},
 		})
 	}
@@ -133,7 +171,9 @@ func (m *Manager) ensureTools() {
 			Name: domain.ToolPoll, Description: "Poll a readonly tool until a JSON field matches or the attempt cap is hit.",
 			Required: []string{"target_tool", "until", "max_attempts"}, Readonly: true, Idempotent: true, SideEffectClass: "none",
 			Parameters: json.RawMessage(`{"type":"object","properties":{"target_tool":{"type":"string"},"target_args":{"type":"object"},"until":{"type":"object"},"interval_seconds":{"type":"number"},"max_attempts":{"type":"number"},"timeout_seconds":{"type":"number"}},"required":["target_tool","until","max_attempts"],"additionalProperties":false}`),
-			Execute:    m.executePoll,
+			Execute: func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+				return m.activeManager(ctx).executePoll(ctx, args)
+			},
 		})
 	}
 	if !m.Broker.Has(domain.ToolExecuteProgram) {
@@ -141,7 +181,9 @@ func (m *Manager) ensureTools() {
 			Name: domain.ToolExecuteProgram, Description: "Run a pre-authorized Starlark script. The script cannot request new permissions.",
 			Required: []string{"script", "allow"}, Readonly: true, Idempotent: false, SideEffectClass: "none",
 			Parameters: json.RawMessage(`{"type":"object","properties":{"script":{"type":"string"},"allow":{"type":"array","items":{"type":"string"}},"confirm_side_effects":{"type":"array","items":{"type":"string"}}},"required":["script","allow"],"additionalProperties":false}`),
-			Execute:    m.executeProgram,
+			Execute: func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+				return m.activeManager(ctx).executeProgram(ctx, args)
+			},
 		})
 	}
 	if !m.Broker.Has(domain.ToolDelegateTask) {
@@ -149,7 +191,9 @@ func (m *Manager) ensureTools() {
 			Name: domain.ToolDelegateTask, Description: "Run a child task with its own trace, checkpoint, and budget. Optionally select an agent: built-in explorer or reviewer, or a workspace definition in .agents/agents/*.md.",
 			Required: []string{"goal"}, Readonly: true, Idempotent: false, SideEffectClass: "none",
 			Parameters: json.RawMessage(`{"type":"object","properties":{"goal":{"type":"string"},"agent":{"type":"string","description":"Optional child-agent definition name."},"relevant_context":{"type":"string"},"success_criteria":{"type":"string","description":"Natural-language conditions for the subtask to count as done."},"output_contract":{"type":"string","description":"Expected output shape or format."},"allowed_tools":{"type":"array","items":{"type":"string"}},"max_model_calls":{"type":"number"},"max_tool_calls":{"type":"number"}},"required":["goal"],"additionalProperties":false}`),
-			Execute:    m.executeDelegate,
+			Execute: func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+				return m.activeManager(ctx).executeDelegate(ctx, args)
+			},
 		})
 	}
 	m.registerGoalTools()
@@ -187,27 +231,30 @@ type loopState struct {
 	reasoningEffort string
 	// summaryOff stops summary attempts for this stretch of the run after one
 	// fails, so a broken summary model costs one model call, not one per step.
-	summaryOff     bool
-	sensitive      bool
-	reminded       bool
-	obs            []runtime.Observation
-	versions       map[string]int
-	toolRefs       map[string]string
-	prefixN        int
-	userAt         int
-	snapshots      workspaceSnapshotState
-	policy         *security.Policy
-	policyRecorded map[string]bool
-	policyDenials  map[string]string
-	planTools      planToolRegistry
-	goalID         string
-	mcpSelected    []string
-	policyErr      error
-	toolImages     map[string][]provider.Image
-	hooks          *hooks.Engine
-	hookPre        map[string]bool
-	hookDenials    map[string]*domain.Error
-	hookErr        error
+	summaryOff      bool
+	sensitive       bool
+	reminded        bool
+	obs             []runtime.Observation
+	versions        map[string]int
+	toolRefs        map[string]string
+	prefixN         int
+	userAt          int
+	repoMapLoaded   bool
+	repoMapText     string
+	snapshots       workspaceSnapshotState
+	policy          *security.Policy
+	policyRecorded  map[string]bool
+	policyDenials   map[string]string
+	approvalReasons map[string]string
+	planTools       planToolRegistry
+	goalID          string
+	mcpSelected     []string
+	policyErr       error
+	toolImages      map[string][]provider.Image
+	hooks           *hooks.Engine
+	hookPre         map[string]bool
+	hookDenials     map[string]*domain.Error
+	hookErr         error
 }
 
 func (st *loopState) setToolRef(providerCallID, invID string) {
@@ -245,6 +292,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 	if st == nil {
 		st = &loopState{}
 	}
+	ctx = withActiveManager(ctx, m)
 	ctx, err := m.withModelRouting(ctx)
 	if err != nil {
 		return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
@@ -330,13 +378,11 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		// call of its own, and the step must not run on a budget it used up.
 		compacted, err := m.compactContext(ctx, run, leaseVersion, messages, st)
 		if err != nil {
-			_ = m.saveCheckpoint(ctx, run, messages, continuation, contProvider, st)
-			return m.finish(ctx, run, domain.EventBudgetExhausted, "", asDomain(err))
+			return m.finishWithCheckpoint(ctx, run, domain.EventBudgetExhausted, "", asDomain(err), messages, continuation, contProvider, st)
 		}
 		messages = compacted
 		if err := m.Store.Charge(ctx, run.ID, domain.ChargeModel, 1); err != nil {
-			_ = m.saveCheckpoint(ctx, run, messages, continuation, contProvider, st)
-			return m.finish(ctx, run, domain.EventBudgetExhausted, "", asDomain(err))
+			return m.finishWithCheckpoint(ctx, run, domain.EventBudgetExhausted, "", asDomain(err), messages, continuation, contProvider, st)
 		}
 		if err := m.Store.RequireLease(ctx, run.ID, m.owner(), leaseVersion, m.now()); err != nil {
 			return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
@@ -349,7 +395,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 				contProvider = ""
 			}
 		}
-		requestMessages := m.withRepoMap(ctx, run, messages, st.prefixN)
+		requestMessages := m.withRepoMap(ctx, run, messages, st)
 		started := time.Now()
 		resp, err := model.Complete(ctx, provider.Request{
 			Model:           m.Model,
@@ -366,11 +412,11 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		})
 		m.endDeltas(run.ID, err == nil)
 		usage := m.annotateUsage(model, m.Model, resp)
-		// Tokens a failed call reported are spent too.
-		m.chargeUsage(ctx, run.ID, usage)
 		if usage.LatencyMS == 0 {
 			usage.LatencyMS = time.Since(started).Milliseconds()
 		}
+		// Tokens a failed call reported are spent too.
+		m.chargeUsage(ctx, run.ID, usage)
 		if err != nil {
 			m.recordFailedUsage(ctx, run.ID, resp, usage)
 			if profiled != nil {
@@ -378,8 +424,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 					return m.Cancel(context.WithoutCancel(ctx), run.ID)
 				}
 				if domain.IsCode(err, domain.CodeBudget) {
-					_ = m.saveCheckpoint(ctx, run, messages, continuation, contProvider, st)
-					return m.finish(ctx, run, domain.EventBudgetExhausted, "", asDomain(err))
+					return m.finishWithCheckpoint(ctx, run, domain.EventBudgetExhausted, "", asDomain(err), messages, continuation, contProvider, st)
 				}
 			}
 			return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
@@ -478,8 +523,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 			if err := m.Store.UpdateBatch(ctx, stored); err != nil {
 				return storage.Run{}, err
 			}
-			_ = m.saveCheckpoint(ctx, run, messages, resp.Items, resp.Provider, st)
-			return m.finish(ctx, run, domain.EventAskUser, "", nil)
+			return m.finishWithCheckpoint(ctx, run, domain.EventAskUser, "", nil, messages, resp.Items, resp.Provider, st)
 		}
 		driveErr := m.driveBatch(ctx, run, &batch, st)
 		persist := ctx
@@ -489,7 +533,9 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		if driveErr != nil && !errors.Is(driveErr, domain.ErrUnknownOutcome) && batch.Status != domain.BatchProtocolError && ctx.Err() == nil {
 			return m.finish(ctx, run, domain.EventFatal, "", asDomain(driveErr))
 		} else if errors.Is(driveErr, domain.ErrUnknownOutcome) {
-			_ = m.saveCheckpoint(persist, run, messages, resp.Items, resp.Provider, st)
+			if err := m.saveCheckpoint(persist, run, messages, resp.Items, resp.Provider, st); err != nil {
+				return storage.Run{}, err
+			}
 			current, gerr := m.Store.GetRun(persist, run.ID)
 			if gerr != nil {
 				return storage.Run{}, gerr
@@ -515,19 +561,16 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 			if err := m.recordPendingApproval(ctx, run, batch); err != nil {
 				return storage.Run{}, err
 			}
-			_ = m.saveCheckpoint(ctx, run, messages, resp.Items, resp.Provider, st)
-			return m.finish(ctx, run, domain.EventApproval, "", nil)
+			return m.finishWithCheckpoint(ctx, run, domain.EventApproval, "", nil, messages, resp.Items, resp.Provider, st)
 		case domain.BatchNeedsReconciliation:
-			_ = m.saveCheckpoint(ctx, run, messages, resp.Items, resp.Provider, st)
-			return m.finish(ctx, run, domain.EventNeedsReconcile, "", domain.E(domain.CodeConflict, "a tool result is unknown and was not replayed"))
+			return m.finishWithCheckpoint(ctx, run, domain.EventNeedsReconcile, "", domain.E(domain.CodeConflict, "a tool result is unknown and was not replayed"), messages, resp.Items, resp.Provider, st)
 		}
 		messages = append(messages, assistantMessage(resp))
 		messages = append(messages, toolResultMessages(batch, st, provider.SupportsModelImages(model, st.model))...)
 		if m.failOnToolBudget {
 			for _, inv := range batch.Invocations {
 				if inv.Result != nil && inv.Result.Error != nil && inv.Result.Error.Code == domain.CodeBudget {
-					_ = m.saveCheckpoint(ctx, run, messages, resp.Items, resp.Provider, st)
-					return m.finish(ctx, run, domain.EventBudgetExhausted, "", inv.Result.Error)
+					return m.finishWithCheckpoint(ctx, run, domain.EventBudgetExhausted, "", inv.Result.Error, messages, resp.Items, resp.Provider, st)
 				}
 			}
 		}
@@ -580,12 +623,17 @@ func (m *Manager) commitAnswer(ctx context.Context, run storage.Run, resp domain
 		if err := m.persistSummary(ctx, run, summary, refs, deltas); err != nil {
 			return storage.Run{}, err
 		}
-		return m.finish(ctx, run, domain.EventFinalAnswer, answer, nil)
+		finished, err := m.finish(ctx, run, domain.EventFinalAnswer, answer, nil)
+		if err == nil {
+			m.scheduleMemoryReflection(ctx, finished, answer)
+		}
+		return finished, err
 	}
 	finished, err := m.finish(ctx, run, domain.EventFinalAnswer, answer, nil)
 	if err != nil {
 		return storage.Run{}, err
 	}
+	m.scheduleMemoryReflection(ctx, finished, answer)
 	now := m.now()
 	job := storage.SummaryJob{
 		ID: domain.NewID("sumjob_"), SessionID: finished.SessionID, TurnID: finished.TurnID, RunID: finished.ID,
@@ -601,72 +649,39 @@ func (m *Manager) commitAnswer(ctx context.Context, run storage.Run, resp domain
 }
 
 func (m *Manager) gate(ctx context.Context, run storage.Run, st *loopState) func(domain.Invocation) domain.GateDecision {
-	child := m.isChildRun(run)
+	auth := m.authorizer()
 	return func(inv domain.Invocation) domain.GateDecision {
-		if isGoalTool(inv.Name) && st.goalID == "" {
-			return domain.GateDeny
-		}
-		if isGoalTool(inv.Name) {
-			return domain.GateAllow
-		}
-		if st.planTools.unknown(inv.Name) != nil {
-			return domain.GateDeny
-		}
-		if excludedByChildToolLimit(ctx, inv.Name) || child && rootOnlyTool(inv.Name) {
-			return domain.GateDeny
-		}
-		policy, err := m.decidePolicy(ctx, run, st, inv)
+		dec, err := auth.Authorize(ctx, run, st, inv)
 		if err != nil {
-			st.policyErr = err
-			return domain.GateDeny
-		}
-		if policy.Effect == security.EffectDeny {
-			return st.denyPolicy(inv, policy.Reason())
-		}
-		if inv.Name == "run_command" && !tools.ValidCommandCwd(m.Workspace, jsonString(inv.Arguments, "cwd"), st.approvalMode) {
-			return domain.GateDeny
-		}
-		if policy.Effect == security.EffectAllow {
-			if m.Broker == nil || st.sensitive && isEgressTool(m.Broker, inv.Name) {
-				return domain.GateDeny
-			}
-			allowed, err := m.allowPolicyInvocation(ctx, run, st, inv, policy)
-			if err != nil {
+			if st != nil {
 				st.policyErr = err
-				return domain.GateDeny
-			}
-			if allowed {
-				return domain.GateAllow
-			}
-		}
-		if inv.Name == "run_command" && tools.Dangerous(jsonString(inv.Arguments, "command"), m.Workspace) {
-			return domain.GateNeedsApproval
-		}
-		if m.Broker == nil || st.sensitive && isEgressTool(m.Broker, inv.Name) {
-			return domain.GateDeny
-		}
-		res, err := m.Broker.Authorize(ctx, tools.Request{
-			RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
-			DefaultAllow:     m.goalAwareDefaultAllow(inv.Name),
-			ApprovalPossible: policyApprovalPossible(inv.Name),
-			SensitiveSeen:    st != nil && st.sensitive,
-			Egress:           isEgressTool(m.Broker, inv.Name),
-			Now:              m.now(),
-		})
-		if err != nil || res.Error != nil && !res.NeedsApproval && !res.OK {
-			if res.NeedsApproval {
-				return domain.GateNeedsApproval
-			}
-			if res.Error != nil && res.Error.Code == domain.CodeInvalidArgument {
-				return domain.GateAllow
 			}
 			return domain.GateDeny
 		}
-		if res.NeedsApproval {
-			return domain.GateNeedsApproval
+		if st != nil {
+			switch dec.Gate {
+			case domain.GateDeny:
+				if dec.Reason != "" && (dec.Source == AuthSourcePolicy || dec.Source == AuthSourceCommandGuard) {
+					return st.denyPolicy(inv, dec.Reason)
+				}
+			case domain.GateNeedsApproval:
+				if dec.Reason != "" {
+					st.setApprovalReason(inv.ID, dec.Reason)
+				}
+			}
 		}
-		return domain.GateAllow
+		return dec.Gate
 	}
+}
+
+func (st *loopState) setApprovalReason(invID, reason string) {
+	if st == nil || invID == "" || reason == "" {
+		return
+	}
+	if st.approvalReasons == nil {
+		st.approvalReasons = make(map[string]string)
+	}
+	st.approvalReasons[invID] = reason
 }
 
 func (m *Manager) goalAwareDefaultAllow(name string) []string {
@@ -679,24 +694,9 @@ func (m *Manager) goalAwareDefaultAllow(name string) []string {
 
 func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) domain.ExecFunc {
 	child := m.isChildRun(run)
+	auth := m.authorizer()
 	return func(inv domain.Invocation) (json.RawMessage, error) {
-		if isGoalTool(inv.Name) && st.goalID == "" {
-			return nil, domain.E(domain.CodeToolError, "unknown tool "+inv.Name)
-		}
-		if err := st.planTools.unknown(inv.Name); err != nil {
-			return nil, err
-		}
-		if child && rootOnlyTool(inv.Name) {
-			return nil, domain.E(domain.CodeAuthDenied, "tool "+inv.Name+" is only available to the root run")
-		}
-		policy, err := m.decidePolicy(ctx, run, st, inv)
-		if err != nil {
-			return nil, err
-		}
-		if policy.Effect == security.EffectDeny {
-			return nil, domain.E(domain.CodeAuthDenied, policy.Reason())
-		}
-		if err := m.preToolHooks(ctx, run, st, inv); err != nil {
+		if err := auth.CheckExecution(ctx, run, st, inv); err != nil {
 			return nil, err
 		}
 		fp := runtime.Fingerprint(inv.Name, inv.Arguments)
@@ -718,7 +718,7 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 		if m.CrashOnTool != "" && m.CrashOnTool == inv.Name {
 			return nil, domain.ErrUnknownOutcome
 		}
-		callCtx := ctx
+		callCtx := withActiveManager(ctx, m)
 		if child {
 			callCtx = context.WithValue(callCtx, childExecutionKey{}, true)
 		}
@@ -931,6 +931,7 @@ func (m *Manager) installGrants(ctx context.Context, run storage.Run) error {
 		add("update_plan", "")
 		add("retrieve_history", "")
 		add("retrieve_resource", "")
+		add(domain.ToolSaveMemory, "")
 		add(tools.LoadSkillName, "")
 		add(domain.ToolPoll, "")
 		add(domain.ToolExecuteProgram, "")
@@ -1036,9 +1037,81 @@ func (m *Manager) filteredRegistry(planTools planToolRegistry, goalLinked ...boo
 }
 
 func assistantMessage(resp domain.ModelResponse) provider.Message {
-	msg := provider.Message{Role: "assistant", Content: resp.Text()}
+	msg := provider.Message{
+		Role:                 "assistant",
+		Content:              resp.Text(),
+		ContinuationProvider: resp.Provider,
+	}
 	msg.ToolCalls = append(msg.ToolCalls, resp.ToolCalls()...)
+	msg.Continuation = cloneNonUsageItems(resp.Items)
 	return msg
+}
+
+func cloneNonUsageItems(items []domain.ResponseItem) []domain.ResponseItem {
+	if len(items) == 0 {
+		return nil
+	}
+	var out []domain.ResponseItem
+	for _, item := range domain.CloneItems(items) {
+		if item.Kind == domain.ItemUsage {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func toolMessageCap(toolName string) int {
+	if toolName == "retrieve_resource" {
+		return maxRetrieveMessageBytes
+	}
+	return maxToolMessageBytes
+}
+
+func marshalCompactJSON(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	raw := buf.Bytes()
+	if len(raw) > 0 && raw[len(raw)-1] == '\n' {
+		raw = raw[:len(raw)-1]
+	}
+	return raw, nil
+}
+
+func capToolResultData(toolName string, data json.RawMessage) (any, bool) {
+	capBytes := toolMessageCap(toolName)
+	if len(data) <= capBytes {
+		return json.RawMessage(data), false
+	}
+	// Preserve structured metadata (path, start_line, exit_code, etc.) by
+	// middle-clipping oversized string fields when the payload is a JSON object.
+	var obj map[string]any
+	if err := json.Unmarshal(data, &obj); err == nil && len(obj) > 0 {
+		var largeKeys []string
+		for k, v := range obj {
+			if s, ok := v.(string); ok && len(s) > 1024 {
+				largeKeys = append(largeKeys, k)
+			}
+		}
+		if len(largeKeys) > 0 {
+			textBudget := max(capBytes*3/4, 2048)
+			perField := max(textBudget/len(largeKeys), 1024)
+			for _, k := range largeKeys {
+				obj[k] = contextpkg.ClipMiddle(obj[k].(string), perField)
+			}
+			if _, hasTrunc := obj["truncated"]; hasTrunc {
+				obj["truncated"] = true
+			}
+			if clipped, err := marshalCompactJSON(obj); err == nil && len(clipped) <= capBytes {
+				return json.RawMessage(clipped), true
+			}
+		}
+	}
+	return contextpkg.ClipMiddle(string(data), max(capBytes*3/4, 2048)), true
 }
 
 func toolResultMessages(batch domain.Batch, st *loopState, vision bool) []provider.Message {
@@ -1047,12 +1120,25 @@ func toolResultMessages(batch domain.Batch, st *loopState, vision bool) []provid
 		body := map[string]any{"untrusted": true, "source": "tool", "provider_call_id": inv.ProviderCallID}
 		if inv.Result != nil {
 			body["ok"] = inv.Result.OK
-			body["data"] = json.RawMessage(inv.Result.Data)
+			if len(inv.Result.Data) > 0 {
+				capped, truncated := capToolResultData(inv.Name, inv.Result.Data)
+				body["data"] = capped
+				if truncated {
+					body["truncated"] = true
+					body["original_bytes"] = len(inv.Result.Data)
+					if inv.ID != "" {
+						body["ref"] = inv.ID
+					}
+					body["hint"] = "Output exceeded the context entry limit and its middle was omitted. Full output is saved under ref; use retrieve_resource with this id, grep, or read_file with start_line/end_line for omitted sections."
+				}
+			} else {
+				body["data"] = json.RawMessage(inv.Result.Data)
+			}
 			if inv.Result.Error != nil {
 				body["error"] = inv.Result.Error
 			}
 		}
-		raw, err := json.Marshal(body)
+		raw, err := marshalCompactJSON(body)
 		if err != nil {
 			raw = []byte(`{"untrusted":true}`)
 		}

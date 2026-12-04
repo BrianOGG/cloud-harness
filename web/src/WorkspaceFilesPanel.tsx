@@ -1,0 +1,730 @@
+import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import {
+  ArrowLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  File,
+  FileCode2,
+  FileImage,
+  FileText,
+  Folder,
+  FolderPlus,
+  Pencil,
+  RefreshCw,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  formatFileSize,
+  workspaceFileApi,
+  type WorkspaceFileContentResponse,
+  type WorkspaceFileEntry,
+  type WorkspaceFileKind,
+  type WorkspaceTreeResponse,
+} from './workspaceFileApi';
+import { Markdown } from './Markdown';
+import { SegmentedControl } from './components/ui/segmented-control';
+import { Skeleton } from './components/ui/skeleton';
+import { useToast } from './components/ui/toastContext';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from './components/ui/alert-dialog';
+
+export interface WorkspaceFilesPanelProps {
+  sessionId?: string;
+  requestedPath?: string;
+  requestNonce?: number;
+  resizing?: boolean;
+}
+
+const PREVIEW_VIEW_OPTIONS = [
+  { value: 'preview', label: '预览' },
+  { value: 'source', label: '源码' },
+] as const;
+
+function FileKindIcon({ kind }: { kind: WorkspaceFileKind }) {
+  switch (kind) {
+    case 'dir':
+      return <Folder size={15} strokeWidth={1.75} className="ws-icon-dir" aria-hidden="true" />;
+    case 'html':
+    case 'svg':
+      return <FileCode2 size={15} strokeWidth={1.75} className="ws-icon-code" aria-hidden="true" />;
+    case 'image':
+      return <FileImage size={15} strokeWidth={1.75} className="ws-icon-media" aria-hidden="true" />;
+    case 'markdown':
+    case 'text':
+      return <FileText size={15} strokeWidth={1.75} className="ws-icon-text" aria-hidden="true" />;
+    default:
+      return <File size={15} strokeWidth={1.75} className="ws-icon-bin" aria-hidden="true" />;
+  }
+}
+
+function parentDirOf(path: string): string {
+  const idx = path.lastIndexOf('/');
+  return idx > 0 ? path.slice(0, idx) : '';
+}
+
+function baseNameOf(path: string): string {
+  const parts = path.split('/').filter(Boolean);
+  return parts.at(-1) || path;
+}
+
+export function WorkspaceFilesPanel({
+  sessionId,
+  requestedPath,
+  requestNonce = 0,
+  resizing = false,
+}: WorkspaceFilesPanelProps) {
+  const toast = useToast();
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+
+  const [currentDir, setCurrentDir] = useState('');
+  const [searchText, setSearchText] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [showHidden, setShowHidden] = useState(false);
+  const [tree, setTree] = useState<WorkspaceTreeResponse>();
+  const [treeLoading, setTreeLoading] = useState(true);
+  const [treeError, setTreeError] = useState('');
+  const [treeNonce, setTreeNonce] = useState(0);
+
+  const [selectedPath, setSelectedPath] = useState('');
+  const [fileData, setFileData] = useState<WorkspaceFileContentResponse>();
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileError, setFileError] = useState('');
+  const [fileNonce, setFileNonce] = useState(0);
+  const [previewMode, setPreviewMode] = useState<'preview' | 'source'>('preview');
+  const [blobUrl, setBlobUrl] = useState('');
+  const [iframeReload, setIframeReload] = useState(0);
+
+  // Management states
+  const [creatingDir, setCreatingDir] = useState(false);
+  const [newDirName, setNewDirName] = useState('');
+  const [renamingEntry, setRenamingEntry] = useState<WorkspaceFileEntry | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<WorkspaceFileEntry | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [uploadingLabel, setUploadingLabel] = useState('');
+  const [dragOver, setDragOver] = useState(false);
+
+  // Reset navigation when switching sessions unless a specific file was requested.
+  const lastSessionRef = useRef(sessionId);
+  useEffect(() => {
+    if (lastSessionRef.current !== sessionId) {
+      lastSessionRef.current = sessionId;
+      setCurrentDir('');
+      setSelectedPath('');
+      setFileData(undefined);
+      setSearchText('');
+      setDebouncedQuery('');
+      setTreeNonce(n => n + 1);
+    }
+  }, [sessionId]);
+
+  // Honor external file open requests (e.g., clicking a file link in an Agent reply).
+  const lastHandledNonce = useRef(0);
+  useEffect(() => {
+    if (!requestedPath || requestNonce === 0 || requestNonce === lastHandledNonce.current) return;
+    lastHandledNonce.current = requestNonce;
+    setSelectedPath(requestedPath);
+    setCurrentDir(parentDirOf(requestedPath));
+    setPreviewMode('preview');
+    setFileNonce(n => n + 1);
+  }, [requestedPath, requestNonce]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(searchText.trim()), 180);
+    return () => window.clearTimeout(timer);
+  }, [searchText]);
+
+  // Load directory listing or search results.
+  useEffect(() => {
+    const controller = new AbortController();
+    setTreeLoading(true);
+    setTreeError('');
+    workspaceFileApi.listTree({
+      sessionId,
+      path: currentDir,
+      q: debouncedQuery || undefined,
+      showHidden,
+      signal: controller.signal,
+    }).then(next => {
+      if (!controller.signal.aborted) {
+        setTree(next);
+        setTreeLoading(false);
+      }
+    }).catch(reason => {
+      if (!controller.signal.aborted) {
+        setTreeError(reason instanceof Error ? reason.message : '无法加载工作区文件列表。');
+        setTreeLoading(false);
+      }
+    });
+    return () => controller.abort();
+  }, [sessionId, currentDir, debouncedQuery, showHidden, treeNonce]);
+
+  // Load selected file content/metadata.
+  useEffect(() => {
+    if (!selectedPath) {
+      setFileData(undefined);
+      setFileError('');
+      setFileLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setFileLoading(true);
+    setFileError('');
+    workspaceFileApi.readContent({
+      sessionId,
+      path: selectedPath,
+      signal: controller.signal,
+    }).then(next => {
+      if (!controller.signal.aborted) {
+        setFileData(next);
+        setFileLoading(false);
+        setIframeReload(n => n + 1);
+      }
+    }).catch(reason => {
+      if (!controller.signal.aborted) {
+        setFileData(undefined);
+        setFileError(reason instanceof Error ? reason.message : '无法读取文件内容。');
+        setFileLoading(false);
+      }
+    });
+    return () => controller.abort();
+  }, [sessionId, selectedPath, fileNonce]);
+
+  // Load authenticated blob URL fallback for image/pdf when PreviewProxy isn't enabled.
+  useEffect(() => {
+    if (!fileData || fileData.preview_url || (fileData.kind !== 'image' && fileData.kind !== 'pdf')) {
+      setBlobUrl('');
+      return;
+    }
+    const controller = new AbortController();
+    let created = '';
+    workspaceFileApi.fetchBlob({ sessionId, path: fileData.path, signal: controller.signal })
+      .then(blob => {
+        if (controller.signal.aborted) return;
+        created = URL.createObjectURL(blob);
+        setBlobUrl(created);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setBlobUrl('');
+      });
+    return () => {
+      controller.abort();
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [fileData, sessionId]);
+
+  const refreshTree = useCallback(() => setTreeNonce(n => n + 1), []);
+
+  const handleDownload = useCallback(async (path: string) => {
+    try {
+      await workspaceFileApi.downloadFile({ sessionId, path });
+      toast.show(`开始下载 ${baseNameOf(path)}`);
+    } catch (reason) {
+      toast.show(reason instanceof Error ? reason.message : '下载失败');
+    }
+  }, [sessionId, toast]);
+
+  const handleUploadFiles = useCallback(async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    setActionBusy(true);
+    let uploaded = 0;
+    let lastEntry: WorkspaceFileEntry | undefined;
+    try {
+      for (const file of list) {
+        setUploadingLabel(`正在上传 ${file.name}…`);
+        lastEntry = await workspaceFileApi.uploadFile({ sessionId, dir: currentDir, file });
+        uploaded += 1;
+      }
+      refreshTree();
+      if (uploaded === 1 && lastEntry) {
+        toast.show(`已上传 ${lastEntry.name}`);
+      } else {
+        toast.show(`已上传 ${uploaded} 个文件`);
+      }
+    } catch (reason) {
+      toast.show(reason instanceof Error ? reason.message : '上传文件失败');
+    } finally {
+      setUploadingLabel('');
+      setActionBusy(false);
+      if (uploadInputRef.current) uploadInputRef.current.value = '';
+    }
+  }, [currentDir, refreshTree, sessionId, toast]);
+
+  const submitNewDir = async (event: FormEvent) => {
+    event.preventDefault();
+    const name = newDirName.trim();
+    if (!name || name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
+      toast.show('请输入合法的文件夹名称');
+      return;
+    }
+    const targetPath = currentDir ? `${currentDir}/${name}` : name;
+    setActionBusy(true);
+    try {
+      await workspaceFileApi.mkdir({ sessionId, path: targetPath });
+      setNewDirName('');
+      setCreatingDir(false);
+      refreshTree();
+      toast.show(`已新建文件夹 ${name}`);
+    } catch (reason) {
+      toast.show(reason instanceof Error ? reason.message : '新建文件夹失败');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const submitRename = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!renamingEntry) return;
+    const nextName = renameValue.trim();
+    if (!nextName || nextName.includes('/') || nextName.includes('\\') || nextName === '.' || nextName === '..') {
+      toast.show('请输入合法的名称');
+      return;
+    }
+    const parent = parentDirOf(renamingEntry.path);
+    const to = parent ? `${parent}/${nextName}` : nextName;
+    if (to === renamingEntry.path) {
+      setRenamingEntry(null);
+      return;
+    }
+    setActionBusy(true);
+    try {
+      await workspaceFileApi.rename({ sessionId, from: renamingEntry.path, to });
+      if (selectedPath === renamingEntry.path) setSelectedPath(to);
+      setRenamingEntry(null);
+      refreshTree();
+      toast.show(`已重命名为 ${nextName}`);
+    } catch (reason) {
+      toast.show(reason instanceof Error ? reason.message : '重命名失败');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    setActionBusy(true);
+    try {
+      await workspaceFileApi.remove({ sessionId, path: pendingDelete.path });
+      if (selectedPath === pendingDelete.path) setSelectedPath('');
+      const name = pendingDelete.name;
+      setPendingDelete(null);
+      refreshTree();
+      toast.show(`已删除 ${name}`);
+    } catch (reason) {
+      toast.show(reason instanceof Error ? reason.message : '删除失败');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleCopyContent = async () => {
+    if (!fileData?.content) return;
+    try {
+      await navigator.clipboard.writeText(fileData.content);
+      toast.show('已复制文件内容');
+    } catch {
+      toast.show('复制失败，请手动选择内容');
+    }
+  };
+
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragOver(false);
+    if (event.dataTransfer?.files?.length) {
+      void handleUploadFiles(event.dataTransfer.files);
+    }
+  };
+
+  const rootLabel = tree?.workspace ? baseNameOf(tree.workspace) : '工作区';
+  const crumbs = currentDir ? currentDir.split('/').filter(Boolean) : [];
+  const entries = tree?.entries || [];
+
+  // Preview mode for a selected file
+  if (selectedPath) {
+    const canToggleView = fileData && (fileData.kind === 'html' || fileData.kind === 'svg' || fileData.kind === 'markdown');
+    const effectiveView = canToggleView ? previewMode : 'source';
+    const mediaSrc = fileData?.preview_url || blobUrl;
+
+    return <div className="ws-files-shell">
+      <div className="ws-preview-bar">
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="返回文件列表"
+          title="返回文件列表"
+          onClick={() => setSelectedPath('')}
+        >
+          <ArrowLeft size={14} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+        <div className="ws-preview-title" title={selectedPath}>
+          <span className="ws-preview-name">{fileData?.name || baseNameOf(selectedPath)}</span>
+          <span className="ws-preview-meta">
+            {selectedPath}
+            {fileData ? ` · ${formatFileSize(fileData.size)}` : ''}
+          </span>
+        </div>
+        <div className="ws-preview-actions">
+          {canToggleView && <SegmentedControl
+            label="文件视图"
+            value={previewMode}
+            options={PREVIEW_VIEW_OPTIONS}
+            onChange={setPreviewMode}
+          />}
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="重新加载文件"
+            title="刷新文件内容"
+            onClick={() => setFileNonce(n => n + 1)}
+          >
+            <RefreshCw size={13} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          {fileData?.preview_url && <a
+            href={fileData.preview_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="icon-button"
+            aria-label="新标签页打开文件"
+            title="在新标签页中打开预览"
+          >
+            <ExternalLink size={13} strokeWidth={1.75} aria-hidden="true" />
+          </a>}
+          <button
+            type="button"
+            className="button small"
+            onClick={() => void handleDownload(selectedPath)}
+            title="下载当前文件"
+          >
+            <Download size={13} strokeWidth={1.75} aria-hidden="true" /> 下载
+          </button>
+        </div>
+      </div>
+
+      <div className="ws-preview-stage" data-resizing={resizing || undefined}>
+        {fileLoading ? <div className="ws-preview-loading" role="status">
+          <Skeleton className="h-5 w-48" />
+          <Skeleton className="h-52 w-full rounded-xl" />
+        </div> : fileError ? <div className="ws-empty-state" role="alert">
+          <File size={22} strokeWidth={1.5} aria-hidden="true" />
+          <p>{fileError}</p>
+          <div className="ws-empty-actions">
+            <button type="button" className="button small" onClick={() => setFileNonce(n => n + 1)}>重试</button>
+            <button type="button" className="ghost-button" onClick={() => setSelectedPath('')}>返回目录</button>
+          </div>
+        </div> : fileData ? <>
+          {(fileData.kind === 'html' || fileData.kind === 'svg') && effectiveView === 'preview' ? (
+            fileData.preview_url ? (
+              <iframe
+                key={`${fileData.preview_url}#${iframeReload}`}
+                src={fileData.preview_url}
+                title={`预览 ${fileData.name}`}
+                className="browser-native-iframe"
+              />
+            ) : (
+              <iframe
+                key={`${fileData.path}#${iframeReload}`}
+                sandbox="allow-scripts allow-forms allow-popups"
+                srcDoc={fileData.content || ''}
+                title={`预览 ${fileData.name}`}
+                className="browser-native-iframe"
+              />
+            )
+          ) : fileData.kind === 'image' ? (
+            <div className="ws-image-stage">
+              {mediaSrc ? <img src={mediaSrc} alt={fileData.name} /> : <Skeleton className="h-48 w-64 rounded-xl" />}
+            </div>
+          ) : fileData.kind === 'pdf' ? (
+            mediaSrc ? <iframe src={mediaSrc} title={fileData.name} className="browser-native-iframe" />
+              : <div className="ws-empty-state">
+                <FileText size={24} strokeWidth={1.5} aria-hidden="true" />
+                <p>正在加载 PDF 预览…</p>
+              </div>
+          ) : fileData.kind === 'markdown' && effectiveView === 'preview' ? (
+            <div className="ws-markdown-stage">
+              <Markdown text={fileData.content || ''} />
+            </div>
+          ) : fileData.binary || fileData.kind === 'binary' ? (
+            <div className="ws-empty-state">
+              <File size={26} strokeWidth={1.5} aria-hidden="true" />
+              <h3>{fileData.name}</h3>
+              <p>二进制文件（{formatFileSize(fileData.size)} · {fileData.mime_type}），暂不支持直接文本预览。</p>
+              <button type="button" className="button primary small" onClick={() => void handleDownload(fileData.path)}>
+                <Download size={13} strokeWidth={1.75} aria-hidden="true" /> 下载文件
+              </button>
+            </div>
+          ) : (
+            <div className="ws-code-stage">
+              <div className="ws-code-toolbar">
+                <span>{fileData.truncated ? '文件较大，仅展示前 2 MB 内容' : `${(fileData.content || '').split('\n').length} 行`}</span>
+                <button type="button" className="browser-source-btn" onClick={() => void handleCopyContent()}>
+                  <Copy size={12} strokeWidth={1.75} aria-hidden="true" /> 复制源码
+                </button>
+              </div>
+              <pre className="ws-code-pre"><code>{fileData.content || ''}</code></pre>
+            </div>
+          )}
+        </> : null}
+      </div>
+    </div>;
+  }
+
+  // Directory browser mode
+  return <div
+    className="ws-files-shell"
+    data-drag-over={dragOver || undefined}
+    onDragOver={event => { event.preventDefault(); setDragOver(true); }}
+    onDragLeave={event => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragOver(false);
+    }}
+    onDrop={onDrop}
+  >
+    <input
+      ref={uploadInputRef}
+      type="file"
+      multiple
+      hidden
+      onChange={event => {
+        if (event.target.files?.length) void handleUploadFiles(event.target.files);
+      }}
+    />
+
+    <div className="ws-files-toolbar">
+      <label className="ws-search-box">
+        <Search size={13} strokeWidth={1.75} aria-hidden="true" />
+        <input
+          type="search"
+          aria-label="搜索工作区文件"
+          placeholder="搜索工作区文件…"
+          value={searchText}
+          onChange={event => setSearchText(event.target.value)}
+        />
+        {searchText && <button type="button" className="ws-search-clear" aria-label="清除搜索" onClick={() => setSearchText('')}>
+          <X size={12} strokeWidth={1.75} aria-hidden="true" />
+        </button>}
+      </label>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="上传文件"
+        title="上传文件到当前目录（也支持拖拽文件到此）"
+        disabled={actionBusy}
+        onClick={() => uploadInputRef.current?.click()}
+      >
+        <Upload size={14} strokeWidth={1.75} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="新建文件夹"
+        title="在当前目录新建文件夹"
+        disabled={actionBusy}
+        onClick={() => { setCreatingDir(v => !v); setNewDirName(''); }}
+      >
+        <FolderPlus size={14} strokeWidth={1.75} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={showHidden ? '隐藏点文件' : '显示隐藏文件'}
+        title={showHidden ? '隐藏以 . 开头的文件' : '显示以 . 开头的文件'}
+        onClick={() => setShowHidden(v => !v)}
+      >
+        {showHidden ? <Eye size={14} strokeWidth={1.75} aria-hidden="true" /> : <EyeOff size={14} strokeWidth={1.75} aria-hidden="true" />}
+      </button>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="刷新文件列表"
+        title="刷新工作区文件"
+        disabled={treeLoading}
+        onClick={refreshTree}
+      >
+        <RefreshCw size={13} strokeWidth={1.75} className={treeLoading ? 'animate-spin' : undefined} aria-hidden="true" />
+      </button>
+    </div>
+
+    <div className="ws-breadcrumbs" aria-label="当前路径">
+      <button
+        type="button"
+        className="ws-crumb"
+        data-current={!currentDir || undefined}
+        title={tree?.workspace || rootLabel}
+        onClick={() => { setCurrentDir(''); setSearchText(''); }}
+      >
+        {rootLabel}
+      </button>
+      {crumbs.map((seg, i) => {
+        const target = crumbs.slice(0, i + 1).join('/');
+        const isLast = i === crumbs.length - 1;
+        return <span key={target} className="ws-crumb-part">
+          <ChevronRight size={12} strokeWidth={1.75} aria-hidden="true" />
+          <button
+            type="button"
+            className="ws-crumb"
+            data-current={isLast || undefined}
+            onClick={() => { setCurrentDir(target); setSearchText(''); }}
+          >
+            {seg}
+          </button>
+        </span>;
+      })}
+      {debouncedQuery && <span className="ws-search-badge">搜索 “{debouncedQuery}” · {entries.length} 项</span>}
+    </div>
+
+    {uploadingLabel && <div className="ws-status-banner" role="status">{uploadingLabel}</div>}
+
+    {creatingDir && <form className="ws-inline-form" onSubmit={submitNewDir}>
+      <FolderPlus size={14} strokeWidth={1.75} aria-hidden="true" />
+      <input
+        autoFocus
+        aria-label="新文件夹名称"
+        placeholder="输入新文件夹名称…"
+        value={newDirName}
+        onChange={event => setNewDirName(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Escape') setCreatingDir(false); }}
+      />
+      <button type="submit" className="button primary small" disabled={actionBusy || !newDirName.trim()}>创建</button>
+      <button type="button" className="ghost-button" onClick={() => setCreatingDir(false)}>取消</button>
+    </form>}
+
+    <div className="ws-file-list">
+      {treeLoading && !tree ? <div className="ws-list-skeleton" role="status">
+        <Skeleton className="h-8 w-full rounded-lg" />
+        <Skeleton className="h-8 w-5/6 rounded-lg" />
+        <Skeleton className="h-8 w-4/5 rounded-lg" />
+        <Skeleton className="h-8 w-11/12 rounded-lg" />
+      </div> : treeError ? <div className="ws-empty-state" role="alert">
+        <Folder size={22} strokeWidth={1.5} aria-hidden="true" />
+        <p>{treeError}</p>
+        <button type="button" className="button small" onClick={refreshTree}>重试</button>
+      </div> : entries.length === 0 ? <div className="ws-empty-state">
+        <Folder size={24} strokeWidth={1.5} aria-hidden="true" />
+        <p>{debouncedQuery ? '没有找到匹配的文件' : '当前目录为空，可点击上方上传或将文件拖拽到此'}</p>
+        {!debouncedQuery && <button type="button" className="button small" onClick={() => uploadInputRef.current?.click()}>
+          <Upload size={13} strokeWidth={1.75} aria-hidden="true" /> 上传文件
+        </button>}
+      </div> : <>
+        {entries.map(entry => {
+          const isRenaming = renamingEntry?.path === entry.path;
+          if (isRenaming) {
+            return <form key={entry.path} className="ws-inline-form ws-rename-row" onSubmit={submitRename}>
+              <FileKindIcon kind={entry.kind} />
+              <input
+                autoFocus
+                aria-label="新名称"
+                value={renameValue}
+                onChange={event => setRenameValue(event.target.value)}
+                onKeyDown={event => { if (event.key === 'Escape') setRenamingEntry(null); }}
+              />
+              <button type="submit" className="button primary small" disabled={actionBusy || !renameValue.trim()}>保存</button>
+              <button type="button" className="ghost-button" onClick={() => setRenamingEntry(null)}>取消</button>
+            </form>;
+          }
+          const entryParent = debouncedQuery ? parentDirOf(entry.path) : '';
+          return <div key={entry.path} className="ws-file-row">
+            <button
+              type="button"
+              className="ws-file-main"
+              onClick={() => {
+                if (entry.is_dir) {
+                  setCurrentDir(entry.path);
+                  setSearchText('');
+                } else {
+                  setPreviewMode('preview');
+                  setSelectedPath(entry.path);
+                }
+              }}
+            >
+              <FileKindIcon kind={entry.kind} />
+              <span className="ws-file-name-wrap">
+                <span className="ws-file-name">{entry.name}</span>
+                {entryParent && <span className="ws-file-subpath">{entryParent}</span>}
+              </span>
+              {!entry.is_dir && <span className="ws-file-size">{formatFileSize(entry.size)}</span>}
+            </button>
+            <div className="ws-file-row-actions">
+              {!entry.is_dir && <button
+                type="button"
+                className="ws-row-act"
+                aria-label={`下载 ${entry.name}`}
+                title="下载文件"
+                onClick={() => void handleDownload(entry.path)}
+              >
+                <Download size={13} strokeWidth={1.75} aria-hidden="true" />
+              </button>}
+              <button
+                type="button"
+                className="ws-row-act"
+                aria-label={`重命名 ${entry.name}`}
+                title="重命名"
+                onClick={() => { setRenamingEntry(entry); setRenameValue(entry.name); }}
+              >
+                <Pencil size={13} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="ws-row-act danger"
+                aria-label={`删除 ${entry.name}`}
+                title="删除"
+                onClick={() => setPendingDelete(entry)}
+              >
+                <Trash2 size={13} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
+          </div>;
+        })}
+        {tree?.truncated && <p className="ws-truncated-note">结果过多，仅展示部分条目，可使用上方搜索缩小范围。</p>}
+      </>}
+    </div>
+
+    {dragOver && <div className="ws-drop-overlay" aria-hidden="true">
+      <Upload size={22} strokeWidth={1.75} />
+      <span>松开鼠标上传文件到 {currentDir || rootLabel}</span>
+    </div>}
+
+    <AlertDialog open={Boolean(pendingDelete)} onOpenChange={open => { if (!open && !actionBusy) setPendingDelete(null); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>删除{pendingDelete?.is_dir ? '文件夹' : '文件'}？</AlertDialogTitle>
+          <AlertDialogDescription>
+            将从工作区永久删除「{pendingDelete?.path}」{pendingDelete?.is_dir ? '及其所有子内容' : ''}，此操作无法撤销。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel asChild>
+            <button type="button" className="ghost-button" disabled={actionBusy}>取消</button>
+          </AlertDialogCancel>
+          <AlertDialogAction asChild>
+            <button
+              type="button"
+              className="alert-danger-btn"
+              disabled={actionBusy}
+              onClick={event => {
+                event.preventDefault();
+                void confirmDelete();
+              }}
+            >
+              {actionBusy ? '删除中…' : '确认删除'}
+            </button>
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </div>;
+}

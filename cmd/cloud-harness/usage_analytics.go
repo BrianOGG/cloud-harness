@@ -1,0 +1,384 @@
+package main
+
+import (
+	"context"
+	"math"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
+)
+
+const (
+	defaultUsageDays = 365
+	minUsageDays     = 7
+	maxUsageDays     = 365
+)
+
+type usageAnalyticsResponse struct {
+	Days            int                   `json:"days"`
+	StartDate       string                `json:"start_date"`
+	EndDate         string                `json:"end_date"`
+	TZOffsetMinutes int                   `json:"tz_offset_minutes"`
+	SelectedModel   string                `json:"selected_model,omitempty"`
+	AvailableModels []string              `json:"available_models"`
+	Summary         usageAnalyticsSummary `json:"summary"`
+	Daily           []usageDailyPoint     `json:"daily"`
+	ByModel         []usageModelBreakdown `json:"by_model"`
+}
+
+type usageAnalyticsSummary struct {
+	TotalTokens         int64    `json:"total_tokens"`
+	InputTokens         int64    `json:"input_tokens"`
+	OutputTokens        int64    `json:"output_tokens"`
+	CachedTokens        int64    `json:"cached_tokens"`
+	CacheCreationTokens int64    `json:"cache_creation_tokens"`
+	ReasoningTokens     int64    `json:"reasoning_tokens"`
+	CacheReportedInput  int64    `json:"cache_reported_input_tokens"`
+	CacheHitRate        *float64 `json:"cache_hit_rate"`
+	ModelCalls          int      `json:"model_calls"`
+	ActiveDays          int      `json:"active_days"`
+	CurrentStreak       int      `json:"current_streak"`
+	LongestStreak       int      `json:"longest_streak"`
+	PeakDay             string   `json:"peak_day,omitempty"`
+	PeakDayTokens       int64    `json:"peak_day_tokens"`
+	AvgOutputTokPerSec  *float64 `json:"avg_output_tok_per_sec"`
+	TotalLatencyMS      int64    `json:"total_latency_ms"`
+	EstimatedCostUSD    *float64 `json:"estimated_cost_usd"`
+}
+
+type usageDailyPoint struct {
+	Date               string   `json:"date"`
+	TotalTokens        int64    `json:"total_tokens"`
+	InputTokens        int64    `json:"input_tokens"`
+	OutputTokens       int64    `json:"output_tokens"`
+	CachedTokens       int64    `json:"cached_tokens"`
+	ReasoningTokens    int64    `json:"reasoning_tokens"`
+	CacheReportedInput int64    `json:"cache_reported_input_tokens"`
+	ModelCalls         int      `json:"model_calls"`
+	LatencyMS          int64    `json:"latency_ms"`
+	EstimatedCostUSD   *float64 `json:"estimated_cost_usd"`
+	TopModel           string   `json:"top_model,omitempty"`
+}
+
+type usageModelBreakdown struct {
+	Model              string   `json:"model"`
+	Provider           string   `json:"provider,omitempty"`
+	TotalTokens        int64    `json:"total_tokens"`
+	InputTokens        int64    `json:"input_tokens"`
+	OutputTokens       int64    `json:"output_tokens"`
+	CachedTokens       int64    `json:"cached_tokens"`
+	ReasoningTokens    int64    `json:"reasoning_tokens"`
+	CacheReportedInput int64    `json:"cache_reported_input_tokens"`
+	CacheHitRate       *float64 `json:"cache_hit_rate"`
+	ModelCalls         int      `json:"model_calls"`
+	LatencyMS          int64    `json:"latency_ms"`
+	AvgOutputTokPerSec *float64 `json:"avg_output_tok_per_sec"`
+	EstimatedCostUSD   *float64 `json:"estimated_cost_usd"`
+	Share              float64  `json:"share"`
+}
+
+func (d serveDiagnostics) usage(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	days := defaultUsageDays
+	if raw := strings.TrimSpace(r.URL.Query().Get("days")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < minUsageDays || parsed > maxUsageDays {
+			writeHTTPJSON(w, http.StatusBadRequest, map[string]string{"error": "days 参数须在 7 到 365 之间"})
+			return
+		}
+		days = parsed
+	}
+	tzOffsetMinutes := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("tz_offset")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < -720 || parsed > 840 {
+			writeHTTPJSON(w, http.StatusBadRequest, map[string]string{"error": "tz_offset 参数无效"})
+			return
+		}
+		tzOffsetMinutes = parsed
+	}
+	modelFilter := strings.TrimSpace(r.URL.Query().Get("model"))
+
+	now := time.Now().UTC()
+	loc := time.FixedZone("client", tzOffsetMinutes*60)
+	localNow := now.In(loc)
+	startLocal := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -(days - 1))
+	records, err := sqlite.ReadUsage(ctx, d.cfg.DBPath, startLocal.UTC())
+	if err != nil {
+		writeHTTPJSON(w, http.StatusInternalServerError, map[string]string{"error": "读取模型用量失败：" + scrubDoctor(err.Error())})
+		return
+	}
+	report := buildUsageAnalytics(records, now, days, tzOffsetMinutes, modelFilter)
+	writeHTTPJSON(w, http.StatusOK, report)
+}
+
+type usageBucket struct {
+	inputTokens        int64
+	outputTokens       int64
+	cachedTokens       int64
+	cacheCreateTokens  int64
+	reasoningTokens    int64
+	cacheReportedInput int64
+	modelCalls         int
+	latencyMS          int64
+	cost               float64
+	costKnown          bool
+	provider           string
+	modelTokens        map[string]int64
+}
+
+func newUsageBucket() *usageBucket {
+	return &usageBucket{costKnown: true, modelTokens: make(map[string]int64)}
+}
+
+func (b *usageBucket) add(rec sqlite.UsageRecord, model string) {
+	in := int64(max(rec.Usage.InputTokens, 0))
+	out := int64(max(rec.Usage.OutputTokens, 0))
+	cached := int64(max(rec.Usage.CachedInputTokens, 0))
+	created := int64(max(rec.Usage.CacheCreationInputTokens, 0))
+	reasoning := int64(max(rec.Usage.ReasoningTokens, 0))
+	b.modelCalls++
+	b.inputTokens += in
+	b.outputTokens += out
+	b.cachedTokens += cached
+	b.cacheCreateTokens += created
+	b.reasoningTokens += reasoning
+	if rec.Usage.CacheReported || cached > 0 {
+		b.cacheReportedInput += in
+	}
+	if rec.Usage.LatencyMS > 0 {
+		b.latencyMS += rec.Usage.LatencyMS
+	}
+	if b.provider == "" && strings.TrimSpace(rec.Provider) != "" {
+		b.provider = strings.TrimSpace(rec.Provider)
+	}
+	if b.modelTokens != nil {
+		b.modelTokens[model] += in + out
+	}
+	if !rec.Usage.CostKnown || math.IsNaN(rec.Usage.CostUSD) || math.IsInf(rec.Usage.CostUSD, 0) {
+		b.costKnown = false
+	} else {
+		b.cost += rec.Usage.CostUSD
+	}
+}
+
+func (b *usageBucket) totalTokens() int64 {
+	return b.inputTokens + b.outputTokens
+}
+
+func (b *usageBucket) costPtr() *float64 {
+	if b.modelCalls == 0 || !b.costKnown {
+		return nil
+	}
+	v := b.cost
+	return &v
+}
+
+func (b *usageBucket) cacheRatePtr() *float64 {
+	if b.cacheReportedInput <= 0 {
+		return nil
+	}
+	rate := float64(b.cachedTokens) / float64(b.cacheReportedInput)
+	if rate > 1 {
+		rate = 1
+	}
+	if rate < 0 {
+		rate = 0
+	}
+	return &rate
+}
+
+func (b *usageBucket) tokPerSecPtr() *float64 {
+	if b.outputTokens <= 0 || b.latencyMS <= 0 {
+		return nil
+	}
+	v := float64(b.outputTokens) / (float64(b.latencyMS) / 1000.0)
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return nil
+	}
+	return &v
+}
+
+func (b *usageBucket) topModel() string {
+	bestModel := ""
+	var bestTokens int64 = -1
+	for model, tokens := range b.modelTokens {
+		if tokens > bestTokens || (tokens == bestTokens && (bestModel == "" || model < bestModel)) {
+			bestModel = model
+			bestTokens = tokens
+		}
+	}
+	return bestModel
+}
+
+func buildUsageAnalytics(records []sqlite.UsageRecord, now time.Time, days int, tzOffsetMinutes int, modelFilter string) usageAnalyticsResponse {
+	if days < minUsageDays {
+		days = defaultUsageDays
+	}
+	if days > maxUsageDays {
+		days = maxUsageDays
+	}
+	loc := time.FixedZone("client", tzOffsetMinutes*60)
+	localNow := now.In(loc)
+	endDay := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
+	startDay := endDay.AddDate(0, 0, -(days - 1))
+	endExclusive := endDay.AddDate(0, 0, 1)
+
+	byModelMap := make(map[string]*usageBucket)
+	dailyMap := make(map[string]*usageBucket)
+	totalBucket := newUsageBucket()
+	var grandTotalTokens int64
+
+	for _, rec := range records {
+		localAt := rec.CreatedAt.In(loc)
+		if localAt.Before(startDay) || !localAt.Before(endExclusive) {
+			continue
+		}
+		model := persistedModel(rec)
+		mb := byModelMap[model]
+		if mb == nil {
+			mb = newUsageBucket()
+			byModelMap[model] = mb
+		}
+		mb.add(rec, model)
+		grandTotalTokens += int64(max(rec.Usage.InputTokens, 0)) + int64(max(rec.Usage.OutputTokens, 0))
+
+		if modelFilter != "" && model != modelFilter {
+			continue
+		}
+		dateKey := localAt.Format("2006-01-02")
+		db := dailyMap[dateKey]
+		if db == nil {
+			db = newUsageBucket()
+			dailyMap[dateKey] = db
+		}
+		db.add(rec, model)
+		totalBucket.add(rec, model)
+	}
+
+	byModel := make([]usageModelBreakdown, 0, len(byModelMap))
+	for model, mb := range byModelMap {
+		share := 0.0
+		if grandTotalTokens > 0 {
+			share = float64(mb.totalTokens()) / float64(grandTotalTokens)
+		}
+		byModel = append(byModel, usageModelBreakdown{
+			Model:              model,
+			Provider:           mb.provider,
+			TotalTokens:        mb.totalTokens(),
+			InputTokens:        mb.inputTokens,
+			OutputTokens:       mb.outputTokens,
+			CachedTokens:       mb.cachedTokens,
+			ReasoningTokens:    mb.reasoningTokens,
+			CacheReportedInput: mb.cacheReportedInput,
+			CacheHitRate:       mb.cacheRatePtr(),
+			ModelCalls:         mb.modelCalls,
+			LatencyMS:          mb.latencyMS,
+			AvgOutputTokPerSec: mb.tokPerSecPtr(),
+			EstimatedCostUSD:   mb.costPtr(),
+			Share:              share,
+		})
+	}
+	sort.Slice(byModel, func(i, j int) bool {
+		if byModel[i].TotalTokens != byModel[j].TotalTokens {
+			return byModel[i].TotalTokens > byModel[j].TotalTokens
+		}
+		if byModel[i].ModelCalls != byModel[j].ModelCalls {
+			return byModel[i].ModelCalls > byModel[j].ModelCalls
+		}
+		return byModel[i].Model < byModel[j].Model
+	})
+	availableModels := make([]string, 0, len(byModel))
+	for _, row := range byModel {
+		availableModels = append(availableModels, row.Model)
+	}
+
+	daily := make([]usageDailyPoint, 0, len(dailyMap))
+	peakDay := ""
+	var peakTokens int64
+	for dateKey, db := range dailyMap {
+		total := db.totalTokens()
+		if total > peakTokens || (total == peakTokens && dateKey > peakDay) {
+			peakTokens = total
+			peakDay = dateKey
+		}
+		daily = append(daily, usageDailyPoint{
+			Date:               dateKey,
+			TotalTokens:        total,
+			InputTokens:        db.inputTokens,
+			OutputTokens:       db.outputTokens,
+			CachedTokens:       db.cachedTokens,
+			ReasoningTokens:    db.reasoningTokens,
+			CacheReportedInput: db.cacheReportedInput,
+			ModelCalls:         db.modelCalls,
+			LatencyMS:          db.latencyMS,
+			EstimatedCostUSD:   db.costPtr(),
+			TopModel:           db.topModel(),
+		})
+	}
+	sort.Slice(daily, func(i, j int) bool { return daily[i].Date < daily[j].Date })
+
+	// Compute longest and current activity streaks across the local calendar range.
+	longestStreak := 0
+	running := 0
+	for day := startDay; !day.After(endDay); day = day.AddDate(0, 0, 1) {
+		key := day.Format("2006-01-02")
+		if db := dailyMap[key]; db != nil && (db.totalTokens() > 0 || db.modelCalls > 0) {
+			running++
+			if running > longestStreak {
+				longestStreak = running
+			}
+		} else {
+			running = 0
+		}
+	}
+	currentStreak := 0
+	cursor := endDay
+	if db := dailyMap[cursor.Format("2006-01-02")]; db == nil || (db.totalTokens() == 0 && db.modelCalls == 0) {
+		cursor = cursor.AddDate(0, 0, -1)
+	}
+	for !cursor.Before(startDay) {
+		db := dailyMap[cursor.Format("2006-01-02")]
+		if db == nil || (db.totalTokens() == 0 && db.modelCalls == 0) {
+			break
+		}
+		currentStreak++
+		cursor = cursor.AddDate(0, 0, -1)
+	}
+
+	return usageAnalyticsResponse{
+		Days:            days,
+		StartDate:       startDay.Format("2006-01-02"),
+		EndDate:         endDay.Format("2006-01-02"),
+		TZOffsetMinutes: tzOffsetMinutes,
+		SelectedModel:   modelFilter,
+		AvailableModels: availableModels,
+		Summary: usageAnalyticsSummary{
+			TotalTokens:         totalBucket.totalTokens(),
+			InputTokens:         totalBucket.inputTokens,
+			OutputTokens:        totalBucket.outputTokens,
+			CachedTokens:        totalBucket.cachedTokens,
+			CacheCreationTokens: totalBucket.cacheCreateTokens,
+			ReasoningTokens:     totalBucket.reasoningTokens,
+			CacheReportedInput:  totalBucket.cacheReportedInput,
+			CacheHitRate:        totalBucket.cacheRatePtr(),
+			ModelCalls:          totalBucket.modelCalls,
+			ActiveDays:          len(daily),
+			CurrentStreak:       currentStreak,
+			LongestStreak:       longestStreak,
+			PeakDay:             peakDay,
+			PeakDayTokens:       peakTokens,
+			AvgOutputTokPerSec:  totalBucket.tokPerSecPtr(),
+			TotalLatencyMS:      totalBucket.latencyMS,
+			EstimatedCostUSD:    totalBucket.costPtr(),
+		},
+		Daily:   daily,
+		ByModel: byModel,
+	}
+}

@@ -21,6 +21,10 @@ type ModelOption struct {
 	ReasoningValues []string `json:"reasoning_values,omitempty"`
 	Category        string   `json:"category,omitempty"`
 	DisplayName     string   `json:"display_name,omitempty"`
+	ContextWindow   int      `json:"context_window,omitempty"`
+	MaxOutputTokens int      `json:"max_output_tokens,omitempty"`
+	InputModalities []string `json:"input_modalities,omitempty"`
+	SpecSource      string   `json:"spec_source,omitempty"`
 	ID              string   `json:"id"`
 	Name            string   `json:"name"`
 	Model           string   `json:"model"`
@@ -42,9 +46,7 @@ func (s *Server) sessionSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		if p.ModelID == "" {
-			p.ModelID = "default"
-		}
+		p.ModelID = s.resolveModelID(p.ModelID)
 		writeJSON(w, http.StatusOK, map[string]string{"approval_mode": p.ApprovalMode, "model_id": p.ModelID, "reasoning_effort": p.ReasoningEffort})
 		return
 	}
@@ -68,8 +70,10 @@ func (s *Server) sessionSettings(w http.ResponseWriter, r *http.Request) {
 	if body.ReasoningEffort == "" {
 		body.ReasoningEffort = "default"
 	}
+	body.ModelID = s.resolveModelID(body.ModelID)
 	if body.ModelID == "" {
-		body.ModelID = "default"
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "selected model is not configured"))
+		return
 	}
 	if _, ok := s.modelOption(body.ModelID); !ok {
 		writeErr(w, domain.E(domain.CodeInvalidArgument, "selected model is not configured"))
@@ -84,8 +88,9 @@ func (s *Server) sessionSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) configuredModels() []ModelOption {
-	if len(s.Models) > 0 {
-		items := append([]ModelOption(nil), s.Models...)
+	if s.Models != nil {
+		items := make([]ModelOption, len(s.Models))
+		copy(items, s.Models)
 		for i := range items {
 			if items[i].Thinking == "" {
 				items[i].Thinking = modelconfig.ThinkingSupport(items[i].Provider, items[i].Model)
@@ -93,6 +98,7 @@ func (s *Server) configuredModels() []ModelOption {
 					m := provider.ModelMetadata(s.Manager.Provider, items[i].Model)
 					items[i].Thinking = m.Thinking
 					items[i].ReasoningType, items[i].ReasoningValues, items[i].Category, items[i].DisplayName = m.ReasoningType, m.ReasoningValues, m.Category, m.DisplayName
+					items[i].ContextWindow, items[i].MaxOutputTokens, items[i].InputModalities, items[i].SpecSource = m.ContextWindow, m.MaxOutputTokens, m.InputModalities, m.SpecSource
 					if m.DisplayName != "" {
 						items[i].Name = strings.TrimSuffix(items[i].Name, items[i].Model) + m.DisplayName
 					}
@@ -102,6 +108,37 @@ func (s *Server) configuredModels() []ModelOption {
 		return items
 	}
 	return []ModelOption{{ID: "default", Name: "默认模型"}}
+}
+
+func (s *Server) defaultModelID() string {
+	if items := s.configuredModels(); len(items) > 0 {
+		return items[0].ID
+	}
+	if s.ProviderSettings.Directory != "" {
+		if providers, err := s.ProviderSettings.List(); err == nil {
+			for _, p := range providers {
+				if len(p.Models) > 0 {
+					return "custom:" + p.ID + "/" + p.Models[0]
+				}
+				if p.Model != "" {
+					return "custom:" + p.ID + "/" + p.Model
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Server) resolveModelID(id string) string {
+	if id == "" {
+		return s.defaultModelID()
+	}
+	if id == "default" {
+		if _, ok := s.modelOption("default"); !ok {
+			return s.defaultModelID()
+		}
+	}
+	return id
 }
 
 func (s *Server) models(w http.ResponseWriter, r *http.Request) {
@@ -209,7 +246,23 @@ func customModelOption(p config.CustomProviderInfo, model string) ModelOption {
 			break
 		}
 	}
-	option := ModelOption{ID: "custom:" + p.ID + "/" + model, Name: p.Name + " · " + displayModel(entry), DisplayName: entry.DisplayName, ReasoningType: entry.ReasoningType, ReasoningValues: entry.ReasoningValues, Category: entry.Category, Model: model, Provider: p.Protocol, ProviderID: p.ID, ProviderName: p.Name, Thinking: provider.ReasoningSupport(p.Protocol, "custom:"+p.ID, model, entry.Thinking)}
+	option := ModelOption{
+		ID:              "custom:" + p.ID + "/" + model,
+		Name:            p.Name + " · " + displayModel(entry),
+		DisplayName:     entry.DisplayName,
+		ReasoningType:   entry.ReasoningType,
+		ReasoningValues: entry.ReasoningValues,
+		Category:        entry.Category,
+		ContextWindow:   entry.ContextWindow,
+		MaxOutputTokens: entry.MaxOutputTokens,
+		InputModalities: entry.InputModalities,
+		SpecSource:      entry.SpecSource,
+		Model:           model,
+		Provider:        p.Protocol,
+		ProviderID:      p.ID,
+		ProviderName:    p.Name,
+		Thinking:        provider.ReasoningSupport(p.Protocol, "custom:"+p.ID, model, entry.Thinking),
+	}
 	if model == p.Model {
 		option.LegacyID = "custom:" + p.ID
 	}
@@ -262,6 +315,41 @@ func (s *Server) detectCustomProvider(w http.ResponseWriter, r *http.Request) {
 	result.Models = s.ModelsDev.Enrich(base, result.Protocol, result.Models)
 	writeJSON(w, http.StatusOK, result)
 }
+
+// enrichCustomModels resolves public models.dev fallback specs for manually
+// entered model IDs without making any upstream provider request or saving state.
+func (s *Server) enrichCustomModels(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		BaseURL  string              `json:"base_url"`
+		Protocol string              `json:"protocol"`
+		Models   []modelconfig.Model `json:"models"`
+	}
+	if err := decode(r, &input); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if input.Protocol != "" && !modelconfig.ValidProtocol(input.Protocol) {
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "无效的模型服务协议"))
+		return
+	}
+	if len(input.Models) > modelconfig.MaxCatalogModels {
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "模型列表最多 1000 项"))
+		return
+	}
+	base := ""
+	if strings.TrimSpace(input.BaseURL) != "" {
+		if normalized, err := modelconfig.NormalizeBaseURL(input.BaseURL); err == nil {
+			base = normalized
+		}
+	}
+	protocol := input.Protocol
+	if protocol == "" {
+		protocol = "openai"
+	}
+	s.ModelsDev.Refresh(r.Context())
+	enriched := s.ModelsDev.Enrich(base, protocol, input.Models)
+	writeJSON(w, http.StatusOK, map[string]any{"models": enriched})
+}
 func writeCatalogError(w http.ResponseWriter, err error) {
 	status := 0
 	var catalogError *modelconfig.CatalogError
@@ -287,6 +375,17 @@ func (s *Server) refreshCustomProviderModels(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.ModelsDev.Refresh(r.Context())
+	manual := map[string]modelconfig.Model{}
+	for _, existing := range p.Catalog {
+		if existing.SpecSource == "manual" {
+			manual[existing.ID] = existing
+		}
+	}
+	for i := range result.Models {
+		if saved, ok := manual[result.Models[i].ID]; ok {
+			result.Models[i] = saved
+		}
+	}
 	result.Models = s.ModelsDev.Enrich(p.BaseURL, p.Protocol, result.Models)
 	info, err := s.ProviderSettings.UpdateCatalog(p, result)
 	if err != nil {

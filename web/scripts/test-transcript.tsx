@@ -765,7 +765,8 @@ try {
         budget: { model_used: 1, model_max: 10, tool_used: 1, tool_max: 10 }, policy: { allow: 1, ask: 0, deny: 0 },
         hooks: { total: 0, warnings: 0, blocked: 0 }, recent_errors: [],
       });
-      await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('.rail-btn')).find(b => b.getAttribute('aria-label') === '观测')!.click(); });
+      await act(async () => { container.querySelector<HTMLButtonElement>('.sidebar [aria-label="设置"]')!.click(); });
+      await act(async () => { Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="设置类别"] button')).find(b => b.textContent?.includes('观测'))!.click(); });
       assert.match(container.querySelector('.stat-grid')!.textContent!, /费用未知未报告缓存命中率/);
       const doctorLink = container.querySelector<HTMLButtonElement>('.doctor-row button')!;
       await act(async () => doctorLink.click());
@@ -824,7 +825,7 @@ try {
       assert.match(container.querySelector('.mode-difference')!.getAttribute('title')!, /本轮使用「工作区自动」/);
       assert.equal(container.querySelector('.run-snapshot'), null);
       const modeButton = container.querySelector<HTMLButtonElement>('.composer [aria-label="审批模式"]')!;
-      assert.equal(modeButton.textContent, '读取自动');
+      assert.equal(modeButton.textContent, '');
       assert.equal(modeButton.dataset.mode, 'safe');
       assert.equal(modeButton.title, '读取自动 · 下一轮生效');
       assert.ok(modeButton.querySelector('svg'));
@@ -846,10 +847,10 @@ try {
       assert.equal(submits, 2);
       assert.equal(container.querySelectorAll('.wait-card, .history-fact, .past-runs').length, 0);
       assert.equal(container.querySelectorAll('.turn-final').length, 1);
-      await click('[aria-label="刷新会话历史"]');
+      await act(async () => { window.dispatchEvent(new dom.window.Event('focus')); await new Promise((resolve) => setTimeout(resolve, 10)); });
       assert.equal(container.querySelectorAll('.turn-final').length, 1);
       await click('.work-toggle');
-      await click('[aria-label="刷新会话历史"]');
+      await act(async () => { window.dispatchEvent(new dom.window.Event('focus')); await new Promise((resolve) => setTimeout(resolve, 10)); });
       assert.equal(container.querySelector('.work-toggle')?.getAttribute('aria-expanded'), 'true');
       await act(async () => { root!.unmount(); root = undefined; });
       await render(<App />);

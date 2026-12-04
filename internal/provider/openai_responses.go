@@ -182,6 +182,16 @@ func buildOpenAIResponsesRequest(model string, req Request, names *wireToolNames
 		if msg.Role == "system" {
 			continue
 		}
+		if msg.Role == "assistant" && len(msg.Continuation) > 0 && (msg.ContinuationProvider == "" || msg.ContinuationProvider == "openai-responses") {
+			items, err := openAIResponsesContinuationItems(msg.Continuation, names, omitReasoning)
+			if err != nil {
+				return openAIResponsesRequest{}, err
+			}
+			if len(items) > 0 {
+				out.Input = append(out.Input, items...)
+				continue
+			}
+		}
 		if i == assistantIdx {
 			items, err := openAIResponsesContinuationItems(req.Continuation, names, omitReasoning)
 			if err != nil {
@@ -313,8 +323,8 @@ func openAIResponsesToolOutputItems(msg Message) ([]json.RawMessage, error) {
 
 func openAIResponsesUserItems(msg Message) ([]json.RawMessage, error) {
 	var content []openAIResponsesContentPart
-	if msg.Content != "" {
-		content = append(content, openAIResponsesContentPart{Type: "input_text", Text: msg.Content})
+	if text := msg.WireContent(); text != "" {
+		content = append(content, openAIResponsesContentPart{Type: "input_text", Text: text})
 	}
 	for _, img := range msg.Images {
 		mediaType := img.MediaType

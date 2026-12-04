@@ -66,8 +66,8 @@ enum DesktopSmoke {
                     const dark = requestedTheme === 'dark';
                     const background = selector => srgb(getComputedStyle(document.querySelector(selector)).backgroundColor);
                     const sidebar = background('.app'), canvas = background('.main');
-                    if (requestedTheme !== theme || sidebar !== (dark ? '18,18,18,255' : '249,249,249,255') ||
-                        canvas !== (dark ? '24,24,24,255' : '255,255,255,255')) {
+                    if (requestedTheme !== theme || sidebar !== (dark ? '9,9,11,255' : '239,239,242,255') ||
+                        canvas !== (dark ? '19,19,22,255' : '255,255,255,255')) {
                         if (++appearanceAttempts > 12) {
                             if (!capture('appearance-mismatch')) return 'capture:appearance-mismatch';
                             return 'mismatch:' + [requestedTheme, theme, sidebar, canvas].join(' / ');
@@ -81,7 +81,7 @@ enum DesktopSmoke {
                     }
                     const send = main.querySelector('.welcome .send:disabled');
                     if (!send) throw new Error('Empty composer should have a disabled send button');
-                    assertStyle(send, 'background-color', dark ? '36,36,36,255' : '240,240,240,255');
+                    assertStyle(send, 'background-color', dark ? '35,35,41,255' : '236,236,240,255');
                     assertStyle(send, 'opacity', '1');
                     const icon = send.querySelector('svg');
                     if (Number.parseFloat(getComputedStyle(icon).strokeWidth) !== 1.75 ||
@@ -115,13 +115,11 @@ enum DesktopSmoke {
             }
             if (step === 'settings' && main.querySelector('nav[aria-label="设置类别"]')) {
                 if (reads.has('/v1/providers') && main.querySelector('.page-empty .primary')) {
-                    const selected = main.querySelector('nav[aria-label="设置类别"] [role="radio"][aria-checked="true"]');
+                    const selected = main.querySelector('nav[aria-label="设置类别"] [aria-current="page"]');
                     assertStyle(selected, 'font-size', '13px');
-                    assertStyle(selected, 'font-weight', '500');
-                    assertStyle(selected, 'color', '23,23,23,255');
-                    assertStyle(selected.querySelector('.segment-thumb'), 'background-color', '255,255,255,255');
+                    assertStyle(selected, 'color', '17,17,20,255');
                     if (!capture('03-settings')) return 'capture:03-settings';
-                    if (navigate(['扩展'])) step = 'skills';
+                    if (navigate(['Skills'])) step = 'skills';
                 }
                 return 'settings';
             }
@@ -226,12 +224,13 @@ enum DesktopSmoke {
                 return step;
             }
             if (step === 'inspect' && navigate(['运行详情'])) { step = 'drawer'; return step; }
-            if (step === 'drawer' && document.querySelector('.inspector .run-changes') &&
+            if (step === 'drawer' && document.querySelector('.inspector [role="tablist"]') &&
                 [...reads].some(path => path.endsWith('/trace'))) {
                 if (!capture('07-run-details')) return 'capture:07-run-details';
-                if (navigate(['关闭运行详情'])) step = 'open-stats';
+                if (navigate(['关闭运行详情'])) step = 'open-settings-for-stats';
                 return step;
             }
+            if (step === 'open-settings-for-stats' && navigate(['设置'])) { step = 'open-stats'; return step; }
             if (step === 'open-stats' && navigate(['观测'])) { step = 'stats'; return step; }
             if (step === 'stats' && main.querySelector('.stat-grid') &&
                 reads.has('/v1/stats') && reads.has('/v1/doctor')) {

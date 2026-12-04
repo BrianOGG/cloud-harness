@@ -1,19 +1,19 @@
 import { Button } from './components/ui/button';
+import { Badge } from './components/ui/badge';
 import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent, ReactNode, RefObject } from 'react';
+import type { DragEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 import { api } from './api';
-import type { BudgetExtension, GoalRunLink, HarnessEvent, ModelOption, ReasoningEffort, RunView, TraceView } from './api';
+import type { Budget, BudgetExtension, GoalRunLink, HarnessEvent, ModelOption, ReasoningEffort, RunView, TraceView } from './api';
 import { ApprovalModeMenu } from './ApprovalMode';
 import { ReasoningEffortPicker, type ReasoningPickerHandle } from './ReasoningEffort';
 import { pickerCommand } from './skills';
 import { approvalModeLabel, approvalOperation, approvalWaitReason, approvalWorkingDirectory } from './approval';
 import { MessageList } from './MessageList';
-import { ConfirmMemory } from './ProjectMemory';
-import { FollowUpPanel, type FollowUpContext, type FollowUpHandle } from './FollowUpPanel';
+import { FollowUpTray, useFollowUps, type FollowUpContext } from './FollowUpPanel';
 import { SkillInput } from './SkillInput';
 import { processReplySegments, replyLaneSegments, turnSummary, workedLabel } from './transcript';
 import type { ReplySegment, TranscriptTurn } from './transcript';
-import { budgetExtension } from './budget';
+import { budgetExtension, getTurnReplyMetrics } from './budget';
 import { actionLabels, errorText, isActive, statusName, statusTone } from './format';
 import { Icon } from './Icon';
 import { RunEventStatus } from './RunEventStatus';
@@ -24,14 +24,16 @@ import { runChanges } from './runChangesApi';
 import { ToolImage, toolImageArtifacts } from './ToolImage';
 
 import { ContextInput, ContextMenu, ReferenceChips } from './ComposerContext';
-import { hasReferences, type DraftContext } from './composerAttachments';
+import { checkImages, hasReferences, type DraftContext } from './composerAttachments';
 
 export interface TurnActions {
   implementPlan?: (run: RunView) => void;
+  rewind?: (run: RunView) => void;
+  retry?: (run: RunView) => void;
   respond: (runId: string, body: { decision?: string; answer?: string }) => void;
   addBudget: (runId: string, extension: BudgetExtension) => void;
   cancel: (runId: string) => void;
-  inspect: (runId: string) => void;
+  inspect: (runId: string, tab?: 'changes' | 'trace') => void;
   focusAnswer: (runId: string) => void;
   loadEvents: (run: RunView) => void;
 }
@@ -189,6 +191,7 @@ function WorkBlock({ turn, events, processReplies, acting, actions, approvalMode
     <div className={'work ' + (open ? 'open' : '')}>
       <div className="work-status-row">
         <button type="button" className="work-toggle" aria-expanded={open} onClick={() => setExpansion({ inProgress, open: !open })}>
+          {(status === 'COMPLETED' || status === 'RUNNING') && <span className={`dot ${status === 'RUNNING' ? 'tone-run' : 'tone-ok'}`} aria-hidden="true" />}
           {status !== 'COMPLETED' && status !== 'RUNNING' && <span className={'work-state tone-' + statusTone(status)}><Icon name={status === 'WAITING' ? 'question' : 'alert'} /></span>}
           <span className={'work-summary' + (status === 'RUNNING' ? ' shimmer' : '')} title={turnSummary(turn)}>{workedLabel(turn)}</span><span className="work-caret"><Icon name="right" /></span>
         </button>
@@ -289,7 +292,7 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
     const cwd = approvalWorkingDirectory(run.workspace, args.cwd);
     return (
       <div className="wait-card" role="group" aria-label="等待审批">
-        <div className="wait-head"><Icon name="shield" /><strong>需要你的批准</strong></div>
+        <div className="wait-head"><Badge variant="warn"><Icon name="shield" size={14} />需要你的批准</Badge>{pending.tool && <code>{pending.tool}</code>}</div>
         <code className="wait-operation" tabIndex={0}>{approvalOperation(pending)}</code>
         {cwd && <p className="wait-cwd">工作目录 <code>{cwd}</code></p>}
         <p className="wait-text">{approvalWaitReason()}</p>
@@ -317,7 +320,7 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
     const { title, label, extension } = budgetExtension(run.budget);
     return (
       <div className="wait-card" role="group" aria-label="等待补充预算">
-        <div className="wait-head"><Icon name="alert" /><strong>{title}</strong></div>
+        <div className="wait-head"><Badge variant="warn"><Icon name="alert" size={14} />{title}</Badge></div>
         <p className="wait-text">运行已暂停，进度不会丢失。补充预算后继续。</p>
         <div className="wait-actions"><Button type="button" variant="primary" disabled={acting} onClick={() => actions.addBudget(run.id, extension)}>{label}</Button></div>
       </div>
@@ -327,6 +330,21 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
     return <ReconciliationCard key={`${run.id}:${run.version}`} run={run} acting={acting} actions={actions} />;
   }
   return null;
+}
+
+function TurnMetrics({ budget }: { budget?: Budget }) {
+  const metrics = getTurnReplyMetrics(budget);
+  if (!metrics) return null;
+  return (
+    <span className="turn-metrics" aria-label="本轮用量统计" title={metrics.tooltip}>
+      {metrics.items.map((item, index) => (
+        <span key={item} className="turn-metric-item">
+          {index > 0 && <span className="turn-metric-sep" aria-hidden="true">·</span>}
+          <span>{item}</span>
+        </span>
+      ))}
+    </span>
+  );
 }
 
 export function Turn({ turn, goalRuns = [], events, live, acting, actions, approvalMode }: {
@@ -342,6 +360,10 @@ export function Turn({ turn, goalRuns = [], events, live, acting, actions, appro
   const goalLink = root ? goalRuns.find((run) => run.run_id === root.id) : undefined;
   const goalDriven = goalLink && ['start', 'continue', 'wrap_up'].includes(goalLink.trigger);
   const conversation = goalDriven && root ? turn.conversation.filter((message) => !(message.kind === 'input' && (message.run_id === root.id || (!message.run_id && message.turn_id === root.turn_id)))) : turn.conversation;
+  const terminalRoot = root && !isActive(root) && !goalDriven ? root : undefined;
+  const primaryInput = terminalRoot ? conversation.find((message) => message.role === 'user' && message.kind === 'input') : undefined;
+  const canRewind = Boolean(terminalRoot && actions.rewind);
+  const canRetry = Boolean(terminalRoot && actions.retry);
   const liveReply = root ? live[root.id] : undefined;
   const replies = replyLaneSegments(turn, liveReply);
   const processReplies = processReplySegments(turn, liveReply);
@@ -349,7 +371,11 @@ export function Turn({ turn, goalRuns = [], events, live, acting, actions, appro
   return (
     <article className="turn run-turn" data-run-id={root?.id} data-turn-id={turn.id} data-status={root?.status} aria-label="对话轮次">
       {goalDriven && goalLink && <div className="goal-turn-label">{goalLink.trigger === 'wrap_up' ? '收尾总结' : `目标续跑 #${goalLink.seq}`}</div>}
-      <MessageList messages={conversation} />
+      <MessageList
+        messages={conversation}
+        rewindMessageId={canRewind ? primaryInput?.id : undefined}
+        onRewind={canRewind && terminalRoot ? () => actions.rewind?.(terminalRoot) : undefined}
+      />
       <div className="assistant">
         <WorkBlock turn={turn} events={events} processReplies={processReplies} acting={acting} actions={actions} approvalMode={approvalMode} />
         <div className="reply-lane" aria-live="polite">
@@ -360,17 +386,22 @@ export function Turn({ turn, goalRuns = [], events, live, acting, actions, appro
                 {root?.plan_mode && <div className="wait-actions"><span className="process-note">只读计划</span>
                   {root.status === 'COMPLETED' && <Button type="button" disabled={!actions.implementPlan} onClick={() => actions.implementPlan?.(root)}>开始实施</Button>}
                 </div>}
-                {root?.status === 'COMPLETED' && !root.plan_mode && <ChangesCard runId={root.id} onOpen={() => actions.inspect(root.id)} />}
+                {root?.status === 'COMPLETED' && !root.plan_mode && <ChangesCard runId={root.id} onOpen={() => actions.inspect(root.id, 'changes')} />}
               </> : undefined}
               actions={segment.final ? <>
-                {root && !isActive(root) && <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id)}><Icon name="panel" size={17} /></button>}
-                {root && <ConfirmMemory sessionId={root.session_id} runId={root.id} />}
+                {canRetry && terminalRoot && <button type="button" className="icon-button" aria-label="重试本轮" title="重试本轮" onClick={() => actions.retry?.(terminalRoot)}><Icon name="retry" size={15} /></button>}
+                {root && !isActive(root) && <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id, 'trace')}><Icon name="panel" size={16} /></button>}
+                {root && !isActive(root) && <TurnMetrics budget={root.budget} />}
               </> : undefined} />
           </div>)}
         </div>
         {!turn.finalAnswer && root?.plan_mode && <div className="wait-actions"><span className="process-note">只读计划</span></div>}
-        {!turn.finalAnswer && root && !isActive(root) && <div className="actions"><button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id)}><Icon name="panel" size={17} /></button></div>}
         {root?.status === 'FAILED' && <p className="run-error" role="alert">{root.error?.message || root.error?.code || '未生成最终答复，请查看运行详情。'}</p>}
+        {!turn.finalAnswer && root && !isActive(root) && <div className="actions">
+          {canRetry && terminalRoot && <button type="button" className="icon-button" aria-label="重试本轮" title="重试本轮" onClick={() => actions.retry?.(terminalRoot)}><Icon name="retry" size={15} /></button>}
+          <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id, 'trace')}><Icon name="panel" size={16} /></button>
+          <TurnMetrics budget={root.budget} />
+        </div>}
         {turn.runs.filter((run) => run.status === 'WAITING' && ['APPROVAL', 'USER', 'BUDGET', 'RECONCILIATION'].includes(run.wait_reason || '')).map((run) => <section key={run.id} className="current-run" data-run-id={run.id} aria-label={(run.parent_id ? '子任务' : '本轮') + '当前操作'}>
           <WaitCard run={run} acting={Boolean(acting[run.id])} actions={actions} questionVisible={turn.conversation.some((message) => message.run_id === run.id && message.kind === 'question' && message.content === run.question)} />
         </section>)}
@@ -390,9 +421,10 @@ export function PendingTurn({ text }: { text: string }) {
   );
 }
 
-export function Composer({ session, context, onContext, followUp, mcpPicker, hasMCPInput, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+export function Composer({ session, context, onContext, followUp, mcpPicker, hasMCPInput, workModeControl, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
   mcpPicker?: ReactNode;
   hasMCPInput?: boolean;
+  workModeControl?: ReactNode;
   followUp?: FollowUpContext;
   session?: string;
   context?: DraftContext;
@@ -423,13 +455,18 @@ export function Composer({ session, context, onContext, followUp, mcpPicker, has
   const localRef = useRef<HTMLTextAreaElement>(null);
   const ref = inputRef ?? localRef;
   const picker = useRef<ReasoningPickerHandle>(null);
-  const followUpHandle = useRef<FollowUpHandle>(null);
+  const followUpState = useFollowUps(followUp, value);
   const command = skillsEnabled ? pickerCommand(value) : null;
-  const contextProps = !followUp?.targets.length && skillsEnabled && context && onContext ? { context, onContext, imagesAllowed: selectedModel?.supports_images !== false, disabled: busy } : undefined;
+  const followUpActive = Boolean(followUp?.targets.length);
+  const contextProps = !followUpActive && skillsEnabled && context && onContext ? { context, onContext, imagesAllowed: selectedModel?.supports_images !== false, disabled: busy } : undefined;
+  const menuContextProps = context && onContext
+    ? { context, onContext, imagesAllowed: selectedModel?.supports_images !== false, disabled: busy || followUpActive || !skillsEnabled }
+    : undefined;
   const imageMismatch = Boolean(contextProps && !contextProps.imagesAllowed && contextProps.context.images.length);
+  const hasDraft = Boolean(value.trim());
   const canSubmit = command ? !modelSelectionDisabled && models.length > 0 : !busy && !imageMismatch && (Boolean(value.trim() || hasMCPInput) || Boolean(contextProps && hasReferences(contextProps.context)));
   const submit = () => {
-    if (busy && followUp?.targets.length && !command) { followUpHandle.current?.submit(); return; }
+    if (busy && followUpActive && !command) { followUpState?.submitPrimary(); return; }
     if (!canSubmit) return;
     if (!command) { onSubmit(); return; }
     if (picker.current?.open(command)) onChange('');
@@ -451,34 +488,74 @@ export function Composer({ session, context, onContext, followUp, mcpPicker, has
       onChange(previousPrompt);
       return;
     }
+    // Default Enter while running queues for the next turn; Cmd/Ctrl+Enter explicitly steers.
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing && busy && followUpState?.target?.running && hasDraft) {
+      event.preventDefault();
+      void followUpState.send('steer');
+      return;
+    }
     // Enter confirms an IME candidate while composing; it must not send.
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     submit();
   };
+  const [dropError, setDropError] = useState('');
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!contextProps || contextProps.disabled) return;
+    const files = Array.from(event.dataTransfer.files ?? []).filter(file => file.type.startsWith('image/'));
+    if (!files.length) return;
+    event.preventDefault();
+    const images = [...contextProps.context.images, ...files];
+    const reason = contextProps.imagesAllowed ? checkImages(images) : '当前模型不支持图片';
+    setDropError(reason);
+    if (!reason) contextProps.onContext({ ...contextProps.context, images });
+  };
+  const activePlaceholder = busy && followUpState?.target
+    ? '发消息将排入下一轮…'
+    : placeholder;
+  const showFollowUpActions = Boolean(followUpState?.target && hasDraft);
   return (
-    <div className="composer">
-      {followUp && <FollowUpPanel key={'follow-up-' + followUp.session} context={followUp} draft={value} handle={followUpHandle} />}
-      {contextProps ? <>
-        <ReferenceChips {...contextProps}/>
-        <ContextInput session={session} {...contextProps} inputRef={ref} value={value} placeholder={placeholder} onChange={onChange} onKeyDown={onKeyDown}/>
-        {imageMismatch && <p className="context-notice" role="alert">当前模型不支持图片，请切换模型或移除图片。</p>}
-      </> : <SkillInput inputRef={ref} value={value} placeholder={placeholder} enabled={skillsEnabled && !followUp?.targets.length} onChange={onChange} onKeyDown={onKeyDown} />}
-      {!followUp?.targets.length && mcpPicker}
-      <div className="c-bar composer-bar">
-        <ApprovalModeMenu value={approvalMode} onChange={onApprovalModeChange} disabled={preferencesBusy} />
-        {contextProps && <ContextMenu {...contextProps} mention={() => {
-          const next = value + (value && !/\s$/.test(value) ? ' @' : '@');
-          onChange(next);
-          ref.current?.focus();
-          window.requestAnimationFrame(() => ref.current?.setSelectionRange(next.length, next.length));
-        }} />}
-        {hint && <span className="composer-hint">{hint}</span>}
-        <div className="composer-controls-right">
-          <ReasoningEffortPicker ref={picker} models={models} selectedModel={selectedModel} modelsLoading={modelsLoading} modelSelectionDisabled={modelSelectionDisabled} value={reasoningEffort} onModelChange={onModelChange} onChange={onReasoningChange} disabled={preferencesBusy} />
-          {busy && onStop
-            ? <button type="button" className="send stop" onClick={onStop} disabled={stopping} aria-label="停止运行" title="停止运行"><Icon name="stop" size={16} /></button>
-            : <button type="button" className="send" onClick={submit} disabled={!canSubmit} aria-label="发送" title="发送"><Icon name="up" size={20} /></button>}
+    <div className="composer-shell">
+      {followUpState && <FollowUpTray state={followUpState} />}
+      <div className="composer" onDragOver={event => { if (contextProps && !contextProps.disabled && Array.from(event.dataTransfer.types).includes('Files')) event.preventDefault(); }} onDrop={handleDrop}>
+        {contextProps ? <>
+          <ReferenceChips {...contextProps}/>
+          <ContextInput session={session} {...contextProps} inputRef={ref} value={value} placeholder={activePlaceholder} onChange={(next) => { setDropError(''); onChange(next); }} onKeyDown={onKeyDown}/>
+          {(imageMismatch || dropError) && <p className="context-notice" role="alert">{dropError || '当前模型不支持图片，请切换模型或移除图片。'}</p>}
+        </> : <SkillInput inputRef={ref} value={value} placeholder={activePlaceholder} enabled={skillsEnabled && !followUpActive} onChange={onChange} onKeyDown={onKeyDown} />}
+        {!followUpActive && mcpPicker}
+        <div className="c-bar composer-bar">
+          {menuContextProps && <ContextMenu {...menuContextProps} mention={() => {
+            const next = value + (value && !/\s$/.test(value) ? ' @' : '@');
+            onChange(next);
+            ref.current?.focus();
+            window.requestAnimationFrame(() => ref.current?.setSelectionRange(next.length, next.length));
+          }} />}
+          {workModeControl}
+          <ApprovalModeMenu value={approvalMode} onChange={onApprovalModeChange} disabled={preferencesBusy} />
+          {hint && <span className="composer-hint">{hint}</span>}
+          <div className="composer-controls-right">
+            <ReasoningEffortPicker ref={picker} models={models} selectedModel={selectedModel} modelsLoading={modelsLoading} modelSelectionDisabled={modelSelectionDisabled} value={reasoningEffort} onModelChange={onModelChange} onChange={onReasoningChange} disabled={preferencesBusy} />
+            {showFollowUpActions && followUpState?.target && <>
+              {busy && followUpState.target.running && (
+                <button type="button" className="follow-up-pill" aria-label="插话发送" title="插话发送（立即加入本轮，⌘↵）" disabled={followUpState.sending} onClick={() => void followUpState.send('steer')}>
+                  <Icon name="bolt" size={14} /><span>插话</span>
+                </button>
+              )}
+              {busy ? (
+                <button type="button" className="follow-up-pill primary" aria-label="排入下一轮" title="排入下一轮 (Enter)" disabled={followUpState.sending} onClick={() => void followUpState.send('next')}>
+                  <span>排队</span><Icon name="up" size={14} />
+                </button>
+              ) : (
+                <button type="button" className="follow-up-pill" aria-label="排入下一轮" title="排入下一轮" disabled={followUpState.sending} onClick={() => void followUpState.send('next')}>
+                  <Icon name="queue" size={14} /><span>排队</span>
+                </button>
+              )}
+            </>}
+            {busy && onStop
+              ? <button type="button" className="send stop" onClick={onStop} disabled={stopping} aria-label="停止运行" title="停止运行"><Icon name="stop" size={16} /></button>
+              : <button type="button" className="send" onClick={submit} disabled={!canSubmit} aria-label="发送" title="发送"><Icon name="up" size={20} /></button>}
+          </div>
         </div>
       </div>
     </div>

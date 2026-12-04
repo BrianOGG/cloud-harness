@@ -1,8 +1,12 @@
 import { isValidElement, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { Download, FileText, Globe, Monitor } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { extractLocalPortTarget } from './browserInput';
+import { useToast } from './components/ui/toastContext';
 import { Icon } from './Icon';
+import { resolveWorkspaceFileHref, useWorkspaceLinks } from './workspaceLinkContext';
 
 function plainText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -14,6 +18,7 @@ function plainText(node: ReactNode): string {
 interface CopyChoice { label: string; text: string }
 
 function CopyAction({ label, choices }: { label: string; choices: () => CopyChoice[] }) {
+  const toast = useToast();
   const [options, setOptions] = useState<CopyChoice[]>([]);
   const [feedback, setFeedback] = useState('');
   const group = useRef<HTMLSpanElement>(null);
@@ -39,6 +44,7 @@ function CopyAction({ label, choices }: { label: string; choices: () => CopyChoi
     try {
       await navigator.clipboard.writeText(value);
       setFeedback('已复制');
+      toast.show(label === '复制代码' ? '代码已复制' : '已复制到剪贴板');
     } catch {
       setFeedback('复制失败，请手动选择文本');
     }
@@ -72,13 +78,73 @@ function CopyAction({ label, choices }: { label: string; choices: () => CopyChoi
 }
 
 function ReplyLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const links = useWorkspaceLinks();
   if (!href) return <>{children}</>;
   // The desktop host loads same-origin links in the current workspace window.
   // Only external web/mail links should navigate. Keep file references copyable.
   const url = document.createElement('a');
   url.href = href;
-  if (url.protocol === 'mailto:' || (['https:', 'http:'].includes(url.protocol) && url.origin !== window.location.origin)) {
+  if (url.protocol === 'mailto:') {
     return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
+  }
+  if (['https:', 'http:'].includes(url.protocol) && url.origin !== window.location.origin) {
+    if (!links) {
+      return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
+    }
+    const localTarget = extractLocalPortTarget(url.href);
+    if (localTarget) {
+      return <span className="reply-url-group">
+        <a
+          href={href}
+          className="reply-local-url"
+          title={`在右侧实时预览中打开 :${localTarget.port}${localTarget.path}`}
+          onClick={event => {
+            event.preventDefault();
+            links.openUrl(url.href);
+          }}
+        >
+          <Monitor size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>{children}</span>
+        </a>
+      </span>;
+    }
+    return <span className="reply-url-group">
+      <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>
+      <button
+        type="button"
+        className="reply-inline-act"
+        aria-label="在内置浏览器中打开"
+        title="在右侧内置浏览器中打开"
+        onClick={() => links.openUrl(url.href)}
+      >
+        <Globe size={12} strokeWidth={1.75} aria-hidden="true" />
+      </button>
+    </span>;
+  }
+  if (links) {
+    const filePath = resolveWorkspaceFileHref(href, links.workspace);
+    if (filePath) {
+      return <span className="reply-file-chip" data-copy-path={href}>
+        <button
+          type="button"
+          className="reply-file-open"
+          title={`在右侧预览 ${filePath}`}
+          onClick={() => links.openFile(filePath)}
+        >
+          <FileText size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>{children}</span>
+        </button>
+        <button
+          type="button"
+          className="reply-file-dl"
+          aria-label={`下载 ${filePath}`}
+          title={`下载 ${filePath}`}
+          onClick={() => links.downloadFile(filePath)}
+        >
+          <Download size={12} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </span>;
+    }
   }
   return <span data-copy-path={href}>{children}
     {plainText(children) !== href && <> <code>{href}</code></>}

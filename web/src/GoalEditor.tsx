@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Button } from './components/ui/button';
 import { Icon } from './Icon';
 import { formatSecondsCompact, formatTokensCompact, validateGoalDraft, GOAL_DEFAULTS, type GoalDraft } from './goalUtils';
@@ -36,12 +36,13 @@ export function GoalLimitsFields({ draft, onChange, errors, requireAboveUsage, u
   </div>;
 }
 
-export function GoalEditor({ draft, onChange, onSubmit, busy, error }: {
+export function GoalEditor({ draft, onChange, onSubmit, busy, error, headerControl }: {
   draft: GoalDraft;
   onChange: (draft: GoalDraft) => void;
   onSubmit: () => void;
   busy?: boolean;
   error?: string;
+  headerControl?: ReactNode;
 }) {
   const [attempted, setAttempted] = useState(false);
   const result = useMemo(() => validateGoalDraft(draft), [draft]);
@@ -52,6 +53,10 @@ export function GoalEditor({ draft, onChange, onSubmit, busy, error }: {
     onSubmit();
   };
   return <form className="composer goal-editor" aria-label="目标编辑器" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+    {headerControl && <div className="goal-editor-head">
+      <span className="goal-editor-title"><Icon name="goal" size={15} /><span>持久目标</span></span>
+      {headerControl}
+    </div>}
     <label className="goal-field">目标
       <textarea value={draft.objective} rows={4} maxLength={4000} required autoFocus placeholder="描述要完成的结果" aria-invalid={Boolean(errors.objective) || undefined}
         onChange={(event) => onChange({ ...draft, objective: event.target.value })} />

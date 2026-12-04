@@ -3,12 +3,15 @@ package browser
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
 	_ "image/jpeg"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -102,13 +105,14 @@ func (t *tailBuffer) String() string {
 }
 
 type chromiumRuntime struct {
-	cmd        *exec.Cmd
-	conn       cdpConnection
-	cdpSession string
-	targetID   string
-	dir        string
-	stderr     *tailBuffer
-	waitCh     <-chan error
+	cmd           *exec.Cmd
+	conn          cdpConnection
+	cdpSession    string
+	targetID      string
+	dir           string
+	relocatedBase string
+	stderr        *tailBuffer
+	waitCh        <-chan error
 
 	opMu sync.Mutex
 
@@ -142,14 +146,26 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 	if err != nil {
 		return nil, err
 	}
-	sessionDir := filepath.Join(opts.BaseDir, sessionID)
-	if filepath.Clean(sessionDir) != filepath.Join(filepath.Clean(opts.BaseDir), sessionID) {
+	baseDir, relocatedBase := resolveRuntimeBaseDir(binary, opts.BaseDir)
+	sessionDir := filepath.Join(baseDir, sessionID)
+	if filepath.Clean(sessionDir) != filepath.Join(filepath.Clean(baseDir), sessionID) {
 		return nil, fmt.Errorf("invalid browser session directory")
+	}
+	cleanupDir := func() {
+		_ = os.RemoveAll(sessionDir)
+		if relocatedBase != "" {
+			_ = os.Remove(relocatedBase)
+		}
 	}
 	// The default profile is non-persistent: cookies and login state die with
 	// the process/session instead of being reused from an earlier runtime.
 	if err := os.RemoveAll(sessionDir); err != nil {
 		return nil, fmt.Errorf("clear browser session state: %w", err)
+	}
+	if relocatedBase != "" {
+		if err := os.MkdirAll(relocatedBase, 0o700); err != nil {
+			return nil, fmt.Errorf("create snap browser runtime directory: %w", err)
+		}
 	}
 	for _, dir := range []string{
 		filepath.Join(sessionDir, "profile"),
@@ -165,7 +181,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 	profile := filepath.Join(sessionDir, "profile")
 	port, err := allocateLoopbackPort()
 	if err != nil {
-		_ = os.RemoveAll(sessionDir)
+		cleanupDir()
 		return nil, err
 	}
 	args := []string{
@@ -190,7 +206,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 		"--password-store=basic",
 		"--use-mock-keychain",
 		"--force-device-scale-factor=1",
-		"--window-size=" + strconv.Itoa(browserViewportWidth) + "," + strconv.Itoa(browserViewportHeight),
+		"--window-size=" + strconv.Itoa(browserViewportWidth) + "," + strconv.Itoa(browserViewportHeight+160),
 	}
 	if chromiumNeedsNoSandbox() {
 		args = append(args, "--no-sandbox", "--disable-setuid-sandbox")
@@ -206,7 +222,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 	cmd.Stdout = stderr
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
-		_ = os.RemoveAll(sessionDir)
+		cleanupDir()
 		return nil, fmt.Errorf("start Chromium: %w", err)
 	}
 	waitCh := make(chan error, 1)
@@ -221,11 +237,11 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 				err = errors.Join(err, fmt.Errorf("wait for Chromium exit: %w", waitErr))
 			}
 		}
-		_ = os.RemoveAll(sessionDir)
+		cleanupDir()
 		return nil, err
 	}
 	rt := &chromiumRuntime{
-		cmd: cmd, targetID: "", dir: sessionDir, stderr: stderr, waitCh: waitCh,
+		cmd: cmd, targetID: "", dir: sessionDir, relocatedBase: relocatedBase, stderr: stderr, waitCh: waitCh,
 		processDone: make(chan struct{}), done: make(chan struct{}), waiters: map[string][]chan struct{}{}, listeners: map[chan Frame]struct{}{},
 	}
 	wsURL := "ws://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) + wsPath
@@ -235,7 +251,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 		if waitErr := <-waitCh; waitErr != nil {
 			err = errors.Join(err, fmt.Errorf("wait for Chromium exit: %w", waitErr))
 		}
-		_ = os.RemoveAll(sessionDir)
+		cleanupDir()
 		return nil, fmt.Errorf("connect Chromium DevTools: %w", err)
 	}
 	rt.conn = conn
@@ -246,7 +262,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 		if waitErr := <-waitCh; waitErr != nil {
 			err = errors.Join(err, fmt.Errorf("wait for Chromium exit: %w", waitErr))
 		}
-		_ = os.RemoveAll(sessionDir)
+		cleanupDir()
 		return nil, err
 	}
 	var target struct {
@@ -321,6 +337,7 @@ func waitForDevToolsReady(ctx context.Context, port int, file string, waitCh <-c
 	defer cancel()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
+	ticks := 0
 	for {
 		select {
 		case err := <-waitCh:
@@ -328,14 +345,134 @@ func waitForDevToolsReady(ctx context.Context, port int, file string, waitCh <-c
 		case <-ctx.Done():
 			return "", fmt.Errorf("chromium did not open its loopback DevTools port: %w%s%s", ctx.Err(), formatChromiumTail(stderr), formatDevToolsPortState(port))
 		case <-ticker.C:
+			ticks++
 			if _, path, ok := readDevToolsActivePort(file); ok {
 				return path, nil
 			}
 			if path, ok := devToolsPathFromListeningLine(stderr, port); ok {
 				return path, nil
 			}
+			if ticks%5 == 0 {
+				if path, ok := devToolsPathFromHTTP(ctx, port); ok {
+					return path, nil
+				}
+			}
 		}
 	}
+}
+
+func devToolsPathFromHTTP(ctx context.Context, port int) (string, bool) {
+	hostport := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	reqCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	conn, err := (&net.Dialer{Timeout: 200 * time.Millisecond}).DialContext(reqCtx, "tcp", hostport)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(250 * time.Millisecond))
+	req := "GET /json/version HTTP/1.0\r\nHost: " + hostport + "\r\nConnection: close\r\n\r\n"
+	if _, err := io.WriteString(conn, req); err != nil {
+		return "", false
+	}
+	raw, err := io.ReadAll(io.LimitReader(conn, 64<<10))
+	if err != nil {
+		return "", false
+	}
+	head, body, ok := bytes.Cut(raw, []byte("\r\n\r\n"))
+	if !ok {
+		return "", false
+	}
+	statusLine, _, _ := bytes.Cut(head, []byte("\r\n"))
+	if !bytes.HasPrefix(statusLine, []byte("HTTP/1.")) || !bytes.Contains(statusLine, []byte(" 200 ")) {
+		return "", false
+	}
+	var payload struct {
+		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return "", false
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSpace(payload.WebSocketDebuggerURL), "ws://"+hostport)
+	if !ok || rest == "" || !strings.HasPrefix(rest, "/") {
+		return "", false
+	}
+	return rest, true
+}
+
+// resolveRuntimeBaseDir returns a writable base directory for the chosen
+// Chromium executable. Snap-packaged Chromium on Ubuntu runs under strict
+// AppArmor confinement that denies access to hidden dot-directories under $HOME
+// (such as ~/.config/cloud-harness/browser) and isolates /tmp; relocating its
+// runtime directory into ~/snap/<name>/common keeps profiles isolated,
+// non-workspace, and writable by the Snap sandbox.
+func resolveRuntimeBaseDir(binary, configuredBaseDir string) (baseDir, relocatedBase string) {
+	snapName, isSnap := snapPackageName(binary)
+	if !isSnap {
+		return configuredBaseDir, ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return configuredBaseDir, ""
+	}
+	snapCommon := filepath.Join(home, "snap", snapName, "common")
+	cleanBase := filepath.Clean(configuredBaseDir)
+	if cleanBase == snapCommon || strings.HasPrefix(cleanBase, snapCommon+string(os.PathSeparator)) {
+		return cleanBase, ""
+	}
+	sum := sha256.Sum256([]byte(cleanBase))
+	relocated := filepath.Join(snapCommon, "cloud-harness-browser-"+hex.EncodeToString(sum[:6]))
+	return relocated, relocated
+}
+
+func snapPackageName(binary string) (string, bool) {
+	clean := filepath.Clean(strings.TrimSpace(binary))
+	if clean == "" {
+		return "", false
+	}
+	if name, ok := snapNameFromPath(clean); ok {
+		return name, true
+	}
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		resolved = filepath.Clean(resolved)
+		if name, ok := snapNameFromPath(resolved); ok {
+			return name, true
+		}
+		if resolved == "/usr/bin/snap" {
+			return normalizeSnapName(filepath.Base(clean)), true
+		}
+	}
+	if info, err := os.Stat(clean); err == nil && info.Mode().IsRegular() && info.Size() > 2 && info.Size() < 8192 {
+		if raw, err := os.ReadFile(clean); err == nil && bytes.HasPrefix(raw, []byte("#!")) {
+			text := string(raw)
+			if strings.Contains(text, "/snap/bin/") || strings.Contains(text, "snap run ") {
+				return normalizeSnapName(filepath.Base(clean)), true
+			}
+		}
+	}
+	return "", false
+}
+
+func snapNameFromPath(p string) (string, bool) {
+	if rest, ok := strings.CutPrefix(p, "/snap/bin/"); ok && rest != "" {
+		seg, _, _ := strings.Cut(rest, string(os.PathSeparator))
+		return normalizeSnapName(seg), true
+	}
+	if rest, ok := strings.CutPrefix(p, "/snap/"); ok && rest != "" {
+		seg, _, _ := strings.Cut(rest, string(os.PathSeparator))
+		if seg != "" && seg != "bin" {
+			return normalizeSnapName(seg), true
+		}
+	}
+	return "", false
+}
+
+func normalizeSnapName(base string) string {
+	name, _, _ := strings.Cut(strings.TrimSpace(base), ".")
+	if name == "" || name == "chromium-browser" {
+		return "chromium"
+	}
+	return name
 }
 
 func formatChromiumTail(stderr *tailBuffer) string {
@@ -485,6 +622,9 @@ func (r *chromiumRuntime) Close(ctx context.Context) error {
 		// artifacts. Removing the directory is what makes the default profile
 		// non-persistent after the supervised process exits.
 		_ = os.RemoveAll(r.dir)
+		if r.relocatedBase != "" {
+			_ = os.Remove(r.relocatedBase)
+		}
 	})
 	return nil
 }

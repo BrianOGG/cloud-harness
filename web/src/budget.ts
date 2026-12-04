@@ -12,6 +12,55 @@ const usedTokens = (budget: Budget) => (budget?.used_input_tokens ?? 0) + (budge
 const usd = (amount: number) => `$${amount.toFixed(amount > 0 && amount < 0.01 ? 4 : 2)}`;
 const tokenCount = (value: number) => value.toLocaleString('en-US');
 
+function formatPercent(ratio: number): string {
+  const pct = Math.min(100, Math.max(0, ratio * 100));
+  if (pct === 0 || pct === 100) return `${Math.round(pct)}%`;
+  return `${pct.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+}
+
+function formatTokenSpeed(outputTokens: number, latencyMs: number): string {
+  const tokPerSec = outputTokens / (latencyMs / 1000);
+  if (!Number.isFinite(tokPerSec) || tokPerSec <= 0) return '';
+  const value = tokPerSec >= 100
+    ? Math.round(tokPerSec).toLocaleString('en-US')
+    : tokPerSec.toFixed(1);
+  return `${value} tok/s`;
+}
+
+export interface TurnReplyMetrics {
+  items: string[];
+  tooltip: string;
+}
+
+// Compact secondary metrics displayed beside reply actions: output tokens,
+// generation speed (tok/s), and prompt-cache hit rate.
+export function getTurnReplyMetrics(budget: Budget | undefined): TurnReplyMetrics | null {
+  if (!budget) return null;
+  const input = budget.used_input_tokens ?? 0;
+  const output = budget.used_output_tokens ?? 0;
+  const cached = budget.used_cached_input_tokens ?? 0;
+  const reasoning = budget.used_reasoning_tokens ?? 0;
+  const latencyMs = budget.used_model_latency_ms ?? 0;
+  const hasCache = Boolean((budget.cache_reported || cached > 0) && input > 0);
+  if (output <= 0 && !hasCache) return null;
+
+  const items: string[] = [];
+  if (output > 0) items.push(`输出 ${tokenCount(output)}`);
+  const speed = output > 0 && latencyMs > 0 ? formatTokenSpeed(output, latencyMs) : '';
+  if (speed) items.push(speed);
+  if (hasCache) items.push(`缓存 ${formatPercent(cached / input)}`);
+  if (items.length === 0) return null;
+
+  const tooltipParts: string[] = [];
+  if (input > 0 || output > 0) {
+    const outDetail = reasoning > 0 ? `${tokenCount(output)}（含推理 ${tokenCount(reasoning)}）` : tokenCount(output);
+    tooltipParts.push(`输入 ${tokenCount(input)} · 输出 ${outDetail}`);
+  }
+  if (hasCache) tooltipParts.push(`缓存命中 ${tokenCount(cached)}（${formatPercent(cached / input)}）`);
+  if (speed && latencyMs > 0) tooltipParts.push(`模型耗时 ${(latencyMs / 1000).toFixed(1)}s（${speed}）`);
+  return { items, tooltip: tooltipParts.join(' · ') };
+}
+
 // Input already includes cache reads/writes; reasoning is a subset of output.
 export function getTokenBreakdown(budget: Budget): string[] {
   const input = budget?.used_input_tokens ?? 0;
@@ -19,6 +68,7 @@ export function getTokenBreakdown(budget: Budget): string[] {
   const cached = budget?.used_cached_input_tokens ?? 0;
   const creation = budget?.used_cache_creation_input_tokens ?? 0;
   const reasoning = budget?.used_reasoning_tokens ?? 0;
+  const latencyMs = budget?.used_model_latency_ms ?? 0;
   const details = [`输入 ${tokenCount(input)} · 输出 ${tokenCount(output)}`];
   if (budget?.cache_reported || cached > 0) {
     const rate = input > 0 ? `（占总输入 ${((cached / input) * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}%）` : '';
@@ -26,6 +76,10 @@ export function getTokenBreakdown(budget: Budget): string[] {
   }
   if (creation > 0) details.push(`缓存写入 ${tokenCount(creation)}`);
   if (budget?.reasoning_reported || reasoning > 0) details.push(`其中推理 ${tokenCount(reasoning)}`);
+  if (output > 0 && latencyMs > 0) {
+    const speed = formatTokenSpeed(output, latencyMs);
+    if (speed) details.push(`生成速度 ${speed}（模型耗时 ${(latencyMs / 1000).toFixed(1)}s）`);
+  }
   return details;
 }
 

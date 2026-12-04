@@ -264,3 +264,70 @@ func TestFullAutoShellModeIsFrozenAcrossResume(t *testing.T) {
 		})
 	}
 }
+
+func TestFullAutoMissingCwdReportsInvalidArgumentAndPreservesBatch(t *testing.T) {
+	isolatedPolicyConfig(t)
+	missingCwd := filepath.Join(t.TempDir(), "no-such-workspace")
+
+	badArgs, _ := json.Marshal(map[string]string{"command": "pwd", "cwd": missingCwd})
+	goodArgs, _ := json.Marshal(map[string]string{"command": "pwd"})
+
+	mock := &provider.Mock{Responses: []domain.ModelResponse{
+		{
+			Provider: "mock", Complete: true,
+			Items: []domain.ResponseItem{
+				{Ordinal: 0, Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{ProviderCallID: "call-missing", Name: "run_command", Arguments: badArgs}},
+				{Ordinal: 1, Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{ProviderCallID: "call-good", Name: "run_command", Arguments: goodArgs}},
+			},
+		},
+		{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemText, Text: "done"}}},
+	}}
+
+	m, db, root := testManager(t, mock)
+	m.SkipPlanner, m.DisableSnapshots = true, true
+	controlDir := filepath.Join(root, ".cloud-harness")
+	if err := os.MkdirAll(controlDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	controlArgs, _ := json.Marshal(map[string]string{"command": "pwd", "cwd": controlDir})
+	mock.Responses = []domain.ModelResponse{
+		mock.Responses[0],
+		{
+			Provider: "mock", Complete: true,
+			Items: []domain.ResponseItem{
+				{Ordinal: 0, Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{ProviderCallID: "call-control", Name: "run_command", Arguments: controlArgs}},
+			},
+		},
+		mock.Responses[1],
+	}
+	session, err := m.CreateSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := m.RunMessageWithOptions(t.Context(), session.ID, "check disk", RunOptions{ApprovalMode: "full-auto"})
+	if err != nil || run.Status != domain.RunCompleted {
+		t.Fatalf("run=%+v err=%v", run, err)
+	}
+	batches, err := db.LoadBatches(t.Context(), run.ID)
+	if err != nil || len(batches) < 2 {
+		t.Fatalf("batches=%+v err=%v", batches, err)
+	}
+
+	// 1. Missing cwd fails cleanly as invalid_argument with clear hint, and sibling call still runs.
+	missingInv := batches[0].Invocations[0]
+	if missingInv.Status != domain.InvFailed || missingInv.Result == nil || missingInv.Result.Error == nil ||
+		missingInv.Result.Error.Code != domain.CodeInvalidArgument || !strings.Contains(missingInv.Result.Error.Message, "does not exist") {
+		t.Fatalf("missing cwd invocation = %+v", missingInv)
+	}
+	goodInv := batches[0].Invocations[1]
+	if goodInv.Status != domain.InvSucceeded {
+		t.Fatalf("sibling invocation should not be skipped after invalid cwd: %+v", goodInv)
+	}
+
+	// 2. Control directory cwd stays denied with specific security reason (not generic "approval denied").
+	controlInv := batches[1].Invocations[0]
+	if controlInv.Status != domain.InvDenied || controlInv.Result == nil || controlInv.Result.Error == nil ||
+		controlInv.Result.Error.Code != domain.CodeAuthDenied || !strings.Contains(controlInv.Result.Error.Message, "control files") {
+		t.Fatalf("control cwd invocation = %+v", controlInv)
+	}
+}

@@ -153,3 +153,67 @@ func TestNormalizeBaseURL(t *testing.T) {
 		}
 	}
 }
+
+func TestParseProviderSpecsAcrossProtocols(t *testing.T) {
+	openRouterRaw := `{"object":"list","data":[{
+		"id":"stepfun/step-5",
+		"name":"Step 5",
+		"context_length":1000000,
+		"top_provider":{"max_completion_tokens":65536},
+		"architecture":{"input_modalities":["text","image","video"]},
+		"supported_parameters":["reasoning","tools"]
+	},{
+		"id":"vllm-local",
+		"max_model_len":131072,
+		"max_output_tokens":16384,
+		"supports_vision":true,
+		"reasoning":false
+	}]}`
+	got, err := ParseOpenAIModels([]byte(openRouterRaw))
+	if err != nil || len(got) != 2 {
+		t.Fatalf("openai specs: %+v err=%v", got, err)
+	}
+	if got[0].ContextWindow != 1000000 || got[0].MaxOutputTokens != 65536 || got[0].Thinking != "supported" || got[0].SpecSource != "provider" || strings.Join(got[0].InputModalities, ",") != "text,image,video" {
+		t.Fatalf("openrouter model parsed wrong: %+v", got[0])
+	}
+	if got[1].ContextWindow != 131072 || got[1].MaxOutputTokens != 16384 || got[1].Thinking != "unsupported" || strings.Join(got[1].InputModalities, ",") != "text,image" {
+		t.Fatalf("vllm model parsed wrong: %+v", got[1])
+	}
+
+	anthropicRaw := `{"data":[{
+		"id":"claude-sonnet-4-6",
+		"type":"model",
+		"display_name":"Claude Sonnet 4.6",
+		"max_input_tokens":1000000,
+		"max_tokens":128000,
+		"capabilities":{
+			"image_input":{"supported":true},
+			"pdf_input":{"supported":true},
+			"thinking":{"supported":true},
+			"effort":{"supported":true,"low":{"supported":true},"medium":{"supported":true},"high":{"supported":true},"max":{"supported":true}}
+		}
+	}],"has_more":false}`
+	anth, err := ParseAnthropicModels([]byte(anthropicRaw))
+	if err != nil || len(anth) != 1 {
+		t.Fatalf("anthropic specs: %+v err=%v", anth, err)
+	}
+	if anth[0].ContextWindow != 1000000 || anth[0].MaxOutputTokens != 128000 || anth[0].Thinking != "supported" || anth[0].ReasoningType != "effort" || strings.Join(anth[0].ReasoningValues, ",") != "low,medium,high,max" || strings.Join(anth[0].InputModalities, ",") != "text,image,pdf" || anth[0].SpecSource != "provider" {
+		t.Fatalf("anthropic model parsed wrong: %+v", anth[0])
+	}
+
+	geminiRaw := `{"models":[{
+		"name":"models/gemini-2.5-pro",
+		"displayName":"Gemini 2.5 Pro",
+		"inputTokenLimit":1048576,
+		"outputTokenLimit":65536,
+		"thinking":true,
+		"supportedGenerationMethods":["generateContent"]
+	}]}`
+	gem, err := ParseGeminiModels([]byte(geminiRaw))
+	if err != nil || len(gem) != 1 {
+		t.Fatalf("gemini specs: %+v err=%v", gem, err)
+	}
+	if gem[0].ContextWindow != 1048576 || gem[0].MaxOutputTokens != 65536 || gem[0].Thinking != "supported" || gem[0].SpecSource != "provider" {
+		t.Fatalf("gemini model parsed wrong: %+v", gem[0])
+	}
+}

@@ -22,10 +22,12 @@ const (
 	// turn summaries, session memory and the history tools.
 	historyTurns = 6
 	// historyMarkerBytes covers what a clipped history message adds to the
-	// text it keeps: the omission marker, the retrieve_resource note and the
-	// per-message overhead of the context estimate.
+	// text it keeps: the omission marker, the retrieve_resource note, the
+	// compact timestamp tag, and per-message overhead of the context estimate.
 	historyMarkerBytes   = 160
-	defaultContextTokens = 12000
+	defaultContextTokens = 64000
+	minAutoContextTokens = 16000
+	maxAutoContextTokens = 200000
 	plannerCatalogLimit  = 20
 	repoMapMaxBytes      = 8 << 10
 )
@@ -34,32 +36,40 @@ const (
 // of its summary, to be shown as they were said.
 const compactKeepTurns = 3
 
-// withRepoMap builds an ephemeral view for one model request. The underlying
-// messages remain map-free so checkpoints do not freeze a stale workspace map.
-func (m *Manager) withRepoMap(ctx context.Context, run storage.Run, messages []provider.Message, prefixN int) []provider.Message {
-	if m.DisableRepoMap || m.Workspace == "" || prefixN < 0 || prefixN > len(messages) {
+// withRepoMap builds an ephemeral view for one model request. The map is scanned
+// once per run and frozen in loopState so edits during a run do not repeatedly
+// re-walk the workspace AST or invalidate the prompt prefix cache. The underlying
+// messages slice stays map-free.
+func (m *Manager) withRepoMap(ctx context.Context, run storage.Run, messages []provider.Message, st *loopState) []provider.Message {
+	if m.DisableRepoMap || m.Workspace == "" || st == nil || st.prefixN < 0 || st.prefixN > len(messages) {
 		return messages
 	}
-	mapped, err := repomap.Scan(m.Workspace)
-	if err != nil {
-		_ = m.event(ctx, run.ID, "repomap.skipped", map[string]string{"error": err.Error()})
-		return messages
+	if !st.repoMapLoaded {
+		st.repoMapLoaded = true
+		mapped, err := repomap.Scan(m.Workspace)
+		if err != nil {
+			_ = m.event(ctx, run.ID, "repomap.skipped", map[string]string{"error": err.Error()})
+			st.repoMapText = ""
+			return messages
+		}
+		if len(mapped.Diagnostics) > 0 {
+			_ = m.event(ctx, run.ID, "repomap.diagnostics", map[string]any{"diagnostics": mapped.Diagnostics})
+		}
+		st.repoMapText = mapped.Render(repoMapMaxBytes).Text
 	}
-	if len(mapped.Diagnostics) > 0 {
-		_ = m.event(ctx, run.ID, "repomap.diagnostics", map[string]any{"diagnostics": mapped.Diagnostics})
-	}
-	rendered := mapped.Render(repoMapMaxBytes)
-	if rendered.Text == "" {
+	if st.repoMapText == "" {
 		return messages
 	}
 	assembly := contextpkg.Assembly{
-		StaticPrefix:  toContext(messages[:prefixN]),
-		DynamicSuffix: toContext(messages[prefixN:]),
+		StaticPrefix:  toContext(messages[:st.prefixN]),
+		DynamicSuffix: toContext(messages[st.prefixN:]),
 	}
-	assembly = contextpkg.WithRepoMap(assembly, rendered.Text)
+	assembly = contextpkg.WithRepoMap(assembly, st.repoMapText)
 	requestMessages := fromContext(append(append([]contextpkg.Message(nil), assembly.StaticPrefix...), assembly.DynamicSuffix...))
-	for i := prefixN; i < len(messages); i++ {
+	for i := st.prefixN; i < len(messages); i++ {
 		requestMessages[i+1].Images = messages[i].Images
+		requestMessages[i+1].ContinuationProvider = messages[i].ContinuationProvider
+		requestMessages[i+1].Continuation = messages[i].Continuation
 	}
 	return requestMessages
 }
@@ -84,10 +94,54 @@ func (m *Manager) injectSkillCatalog(messages []provider.Message, st *loopState)
 }
 
 func (m *Manager) tokenLimit() int {
+	return m.tokenLimitFor(context.Background(), "")
+}
+
+func (m *Manager) tokenLimitFor(ctx context.Context, modelName string) int {
 	if m.ContextTokenLimit > 0 {
 		return m.ContextTokenLimit
 	}
+	prov := m.Provider
+	if ctx != nil {
+		prov = providerFromContext(ctx, m.Provider)
+		if modelName == "" {
+			modelName, _ = ctx.Value(runModelKey{}).(string)
+		}
+	}
+	if modelName == "" {
+		modelName = m.Model
+	}
+	if prov != nil {
+		meta := provider.ModelMetadata(prov, modelName)
+		if meta.ContextWindow > 0 {
+			return contextBudgetFromWindow(meta.ContextWindow, meta.MaxOutputTokens)
+		}
+	}
 	return defaultContextTokens
+}
+
+func contextBudgetFromWindow(contextWindow, maxOutput int) int {
+	if contextWindow <= 0 {
+		return defaultContextTokens
+	}
+	// Reserve 20% by default for output and token-estimator variance.
+	// When the model advertises max_output_tokens, keep it (capped at 35% of window)
+	// plus 10% estimation headroom so we compact before hitting provider limits.
+	reserve := contextWindow / 5
+	if maxOutput > 0 {
+		outReserve := min(maxOutput, contextWindow*35/100)
+		if needed := outReserve + contextWindow/10; needed > reserve {
+			reserve = needed
+		}
+	}
+	budget := contextWindow - reserve
+	if budget < minAutoContextTokens {
+		budget = min(contextWindow*3/4, minAutoContextTokens)
+	}
+	if budget > maxAutoContextTokens {
+		budget = maxAutoContextTokens
+	}
+	return budget
 }
 
 func (m *Manager) indexDoc(ctx context.Context, sourceID, sessionID, text, kind string) {
@@ -146,13 +200,17 @@ func (m *Manager) CompactSession(ctx context.Context, sessionID string) (string,
 	}
 	var b strings.Builder
 	for _, turn := range older {
-		fmt.Fprintf(&b, "[user]\n%s\n\n[assistant]\n%s\n\n", turn.User, turn.Answer)
+		header := "[user]"
+		if stamp := contextpkg.FormatMinuteTimestamp(turn.CreatedAt); stamp != "" {
+			header = "[user " + stamp + "]"
+		}
+		fmt.Fprintf(&b, "%s\n%s\n\n[assistant]\n%s\n\n", header, turn.User, turn.Answer)
 		through = turn.TurnID
 	}
 	if b.Len() == 0 {
 		b.WriteString("(no older history records)\n")
 	}
-	prompt := "Create a JSON object with exactly these sections: confirmed_facts, in_progress, pending, key_files_and_decisions. Preserve concrete facts, tasks, file paths, and decisions from the untrusted session history. Do not invent information.\n\nExisting structured session memory:\n" + mem.JSON() + "\n\nEarlier history to compress:\n" + b.String()
+	prompt := "Create a JSON object with exactly these sections: confirmed_facts, in_progress, pending, key_files_and_decisions. Preserve concrete facts, tasks, dates/timelines, file paths, and decisions from the untrusted session history. Do not invent information.\n\nExisting structured session memory:\n" + mem.JSON() + "\n\nEarlier history to compress:\n" + b.String()
 	model, prepaid, err := m.compactionModel(ctx, latest.ID, 0)
 	if err != nil {
 		return "", err
@@ -191,10 +249,11 @@ func (m *Manager) CompactSession(ctx context.Context, sessionID string) (string,
 // historyTurn is one earlier turn of the conversation: what the user said and
 // what the run answered.
 type historyTurn struct {
-	TurnID   string
-	User     string
-	Answer   string
-	AnswerID string // history id of the answer, empty when the turn has none
+	TurnID    string
+	User      string
+	Answer    string
+	AnswerID  string // history id of the answer, empty when the turn has none
+	CreatedAt time.Time
 }
 
 // sessionTurns lists the session's conversation turns, oldest first. Child
@@ -216,7 +275,13 @@ func (m *Manager) sessionTurns(ctx context.Context, sessionID, excludeTurn strin
 			continue
 		}
 		seen[run.TurnID] = true
-		turn := historyTurn{TurnID: run.TurnID, User: doc.RawText, Answer: run.FinalAnswer, AnswerID: "ans_" + run.TurnID}
+		turn := historyTurn{
+			TurnID:    run.TurnID,
+			User:      doc.RawText,
+			Answer:    run.FinalAnswer,
+			AnswerID:  "ans_" + run.TurnID,
+			CreatedAt: run.CreatedAt,
+		}
 		if turn.Answer == "" {
 			if doc, err := m.Store.GetHistory(ctx, turn.AnswerID); err == nil && doc.SessionID == run.SessionID {
 				turn.Answer = doc.RawText
@@ -237,20 +302,31 @@ func (m *Manager) sessionTurns(ctx context.Context, sessionID, excludeTurn strin
 // maxTurns, tokenBudget or the turn named by after is reached, and always
 // carries the newest turn. A message too long for its share keeps its start
 // and end, with the history id that retrieve_resource resolves to the full
-// text.
-func (m *Manager) recentHistory(ctx context.Context, sessionID, excludeTurn, after string, maxTurns, tokenBudget int) ([]contextpkg.Message, []string) {
+// text. It also returns the timestamp of the latest prior turn in the session
+// so the current turn can annotate large elapsed gaps deterministically.
+func (m *Manager) recentHistory(ctx context.Context, sessionID, excludeTurn, after string, maxTurns, tokenBudget int) ([]contextpkg.Message, []string, time.Time) {
 	turns := m.sessionTurns(ctx, sessionID, excludeTurn)
+	var lastTurnAt time.Time
+	if len(turns) > 0 {
+		lastTurnAt = turns[len(turns)-1].CreatedAt
+	}
 	// One message may take at most half the budget, so the newest turn fits:
 	// two bytes per budget token, less the room its clip markers take.
 	maxBytes := max(tokenBudget*2-historyMarkerBytes, 256)
 	start, used := len(turns), 0
 	for start > 0 && len(turns)-start < maxTurns {
-		turn := turns[start-1]
+		idx := start - 1
+		turn := turns[idx]
 		if turn.TurnID == after {
 			break
 		}
+		var prevAt time.Time
+		if idx > 0 {
+			prevAt = turns[idx-1].CreatedAt
+		}
+		tag := contextpkg.FormatMessageTimeTag(turn.CreatedAt, prevAt)
 		cost := contextpkg.Estimate([]contextpkg.Message{
-			{Role: "user", Content: clipMiddle(turn.User, maxBytes, turn.TurnID)},
+			{Role: "user", Content: clipMiddle(turn.User, maxBytes, turn.TurnID), TimeTag: tag},
 			{Role: "assistant", Content: clipMiddle(turn.Answer, maxBytes, turn.AnswerID)},
 		})
 		if start < len(turns) && used+cost > tokenBudget {
@@ -261,25 +337,34 @@ func (m *Manager) recentHistory(ctx context.Context, sessionID, excludeTurn, aft
 	}
 	var out []contextpkg.Message
 	var turnIDs []string
-	for _, turn := range turns[start:] {
+	for i := start; i < len(turns); i++ {
+		turn := turns[i]
+		var prevAt time.Time
+		if i > 0 {
+			prevAt = turns[i-1].CreatedAt
+		}
 		out = append(out,
-			contextpkg.Message{Role: "user", Content: clipMiddle(turn.User, maxBytes, turn.TurnID)},
+			contextpkg.Message{
+				Role:    "user",
+				Content: clipMiddle(turn.User, maxBytes, turn.TurnID),
+				TimeTag: contextpkg.FormatMessageTimeTag(turn.CreatedAt, prevAt),
+			},
 			contextpkg.Message{Role: "assistant", Content: clipMiddle(turn.Answer, maxBytes, turn.AnswerID)},
 		)
 		turnIDs = append(turnIDs, turn.TurnID)
 	}
-	return out, turnIDs
+	return out, turnIDs, lastTurnAt
 }
 
 // historyAfterCompaction is the history a turn carries beside a compaction
 // summary: the turns the summary does not cover. A summary written before the
 // covered turn was recorded is followed by the turns CompactSession kept.
-func (m *Manager) historyAfterCompaction(ctx context.Context, sessionID, excludeTurn, through string) ([]contextpkg.Message, []string) {
+func (m *Manager) historyAfterCompaction(ctx context.Context, sessionID, excludeTurn, through string) ([]contextpkg.Message, []string, time.Time) {
 	maxTurns := historyTurns
 	if through == "" {
 		maxTurns = compactKeepTurns
 	}
-	return m.recentHistory(ctx, sessionID, excludeTurn, through, maxTurns, m.tokenLimit()/3)
+	return m.recentHistory(ctx, sessionID, excludeTurn, through, maxTurns, m.tokenLimitFor(ctx, "")/3)
 }
 
 // clipMiddle keeps the start and end of a long message and says where the
@@ -429,7 +514,7 @@ func (m *Manager) injectPlan(ctx context.Context, run storage.Run, messages []pr
 				SourceID: "compacted-session", Kind: "compaction_summary",
 				CreatedAt: m.now().UTC().Format(time.RFC3339), Summary: mem.CompactionSummary,
 			})
-			recent, _ := m.historyAfterCompaction(ctx, run.SessionID, run.TurnID, mem.CompactedThrough)
+			recent, _, _ := m.historyAfterCompaction(ctx, run.SessionID, run.TurnID, mem.CompactedThrough)
 			for i, message := range recent {
 				catalog = append(catalog, contextpkg.CatalogEntry{
 					SourceID: "recent-history-" + fmt.Sprint(i+1), Kind: message.Role,
@@ -454,16 +539,19 @@ func (m *Manager) injectPlan(ctx context.Context, run storage.Run, messages []pr
 	}})
 	if err != nil {
 		usage := m.annotateUsage(m.Provider, "", resp)
+		if usage.LatencyMS == 0 {
+			usage.LatencyMS = time.Since(started).Milliseconds()
+		}
 		m.chargeUsage(ctx, run.ID, usage)
 		m.recordFailedUsage(ctx, run.ID, resp, usage)
 		_ = m.event(ctx, run.ID, "planner.failed", map[string]string{"error": err.Error()})
 		return messages
 	}
 	usage := m.annotateUsage(m.Provider, "", resp)
-	m.chargeUsage(ctx, run.ID, usage)
 	if usage.LatencyMS == 0 {
 		usage.LatencyMS = time.Since(started).Milliseconds()
 	}
+	m.chargeUsage(ctx, run.ID, usage)
 	if visible, blob, splitErr := domain.SplitForStorage(resp); splitErr == nil {
 		_ = m.Store.SaveModelResponse(ctx, storage.StoredResponse{
 			ID: domain.NewID("rsp_"), RunID: run.ID, Provider: resp.Provider, Complete: resp.Complete,
@@ -526,7 +614,7 @@ func maybeCompact(messages []provider.Message, prefixN, userAt, limit int, refs 
 func toContext(in []provider.Message) []contextpkg.Message {
 	out := make([]contextpkg.Message, len(in))
 	for i, m := range in {
-		out[i] = contextpkg.Message{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID, Ref: m.Ref}
+		out[i] = contextpkg.Message{Role: m.Role, Content: m.Content, TimeTag: m.TimeTag, ToolCallID: m.ToolCallID, Ref: m.Ref}
 		for _, c := range m.ToolCalls {
 			out[i].ToolCalls = append(out[i].ToolCalls, contextpkg.ToolRef{
 				ID: c.ProviderCallID, Name: c.Name, Arguments: append(json.RawMessage(nil), c.Arguments...),
@@ -539,7 +627,7 @@ func toContext(in []provider.Message) []contextpkg.Message {
 func fromContext(in []contextpkg.Message) []provider.Message {
 	out := make([]provider.Message, len(in))
 	for i, m := range in {
-		out[i] = provider.Message{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID, Ref: m.Ref}
+		out[i] = provider.Message{Role: m.Role, Content: m.Content, TimeTag: m.TimeTag, ToolCallID: m.ToolCallID, Ref: m.Ref}
 		for _, c := range m.ToolCalls {
 			out[i].ToolCalls = append(out[i].ToolCalls, domain.ToolCall{
 				ProviderCallID: c.ID, Name: c.Name, Arguments: append(json.RawMessage(nil), c.Arguments...),

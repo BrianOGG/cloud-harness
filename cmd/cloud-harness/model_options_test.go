@@ -18,7 +18,11 @@ func TestConfiguredModelOptions(t *testing.T) {
 		t.Fatal("default executor route was lost")
 	}
 	rows = configuredModelOptions(config.Config{})
-	if len(rows) != 1 || rows[0].ID != "default" || rows[0].Model != config.DefaultModel || rows[0].Provider != "openai" {
-		t.Fatalf("defaults=%+v", rows)
+	if rows == nil || len(rows) != 0 {
+		t.Fatalf("empty config should not expose built-in model: %+v", rows)
+	}
+	rows = configuredModelOptions(config.Config{Provider: "mock", OpenAIModel: config.DefaultModel})
+	if rows == nil || len(rows) != 0 {
+		t.Fatalf("mock provider should not expose built-in model: %+v", rows)
 	}
 }

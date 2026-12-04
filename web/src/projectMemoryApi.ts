@@ -1,12 +1,25 @@
 import { req } from './api';
 
+export type MemoryScope = 'global' | 'project';
+export type MemoryKind = 'preference' | 'constraint' | 'fact' | 'decision' | 'lesson';
+export type MemoryOrigin = 'manual' | 'auto';
+
 export interface MemoryDraft {
-  kind: 'fact' | 'decision';
+  kind: MemoryKind;
   content: string;
+  scope?: MemoryScope;
+  pinned?: boolean;
 }
 
-export interface ProjectMemory extends MemoryDraft {
+export interface ProjectMemory {
   id: string;
+  scope?: MemoryScope;
+  project_id?: string;
+  kind: MemoryKind;
+  content: string;
+  origin?: MemoryOrigin;
+  pinned?: boolean;
+  hit_count?: number;
   source_session_id: string;
   source_run_id: string;
   source_available: boolean;
@@ -18,9 +31,7 @@ const item = (id: string) => path + '/' + encodeURIComponent(id);
 
 export const memoryApi = {
   list: (signal: AbortSignal) => req<ProjectMemory[]>(path, { signal }),
-  confirm: (draft: MemoryDraft, session: string, run: string) => req<ProjectMemory>(path, {
-    method: 'POST', body: JSON.stringify({ ...draft, source_session_id: session, source_run_id: run }),
-  }),
+  create: (draft: MemoryDraft) => req<ProjectMemory>(path, { method: 'POST', body: JSON.stringify(draft) }),
   correct: (id: string, draft: MemoryDraft) => req<void>(item(id), { method: 'PUT', body: JSON.stringify(draft) }),
   remove: (id: string) => req<void>(item(id), { method: 'DELETE' }),
 };

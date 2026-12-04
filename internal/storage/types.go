@@ -17,6 +17,7 @@ type Session struct {
 	WorkspacePath string
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	ArchivedAt    *time.Time
 }
 
 // SessionPreferences are durable per-conversation runtime choices. Provider credentials never belong here.
@@ -42,6 +43,7 @@ type SessionSummary struct {
 	WorktreePath    string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	ArchivedAt      *time.Time
 	RunCount        int
 	LatestRunStatus domain.RunStatus
 	LatestRunAt     *time.Time
@@ -127,6 +129,32 @@ type ChatRewindResult struct {
 	FirstSeq      int64
 	LastSeq       int64
 	CheckpointSeq int64
+}
+
+// SessionRewindPlan describes the turns, runs, and optional pre-change workspace
+// snapshot affected by rewinding a session back to before TargetRun.
+type SessionRewindPlan struct {
+	SessionID      string
+	TargetRun      Run
+	TargetTurnID   string
+	Prompt         string
+	DropTurnIDs    []string
+	DropRunIDs     []string
+	TruncatedTurns int
+	TruncatedRuns  int
+	IsLatestTurn   bool
+	ActiveRuns     bool
+	TargetSnapshot *WorkspaceSnapshot
+}
+
+// SessionRewindResult describes the records removed by RewindSessionToRun.
+type SessionRewindResult struct {
+	SessionID    string
+	TargetRunID  string
+	TargetTurnID string
+	Prompt       string
+	DeletedRuns  int
+	DeletedTurns int
 }
 
 // Lease is the single-owner scheduler lock for a run.
@@ -301,6 +329,10 @@ type Store interface {
 	CreateSession(ctx context.Context, s Session) error
 	GetSession(ctx context.Context, id string) (Session, error)
 	ListSessions(ctx context.Context) ([]SessionSummary, error)
+	SetSessionArchived(ctx context.Context, id string, archived bool) (Session, error)
+	DeleteSession(ctx context.Context, id string) error
+	PreviewSessionRewind(ctx context.Context, sessionID, runID string) (SessionRewindPlan, error)
+	RewindSessionToRun(ctx context.Context, sessionID, runID string) (SessionRewindResult, error)
 	BackfillWorkspacePaths(ctx context.Context, defaultPath string) error
 	RecentWorkspacePaths(ctx context.Context, limit int) ([]WorkspaceRecent, error)
 	GetSessionPreferences(ctx context.Context, sessionID string) (SessionPreferences, error)
@@ -341,6 +373,7 @@ type Store interface {
 	ReadToolImage(ctx context.Context, runID, artifactRef string) (ToolImageArtifact, []byte, error)
 	CommitInvocation(ctx context.Context, runID string, inv domain.Invocation, expectedVersion int64, ev Event, artifacts ...ToolImageArtifact) error
 	CommitRunTransition(ctx context.Context, next Run, expectedVersion int64, ev Event) error
+	CommitCheckpointAndTransition(ctx context.Context, next Run, expectedVersion int64, ev Event, checkpoint []byte) error
 	SaveCheckpoint(ctx context.Context, runID string, version int64, snapshot []byte, now time.Time) error
 	LatestCheckpoint(ctx context.Context, runID string) ([]byte, error)
 	LookupIdempotency(ctx context.Context, runID, toolName, key string) (json.RawMessage, bool, error)
@@ -353,6 +386,7 @@ type Store interface {
 	ListGrants(ctx context.Context, runID, sessionID string, now time.Time) ([]domain.Grant, error)
 	IndexHistory(ctx context.Context, doc HistoryDoc) error
 	SearchHistory(ctx context.Context, sessionID, query string, limit int) ([]Hit, error)
+	SearchHistoryByScope(ctx context.Context, scope, sessionID, projectID, query string, limit int) ([]Hit, error)
 	RebuildHistory(ctx context.Context, sessionID string) error
 	PruneHistory(ctx context.Context, before time.Time) (int, error)
 	PruneRuns(ctx context.Context, before time.Time) (PruneRunsResult, error)

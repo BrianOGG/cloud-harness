@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"image"
 	"image/jpeg"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -247,5 +250,39 @@ func TestDispatchInputValidatesWholeBatchBeforeSending(t *testing.T) {
 	defer conn.mu.Unlock()
 	if len(conn.calls) != 0 {
 		t.Fatalf("invalid batch was partially dispatched: %#v", conn.calls)
+	}
+}
+
+func TestResolveRuntimeBaseDirForSnapChromium(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skip("no home directory")
+	}
+	base, relocated := resolveRuntimeBaseDir("/snap/bin/chromium", filepath.Join(home, ".config", "cloud-harness", "browser"))
+	wantPrefix := filepath.Join(home, "snap", "chromium", "common", "cloud-harness-browser-")
+	if !strings.HasPrefix(base, wantPrefix) || relocated != base {
+		t.Fatalf("snap relocation = (%q, %q), want prefix %q", base, relocated, wantPrefix)
+	}
+	// Already inside ~/snap/chromium/common is kept as-is.
+	already := filepath.Join(home, "snap", "chromium", "common", "custom")
+	if got, rel := resolveRuntimeBaseDir("/snap/bin/chromium", already); got != already || rel != "" {
+		t.Fatalf("already-inside-snap = (%q, %q), want (%q, \"\")", got, rel, already)
+	}
+	// Non-snap binary keeps configuredBaseDir untouched.
+	nonSnap := filepath.Join(t.TempDir(), "google-chrome")
+	if err := os.WriteFile(nonSnap, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgDir := filepath.Join(home, ".config", "cloud-harness", "browser")
+	if got, rel := resolveRuntimeBaseDir(nonSnap, cfgDir); got != cfgDir || rel != "" {
+		t.Fatalf("non-snap = (%q, %q), want (%q, \"\")", got, rel, cfgDir)
+	}
+	// Wrapper script calling /snap/bin/chromium is detected as Snap.
+	wrapper := filepath.Join(t.TempDir(), "chromium-browser")
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexec /snap/bin/chromium \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if name, ok := snapPackageName(wrapper); !ok || name != "chromium" {
+		t.Fatalf("wrapper snapPackageName = (%q, %v), want (chromium, true)", name, ok)
 	}
 }

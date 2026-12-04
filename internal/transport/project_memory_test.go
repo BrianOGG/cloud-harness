@@ -114,3 +114,94 @@ func TestProjectMemoryIsolationEditsAndSources(t *testing.T) {
 	modelConfigRequest(t, h, "DELETE", path, nil, 404, "")
 	assertContext(m, "", "use PostgreSQL")
 }
+
+func TestGlobalAndScopedMemoryCenterAPI(t *testing.T) {
+	ctx := t.Context()
+	m, h := newServer(t)
+	m.Workspace = t.TempDir()
+	m.SkipPlanner, m.DisableRepoMap, m.DisableSnapshots = true, true, true
+	other := &agent.Manager{Workspace: t.TempDir(), Store: m.Store, Provider: &provider.Mock{}, SkipPlanner: true, DisableRepoMap: true, DisableSnapshots: true}
+	hOther := (&Server{Manager: other}).Handler()
+	const collection = "/v1/project-memories"
+
+	list := func(handler http.Handler, query string) []storage.ProjectMemory {
+		t.Helper()
+		var items []storage.ProjectMemory
+		w := modelConfigRequest(t, handler, "GET", collection+query, nil, 200, "")
+		if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil {
+			t.Fatal(err)
+		}
+		return items
+	}
+
+	// Manually create a Global constraint without source_session_id/source_run_id.
+	w := modelConfigRequest(t, h, "POST", collection, map[string]any{
+		"scope":   "global",
+		"kind":    "constraint",
+		"content": "跨项目约束：默认使用中文回复",
+		"pinned":  true,
+	}, 201, "")
+	var globalMem storage.ProjectMemory
+	if err := json.Unmarshal(w.Body.Bytes(), &globalMem); err != nil {
+		t.Fatal(err)
+	}
+	if globalMem.Scope != storage.MemoryScopeGlobal || !globalMem.Pinned || globalMem.Origin != storage.MemoryOriginManual {
+		t.Fatalf("unexpected global memory: %+v", globalMem)
+	}
+
+	// Manually create a Project lesson in project A.
+	w = modelConfigRequest(t, h, "POST", collection, map[string]any{
+		"scope":   "project",
+		"kind":    "lesson",
+		"content": "项目 A 不要修改 8443 端口",
+	}, 201, "")
+	var projMem storage.ProjectMemory
+	if err := json.Unmarshal(w.Body.Bytes(), &projMem); err != nil {
+		t.Fatal(err)
+	}
+	if projMem.Scope != storage.MemoryScopeProject || projMem.Kind != storage.MemoryKindLesson {
+		t.Fatalf("unexpected project memory: %+v", projMem)
+	}
+
+	// Project A sees both (2); Project B sees only the Global one (1).
+	if got := list(h, ""); len(got) != 2 {
+		t.Fatalf("proj A list got %d: %+v", len(got), got)
+	}
+	if got := list(hOther, ""); len(got) != 1 || got[0].ID != globalMem.ID {
+		t.Fatalf("proj B list should only see global memory, got %+v", got)
+	}
+	if got := list(h, "?scope=global"); len(got) != 1 || got[0].ID != globalMem.ID {
+		t.Fatalf("scope=global filter failed: %+v", got)
+	}
+	if got := list(h, "?scope=project"); len(got) != 1 || got[0].ID != projMem.ID {
+		t.Fatalf("scope=project filter failed: %+v", got)
+	}
+
+	// Promote project A memory to Global via PUT.
+	modelConfigRequest(t, h, "PUT", collection+"/"+projMem.ID, map[string]any{
+		"kind":    "constraint",
+		"content": "全局约束：不要修改 8443 端口",
+		"scope":   "global",
+		"pinned":  true,
+	}, 204, "")
+
+	// Now Project B sees both global memories AND receives them on its next turn!
+	if got := list(hOther, ""); len(got) != 2 {
+		t.Fatalf("proj B should see promoted global memory, got %+v", got)
+	}
+	sesOther, err := other.CreateSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.RunMessage(ctx, sesOther.ID, "check habits"); err != nil {
+		t.Fatal(err)
+	}
+	reqs := other.Provider.(*provider.Mock).Requests
+	var joined strings.Builder
+	for _, msg := range reqs[len(reqs)-1].Messages {
+		joined.WriteString(msg.Content)
+	}
+	if !strings.Contains(joined.String(), "默认使用中文回复") || !strings.Contains(joined.String(), "不要修改 8443 端口") {
+		t.Fatalf("global memories missing in other project prompt:\n%s", joined.String())
+	}
+}

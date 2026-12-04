@@ -11,6 +11,7 @@ import "encoding/json"
 type Message struct {
 	Role       string    `json:"role"`
 	Content    string    `json:"content"`
+	TimeTag    string    `json:"time_tag,omitempty"`
 	ToolCalls  []ToolRef `json:"tool_calls,omitempty"`
 	ToolCallID string    `json:"tool_call_id,omitempty"`
 	Ref        string    `json:"ref,omitempty"`
@@ -34,6 +35,23 @@ func Assemble(system, toolDigest, memory string, recent []Message, user string) 
 		suffix = append(suffix, Message{Role: "system", Content: memory})
 	}
 	suffix = append(suffix, recent...)
+	suffix = append(suffix, Message{Role: "user", Content: user})
+	return Assembly{StaticPrefix: prefix, DynamicSuffix: suffix}
+}
+
+// AssembleCacheFriendly places stable recent turns ahead of the mutable session
+// memory summary so earlier verbatim turns remain KV-cacheable across turns
+// even as session memory updates after each turn.
+func AssembleCacheFriendly(system, toolDigest, memory string, recent []Message, user string) Assembly {
+	prefix := []Message{{Role: "system", Content: system}}
+	if toolDigest != "" {
+		prefix = append(prefix, Message{Role: "system", Content: toolDigest})
+	}
+	suffix := make([]Message, 0, len(recent)+2)
+	suffix = append(suffix, recent...)
+	if memory != "" {
+		suffix = append(suffix, Message{Role: "system", Content: memory})
+	}
 	suffix = append(suffix, Message{Role: "user", Content: user})
 	return Assembly{StaticPrefix: prefix, DynamicSuffix: suffix}
 }

@@ -179,7 +179,7 @@ func TestReasoningMigrationPreservesExisting012AndReopen(t *testing.T) {
 	if err != nil || p.ApprovalMode != "full-auto" || p.ModelID != "custom:old" || p.ReasoningEffort != "default" || !p.UpdatedAt.Equal(at) {
 		t.Fatalf("migration changed preference: %+v %v", p, err)
 	}
-	for _, effort := range []string{"off", "low", "medium", "high", "default"} {
+	for _, effort := range []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "default"} {
 		p.ReasoningEffort = effort
 		if err := db.SaveSessionPreferences(ctx, p); err != nil {
 			t.Fatal(err)

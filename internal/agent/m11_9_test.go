@@ -55,7 +55,7 @@ func TestSkillCatalogIsProgressivelyDisclosed(t *testing.T) {
 	first := mock.Requests[1]
 	if len(first.Prefix) != len(baseline)+1 || !reflect.DeepEqual(first.Prefix[:len(baseline)], baseline) ||
 		!reflect.DeepEqual(first.Messages[:len(first.Prefix)], first.Prefix) ||
-		!strings.Contains(first.Messages[len(first.Prefix)].Content, "baseline") ||
+		!strings.Contains(messageText(first.Messages[len(first.Prefix):]), "baseline") ||
 		!reflect.DeepEqual(mock.Requests[2].Prefix, first.Prefix) {
 		t.Fatalf("skill list changed the rule prefix or history placement: %+v", first.Messages)
 	}

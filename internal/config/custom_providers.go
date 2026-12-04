@@ -355,6 +355,23 @@ func validModelMetadata(m modelconfig.Model) bool {
 	if m.ReasoningType != "" && m.ReasoningType != "toggle" && m.ReasoningType != "effort" {
 		return false
 	}
+	if m.ContextWindow < 0 || m.ContextWindow > modelconfig.MaxTokenLimit {
+		return false
+	}
+	if m.MaxOutputTokens < 0 || m.MaxOutputTokens > modelconfig.MaxTokenLimit {
+		return false
+	}
+	if m.SpecSource != "" && m.SpecSource != "provider" && m.SpecSource != "models.dev" && m.SpecSource != "mixed" && m.SpecSource != "manual" {
+		return false
+	}
+	if len(m.InputModalities) > 16 {
+		return false
+	}
+	for _, modality := range m.InputModalities {
+		if modality == "" || len(modality) > 32 {
+			return false
+		}
+	}
 	if len(m.ReasoningValues) > 32 {
 		return false
 	}

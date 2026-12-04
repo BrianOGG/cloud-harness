@@ -403,6 +403,9 @@ func (b *Broker) decide(ctx context.Context, req Request) (Spec, security.Decisi
 		return Spec{}, security.Decision{}, err
 	}
 	resources, resourceErr := spec.resources(req)
+	if resourceErr != nil && domain.IsCode(resourceErr, domain.CodeInvalidArgument) {
+		return Spec{}, security.Decision{}, resourceErr
+	}
 	now := req.Now
 	if now.IsZero() {
 		now = b.now()

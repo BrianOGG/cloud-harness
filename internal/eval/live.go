@@ -25,15 +25,25 @@ var LiveTasks = []string{
 	"retrieve-path-and-id",
 	nestedRulesTask,
 	catalogTask,
+	multiStepRefactorTask,
+	largeLogDiagnosisTask,
 }
 
 // LiveSuite runs the real-model task subset. It requires a non-mock provider so
 // results are not silently scored against scripted fixtures.
 func LiveSuite(ctx context.Context, cfg config.Config, workspace string) (SuiteReport, error) {
-	if cfg.Provider == "" || cfg.Provider == "mock" {
+	return LiveSuiteWithOptions(ctx, SuiteOptions{Config: cfg, Workspace: workspace})
+}
+
+// LiveSuiteWithOptions runs LiveTasks (or opt.Tasks if specified) against a real provider.
+func LiveSuiteWithOptions(ctx context.Context, opt SuiteOptions) (SuiteReport, error) {
+	if opt.Provider == nil && (opt.Config.Provider == "" || opt.Config.Provider == "mock") {
 		return SuiteReport{}, fmt.Errorf("eval suite --live requires a real provider (for example --provider openai)")
 	}
-	return suite(ctx, cfg, workspace, LiveTasks)
+	if len(opt.Tasks) == 0 {
+		opt.Tasks = LiveTasks
+	}
+	return suiteWithOptions(ctx, opt)
 }
 
 func scoreLiveDevFixFailingTest(ctx context.Context, abs string, status domain.RunStatus, calls []Call) []string {

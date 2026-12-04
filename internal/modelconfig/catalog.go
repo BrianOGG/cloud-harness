@@ -20,6 +20,10 @@ type Model struct {
 	ReasoningType   string   `json:"reasoning_type,omitempty"`
 	ReasoningValues []string `json:"reasoning_values,omitempty"`
 	Category        string   `json:"category,omitempty"`
+	ContextWindow   int      `json:"context_window,omitempty"`
+	MaxOutputTokens int      `json:"max_output_tokens,omitempty"`
+	InputModalities []string `json:"input_modalities,omitempty"`
+	SpecSource      string   `json:"spec_source,omitempty"`
 }
 type Detection struct {
 	Protocol     string    `json:"protocol"`
@@ -86,17 +90,215 @@ func parseObject(raw []byte) (map[string]json.RawMessage, error) {
 	}
 	return obj, nil
 }
+
+const MaxTokenLimit = 100_000_000
+
+// NormalizeModalities deduplicates, lowercases, and filters input modality tags.
+func NormalizeModalities(items []string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(items), 8))
+	seen := make(map[string]bool, len(items))
+	for _, raw := range items {
+		v := strings.ToLower(strings.TrimSpace(raw))
+		switch v {
+		case "file", "document":
+			v = "pdf"
+		}
+		if v == "" || len(v) > 32 || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+		if len(out) == 16 {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func clampTokens(n int) int {
+	if n <= 0 || n > MaxTokenLimit {
+		return 0
+	}
+	return n
+}
+
+func firstPositive(values ...int) int {
+	for _, v := range values {
+		if clamped := clampTokens(v); clamped > 0 {
+			return clamped
+		}
+	}
+	return 0
+}
+
+type capSupport struct {
+	Supported *bool
+}
+
+func (c *capSupport) UnmarshalJSON(data []byte) error {
+	var b bool
+	if json.Unmarshal(data, &b) == nil {
+		c.Supported = &b
+		return nil
+	}
+	var obj struct {
+		Supported *bool `json:"supported"`
+	}
+	if json.Unmarshal(data, &obj) == nil {
+		c.Supported = obj.Supported
+	}
+	return nil
+}
+
+type thinkingField struct {
+	Value string
+}
+
+func (t *thinkingField) UnmarshalJSON(data []byte) error {
+	var s string
+	if json.Unmarshal(data, &s) == nil {
+		switch strings.ToLower(strings.TrimSpace(s)) {
+		case "supported", "unsupported", "unknown":
+			t.Value = strings.ToLower(strings.TrimSpace(s))
+		}
+		return nil
+	}
+	var b bool
+	if json.Unmarshal(data, &b) == nil {
+		if b {
+			t.Value = "supported"
+		} else {
+			t.Value = "unsupported"
+		}
+		return nil
+	}
+	var obj struct {
+		Supported *bool `json:"supported"`
+	}
+	if json.Unmarshal(data, &obj) == nil && obj.Supported != nil {
+		if *obj.Supported {
+			t.Value = "supported"
+		} else {
+			t.Value = "unsupported"
+		}
+	}
+	return nil
+}
+
+type reasoningOption struct {
+	Type   string   `json:"type"`
+	Values []string `json:"values"`
+}
+
+// PickReasoningOption prefers explicit effort levels over a bare toggle when a
+// catalog advertises both, while preserving toggle-only models unchanged.
+func PickReasoningOption(options []reasoningOption) (string, []string) {
+	var fallbackType string
+	for _, option := range options {
+		switch option.Type {
+		case "effort":
+			if len(option.Values) > 0 {
+				vals := make([]string, 0, min(len(option.Values), 32))
+				seen := map[string]bool{}
+				for _, v := range option.Values {
+					v = strings.ToLower(strings.TrimSpace(v))
+					if v != "" && len(v) <= 32 && !seen[v] {
+						seen[v] = true
+						vals = append(vals, v)
+					}
+					if len(vals) == 32 {
+						break
+					}
+				}
+				if len(vals) > 0 {
+					return "effort", vals
+				}
+			}
+			if fallbackType == "" {
+				fallbackType = "effort"
+			}
+		case "toggle":
+			if fallbackType == "" {
+				fallbackType = "toggle"
+			}
+		}
+	}
+	return fallbackType, nil
+}
+
 func parseData(raw []byte, protocol string) ([]Model, error) {
 	obj, err := parseObject(raw)
 	if err != nil {
 		return nil, err
 	}
 	var rows []struct {
-		ID          string
-		DisplayName string `json:"display_name"`
-		Object      string
-		Type        string
-		Thinking    string
+		ID                  string            `json:"id"`
+		DisplayName         string            `json:"display_name"`
+		Name                string            `json:"name"`
+		Object              string            `json:"object"`
+		Type                string            `json:"type"`
+		Thinking            thinkingField     `json:"thinking"`
+		Reasoning           *bool             `json:"reasoning"`
+		ReasoningOptions    []reasoningOption `json:"reasoning_options"`
+		ContextWindow       int               `json:"context_window"`
+		ContextLength       int               `json:"context_length"`
+		MaxModelLen         int               `json:"max_model_len"`
+		MaxContextLength    int               `json:"max_context_length"`
+		MaxInputTokens      int               `json:"max_input_tokens"`
+		InputTokenLimit     int               `json:"input_token_limit"`
+		MaxOutputTokens     int               `json:"max_output_tokens"`
+		MaxCompletionTokens int               `json:"max_completion_tokens"`
+		MaxTokens           int               `json:"max_tokens"`
+		OutputTokenLimit    int               `json:"output_token_limit"`
+		TopProvider         struct {
+			ContextLength       int `json:"context_length"`
+			MaxCompletionTokens int `json:"max_completion_tokens"`
+		} `json:"top_provider"`
+		Limit struct {
+			Context int `json:"context"`
+			Input   int `json:"input"`
+			Output  int `json:"output"`
+		} `json:"limit"`
+		Limits struct {
+			Context int `json:"context"`
+			Input   int `json:"input"`
+			Output  int `json:"output"`
+		} `json:"limits"`
+		Modalities struct {
+			Input []string `json:"input"`
+		} `json:"modalities"`
+		Architecture struct {
+			InputModalities []string `json:"input_modalities"`
+		} `json:"architecture"`
+		InputModalities     []string `json:"input_modalities"`
+		SupportsVision      *bool    `json:"supports_vision"`
+		Vision              *bool    `json:"vision"`
+		SupportedParameters []string `json:"supported_parameters"`
+		Capabilities        struct {
+			ImageInput capSupport `json:"image_input"`
+			Vision     capSupport `json:"vision"`
+			VideoInput capSupport `json:"video_input"`
+			Video      capSupport `json:"video"`
+			AudioInput capSupport `json:"audio_input"`
+			Audio      capSupport `json:"audio"`
+			PDFInput   capSupport `json:"pdf_input"`
+			PDF        capSupport `json:"pdf"`
+			Thinking   capSupport `json:"thinking"`
+			Effort     struct {
+				Supported *bool      `json:"supported"`
+				Low       capSupport `json:"low"`
+				Medium    capSupport `json:"medium"`
+				High      capSupport `json:"high"`
+				XHigh     capSupport `json:"xhigh"`
+				Max       capSupport `json:"max"`
+			} `json:"effort"`
+		} `json:"capabilities"`
 	}
 	if data, ok := obj["data"]; !ok || string(data) == "null" || json.Unmarshal(data, &rows) != nil {
 		return nil, errors.New("服务未返回有效的模型列表")
@@ -108,11 +310,144 @@ func parseData(raw []byte, protocol string) ([]Model, error) {
 			continue
 		}
 		seen[row.ID] = true
-		thinking := ThinkingSupport(protocol, row.ID)
-		if row.Thinking == "supported" || row.Thinking == "unsupported" || row.Thinking == "unknown" {
-			thinking = row.Thinking
+		displayName := strings.TrimSpace(row.DisplayName)
+		if displayName == "" && row.Name != "" && row.Name != row.ID && len(row.Name) <= 500 {
+			displayName = strings.TrimSpace(row.Name)
 		}
-		out = append(out, Model{ID: row.ID, DisplayName: row.DisplayName, Thinking: thinking})
+
+		ctxWindow := firstPositive(
+			row.ContextWindow,
+			row.ContextLength,
+			row.MaxModelLen,
+			row.MaxContextLength,
+			row.MaxInputTokens,
+			row.InputTokenLimit,
+			row.TopProvider.ContextLength,
+			row.Limit.Context,
+			row.Limit.Input,
+			row.Limits.Context,
+			row.Limits.Input,
+		)
+		maxOutput := firstPositive(
+			row.MaxOutputTokens,
+			row.MaxCompletionTokens,
+			row.MaxTokens,
+			row.TopProvider.MaxCompletionTokens,
+			row.OutputTokenLimit,
+			row.Limit.Output,
+			row.Limits.Output,
+		)
+
+		var modalities []string
+		switch {
+		case len(row.Modalities.Input) > 0:
+			modalities = NormalizeModalities(row.Modalities.Input)
+		case len(row.Architecture.InputModalities) > 0:
+			modalities = NormalizeModalities(row.Architecture.InputModalities)
+		case len(row.InputModalities) > 0:
+			modalities = NormalizeModalities(row.InputModalities)
+		default:
+			var inferred []string
+			capDeclared := false
+			addIf := func(flag *bool, name string) {
+				if flag == nil {
+					return
+				}
+				capDeclared = true
+				if *flag {
+					inferred = append(inferred, name)
+				}
+			}
+			addIf(row.Capabilities.ImageInput.Supported, "image")
+			addIf(row.Capabilities.Vision.Supported, "image")
+			addIf(row.SupportsVision, "image")
+			addIf(row.Vision, "image")
+			addIf(row.Capabilities.VideoInput.Supported, "video")
+			addIf(row.Capabilities.Video.Supported, "video")
+			addIf(row.Capabilities.AudioInput.Supported, "audio")
+			addIf(row.Capabilities.Audio.Supported, "audio")
+			addIf(row.Capabilities.PDFInput.Supported, "pdf")
+			addIf(row.Capabilities.PDF.Supported, "pdf")
+			if capDeclared {
+				modalities = NormalizeModalities(append([]string{"text"}, inferred...))
+			}
+		}
+
+		thinking := ThinkingSupport(protocol, row.ID)
+		explicitThinking := false
+		if row.Thinking.Value != "" {
+			thinking = row.Thinking.Value
+			explicitThinking = true
+		} else if row.Reasoning != nil {
+			explicitThinking = true
+			if *row.Reasoning {
+				thinking = "supported"
+			} else {
+				thinking = "unsupported"
+			}
+		} else if row.Capabilities.Thinking.Supported != nil {
+			explicitThinking = true
+			if *row.Capabilities.Thinking.Supported {
+				thinking = "supported"
+			} else {
+				thinking = "unsupported"
+			}
+		}
+
+		reasoningType, reasoningValues := PickReasoningOption(row.ReasoningOptions)
+		if reasoningType == "" && row.Capabilities.Effort.Supported != nil && *row.Capabilities.Effort.Supported {
+			var levels []string
+			for _, lv := range []struct {
+				name string
+				sup  *bool
+			}{
+				{"low", row.Capabilities.Effort.Low.Supported},
+				{"medium", row.Capabilities.Effort.Medium.Supported},
+				{"high", row.Capabilities.Effort.High.Supported},
+				{"xhigh", row.Capabilities.Effort.XHigh.Supported},
+				{"max", row.Capabilities.Effort.Max.Supported},
+			} {
+				if lv.sup != nil && *lv.sup {
+					levels = append(levels, lv.name)
+				}
+			}
+			if len(levels) > 0 {
+				reasoningType = "effort"
+				reasoningValues = levels
+				thinking = "supported"
+				explicitThinking = true
+			}
+		}
+		if !explicitThinking {
+			for _, param := range row.SupportedParameters {
+				p := strings.ToLower(strings.TrimSpace(param))
+				if p == "reasoning" || p == "include_reasoning" || p == "reasoning_effort" {
+					thinking = "supported"
+					explicitThinking = true
+					break
+				}
+			}
+		}
+		if reasoningType != "" {
+			thinking = "supported"
+			explicitThinking = true
+		}
+
+		source := ""
+		if ctxWindow > 0 || maxOutput > 0 || len(modalities) > 0 || explicitThinking || reasoningType != "" {
+			source = "provider"
+		}
+		out = append(out, Model{
+			ID:              row.ID,
+			DisplayName:     displayName,
+			Thinking:        thinking,
+			ReasoningType:   reasoningType,
+			ReasoningValues: reasoningValues,
+			ContextWindow:   ctxWindow,
+			MaxOutputTokens: maxOutput,
+			InputModalities: modalities,
+			SpecSource:      source,
+		})
 		if len(out) == MaxCatalogModels {
 			break
 		}
@@ -127,9 +462,12 @@ func ParseGeminiModels(raw []byte) ([]Model, error) {
 		return nil, err
 	}
 	var rows []struct {
-		Name        string
-		DisplayName string
-		Methods     []string `json:"supportedGenerationMethods"`
+		Name             string
+		DisplayName      string
+		Methods          []string `json:"supportedGenerationMethods"`
+		InputTokenLimit  int      `json:"inputTokenLimit"`
+		OutputTokenLimit int      `json:"outputTokenLimit"`
+		Thinking         *bool    `json:"thinking"`
 	}
 	if data, ok := obj["models"]; !ok || string(data) == "null" || json.Unmarshal(data, &rows) != nil {
 		return nil, errors.New("服务未返回有效的 Gemini 模型列表")
@@ -151,7 +489,30 @@ func ParseGeminiModels(raw []byte) ([]Model, error) {
 			continue
 		}
 		seen[id] = true
-		out = append(out, Model{ID: id, DisplayName: row.DisplayName, Thinking: ThinkingSupport("gemini", id)})
+		thinking := ThinkingSupport("gemini", id)
+		explicitThinking := false
+		if row.Thinking != nil {
+			explicitThinking = true
+			if *row.Thinking {
+				thinking = "supported"
+			} else {
+				thinking = "unsupported"
+			}
+		}
+		ctxWindow := clampTokens(row.InputTokenLimit)
+		maxOutput := clampTokens(row.OutputTokenLimit)
+		source := ""
+		if ctxWindow > 0 || maxOutput > 0 || explicitThinking {
+			source = "provider"
+		}
+		out = append(out, Model{
+			ID:              id,
+			DisplayName:     row.DisplayName,
+			Thinking:        thinking,
+			ContextWindow:   ctxWindow,
+			MaxOutputTokens: maxOutput,
+			SpecSource:      source,
+		})
 		if len(out) == MaxCatalogModels {
 			break
 		}

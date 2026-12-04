@@ -245,6 +245,9 @@ func Estimate(msgs []Message) int {
 	n := 0
 	for _, m := range msgs {
 		bytes := len(m.Content)
+		if m.TimeTag != "" {
+			bytes += len(m.TimeTag) + 1
+		}
 		for _, tc := range m.ToolCalls {
 			bytes += len(tc.Arguments)
 		}

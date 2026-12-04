@@ -82,8 +82,9 @@ func (m *Manager) chargeUsage(ctx context.Context, runID string, usage domain.Us
 	_ = m.Store.ChargeUsage(context.WithoutCancel(ctx), runID, domain.UsageCharge{
 		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
 		CachedInputTokens: usage.CachedInputTokens, CacheCreationInputTokens: usage.CacheCreationInputTokens,
-		ReasoningTokens: usage.ReasoningTokens, CacheReported: usage.CacheReported,
-		ReasoningReported: usage.ReasoningReported, CostUSD: usage.CostUSD, CostKnown: usage.CostKnown,
+		ReasoningTokens: usage.ReasoningTokens, LatencyMS: usage.LatencyMS,
+		CacheReported: usage.CacheReported, ReasoningReported: usage.ReasoningReported,
+		CostUSD: usage.CostUSD, CostKnown: usage.CostKnown,
 	})
 }
 
@@ -107,6 +108,9 @@ func (m *Manager) recordFailedUsage(ctx context.Context, runID string, resp doma
 // written for, not in the run's transcript.
 func (m *Manager) recordMemoryCall(ctx context.Context, runID string, model provider.Provider, resp domain.ModelResponse, callErr error, started time.Time) {
 	usage := m.annotateUsage(model, "", resp)
+	if usage.LatencyMS == 0 {
+		usage.LatencyMS = time.Since(started).Milliseconds()
+	}
 	m.chargeUsage(ctx, runID, usage)
 	if m.Store == nil {
 		return
@@ -114,9 +118,6 @@ func (m *Manager) recordMemoryCall(ctx context.Context, runID string, model prov
 	if callErr != nil {
 		m.recordFailedUsage(ctx, runID, resp, usage)
 		return
-	}
-	if usage.LatencyMS == 0 {
-		usage.LatencyMS = time.Since(started).Milliseconds()
 	}
 	_ = m.Store.SaveModelResponse(context.WithoutCancel(ctx), storage.StoredResponse{
 		ID: domain.NewID("rsp_"), RunID: runID, Provider: resp.Provider, ProviderResponseID: resp.ProviderResponseID,

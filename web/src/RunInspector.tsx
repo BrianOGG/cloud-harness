@@ -17,7 +17,7 @@ export function RunInspector({ children, onClose, trigger }: {
       if (media.matches) dialog.showModal();
       else dialog.show();
       if (inside) focus.focus();
-      else dialog.querySelector('button')?.focus();
+      else (dialog.querySelector<HTMLButtonElement>('[aria-label="关闭运行详情"]') ?? dialog.querySelector('button'))?.focus();
     };
     update();
     media.addEventListener('change', update);

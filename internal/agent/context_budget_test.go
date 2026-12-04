@@ -13,6 +13,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	contextpkg "github.com/BrianOGG/cloud-harness/internal/context"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/modelconfig"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
@@ -549,5 +550,201 @@ func TestChildSpendsTheParentTokenAndCostBudget(t *testing.T) {
 	}
 	if run.Budget.UsedInputTokens != 1000 || run.Budget.UsedOutputTokens != 100 || run.Budget.UsedCacheCreationInputTokens != 6 || run.Budget.UsedReasoningTokens != 5 || !run.Budget.CacheReported || !run.Budget.ReasoningReported || math.Abs(run.Budget.UsedCostUSD-0.0011) > 1e-12 {
 		t.Fatalf("parent budget does not include the child: %+v", run.Budget)
+	}
+}
+
+func TestTokenLimitResolvesModelContextWindow(t *testing.T) {
+	p := &provider.OpenAICompatible{
+		BaseURL: "https://api.example.com/v1",
+		Model:   "model-128k",
+		ModelMetadata: map[string]modelconfig.Model{
+			"model-128k": {ID: "model-128k", ContextWindow: 128000, MaxOutputTokens: 16384},
+			"model-1m":   {ID: "model-1m", ContextWindow: 1000000, MaxOutputTokens: 65536},
+			"model-8k":   {ID: "model-8k", ContextWindow: 8192, MaxOutputTokens: 2048},
+			"model-unk":  {ID: "model-unk"},
+		},
+	}
+	m := &Manager{Provider: p}
+	// Default provider model (128k, 16k output -> 128000 - (16384 + 12800) = 98816).
+	if got := m.tokenLimitFor(context.Background(), ""); got != 98816 {
+		t.Fatalf("128k model token limit = %d, want 98816", got)
+	}
+	// Context-selected model via ProfileProvider / runModelKey.
+	ctx := context.WithValue(context.Background(), runModelKey{}, "model-1m")
+	if got := m.tokenLimitFor(ctx, ""); got != maxAutoContextTokens {
+		t.Fatalf("1M model token limit = %d, want cap %d", got, maxAutoContextTokens)
+	}
+	// Small model respects 75% of window without inflating past context size.
+	if got := m.tokenLimitFor(context.Background(), "model-8k"); got != 6144 {
+		t.Fatalf("8k model token limit = %d, want 6144", got)
+	}
+	// Unknown model context window falls back to modern default (64000, not 12000).
+	if got := m.tokenLimitFor(context.Background(), "model-unk"); got != defaultContextTokens || defaultContextTokens != 64000 {
+		t.Fatalf("unknown model token limit = %d, want 64000", got)
+	}
+	// Explicit Manager.ContextTokenLimit always takes precedence.
+	m.ContextTokenLimit = 500
+	if got := m.tokenLimitFor(context.Background(), "model-128k"); got != 500 {
+		t.Fatalf("explicit ContextTokenLimit = %d, want 500", got)
+	}
+	// ProfileProvider unwrapping works seamlessly.
+	m.ContextTokenLimit = 0
+	m.Provider = &provider.ProfileProvider{Provider: p, Model: "model-128k"}
+	if got := m.tokenLimitFor(context.Background(), ""); got != 98816 {
+		t.Fatalf("ProfileProvider token limit = %d, want 98816", got)
+	}
+}
+
+func TestLargeToolOutputIsCappedAtEntryAndRetrievable(t *testing.T) {
+	ctx := context.Background()
+	var b strings.Builder
+	b.WriteString("HEAD_MARKER a < b && c > d\n")
+	for i := 0; i < 450; i++ {
+		b.WriteString("2026-12-01T10:00:00Z INFO filler log line padding for entry cap testing 0123456789abcdef0123456789abcdef\n")
+	}
+	b.WriteString("MIDDLE_MARKER_ONLY_IN_HISTORY_DOC\n")
+	for i := 0; i < 450; i++ {
+		b.WriteString("2026-12-01T10:10:00Z INFO filler log line padding for entry cap testing fedcba9876543210fedcba9876543210\n")
+	}
+	b.WriteString("TAIL_MARKER final line\n")
+	bigLog := b.String()
+	if len(bigLog) < 80_000 {
+		t.Fatalf("fixture too small: %d bytes", len(bigLog))
+	}
+
+	mock := &provider.Mock{Responses: []domain.ModelResponse{
+		toolResp(domain.ToolCall{ProviderCallID: "r1", Name: "read_file", Arguments: json.RawMessage(`{"path":"big.log"}`)}),
+		textOnly("done"),
+	}}
+	m, db, root := testManager(t, mock)
+	m.DisableSnapshots = true
+	m.SkipPlanner = true
+	if err := os.WriteFile(filepath.Join(root, "big.log"), []byte(bigLog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ses, err := m.CreateSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := m.RunMessage(ctx, ses.ID, "read big.log")
+	if err != nil || run.Status != domain.RunCompleted {
+		t.Fatalf("run=%+v err=%v", run, err)
+	}
+	if len(mock.Requests) != 2 {
+		t.Fatalf("requests=%d, want 2", len(mock.Requests))
+	}
+	var toolMsg provider.Message
+	for _, msg := range mock.Requests[1].Messages {
+		if msg.Role == "tool" && msg.ToolCallID == "r1" {
+			toolMsg = msg
+			break
+		}
+	}
+	if toolMsg.Content == "" {
+		t.Fatalf("missing tool message for r1")
+	}
+	if len(toolMsg.Content) > maxToolMessageBytes+2048 {
+		t.Fatalf("tool message not capped: len=%d > %d", len(toolMsg.Content), maxToolMessageBytes+2048)
+	}
+	if strings.Contains(toolMsg.Content, `\u003c`) || strings.Contains(toolMsg.Content, `\u0026`) {
+		t.Fatalf("tool JSON needlessly HTML-escaped operators: %s", toolMsg.Content[:min(300, len(toolMsg.Content))])
+	}
+	var env struct {
+		Untrusted     bool            `json:"untrusted"`
+		OK            bool            `json:"ok"`
+		Truncated     bool            `json:"truncated"`
+		OriginalBytes int             `json:"original_bytes"`
+		Ref           string          `json:"ref"`
+		Hint          string          `json:"hint"`
+		Data          json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(toolMsg.Content), &env); err != nil {
+		t.Fatalf("invalid tool JSON: %v", err)
+	}
+	if !env.Untrusted || !env.OK || !env.Truncated || env.OriginalBytes < len(bigLog) || env.Ref == "" || env.Hint == "" {
+		t.Fatalf("unexpected envelope metadata: %+v", env)
+	}
+	var dataObj struct {
+		Path       string `json:"path"`
+		Content    string `json:"content"`
+		TotalLines int    `json:"total_lines"`
+		Truncated  bool   `json:"truncated"`
+	}
+	if err := json.Unmarshal(env.Data, &dataObj); err != nil {
+		t.Fatalf("structured data lost on cap: %v (%s)", err, string(env.Data))
+	}
+	if dataObj.Path != "big.log" || dataObj.TotalLines < 900 || !dataObj.Truncated {
+		t.Fatalf("metadata lost: %+v", dataObj)
+	}
+	if !strings.Contains(dataObj.Content, "HEAD_MARKER a < b && c > d") || !strings.Contains(dataObj.Content, "TAIL_MARKER final line") {
+		t.Fatalf("head or tail marker missing from capped content")
+	}
+	if strings.Contains(dataObj.Content, "MIDDLE_MARKER_ONLY_IN_HISTORY_DOC") {
+		t.Fatalf("middle marker should have been omitted from entry-capped message")
+	}
+	// Full untruncated payload remains preserved in history_docs under env.Ref.
+	doc, err := db.GetHistory(ctx, env.Ref)
+	if err != nil {
+		t.Fatalf("GetHistory(%q): %v", env.Ref, err)
+	}
+	if !strings.Contains(doc.RawText, "MIDDLE_MARKER_ONLY_IN_HISTORY_DOC") {
+		t.Fatalf("full output missing from history_docs")
+	}
+}
+
+func TestApprovalResumePreservesAssistantTextAndContinuation(t *testing.T) {
+	ctx := context.Background()
+	firstResp := domain.ModelResponse{
+		Provider: "openai",
+		Complete: true,
+		Items: []domain.ResponseItem{
+			{Ordinal: 0, Kind: domain.ItemOpaque, Opaque: &domain.OpaqueItem{Provider: "openai", Kind: "reasoning_content", Payload: []byte("think-before-write")}},
+			{Ordinal: 1, Kind: domain.ItemText, Text: "I will create draft.txt now."},
+			{Ordinal: 2, Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{ProviderCallID: "w1", Name: "write_file", Arguments: json.RawMessage(`{"path":"draft.txt","content":"ok"}`)}},
+		},
+	}
+	secondResp := domain.ModelResponse{
+		Provider: "openai",
+		Complete: true,
+		Items: []domain.ResponseItem{
+			{Ordinal: 0, Kind: domain.ItemOpaque, Opaque: &domain.OpaqueItem{Provider: "openai", Kind: "reasoning_content", Payload: []byte("think-after-write")}},
+			{Ordinal: 1, Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{ProviderCallID: "r1", Name: "read_file", Arguments: json.RawMessage(`{"path":"draft.txt"}`)}},
+		},
+	}
+	mock := &provider.Mock{Responses: []domain.ModelResponse{firstResp, secondResp, textOnly("all done")}}
+	m, _, _ := testManager(t, mock)
+	m.DisableSnapshots = true
+	m.SkipPlanner = true
+	ses, err := m.CreateSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := m.RunMessage(ctx, ses.ID, "write and read draft.txt")
+	if err != nil || run.Status != domain.RunWaiting || run.WaitReason != domain.WaitApproval {
+		t.Fatalf("expected approval wait, got %+v %v", run, err)
+	}
+	run, err = m.Resume(ctx, run.ID, ResumeInput{Decision: "approve"})
+	if err != nil || run.Status != domain.RunCompleted {
+		t.Fatalf("resume failed: %+v %v", run, err)
+	}
+	if len(mock.Requests) != 3 {
+		t.Fatalf("requests=%d, want 3", len(mock.Requests))
+	}
+	// On call 3, BOTH assistant messages (including the one resumed across WAITING_APPROVAL)
+	// must retain their text and opaque reasoning_content for byte-identical prompt caching.
+	var assistants []provider.Message
+	for _, msg := range mock.Requests[2].Messages {
+		if msg.Role == "assistant" {
+			assistants = append(assistants, msg)
+		}
+	}
+	if len(assistants) != 2 {
+		t.Fatalf("assistants on call 3 = %d, want 2", len(assistants))
+	}
+	if assistants[0].Content != "I will create draft.txt now." || len(assistants[0].Continuation) == 0 || string(assistants[0].Continuation[0].Opaque.Payload) != "think-before-write" {
+		t.Fatalf("resumed assistant lost text or continuation: %+v", assistants[0])
+	}
+	if len(assistants[1].Continuation) == 0 || string(assistants[1].Continuation[0].Opaque.Payload) != "think-after-write" {
+		t.Fatalf("second assistant lost continuation: %+v", assistants[1])
 	}
 }

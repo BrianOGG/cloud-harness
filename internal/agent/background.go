@@ -220,6 +220,7 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	unwound := make(chan struct{})
 	go func() {
 		m.bgWG.Wait()
+		m.reflectWG.Wait()
 		close(unwound)
 	}()
 	ticker := time.NewTicker(shutdownRecheck)

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/history"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
@@ -150,6 +151,134 @@ func (db *DB) SearchHistory(ctx context.Context, sessionID, query string, limit 
 			add(id, raw, "fts")
 		}
 	}
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	return hits, nil
+}
+
+// SearchHistoryByScope searches session, project (all sessions in projectID),
+// or all history records. Exact matches are returned before FTS matches and
+// ordered newest-first within each tier.
+func (db *DB) SearchHistoryByScope(ctx context.Context, scope, sessionID, projectID, query string, limit int) ([]storage.Hit, error) {
+	scope = strings.ToLower(strings.TrimSpace(scope))
+	if scope == "" || scope == "session" {
+		return db.SearchHistory(ctx, sessionID, query, limit)
+	}
+	if scope != "project" && scope != "all" {
+		return nil, domain.E(domain.CodeInvalidArgument, "history scope must be session, project, or all")
+	}
+	if scope == "project" && strings.TrimSpace(projectID) == "" {
+		if strings.TrimSpace(sessionID) == "" {
+			return nil, nil
+		}
+		return db.SearchHistory(ctx, sessionID, query, limit)
+	}
+	plan := history.PlanQuery(query)
+	if plan.FTSMatch == "" && len(plan.Exact) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	seen := map[string]struct{}{}
+	var hits []storage.Hit
+	add := func(id, sid, raw, kind string) {
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		hits = append(hits, storage.Hit{SourceID: id, SessionID: sid, RawText: snippet(raw), MatchKind: kind})
+	}
+
+	var allowedSessions map[string]struct{}
+	if scope == "project" {
+		allowedSessions = map[string]struct{}{}
+		if strings.TrimSpace(sessionID) != "" {
+			allowedSessions[sessionID] = struct{}{}
+		}
+		rows, err := db.sql.QueryContext(ctx, `SELECT DISTINCT session_id FROM runs WHERE project_id = ? AND project_id <> ''`, projectID)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var sid string
+			if err := rows.Scan(&sid); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			allowedSessions[sid] = struct{}{}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+		if len(allowedSessions) == 0 {
+			return nil, nil
+		}
+	}
+
+	for _, term := range plan.Exact {
+		rows, err := db.sql.QueryContext(ctx, `
+			SELECT d.source_id, d.session_id, d.raw_text
+			FROM history_exact e
+			JOIN history_docs d ON d.source_id = e.source_id
+			WHERE e.term = ?
+			ORDER BY d.created_at DESC`, term)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, sid, raw string
+			if err := rows.Scan(&id, &sid, &raw); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			if allowedSessions != nil {
+				if _, ok := allowedSessions[sid]; !ok {
+					continue
+				}
+			}
+			add(id, sid, raw, "exact")
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+	}
+
+	if !plan.ExactOnly && plan.FTSMatch != "" {
+		rows, err := db.sql.QueryContext(ctx, `
+			SELECT f.source_id, d.session_id, d.raw_text
+			FROM history_fts f
+			JOIN history_docs d ON d.source_id = f.source_id
+			WHERE history_fts MATCH ?
+			ORDER BY d.created_at DESC`, plan.FTSMatch)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, sid, raw string
+			if err := rows.Scan(&id, &sid, &raw); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			if allowedSessions != nil {
+				if _, ok := allowedSessions[sid]; !ok {
+					continue
+				}
+			}
+			add(id, sid, raw, "fts")
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+	}
+
 	if len(hits) > limit {
 		hits = hits[:limit]
 	}

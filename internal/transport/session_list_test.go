@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -276,4 +277,123 @@ func createTestRun(t *testing.T, db *sqlite.DB, id, sessionID string, status dom
 		t.Fatal(err)
 	}
 	return run
+}
+
+func TestSessionArchiveAndDeleteAPI(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "sessions-archive.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	now := time.Date(2026, 12, 3, 8, 30, 0, 0, time.UTC)
+	createTestSession(t, db, "ses_done", now, now)
+	createTestRun(t, db, "run_done", "ses_done", domain.RunCompleted, now)
+	createTestSession(t, db, "ses_busy", now, now)
+	createTestRun(t, db, "run_busy", "ses_busy", domain.RunRunning, now)
+
+	const token = "session-archive-delete-token-1234"
+	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+	h := (&Server{Manager: m, Token: token}).Handler()
+	do := func(method, path, body, auth string) *httptest.ResponseRecorder {
+		var r io.Reader
+		if body != "" {
+			r = strings.NewReader(body)
+		}
+		req := httptest.NewRequest(method, path, r)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if auth != "" {
+			req.Header.Set("Authorization", "Bearer "+auth)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Guarded by bearer auth
+	if rec := do(http.MethodPatch, "/v1/sessions/ses_done", `{"archived":true}`, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated PATCH = %d", rec.Code)
+	}
+	if rec := do(http.MethodDelete, "/v1/sessions/ses_done", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated DELETE = %d", rec.Code)
+	}
+
+	// Archive and verify listSessions exposes archived_at
+	if rec := do(http.MethodPatch, "/v1/sessions/ses_done", `{"archived":true}`, token); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"archived":true`) {
+		t.Fatalf("archive status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec := do(http.MethodGet, "/v1/sessions", "", token)
+	var rows []sessionView
+	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.ID == "ses_done" && row.ArchivedAt == nil {
+			t.Fatalf("archived_at missing in listSessions: %+v", row)
+		}
+		if row.ID == "ses_busy" && row.ArchivedAt != nil {
+			t.Fatalf("unexpected archived_at on active session: %+v", row)
+		}
+	}
+
+	// Unarchive
+	if rec := do(http.MethodPatch, "/v1/sessions/ses_done", `{"archived":false}`, token); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"archived":false`) {
+		t.Fatalf("unarchive status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Active run cannot be deleted
+	if rec := do(http.MethodDelete, "/v1/sessions/ses_busy", "", token); rec.Code != http.StatusConflict {
+		t.Fatalf("delete active session status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Completed session deletes cleanly
+	if rec := do(http.MethodDelete, "/v1/sessions/ses_done", "", token); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete completed session status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := do(http.MethodDelete, "/v1/sessions/ses_done", "", token); rec.Code != http.StatusNotFound {
+		t.Fatalf("second delete status=%d, want 404", rec.Code)
+	}
+}
+
+func TestRunViewBackfillsHistoricalModelLatencyMS(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "latency-backfill.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	now := time.Date(2026, 12, 3, 11, 0, 0, 0, time.UTC)
+	createTestSession(t, db, "ses_lat", now, now)
+	b := domain.DefaultBudget().AddUsage(domain.UsageCharge{
+		InputTokens: 46264, OutputTokens: 6356, CachedInputTokens: 23296, CacheReported: true,
+	})
+	if err := db.CreateRun(ctx, storage.Run{
+		ID: "run_hist", SessionID: "ses_lat", Status: domain.RunCompleted, Budget: b, Version: 2,
+		CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i, lat := range []int64{25000, 44572} {
+		if err := db.SaveModelResponse(ctx, storage.StoredResponse{
+			ID: "rsp_" + strconv.Itoa(i), RunID: "run_hist", Provider: "openai", Complete: true,
+			Usage: domain.Usage{OutputTokens: 3000, LatencyMS: lat}, Action: domain.ActionAnswer, CreatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := (&Server{Manager: &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}}).Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions/ses_lat/runs", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var got []view
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Budget.UsedModelLatencyMS != 69572 {
+		t.Fatalf("expected backfilled latency 69572, got %+v", got)
+	}
 }

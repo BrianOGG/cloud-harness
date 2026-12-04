@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Skeleton } from './components/ui/skeleton';
 import { Icon } from './Icon';
 import { api } from './api';
 import type { DoctorCheck, StatsView } from './api';
@@ -146,7 +147,15 @@ export function Observability({ onOpenRun }: { onOpenRun: (runId: string) => voi
         </button>
       </div>
 
-      {!stats ? <p className="observability-loading" role="status">正在读取统计数据…</p> : stats.error ? (
+      {!stats ? <div className="observability-loading" role="status">
+        <span className="sr-only">正在读取统计数据…</span>
+        <div className="stat-grid">
+          <Skeleton className="h-24 rounded-2xl" />
+          <Skeleton className="h-24 rounded-2xl" />
+          <Skeleton className="h-24 rounded-2xl" />
+          <Skeleton className="h-24 rounded-2xl" />
+        </div>
+      </div> : stats.error ? (
         <div className="observability-error" role="alert">
           <strong>统计数据加载失败</strong><span>{stats.error}</span>
           <button type="button" className="button secondary small" onClick={refresh} disabled={loading}>重试</button>
@@ -159,7 +168,12 @@ export function Observability({ onOpenRun }: { onOpenRun: (runId: string) => voi
             <h2 id="doctor-heading">系统检查</h2>
             {checks && <span className="count-pill">{checks.length}</span>}
           </div>
-          {!doctor ? <p className="panel-message" role="status">正在运行诊断…</p> : doctor.error ? (
+          {!doctor ? <div className="space-y-2.5 py-3" role="status">
+            <span className="sr-only">正在运行诊断…</span>
+            <Skeleton className="h-11 w-full rounded-lg" />
+            <Skeleton className="h-11 w-full rounded-lg" />
+            <Skeleton className="h-11 w-5/6 rounded-lg" />
+          </div> : doctor.error ? (
             <div className="panel-message error-message" role="alert">
               <strong>检查结果加载失败</strong><span>{doctor.error}</span>
               <button type="button" className="button secondary small" onClick={refresh} disabled={loading}>重试</button>

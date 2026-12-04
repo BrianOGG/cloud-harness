@@ -128,3 +128,50 @@ export function isPrintableTextKey(event: KeyLikeEvent): boolean {
   if (event.altKey && !altGraph) return false;
   return true;
 }
+
+export interface LocalPortTarget {
+  port: number;
+  path: string;
+}
+
+export function parseBrowserAddress(value: string): URL | undefined {
+  let address = value.trim();
+  if (/[\s\\]/u.test(address)) return;
+  if (/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(address)) address = 'http://' + address;
+  if (!/^https?:\/\/[^/]/i.test(address)) return;
+  try {
+    const url = new URL(address);
+    if (url.hostname && !url.username && !url.password) return url;
+  } catch { /* Report invalid input in the form. */ }
+}
+
+export function extractLocalPortTarget(rawUrl?: string): LocalPortTarget | undefined {
+  if (!rawUrl) return undefined;
+  try {
+    const url = new URL(rawUrl);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
+    const host = url.hostname.toLowerCase();
+    if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '[::1]') return undefined;
+    const port = url.port ? Number(url.port) : (url.protocol === 'https:' ? 443 : 80);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+    const path = `${url.pathname || '/'}${url.search}${url.hash}`;
+    return { port, path };
+  } catch {
+    return undefined;
+  }
+}
+
+export function parsePortTarget(value: string): LocalPortTarget | undefined {
+  const trimmed = value.trim();
+  if (!trimmed || /[\s\\]/u.test(trimmed)) return undefined;
+  const bare = trimmed.match(/^:?(\d{1,5})([/?#].*)?$/);
+  if (bare) {
+    const port = Number(bare[1]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+    const tail = bare[2] || '/';
+    return { port, path: tail.startsWith('/') ? tail : `/${tail}` };
+  }
+  const url = parseBrowserAddress(trimmed);
+  if (!url) return undefined;
+  return extractLocalPortTarget(url.href);
+}

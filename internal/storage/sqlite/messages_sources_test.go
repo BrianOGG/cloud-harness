@@ -151,7 +151,7 @@ func copyMessageSources(t *testing.T, from, to *DB) {
 			var names []string
 			var args []any
 			for i, column := range columns {
-				if column != "final_answer_response_id" && column != "project_id" && column != "plan_mode" && column != "plan_source_run_id" && column != "workspace_path" {
+				if column != "final_answer_response_id" && column != "project_id" && column != "plan_mode" && column != "plan_source_run_id" && column != "workspace_path" && column != "archived_at" {
 					names = append(names, column)
 					args = append(args, values[i])
 				}

@@ -355,3 +355,145 @@ func TestModelsDevUnavailableDoesNotBlockManualSettings(t *testing.T) {
 	modelConfigRequest(t, h, "GET", "/v1/providers", nil, 200, input.APIKey)
 	modelConfigRequest(t, h, "GET", "/v1/models", nil, 200, input.APIKey)
 }
+
+func TestEnrichCustomModelsEndpointAndManualSpecPreservation(t *testing.T) {
+	store := config.CustomProviderStore{Directory: t.TempDir()}
+	modelsDev := provider.NewModelsDev(t.TempDir())
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"my-model","context_length":131072,"max_output_tokens":16384,"architecture":{"input_modalities":["text","image","video"]}}]}`)
+	}))
+	defer upstream.Close()
+	s := &Server{Token: approvalTestToken, ProviderSettings: store, ModelsDev: modelsDev}
+	h := s.Handler()
+
+	// POST /v1/providers/enrich enriches manual IDs without upstream calls or writes.
+	rec := modelConfigRequest(t, h, "POST", "/v1/providers/enrich", map[string]any{
+		"base_url": "https://example.invalid/v1",
+		"protocol": "openai",
+		"models":   []modelconfig.Model{{ID: "gpt-4o"}},
+	}, 200, "")
+	var resp struct {
+		Models []modelconfig.Model `json:"models"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || len(resp.Models) != 1 || resp.Models[0].ID != "gpt-4o" {
+		t.Fatalf("enrich response=%s err=%v", rec.Body.String(), err)
+	}
+
+	// Detect parses upstream specs and save + refresh preserve manual overrides.
+	rec = modelConfigRequest(t, h, "POST", "/v1/providers/detect", map[string]string{
+		"base_url": upstream.URL + "/v1",
+		"api_key":  "fixture-key",
+		"protocol": "openai",
+	}, 200, "fixture-key")
+	var det modelconfig.Detection
+	if err := json.Unmarshal(rec.Body.Bytes(), &det); err != nil || len(det.Models) != 1 || det.Models[0].ContextWindow != 131072 || det.Models[0].MaxOutputTokens != 16384 || det.Models[0].SpecSource != "provider" {
+		t.Fatalf("detect specs=%+v err=%v", det, err)
+	}
+	manual := modelconfig.Model{ID: "my-model", ContextWindow: 65536, MaxOutputTokens: 4096, InputModalities: []string{"text"}, Thinking: "unsupported", SpecSource: "manual"}
+	modelConfigRequest(t, h, "PUT", "/v1/providers", config.CustomProvider{
+		ID: "p1", Name: "P1", BaseURL: upstream.URL + "/v1", APIKey: "fixture-key", Model: "my-model", Protocol: "openai", Models: []string{"my-model"}, Catalog: []modelconfig.Model{manual},
+	}, 200, "fixture-key")
+	rec = modelConfigRequest(t, h, "POST", "/v1/providers/p1/refresh-models", nil, 200, "fixture-key")
+	var refreshed config.CustomProviderInfo
+	if err := json.Unmarshal(rec.Body.Bytes(), &refreshed); err != nil || len(refreshed.Catalog) != 1 || refreshed.Catalog[0].ContextWindow != 65536 || refreshed.Catalog[0].SpecSource != "manual" {
+		t.Fatalf("refresh overwrote manual spec override: %+v err=%v", refreshed, err)
+	}
+}
+
+func TestNoBuiltinModelsAndExtendedReasoningEffort(t *testing.T) {
+	t.Setenv("CLOUD_HARNESS_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	var seenEffort string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ReasoningEffort string `json:"reasoning_effort"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		seenEffort = body.ReasoningEffort
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"ok","choices":[{"message":{"role":"assistant","content":"done"}}]}`)
+	}))
+	defer upstream.Close()
+
+	store := config.CustomProviderStore{Directory: t.TempDir()}
+	m, _ := newServer(t)
+	m.SkipPlanner = true
+	m.DisableSnapshots = true
+	m.ProviderResolver = func(id string) (provider.Provider, error) {
+		p, err := store.Get(id)
+		if err != nil {
+			return nil, err
+		}
+		meta := map[string]modelconfig.Model{}
+		for _, item := range p.Catalog {
+			meta[item.ID] = item
+		}
+		return &provider.OpenAICompatible{
+			BaseURL:       p.BaseURL,
+			Model:         p.Model,
+			APIKey:        p.APIKey,
+			Protocol:      p.Protocol,
+			ModelMetadata: meta,
+			Client:        upstream.Client(),
+		}, nil
+	}
+	s := &Server{Manager: m, Token: approvalTestToken, ProviderSettings: store, Models: []ModelOption{}}
+	h := s.Handler()
+
+	// Without custom providers, /v1/models must be empty (no built-in default model).
+	rec := modelConfigRequest(t, h, "GET", "/v1/models", nil, 200, "fixture-key")
+	var models []ModelOption
+	if err := json.Unmarshal(rec.Body.Bytes(), &models); err != nil || len(models) != 0 {
+		t.Fatalf("expected empty models list without built-in default, got=%+v err=%v", models, err)
+	}
+	session, err := m.CreateSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = modelConfigRequest(t, h, "GET", "/v1/sessions/"+session.ID+"/preferences", nil, 200, "fixture-key")
+	if !strings.Contains(rec.Body.String(), `"model_id":""`) {
+		t.Fatalf("expected empty model_id when no models configured, got %s", rec.Body.String())
+	}
+
+	// Add one custom provider with 5 effort levels including xhigh & max.
+	modelConfigRequest(t, h, "PUT", "/v1/providers", config.CustomProvider{
+		ID:       "stepfun",
+		Name:     "StepFun",
+		BaseURL:  upstream.URL + "/v1",
+		APIKey:   "fixture-key",
+		Model:    "step-5",
+		Protocol: "openai",
+		Models:   []string{"step-5"},
+		Catalog: []modelconfig.Model{{
+			ID:              "step-5",
+			DisplayName:     "Step 5",
+			Thinking:        "supported",
+			ReasoningType:   "effort",
+			ReasoningValues: []string{"low", "medium", "high", "xhigh", "max"},
+			Category:        "chat",
+		}},
+	}, 200, "fixture-key")
+
+	rec = modelConfigRequest(t, h, "GET", "/v1/models", nil, 200, "fixture-key")
+	if err := json.Unmarshal(rec.Body.Bytes(), &models); err != nil || len(models) != 1 || models[0].ID != "custom:stepfun/step-5" {
+		t.Fatalf("expected only custom provider model, got=%+v err=%v", models, err)
+	}
+	// Fresh session preferences automatically resolve legacy "default" to the first custom model.
+	rec = modelConfigRequest(t, h, "GET", "/v1/sessions/"+session.ID+"/preferences", nil, 200, "fixture-key")
+	if !strings.Contains(rec.Body.String(), `"model_id":"custom:stepfun/step-5"`) {
+		t.Fatalf("expected automatic custom model fallback, got %s", rec.Body.String())
+	}
+	// Save & execute with xhigh and max reasoning efforts.
+	for _, effort := range []string{"xhigh", "max"} {
+		modelConfigRequest(t, h, "PUT", "/v1/sessions/"+session.ID+"/preferences", map[string]string{
+			"approval_mode":    "ask",
+			"model_id":         "custom:stepfun/step-5",
+			"reasoning_effort": effort,
+		}, 200, "fixture-key")
+		modelConfigRequest(t, h, "POST", "/v1/sessions/"+session.ID+"/runs?wait=1", map[string]string{
+			"message": "check " + effort,
+		}, 201, "fixture-key")
+		if seenEffort != effort {
+			t.Fatalf("upstream reasoning_effort=%q, want %q", seenEffort, effort)
+		}
+	}
+}

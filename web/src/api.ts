@@ -24,6 +24,7 @@ export interface Budget {
   used_cached_input_tokens?: number;
   used_cache_creation_input_tokens?: number;
   used_reasoning_tokens?: number;
+  used_model_latency_ms?: number;
   cache_reported?: boolean;
   reasoning_reported?: boolean;
   max_cost_usd?: number;
@@ -79,6 +80,15 @@ export interface RunView {
 export interface BrowserControlState { owner: 'agent' | 'user' | string; control_token?: string; expires_at?: string; }
 export interface BrowserStatus { enabled: boolean; available: boolean; active: boolean; starting?: boolean; ready: boolean; url?: string; title?: string; error?: string; control?: BrowserControlState; }
 export interface BrowserPage { url: string; title: string; ok: boolean; }
+export interface ListeningPort { port: number; process?: string; address: string; }
+export interface PreviewStatus {
+  enabled: boolean;
+  public_url?: string;
+  preview_url?: string;
+  active_port: number;
+  active_path?: string;
+  listening_ports: ListeningPort[];
+}
 
 export interface SessionView {
   id: string;
@@ -87,6 +97,7 @@ export interface SessionView {
   workspace_exists?: boolean;
   created_at: string;
   updated_at: string;
+  archived_at?: string;
   run_count: number;
   latest_run_status?: string;
   latest_run_at?: string;
@@ -132,12 +143,43 @@ export interface WorkspaceDirsResponse {
   selectable: boolean;
 }
 
-export type ReasoningEffort = 'default' | 'off' | 'low' | 'medium' | 'high';
+export type ReasoningEffort = 'default' | 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type ProviderProtocol = 'openai' | 'anthropic' | 'gemini';
-export interface CatalogModel { id: string; display_name?: string; thinking?: 'supported' | 'unsupported' | 'unknown'; reasoning_type?: 'toggle' | 'effort'; reasoning_values?: string[]; category?: 'chat' | 'other'; }
+export type ModelSpecSource = 'provider' | 'models.dev' | 'mixed' | 'manual';
+export interface CatalogModel {
+  id: string;
+  display_name?: string;
+  thinking?: 'supported' | 'unsupported' | 'unknown';
+  reasoning_type?: 'toggle' | 'effort';
+  reasoning_values?: string[];
+  category?: 'chat' | 'other';
+  context_window?: number;
+  max_output_tokens?: number;
+  input_modalities?: string[];
+  spec_source?: ModelSpecSource;
+}
 export interface ModelDetection { protocol: ProviderProtocol; models: CatalogModel[]; fetched_at: string; alternatives?: ProviderProtocol[]; }
 export interface SessionPreferences { approval_mode: string; model_id: string; reasoning_effort?: ReasoningEffort; }
-export interface ModelOption { supports_images?: boolean; id: string; name: string; model: string; fallback_model?: string; provider: string; provider_id?: string; provider_name?: string; legacy_id?: string; thinking?: CatalogModel['thinking']; reasoning_type?: CatalogModel['reasoning_type']; reasoning_values?: string[]; category?: CatalogModel['category']; display_name?: string; }
+export interface ModelOption {
+  supports_images?: boolean;
+  id: string;
+  name: string;
+  model: string;
+  fallback_model?: string;
+  provider: string;
+  provider_id?: string;
+  provider_name?: string;
+  legacy_id?: string;
+  thinking?: CatalogModel['thinking'];
+  reasoning_type?: CatalogModel['reasoning_type'];
+  reasoning_values?: string[];
+  category?: CatalogModel['category'];
+  display_name?: string;
+  context_window?: number;
+  max_output_tokens?: number;
+  input_modalities?: string[];
+  spec_source?: ModelSpecSource;
+}
 export interface CustomProvider { id: string; name: string; base_url: string; model: string; has_api_key: boolean; protocol?: ProviderProtocol; protocol_source?: 'auto' | 'manual'; models?: string[]; catalog?: CatalogModel[]; catalog_fetched_at?: string; }
 
 
@@ -216,6 +258,36 @@ export interface MessageSyncPage {
   reset: boolean;
 }
 
+export interface RewindChangedFile {
+  path: string;
+  status: string;
+}
+
+export interface SessionRewindPreview {
+  run_id: string;
+  turn_id?: string;
+  prompt: string;
+  truncated_turns: number;
+  truncated_runs: number;
+  is_latest_turn: boolean;
+  has_code_changes: boolean;
+  changed_files?: RewindChangedFile[];
+  changed_files_total?: number;
+  snapshot_id?: string;
+}
+
+export interface SessionRewindResponse {
+  session_id: string;
+  run_id: string;
+  turn_id?: string;
+  prompt: string;
+  mode: 'chat' | 'all' | string;
+  deleted_runs: number;
+  deleted_turns: number;
+  restored_files: number;
+  safety_snapshot_id?: string;
+}
+
 export interface ApprovalView {
   run_id: string;
   session_id: string;
@@ -280,6 +352,69 @@ export interface StatsView {
   policy: { allow: number; ask: number; deny: number };
   hooks: { total: number; warnings: number; blocked: number };
   recent_errors: { run_id: string; session_id: string; type: string; message: string; at: string }[];
+}
+
+export interface UsageAnalyticsSummary {
+  total_tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  cache_creation_tokens: number;
+  reasoning_tokens: number;
+  cache_reported_input_tokens: number;
+  cache_hit_rate: number | null;
+  model_calls: number;
+  active_days: number;
+  current_streak: number;
+  longest_streak: number;
+  peak_day?: string;
+  peak_day_tokens: number;
+  avg_output_tok_per_sec: number | null;
+  total_latency_ms: number;
+  estimated_cost_usd: number | null;
+}
+
+export interface UsageDailyPoint {
+  date: string;
+  total_tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  reasoning_tokens: number;
+  cache_reported_input_tokens: number;
+  model_calls: number;
+  latency_ms: number;
+  estimated_cost_usd: number | null;
+  top_model?: string;
+}
+
+export interface UsageModelBreakdown {
+  model: string;
+  provider?: string;
+  total_tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  reasoning_tokens: number;
+  cache_reported_input_tokens: number;
+  cache_hit_rate: number | null;
+  model_calls: number;
+  latency_ms: number;
+  avg_output_tok_per_sec: number | null;
+  estimated_cost_usd: number | null;
+  share: number;
+}
+
+export interface UsageAnalyticsResponse {
+  days: number;
+  start_date: string;
+  end_date: string;
+  tz_offset_minutes: number;
+  selected_model?: string;
+  available_models: string[];
+  summary: UsageAnalyticsSummary;
+  daily: UsageDailyPoint[];
+  by_model: UsageModelBreakdown[];
 }
 
 export interface DoctorCheck {
@@ -356,6 +491,14 @@ export const api = {
     method: 'POST',
     body: workspace ? JSON.stringify({ workspace }) : undefined,
   }),
+  setSessionArchived: (sessionId: string, archived: boolean) => req<{ id: string; archived: boolean; archived_at?: string }>(
+    `/v1/sessions/${encodeURIComponent(sessionId)}`,
+    { method: 'PATCH', body: JSON.stringify({ archived }) },
+  ),
+  deleteSession: (sessionId: string) => req<void>(
+    `/v1/sessions/${encodeURIComponent(sessionId)}`,
+    { method: 'DELETE' },
+  ),
   workspaceRoots: (signal?: AbortSignal) => req<WorkspaceRootsResponse>('/v1/workspace-roots', { signal }),
   workspaceDirs: (path?: string, signal?: AbortSignal) => {
     const query = path === undefined ? '' : `?path=${encodeURIComponent(path)}`;
@@ -369,6 +512,7 @@ export const api = {
   saveProvider: (value: { id: string; name: string; base_url: string; model: string; api_key?: string; protocol?: ProviderProtocol; protocol_source?: 'auto' | 'manual'; models?: string[]; catalog?: CatalogModel[]; catalog_fetched_at?: string }) => req<CustomProvider>('/v1/providers', { method: 'PUT', body: JSON.stringify(value) }),
   deleteProvider: (id: string) => req<void>('/v1/providers/' + encodeURIComponent(id), { method: 'DELETE' }),
   detectProvider: (value: { base_url: string; api_key?: string; provider_id?: string; protocol?: ProviderProtocol }) => req<ModelDetection>('/v1/providers/detect', { method: 'POST', body: JSON.stringify(value) }),
+  enrichModels: (value: { base_url?: string; protocol?: ProviderProtocol; models: CatalogModel[] }) => req<{ models: CatalogModel[] }>('/v1/providers/enrich', { method: 'POST', body: JSON.stringify(value) }),
   refreshProviderModels: (id: string) => req<CustomProvider>('/v1/providers/' + encodeURIComponent(id) + '/refresh-models', { method: 'POST' }),
   testProvider: (id: string) => req<{ ok: boolean; model_available: boolean }>('/v1/providers/' + encodeURIComponent(id) + '/test', { method: 'POST' }),
   listMessages: (sessionId: string, options?: { limit?: number; cursor?: string; signal?: AbortSignal }): Promise<SessionMessagesPage> => {
@@ -386,6 +530,14 @@ export const api = {
   browserControlHeartbeat: (sessionId: string, controlToken: string) => req<BrowserControlState>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/control/heartbeat`, { method: 'POST', body: JSON.stringify({ control_token: controlToken }) }),
   browserControlRelease: (sessionId: string, controlToken: string) => req<BrowserControlState>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/control/release`, { method: 'POST', body: JSON.stringify({ control_token: controlToken }) }),
   browserInput: (sessionId: string, controlToken: string, events: BrowserInputEvent[]) => req<{ accepted: number }>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/input`, { method: 'POST', body: JSON.stringify({ control_token: controlToken, events }) }),
+  previewPorts: (sessionId?: string, signal?: AbortSignal) => {
+    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+    return req<PreviewStatus>(`/v1/preview/ports${query}`, { signal });
+  },
+  previewSetTarget: (port: number, path?: string, sessionId?: string) => req<PreviewStatus>('/v1/preview/target', {
+    method: 'PUT',
+    body: JSON.stringify({ session_id: sessionId || undefined, port, path: path || '/' }),
+  }),
   getGoal: (sessionId: string, signal?: AbortSignal) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { signal }),
   createGoal: (sessionId: string, value: GoalInput) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { method: 'POST', body: JSON.stringify(value) }),
   patchGoal: (sessionId: string, value: Partial<GoalInput> & { version: number }) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { method: 'PATCH', body: JSON.stringify(value) }),
@@ -394,6 +546,13 @@ export const api = {
   clearGoal: (sessionId: string) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { method: 'DELETE' }),
   listGoalRuns: (sessionId: string, signal?: AbortSignal) => req<GoalRunLink[]>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal/runs`, { signal }),
   listRuns: (sessionId: string) => req<RunView[]>(`/v1/sessions/${encodeURIComponent(sessionId)}/runs`),
+  previewSessionRewind: (sessionId: string, runId: string) =>
+    req<SessionRewindPreview>(`/v1/sessions/${encodeURIComponent(sessionId)}/rewind?run_id=${encodeURIComponent(runId)}`),
+  rewindSession: (sessionId: string, body: { run_id: string; mode: 'chat' | 'all' }) =>
+    req<SessionRewindResponse>(`/v1/sessions/${encodeURIComponent(sessionId)}/rewind`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   createRun: (sessionId: string, message: string, options?: { model_id?: string; approval_mode?: string; reasoning_effort?: ReasoningEffort; skill?: string; mcp_context?: MCPInput[]; plan?: boolean; plan_run_id?: string; files?: string[]; image_ids?: string[] }) =>
     req<RunView>(`/v1/sessions/${encodeURIComponent(sessionId)}/runs?wait=0`, {
       method: 'POST',
@@ -401,6 +560,14 @@ export const api = {
     }),
   listApprovals: () => req<ApprovalView[]>('/v1/approvals'),
   getStats: (signal?: AbortSignal) => req<StatsView>('/v1/stats', { signal }),
+  getUsageAnalytics: (options?: { days?: number; tzOffsetMinutes?: number; model?: string; signal?: AbortSignal }) => {
+    const params = new URLSearchParams();
+    if (options?.days) params.set('days', String(options.days));
+    if (typeof options?.tzOffsetMinutes === 'number') params.set('tz_offset', String(options.tzOffsetMinutes));
+    if (options?.model) params.set('model', options.model);
+    const query = params.toString();
+    return req<UsageAnalyticsResponse>(`/v1/usage${query ? `?${query}` : ''}`, { signal: options?.signal });
+  },
   getDoctor: (signal?: AbortSignal) => req<DoctorCheck[]>('/v1/doctor', { signal }),
   getRun: (runId: string) => req<RunView>(`/v1/runs/${encodeURIComponent(runId)}`),
   respond: (runId: string, body: { decision?: string; answer?: string; extra_model_calls?: number }) =>
