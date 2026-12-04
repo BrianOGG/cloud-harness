@@ -92,6 +92,9 @@ func (m *Manager) compactContext(ctx context.Context, run storage.Run, leaseVers
 // view[start:end]. The call is a model call of the run: it is charged to the
 // run budget and its tokens are counted.
 func (m *Manager) summarizeWork(ctx context.Context, run storage.Run, leaseVersion int64, view []contextpkg.Message, start, end int, st *loopState) (string, error) {
+	if err := m.requireRunDuration(ctx, run.ID); err != nil {
+		return "", err
+	}
 	model, prepaid, err := m.compactionModel(ctx, run.ID, leaseVersion)
 	if err != nil {
 		return "", err
@@ -111,7 +114,7 @@ func (m *Manager) summarizeWork(ctx context.Context, run storage.Run, leaseVersi
 	request := "The user's request this work is for:\n" + contextpkg.ClipMiddle(view[st.userAt].Content, 2000) +
 		"\n\nEarlier work to compress:\n" + contextpkg.SummaryTranscript(span, st.toolRefs, perMessage)
 	started := time.Now()
-	resp, err := model.Complete(ctx, provider.Request{Messages: []provider.Message{
+	resp, err := m.completeRunModel(ctx, run.ID, model, provider.Request{Messages: []provider.Message{
 		{Role: "system", Content: contextpkg.SummaryPrompt},
 		{Role: "user", Content: request},
 	}})

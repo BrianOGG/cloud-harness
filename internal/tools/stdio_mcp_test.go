@@ -96,10 +96,21 @@ func runMockMCPServer(mode string) {
 			}}}
 		case "tools/call":
 			var p struct {
-				Name string         `json:"name"`
-				Args map[string]any `json:"arguments"`
+				Name string          `json:"name"`
+				Args map[string]any  `json:"arguments"`
+				Meta json.RawMessage `json:"_meta"`
 			}
 			_ = json.Unmarshal(req.Params, &p)
+			if mode == "meta" {
+				text := "{}"
+				if len(p.Meta) > 0 {
+					text = string(p.Meta)
+				}
+				res = map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+					"content": []any{map[string]string{"type": "text", "text": text}},
+				}}
+				break
+			}
 			switch p.Name {
 			case "large":
 				res = map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
@@ -188,6 +199,39 @@ func TestStdioMCPForwardsLargeIntegerArgumentsExactly(t *testing.T) {
 	out, err = specs["mcp.srv.echo"].Execute(context.Background(), nil)
 	if err != nil || !strings.Contains(string(out), `"text":"{}"`) {
 		t.Fatalf("missing arguments must be sent as an empty object: %s %v", out, err)
+	}
+}
+
+func TestStdioMCPBrokerForwardsOptionalIdempotencyKey(t *testing.T) {
+	_, specs := discoverMock(t, "meta")
+	charge := &memCharge{b: domain.Budget{MaxToolCalls: 2}}
+	broker := NewBroker(charge, memGrants{grants: []domain.Grant{{Tool: "mcp.srv.echo", Op: "call", State: "active"}}})
+	for _, spec := range specs {
+		if err := broker.Register(spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	invoke := func(key string) string {
+		t.Helper()
+		res, err := broker.Invoke(context.Background(), Request{
+			RunID: "run", Tool: "mcp.srv.echo", Args: json.RawMessage(`{"msg":"hello"}`), IdempotencyKey: key,
+		})
+		if err != nil || !res.OK || !res.Dispatched {
+			t.Fatalf("invoke key=%q result=%+v err=%v", key, res, err)
+		}
+		var out struct {
+			Content []MCPText `json:"content"`
+		}
+		if err := json.Unmarshal(res.Data, &out); err != nil || len(out.Content) != 1 {
+			t.Fatalf("result=%s err=%v", res.Data, err)
+		}
+		return out.Content[0].Text
+	}
+	if got := invoke("key-1"); got != `{"idempotency-key":"key-1"}` {
+		t.Fatalf("_meta = %s", got)
+	}
+	if got := invoke(""); got != `{}` {
+		t.Fatalf("request without a key must omit _meta, got %s", got)
 	}
 }
 

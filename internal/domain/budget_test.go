@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"testing"
+	"time"
 )
 
 func TestBudgetAddUsageTracksBreakdownAndReportedFields(t *testing.T) {
@@ -28,7 +29,8 @@ func TestBudgetReadsLegacyJSONWithoutUsageBreakdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	if b.UsedInputTokens != 12 || b.UsedOutputTokens != 4 || b.UsedCachedInputTokens != 3 ||
-		b.UsedCacheCreationInputTokens != 0 || b.UsedReasoningTokens != 0 || b.CacheReported || b.ReasoningReported {
+		b.UsedCacheCreationInputTokens != 0 || b.UsedReasoningTokens != 0 || b.CacheReported || b.ReasoningReported ||
+		b.MaxDurationSec != 0 {
 		t.Fatalf("legacy budget decoded incorrectly: %+v", b)
 	}
 }
@@ -94,7 +96,7 @@ func TestBudgetExtendRaisesOnlyExistingLimits(t *testing.T) {
 	if err != nil || got.MaxTokens != 0 || got.MaxCostUSD != 0 {
 		t.Fatalf("an unlimited limit became limited: %+v err=%v", got, err)
 	}
-	for _, x := range []BudgetExtension{{}, {ModelCalls: -1}, {Tokens: -1}, {CostUSD: -1}, {CostUSD: math.Inf(1)}, {CostUSD: math.NaN()}} {
+	for _, x := range []BudgetExtension{{}, {ModelCalls: -1}, {Tokens: -1}, {CostUSD: -1}, {DurationSec: -1}, {CostUSD: math.Inf(1)}, {CostUSD: math.NaN()}} {
 		if _, err := b.Extend(x); !IsCode(err, CodeInvalidArgument) {
 			t.Fatalf("extension %+v accepted: %v", x, err)
 		}
@@ -107,7 +109,8 @@ func TestDefaultBudgetKeepsExistingLimitsAndAddsChildConcurrency(t *testing.T) {
 		b.MaxToolCalls != DefaultMaxToolCalls ||
 		b.MaxScriptCalls != DefaultMaxScriptCalls ||
 		b.MaxChildRuns != DefaultMaxChildRuns ||
-		b.MaxChildConcurrency != DefaultMaxChildConcurrency {
+		b.MaxChildConcurrency != DefaultMaxChildConcurrency ||
+		b.MaxDurationSec != 0 {
 		t.Fatalf("default budget = %+v", b)
 	}
 	if DefaultMaxChildConcurrency != 4 || DefaultRepeatWarning != 3 || DefaultNoProgressLimit != 4 {
@@ -115,8 +118,8 @@ func TestDefaultBudgetKeepsExistingLimitsAndAddsChildConcurrency(t *testing.T) {
 	}
 }
 
-func TestBudgetMaxChildConcurrencyJSONRoundTrip(t *testing.T) {
-	want := Budget{MaxChildConcurrency: 9}
+func TestBudgetMaxDurationSecJSONRoundTrip(t *testing.T) {
+	want := Budget{MaxDurationSec: 90}
 	raw, err := json.Marshal(want)
 	if err != nil {
 		t.Fatal(err)
@@ -125,14 +128,57 @@ func TestBudgetMaxChildConcurrencyJSONRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
-	if string(fields["max_child_concurrency"]) != "9" {
-		t.Fatalf("max_child_concurrency missing from JSON: %s", raw)
+	if string(fields["max_duration_sec"]) != "90" {
+		t.Fatalf("max_duration_sec missing from JSON: %s", raw)
 	}
 	var got Budget
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.MaxChildConcurrency != 9 {
+	if got.MaxDurationSec != 90 {
 		t.Fatalf("round trip = %+v", got)
+	}
+}
+
+func TestBudgetDurationLimitUsesCreatedAtWallClock(t *testing.T) {
+	created := time.Date(2026, 12, 4, 10, 0, 0, 400_000_000, time.UTC)
+	limited := Budget{MaxDurationSec: 10}
+	for _, tc := range []struct {
+		name string
+		now  time.Time
+		want bool
+	}{
+		{name: "before", now: created.Add(10*time.Second - time.Nanosecond)},
+		{name: "exact boundary", now: created.Add(10 * time.Second), want: true},
+		{name: "after", now: created.Add(11 * time.Second), want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := limited.DurationErr(created, tc.now)
+			if tc.want {
+				if !IsCode(err, CodeBudget) || asDomain(err).LimitKind != LimitDuration {
+					t.Fatalf("duration error = %v", err)
+				}
+			} else if err != nil {
+				t.Fatalf("duration refused before boundary: %v", err)
+			}
+		})
+	}
+	if err := (Budget{}).DurationErr(created, created.Add(100*365*24*time.Hour)); err != nil {
+		t.Fatalf("zero duration was not unlimited: %v", err)
+	}
+	if err := limited.DurationErr(time.Time{}, created.Add(time.Hour)); err != nil {
+		t.Fatalf("missing CreatedAt invented a deadline: %v", err)
+	}
+}
+
+func TestBudgetExtendDurationOnlyAndKeepUnlimited(t *testing.T) {
+	b := Budget{MaxDurationSec: 10, UsedModelCalls: 3}
+	got, err := b.Extend(BudgetExtension{DurationSec: 5})
+	if err != nil || got.MaxDurationSec != 15 || got.UsedModelCalls != 3 || b.MaxDurationSec != 10 {
+		t.Fatalf("duration extension=%+v original=%+v err=%v", got, b, err)
+	}
+	unlimited, err := (Budget{MaxDurationSec: 0}).Extend(BudgetExtension{DurationSec: 5})
+	if err != nil || unlimited.MaxDurationSec != 0 {
+		t.Fatalf("unlimited duration became limited: %+v %v", unlimited, err)
 	}
 }

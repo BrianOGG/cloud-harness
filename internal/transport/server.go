@@ -956,11 +956,12 @@ func childNodes(ctx context.Context, store storage.Store, run storage.Run) ([]tr
 
 func (s *Server) respond(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Decision        string  `json:"decision"`
-		Answer          string  `json:"answer"`
-		ExtraModelCalls int     `json:"extra_model_calls"`
-		ExtraTokens     int64   `json:"extra_tokens"`
-		ExtraCostUSD    float64 `json:"extra_cost_usd"`
+		Decision         string  `json:"decision"`
+		Answer           string  `json:"answer"`
+		ExtraModelCalls  int     `json:"extra_model_calls"`
+		ExtraTokens      int64   `json:"extra_tokens"`
+		ExtraCostUSD     float64 `json:"extra_cost_usd"`
+		ExtraDurationSec int     `json:"extra_duration_seconds"`
 	}
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := decode(r, &body); err != nil {
@@ -970,7 +971,7 @@ func (s *Server) respond(w http.ResponseWriter, r *http.Request) {
 	}
 	s.resume(w, r, agent.ResumeInput{
 		Decision: body.Decision, Answer: body.Answer, ExtraModelCalls: body.ExtraModelCalls,
-		ExtraTokens: body.ExtraTokens, ExtraCostUSD: body.ExtraCostUSD,
+		ExtraTokens: body.ExtraTokens, ExtraCostUSD: body.ExtraCostUSD, ExtraDurationSec: body.ExtraDurationSec,
 	})
 }
 
@@ -1009,15 +1010,16 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) budget(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ExtraModelCalls int     `json:"extra_model_calls"`
-		ExtraTokens     int64   `json:"extra_tokens"`
-		ExtraCostUSD    float64 `json:"extra_cost_usd"`
+		ExtraModelCalls  int     `json:"extra_model_calls"`
+		ExtraTokens      int64   `json:"extra_tokens"`
+		ExtraCostUSD     float64 `json:"extra_cost_usd"`
+		ExtraDurationSec int     `json:"extra_duration_seconds"`
 	}
 	if err := decode(r, &body); err != nil {
 		writeErr(w, err)
 		return
 	}
-	s.resume(w, r, agent.ResumeInput{ExtraModelCalls: body.ExtraModelCalls, ExtraTokens: body.ExtraTokens, ExtraCostUSD: body.ExtraCostUSD})
+	s.resume(w, r, agent.ResumeInput{ExtraModelCalls: body.ExtraModelCalls, ExtraTokens: body.ExtraTokens, ExtraCostUSD: body.ExtraCostUSD, ExtraDurationSec: body.ExtraDurationSec})
 }
 
 func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
@@ -1051,7 +1053,8 @@ type view struct {
 	WorkspaceExists    bool                      `json:"workspace_exists"`
 	Status             domain.RunStatus          `json:"status"`
 	WaitReason         domain.WaitReason         `json:"wait_reason,omitempty"`
-	WaitKind           domain.WaitReason         `json:"wait_kind,omitempty"`
+	WaitKind           string                    `json:"wait_kind,omitempty"`
+	LimitKind          string                    `json:"limit_kind,omitempty"`
 	Question           string                    `json:"question,omitempty"`
 	PendingInvocation  *agent.PendingInvocation  `json:"pending_invocation,omitempty"`
 	UnknownInvocations []agent.PendingInvocation `json:"unknown_invocations,omitempty"`
@@ -1064,8 +1067,14 @@ type view struct {
 func (s *Server) runView(ctx context.Context, run storage.Run) view {
 	v := view{PlanMode: run.PlanMode, PlanSourceRunID: run.PlanSourceRunID,
 		ID: run.ID, SessionID: run.SessionID, TurnID: run.TurnID, ParentID: run.ParentRunID, ParentInvocationID: run.ParentInvocationID, Status: run.Status, WaitReason: run.WaitReason,
-		WaitKind: run.WaitReason, Budget: run.Budget, FinalAnswer: run.FinalAnswer,
+		WaitKind: string(run.WaitReason), Budget: run.Budget, FinalAnswer: run.FinalAnswer,
 		Error: run.Error, Version: run.Version,
+	}
+	if run.Status == domain.RunWaiting && run.WaitReason == domain.WaitBudget && run.Error != nil {
+		v.LimitKind = run.Error.LimitKind
+		if run.Error.LimitKind == domain.LimitDuration {
+			v.WaitKind = domain.LimitDuration
+		}
 	}
 	// Read only the public runtime choices from the persisted checkpoint. The
 	// session preference is for a future turn and must never stand in for this

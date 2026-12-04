@@ -209,6 +209,9 @@ func (m *Manager) budget() domain.Budget {
 	if limit := m.RuntimeLimits.MaxChildConcurrency; limit > 0 {
 		b.MaxChildConcurrency = limit
 	}
+	if limit := m.RuntimeLimits.MaxDurationSec; limit > 0 {
+		b.MaxDurationSec = limit
+	}
 	b.MaxTokens = m.MaxRunTokens
 	b.MaxCostUSD = m.MaxRunCostUSD
 	return b
@@ -494,6 +497,7 @@ func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, m
 	}
 	ctx = context.WithValue(ctx, sessionKey, run.SessionID)
 	ctx = context.WithValue(ctx, runKey, run.ID)
+	ctx = m.withRunDurationGuard(ctx, run.ID)
 	goalID := ""
 	if run.ParentRunID == "" && m.Store != nil {
 		link, ok, err := m.Store.GoalRunForRun(ctx, run.ID)
@@ -791,6 +795,11 @@ func (m *Manager) finishTransition(ctx context.Context, run storage.Run, event d
 	if err != nil {
 		return storage.Run{}, err
 	}
+	// Cancellation (or another terminal transition) can win while an in-flight
+	// call unwinds. Never replace that terminal state with a stale budget wait.
+	if domain.TerminalRun(current.Status) {
+		return current, nil
+	}
 	event, answer, cause, err = m.stopHooks(ctx, current, event, answer, cause)
 	if err != nil {
 		return storage.Run{}, err
@@ -811,23 +820,34 @@ func (m *Manager) finishTransition(ctx context.Context, run storage.Run, event d
 		kind = "run." + string(next.Status)
 		if cause != nil {
 			payload["error_code"] = cause.Code
+			if cause.LimitKind != "" {
+				payload["limit_kind"] = cause.LimitKind
+			}
 		}
 		if next.Reason != "" {
 			payload["wait_reason"] = next.Reason
+		}
+		if cause != nil && cause.LimitKind == domain.LimitDuration {
+			payload["wait_kind"] = domain.LimitDuration
 		}
 	}
 	ev, err := trace.Persistent(current.ID, kind, payload, m.now())
 	if err != nil {
 		return storage.Run{}, err
 	}
-	if len(checkpoint) > 0 {
-		if err := m.Store.CommitCheckpointAndTransition(ctx, current, expected, ev, checkpoint); err != nil {
-			return storage.Run{}, err
+	commit := func() error {
+		if len(checkpoint) > 0 {
+			return m.Store.CommitCheckpointAndTransition(ctx, current, expected, ev, checkpoint)
 		}
-	} else {
-		if err := m.Store.CommitRunTransition(ctx, current, expected, ev); err != nil {
-			return storage.Run{}, err
+		return m.Store.CommitRunTransition(ctx, current, expected, ev)
+	}
+	if err := commit(); err != nil {
+		if domain.IsCode(err, domain.CodeConflict) {
+			if latest, readErr := m.Store.GetRun(context.WithoutCancel(ctx), current.ID); readErr == nil && domain.TerminalRun(latest.Status) {
+				return latest, nil
+			}
 		}
+		return storage.Run{}, err
 	}
 	finished, err := m.Store.GetRun(ctx, current.ID)
 	if err != nil {

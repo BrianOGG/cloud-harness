@@ -447,7 +447,7 @@ func TestHTTPGetRunState(t *testing.T) {
 	if userState.ID != userRun.ID || userState.SessionID != ses.ID || userState.Status != domain.RunWaiting {
 		t.Fatalf("unexpected user wait state: %+v", userState)
 	}
-	if userState.WaitReason != domain.WaitUser || userState.WaitKind != domain.WaitUser {
+	if userState.WaitReason != domain.WaitUser || userState.WaitKind != string(domain.WaitUser) {
 		t.Fatalf("expected wait kind USER, got reason=%q kind=%q", userState.WaitReason, userState.WaitKind)
 	}
 	if userState.Question != "What database port should we use?" {
@@ -490,7 +490,7 @@ func TestHTTPGetRunState(t *testing.T) {
 	if apprState.ID != apprRun.ID || apprState.SessionID != ses.ID || apprState.Status != domain.RunWaiting {
 		t.Fatalf("unexpected approval wait state: %+v", apprState)
 	}
-	if apprState.WaitReason != domain.WaitApproval || apprState.WaitKind != domain.WaitApproval {
+	if apprState.WaitReason != domain.WaitApproval || apprState.WaitKind != string(domain.WaitApproval) {
 		t.Fatalf("expected wait kind APPROVAL, got reason=%q kind=%q", apprState.WaitReason, apprState.WaitKind)
 	}
 	if apprState.PendingInvocation == nil {

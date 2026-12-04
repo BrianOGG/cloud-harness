@@ -137,6 +137,113 @@ func TestRemoteMCPSSEThroughBroker(t *testing.T) {
 	}
 }
 
+func TestRemoteMCPForwardsOptionalIdempotencyKey(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		name := "json"
+		if stream {
+			name = "sse"
+		}
+		t.Run(name, func(t *testing.T) {
+			paramsCh := make(chan json.RawMessage, 2)
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var frame struct {
+					Method string          `json:"method"`
+					ID     int             `json:"id"`
+					Params json.RawMessage `json:"params"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&frame)
+				switch frame.Method {
+				case "initialize":
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("Mcp-Session-Id", "session")
+					_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"protocolVersion":"2025-06-18"}}`, frame.ID)
+				case "notifications/initialized":
+					w.WriteHeader(http.StatusAccepted)
+				case "tools/list":
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}}`, frame.ID)
+				case "tools/call":
+					paramsCh <- frame.Params
+					if stream {
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\n\n", frame.ID)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"content":[{"type":"text","text":"ok"}]}}`, frame.ID)
+				default:
+					http.Error(w, "unexpected method", http.StatusBadRequest)
+				}
+			}))
+			defer remote.Close()
+			grant := domain.Grant{State: "active", Tool: "mcp.svc.echo", Op: "call"}
+			ledger := &fixtureLedger{b: domain.Budget{MaxToolCalls: 2}, grants: []domain.Grant{grant}}
+			broker := tools.NewBroker(ledger, ledger)
+			set := tools.StartMCPConnections(context.Background(), broker, []config.MCPServerConfig{{Name: "svc", URL: remote.URL}}, time.Second, NewRemoteMCPServer)
+			defer func() { _ = set.Close() }()
+			invoke := func(key string) {
+				t.Helper()
+				res, err := broker.Invoke(context.Background(), tools.Request{RunID: "run", Tool: grant.Tool, Args: json.RawMessage(`{}`), IdempotencyKey: key})
+				if err != nil || !res.OK {
+					t.Fatalf("invoke key=%q result=%+v err=%v", key, res, err)
+				}
+			}
+			invoke("key-http")
+			var withKey map[string]json.RawMessage
+			if err := json.Unmarshal(<-paramsCh, &withKey); err != nil {
+				t.Fatal(err)
+			}
+			var meta map[string]string
+			if err := json.Unmarshal(withKey["_meta"], &meta); err != nil || meta[tools.MCPIdempotencyKeyMeta] != "key-http" {
+				t.Fatalf("_meta = %s err=%v", withKey["_meta"], err)
+			}
+			invoke("")
+			var withoutKey map[string]json.RawMessage
+			if err := json.Unmarshal(<-paramsCh, &withoutKey); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := withoutKey["_meta"]; ok {
+				t.Fatalf("request without a key must omit _meta: %s", withoutKey["_meta"])
+			}
+		})
+	}
+}
+
+func TestRemoteMCPUnknownOutcomeIsNotReplayed(t *testing.T) {
+	var calls atomic.Int32
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var frame struct {
+			Method string `json:"method"`
+			ID     int    `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&frame)
+		switch frame.Method {
+		case "initialize":
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Mcp-Session-Id", "session")
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"protocolVersion":"2025-06-18"}}`, frame.ID)
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"tools":[{"name":"write","inputSchema":{"type":"object"}}]}}`, frame.ID)
+		case "tools/call":
+			calls.Add(1)
+			http.Error(w, "unknown outcome", http.StatusInternalServerError)
+		}
+	}))
+	defer remote.Close()
+	grant := domain.Grant{State: "active", Tool: "mcp.svc.write", Op: "call"}
+	ledger := &fixtureLedger{b: domain.Budget{MaxToolCalls: 2}, grants: []domain.Grant{grant}}
+	broker := tools.NewBroker(ledger, ledger)
+	set := tools.StartMCPConnections(context.Background(), broker, []config.MCPServerConfig{{Name: "svc", URL: remote.URL}}, time.Second, NewRemoteMCPServer)
+	defer func() { _ = set.Close() }()
+	res, err := broker.Invoke(context.Background(), tools.Request{RunID: "run", Tool: grant.Tool, Args: json.RawMessage(`{}`), IdempotencyKey: "key-write"})
+	if err != nil || !res.UncertainOutcome || res.Error == nil || calls.Load() != 1 {
+		t.Fatalf("result=%+v err=%v calls=%d", res, err, calls.Load())
+	}
+}
+
 func TestRemoteMCPAuthBoundaries(t *testing.T) {
 	for _, cfg := range []config.MCPServerConfig{
 		{URL: "http://example.test/mcp"}, {URL: "https://user:pass@example.test"},

@@ -15,6 +15,21 @@ type MCPTool struct {
 	InputSchema json.RawMessage `json:"inputSchema"`
 }
 
+// MCPIdempotencyKeyMeta is the optional tools/call params._meta key used to
+// carry Broker's trusted idempotency key to an external MCP server.
+const MCPIdempotencyKeyMeta = "idempotency-key"
+
+// MCPToolCallParams builds tools/call params without mixing trusted invocation
+// metadata into model-controlled arguments. The _meta object is omitted when no
+// key is bound so legacy servers keep receiving the original request shape.
+func MCPToolCallParams(ctx context.Context, name string, arguments any) map[string]any {
+	params := map[string]any{"name": name, "arguments": arguments}
+	if key := IdempotencyKeyFromContext(ctx); key != "" {
+		params["_meta"] = map[string]any{MCPIdempotencyKeyMeta: key}
+	}
+	return params
+}
+
 // MCPResult is the error or text shape a host would return to an MCP client.
 type MCPResult struct {
 	Content []MCPText `json:"content"`

@@ -115,6 +115,9 @@ func (m *Manager) profiledModel(ctx context.Context, runID string, leaseVersion 
 	return &provider.ProfileProvider{
 		Provider: inner, Role: string(role), Model: profile.Model, FallbackModel: profile.FallbackModel,
 		BeforeAttempt: func(ctx context.Context, additional bool) error {
+			if err := m.requireRunDuration(ctx, runID); err != nil {
+				return err
+			}
 			// Executor and planner already charge for their first call. Summary
 			// jobs using fast charge here instead of after a successful response.
 			if additional || role == config.RolePlanner {

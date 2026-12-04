@@ -121,6 +121,16 @@ func InvocationIDFromContext(ctx context.Context) string {
 	return req.InvocationID
 }
 
+// IdempotencyKeyFromContext returns the trusted idempotency key bound by Broker
+// for the current executor call. It is read-only and never comes from tool args.
+func IdempotencyKeyFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	req, _ := ctx.Value(requestKey).(Request)
+	return req.IdempotencyKey
+}
+
 type dispatchObserverKey struct{}
 
 // WithDispatchObserver brackets actual executor calls, after authorization,
@@ -471,6 +481,9 @@ func (b *Broker) decide(ctx context.Context, req Request) (Spec, security.Decisi
 // Budget is checked after permission so a rejection does not burn the ledger,
 // and execution still cannot happen unless both succeeded.
 func (b *Broker) Invoke(ctx context.Context, req Request) (Result, error) {
+	if err := CheckExecutionGuard(ctx); err != nil {
+		return Result{Error: asDomain(err)}, nil
+	}
 	spec, decision, err := b.decide(ctx, req)
 	if err != nil {
 		var de *domain.Error

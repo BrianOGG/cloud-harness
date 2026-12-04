@@ -316,6 +316,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		st = &loopState{}
 	}
 	ctx = withActiveManager(ctx, m)
+	ctx = m.withRunDurationGuard(ctx, run.ID)
 	ctx, err := m.withModelRouting(ctx)
 	if err != nil {
 		return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
@@ -369,6 +370,12 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		if err := m.Store.HeartbeatLease(ctx, run.ID, m.owner(), leaseVersion, m.now(), m.now().Add(m.leaseFor())); err != nil {
 			return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
 		}
+		if err := m.requireRunDuration(ctx, run.ID); err != nil {
+			if isDurationBudgetErr(err) {
+				return m.waitForDurationBudget(ctx, run, err, messages, continuation, contProvider, st)
+			}
+			return storage.Run{}, err
+		}
 		if reloadExecutor {
 			profiled, err = m.profiledModel(ctx, run.ID, leaseVersion, config.RoleExecutor)
 			if err != nil {
@@ -421,7 +428,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		}
 		requestMessages := m.withRepoMap(ctx, run, messages, st)
 		started := time.Now()
-		resp, err := model.Complete(ctx, provider.Request{
+		resp, err := m.completeRunModel(ctx, run.ID, model, provider.Request{
 			Model:           m.Model,
 			ReasoningEffort: st.reasoningEffort,
 			OnReasoningFallback: func(ev provider.ReasoningFallbackEvent) {
@@ -443,6 +450,9 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		m.chargeUsage(ctx, run.ID, usage)
 		if err != nil {
 			m.recordFailedUsage(ctx, run.ID, resp, usage)
+			if isDurationBudgetErr(err) {
+				return m.waitForDurationBudget(ctx, run, err, messages, continuation, contProvider, st)
+			}
 			if profiled != nil {
 				if ctx.Err() != nil {
 					return m.Cancel(context.WithoutCancel(ctx), run.ID)
@@ -557,6 +567,9 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 				return current, nil
 			}
 		}
+		if isDurationBudgetErr(driveErr) {
+			return m.waitForDurationBudget(ctx, run, driveErr, messages, nil, "", st)
+		}
 		if errors.Is(driveErr, domain.ErrChildWaiting) {
 			stored.Status = batch.Status
 			stored.Action = batch.Action
@@ -619,6 +632,9 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		}
 		if ctx.Err() != nil {
 			return m.finishCancelled(persist, run)
+		}
+		if durationErr := batchDurationBudgetError(batch); durationErr != nil {
+			return m.waitForDurationBudget(ctx, run, durationErr, messages, nil, "", st)
 		}
 		if err := m.batchEvent(ctx, run.ID, batch); err != nil {
 			return storage.Run{}, err
@@ -785,6 +801,9 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 }
 
 func (m *Manager) checkToolExecution(ctx context.Context, run storage.Run, st *loopState, inv domain.Invocation) error {
+	if err := m.requireRunDuration(ctx, run.ID); err != nil {
+		return err
+	}
 	if err := m.authorizer().CheckExecution(ctx, run, st, inv); err != nil {
 		return err
 	}
@@ -803,6 +822,9 @@ func (m *Manager) checkToolExecution(ctx context.Context, run storage.Run, st *l
 // committed. Concurrent independent delegates use the same broker, hook,
 // budget, and result-commit path as serial Drive.
 func (m *Manager) executeStarted(ctx context.Context, run storage.Run, st *loopState, inv domain.Invocation) (json.RawMessage, error) {
+	if err := m.requireRunDuration(ctx, run.ID); err != nil {
+		return nil, err
+	}
 	child := m.isChildRun(run)
 	fp := runtime.Fingerprint(inv.Name, inv.Arguments)
 	callCtx := withActiveManager(ctx, m)

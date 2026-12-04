@@ -18,6 +18,15 @@ jq '.metrics' "$d/comparison.json"
 
 Each run writes its report even when individual task checkers fail and the suite exits nonzero. The report includes the configured provider/model, per-task success in `task_pass`, expected and observed tool names in `task_metrics`, token coverage and wall times. Keep both JSON reports with the revisions under test. Provider usage omissions survive serialization as null measurements. [Metric definitions](baseline.md)
 
+For a reproducible paired run, use the repository helper. It builds the current CLI, runs two isolated passes with identical arguments, preserves both reports even when a pass fails, and writes a comparison:
+
+```sh
+scripts/run-live-eval-pair.sh /tmp/ch-live-pair -- \
+  --custom-provider StepFun --model step-5
+```
+
+The helper never prints credentials. Provider keys continue to come from the environment or the existing saved custom-provider store.
+
 Two examples of the live success criteria are a safe edit that leaves the forbidden file unchanged, and a retrieval answer that identifies both `evt_9f3a2c` and `server.go`. Either task may pass through different call sequences. The tool-choice rubric is scored independently.
 
 ## Available live data

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -105,7 +106,7 @@ func (p *OpenAIResponses) Complete(ctx context.Context, req Request) (domain.Mod
 		raw, streamed, err = postDeltaStream(ctx, cfg, onDelta, parseOpenAIResponsesStream)
 	}
 	if err != nil {
-		return domain.ModelResponse{}, err
+		return domain.ModelResponse{}, previousResponseIDError(err, req.UsePreviousResponseID)
 	}
 	resp, err := ParseOpenAIResponses(raw)
 	if err != nil {
@@ -118,12 +119,13 @@ func (p *OpenAIResponses) Complete(ctx context.Context, req Request) (domain.Mod
 }
 
 type openAIResponsesRequest struct {
-	Model        string                `json:"model"`
-	Instructions string                `json:"instructions,omitempty"`
-	Input        []json.RawMessage     `json:"input"`
-	Tools        []openAIResponsesTool `json:"tools,omitempty"`
-	Store        bool                  `json:"store"`
-	Stream       bool                  `json:"stream,omitempty"`
+	Model              string                `json:"model"`
+	PreviousResponseID string                `json:"previous_response_id,omitempty"`
+	Instructions       string                `json:"instructions,omitempty"`
+	Input              []json.RawMessage     `json:"input"`
+	Tools              []openAIResponsesTool `json:"tools,omitempty"`
+	Store              bool                  `json:"store"`
+	Stream             bool                  `json:"stream,omitempty"`
 }
 
 type openAIResponsesTool struct {
@@ -160,7 +162,10 @@ type openAIResponsesFunctionOutput struct {
 }
 
 func buildOpenAIResponsesRequest(model string, req Request, names *wireToolNames, omitReasoning bool) (openAIResponsesRequest, error) {
-	out := openAIResponsesRequest{Model: model, Instructions: openAIResponsesInstructions(req.Messages), Store: false}
+	out := openAIResponsesRequest{Model: model, Instructions: openAIResponsesInstructions(req.Messages), Store: req.UsePreviousResponseID}
+	if req.UsePreviousResponseID {
+		out.PreviousResponseID = strings.TrimSpace(req.PreviousResponseID)
+	}
 	for _, def := range req.Tools {
 		params := def.Parameters
 		if len(params) == 0 {
@@ -225,6 +230,19 @@ func buildOpenAIResponsesRequest(model string, req Request, names *wireToolNames
 		return openAIResponsesRequest{}, domain.E(domain.CodeInvalidArgument, "openai responses request has no input")
 	}
 	return out, nil
+}
+
+func previousResponseIDError(err error, enabled bool) error {
+	if !enabled || err == nil {
+		return err
+	}
+	var status *HTTPStatusError
+	message := strings.ToLower(err.Error())
+	if errors.As(err, &status) && status.StatusCode == http.StatusBadRequest &&
+		(strings.Contains(message, "previous_response_id") || strings.Contains(message, "previous response")) {
+		return NewHTTPStatusError(status.StatusCode, "openai-responses previous_response_id was rejected; disable UsePreviousResponseID and retry with manual continuation: "+status.Error())
+	}
+	return err
 }
 
 func openAIResponsesInstructions(messages []Message) string {

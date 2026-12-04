@@ -1,6 +1,9 @@
 package domain
 
-import "math"
+import (
+	"math"
+	"time"
+)
 
 // Budget is the hard limit ledger for one run. Nested work charges the
 // parent with ChargeNested so a child, script, or poll cannot spend past
@@ -9,7 +12,7 @@ import "math"
 // Call counts are charged before the work runs. Tokens and cost are only
 // known after a model call returns, so they are recorded with AddUsage and
 // enforced on the next model charge: a run can pass MaxTokens or MaxCostUSD
-// by at most one call. Zero for either maximum means no limit.
+// by at most one call. Zero for any maximum means no limit.
 type Budget struct {
 	MaxModelCalls   int `json:"max_model_calls"`
 	UsedModelCalls  int `json:"used_model_calls"`
@@ -24,6 +27,12 @@ type Budget struct {
 	// configuration carried by the budget; enforcement belongs to child
 	// scheduling rather than the call-count ledger.
 	MaxChildConcurrency int `json:"max_child_concurrency"`
+
+	// MaxDurationSec limits one run's total wall-clock lifetime from CreatedAt,
+	// including time spent WAITING and across resumes. Zero means unlimited.
+	// Enforcement happens before new model, tool, or child work; an in-flight
+	// call is allowed to return, but no new side effect starts after the limit.
+	MaxDurationSec int `json:"max_duration_sec"`
 
 	// MaxTokens limits input plus output tokens across every model call of
 	// the run. Cached input and cache creation tokens are part of the input.
@@ -63,6 +72,9 @@ type BudgetExtension struct {
 	ModelCalls int
 	Tokens     int64
 	CostUSD    float64
+	// DurationSec raises an existing finite duration limit. An unlimited
+	// duration stays unlimited, matching token and cost extensions.
+	DurationSec int
 }
 
 const (
@@ -102,7 +114,29 @@ func DefaultBudget() Budget {
 		MaxScriptCalls:      DefaultMaxScriptCalls,
 		MaxChildRuns:        DefaultMaxChildRuns,
 		MaxChildConcurrency: DefaultMaxChildConcurrency,
+		MaxDurationSec:      0,
 	}
+}
+
+// DurationErr reports whether the total wall-clock lifetime from createdAt has
+// reached MaxDurationSec. Waiting time counts, and resume never moves createdAt.
+// A zero limit is unlimited. The comparison uses whole seconds plus nanoseconds
+// so the exact boundary is exhausted without converting large limits to a
+// potentially overflowing time.Duration.
+func (b Budget) DurationErr(createdAt, now time.Time) error {
+	if b.MaxDurationSec <= 0 || createdAt.IsZero() || now.Before(createdAt) {
+		return nil
+	}
+	elapsedSeconds := now.Unix() - createdAt.Unix()
+	limitSeconds := int64(b.MaxDurationSec)
+	if elapsedSeconds != limitSeconds {
+		if elapsedSeconds < limitSeconds {
+			return nil
+		}
+	} else if now.Nanosecond() < createdAt.Nanosecond() {
+		return nil
+	}
+	return E(CodeBudget, "run duration budget exhausted").WithLimitKind(LimitDuration)
 }
 
 // Charge returns an updated budget or CodeBudget without mutating the receiver.
@@ -194,11 +228,11 @@ func (b Budget) AddUsage(u UsageCharge) Budget {
 
 // Extend raises the limits. A limit that is unlimited (zero) stays unlimited.
 func (b Budget) Extend(x BudgetExtension) (Budget, error) {
-	if x.ModelCalls < 0 || x.Tokens < 0 || x.CostUSD < 0 || math.IsNaN(x.CostUSD) || math.IsInf(x.CostUSD, 0) {
+	if x.ModelCalls < 0 || x.Tokens < 0 || x.CostUSD < 0 || x.DurationSec < 0 || math.IsNaN(x.CostUSD) || math.IsInf(x.CostUSD, 0) {
 		return b, E(CodeInvalidArgument, "budget extension must not be negative")
 	}
-	if x.ModelCalls == 0 && x.Tokens == 0 && x.CostUSD == 0 {
-		return b, E(CodeInvalidArgument, "budget extension must add model calls, tokens, or cost")
+	if x.ModelCalls == 0 && x.Tokens == 0 && x.CostUSD == 0 && x.DurationSec == 0 {
+		return b, E(CodeInvalidArgument, "budget extension must add model calls, tokens, cost, or duration")
 	}
 	b.MaxModelCalls += x.ModelCalls
 	if b.MaxTokens > 0 {
@@ -206,6 +240,9 @@ func (b Budget) Extend(x BudgetExtension) (Budget, error) {
 	}
 	if b.MaxCostUSD > 0 {
 		b.MaxCostUSD += x.CostUSD
+	}
+	if b.MaxDurationSec > 0 {
+		b.MaxDurationSec += x.DurationSec
 	}
 	return b, nil
 }

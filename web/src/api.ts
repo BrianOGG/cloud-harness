@@ -19,6 +19,8 @@ export interface Budget {
   max_child_runs: number;
   used_child_runs: number;
   max_child_concurrency?: number;
+  // Wall-clock run limit in seconds. Optional for older servers; 0 is unlimited.
+  max_duration_sec?: number;
   // Token and estimated-cost usage. A limit of 0 is unlimited.
   max_tokens?: number;
   used_input_tokens?: number;
@@ -38,6 +40,7 @@ export interface BudgetExtension {
   extra_model_calls?: number;
   extra_tokens?: number;
   extra_cost_usd?: number;
+  extra_duration_seconds?: number;
 }
 
 export interface PendingInvocation {
@@ -68,12 +71,13 @@ export interface RunView {
   status: 'RUNNING' | 'WAITING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | string;
   wait_reason?: 'USER' | 'APPROVAL' | 'CHILD' | 'BUDGET' | 'RECONCILIATION' | string;
   wait_kind?: string;
+  limit_kind?: string;
   question?: string;
   pending_invocation?: PendingInvocation;
   unknown_invocations?: PendingInvocation[];
   budget: Budget;
   final_answer?: string;
-  error?: { code?: string; message?: string };
+  error?: { code?: string; message?: string; limit_kind?: string };
   version: number;
   // Not sent by serve today. Shown instead of the locally saved text when present.
   message?: string;
@@ -720,7 +724,7 @@ export const api = {
   },
   getDoctor: (signal?: AbortSignal) => req<DoctorCheck[]>('/v1/doctor', { signal }),
   getRun: (runId: string) => req<RunView>(`/v1/runs/${encodeURIComponent(runId)}`),
-  respond: (runId: string, body: { decision?: string; answer?: string; extra_model_calls?: number }) =>
+  respond: (runId: string, body: { decision?: string; answer?: string; extra_model_calls?: number; extra_duration_seconds?: number }) =>
     req<RunView>(`/v1/runs/${encodeURIComponent(runId)}/responses?wait=0`, { method: 'POST', body: JSON.stringify(body) }),
   addBudget: (runId: string, extension: BudgetExtension) =>
     req<RunView>(`/v1/runs/${encodeURIComponent(runId)}/budget?wait=0`, {

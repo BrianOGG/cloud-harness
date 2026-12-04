@@ -8,7 +8,13 @@ type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Ref     string `json:"ref,omitempty"`
+	// LimitKind identifies the exhausted resource for budget errors. It is
+	// omitted by legacy errors; duration waits use the stable value "duration".
+	LimitKind string `json:"limit_kind,omitempty"`
 }
+
+// LimitDuration is the stable limit_kind for a run's wall-clock budget.
+const LimitDuration = "duration"
 
 func (e *Error) Error() string {
 	if e == nil {
@@ -32,6 +38,16 @@ func (e *Error) WithRef(ref string) *Error {
 	}
 	cp := *e
 	cp.Ref = ref
+	return &cp
+}
+
+// WithLimitKind returns a copy that names the exhausted budget resource.
+func (e *Error) WithLimitKind(kind string) *Error {
+	if e == nil {
+		return nil
+	}
+	cp := *e
+	cp.LimitKind = kind
 	return &cp
 }
 

@@ -112,9 +112,9 @@
 
 ### P2｜可靠性加固、安全治理与工程化
 
-#### P2-1（M1 已完成 / M8 待完成）：Loop Controller 运行时间上限与全参数配置化
+#### P2-1（M1 / M8，已完成）：Loop Controller 运行时间上限与全参数配置化
 - **对应架构**：§6.1、§6.2、§11
-- **当前状态**：M1 已完成调用次数、子任务并发与重复/无进展阈值的配置骨架；M8 待补 `MaxDurationSec` 与时长维度边界测试。
+- **当前状态**：调用次数、子任务并发、重复/无进展阈值与 `MaxDurationSec` 均已配置化；时长按 Run 总 wall-clock 计入等待时间，超时进入 `WAITING(BUDGET)` 并支持 `extra_duration_seconds` 原地续跑。
 - **目标实现**：
   - **M1**：将 `MaxModelCalls`、`MaxToolCalls`、`MaxScriptCalls`、`MaxChildRuns`、`MaxChildConcurrency`、`RepeatWarningThreshold`、`NoProgressLimit` 全部接入 `internal/config/` 支持配置覆盖，并保持默认值兼容；
   - **M8**：在 `domain.Budget` 增加 `MaxDurationSec`（单 Run 运行时长上限），超时进入可续跑状态或安全终止，并补齐时长维度的整体边界测试。
@@ -126,15 +126,18 @@
   - 在 M2/M3 基础脱敏函数之上，于 `trace.Persistent` 与 `indexDoc` 写入边界前接入统一脱敏管道（屏蔽 API Key / Bearer / Private Key / 常见凭证字段）；
   - 让 `Spec.DataClassification`（`public` / `internal` / `sensitive` / `secret`）真正参与外发策略校验、Trace 脱敏与分类保留周期（`retain`）。
 
-#### P2-3（M8）：多协议与外部工具幂等增强
+#### P2-3（M8，已完成）：多协议与外部工具幂等增强
 - **对应架构**：§7、§8.4
+- **已实现**：stdio/Streamable HTTP MCP 通过 `_meta["idempotency-key"]` 透传 Broker 可信幂等键，无键保持旧形状；OpenAI Responses 支持默认关闭的 `previous_response_id` 续接且拒绝时显式诊断；Gemini 明确保留 OpenAI 兼容层并记录原生能力边界。
 - **目标实现**：
   - 评估独立原生 Gemini REST/SSE Transport（或保持 OpenAI 兼容层并明示能力边界）；
   - 为 OpenAI Responses API 可选支持 `previous_response_id` 续接；
   - 为外部 MCP 工具约定可选幂等键透传（metadata / argument convention）。
 
-#### P2-4（M8）：跨平台隔离、真实评测基线与 macOS 分发
+#### P2-4（M8，已完成 / 平台边界明确）：跨平台隔离、真实评测基线与 macOS 分发
 - **对应架构**：§5.2、§11、[macos-desktop-plan.md](macos-desktop-plan.md)
+- **已实现**：真实模型配对评测脚本与 StepFun `step-5` 基线（两次 12/12，无任务回归）；脚本评测相对 M5/M6 基线 14/17 → 14/17，`has_regression=false`；Windows 交叉编译通过。
+- **平台边界**：macOS 按用户要求排除；Windows Job Objects 运行时验收需要 Windows 设备/runner，当前 Linux ARM64 环境无法执行。详见 [2026-12-05 评测基线](eval/2026-12-05-baseline.md)。
 - **目标实现**：
   - 定期运行真实模型 `eval suite --live`，基于真实任务数据校准 `Context Planner` 触发条件、`len/4` Token 估算系数、默认预算和无进展阈值；
   - 完善 macOS 桌面端 M2/M3（Keychain 凭据托管、Developer ID 签名、Apple 公证与 DMG 分发）；

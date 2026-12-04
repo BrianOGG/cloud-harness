@@ -178,11 +178,14 @@ func (c BrowserConfig) EnabledValue() bool { return c.Enabled == nil || *c.Enabl
 // existing default. Negative values are invalid; the two progress thresholds
 // also have minima because they must describe a meaningful observation window.
 type RuntimeLimits struct {
-	MaxModelCalls          int `json:"max_model_calls,omitempty"`
-	MaxToolCalls           int `json:"max_tool_calls,omitempty"`
-	MaxScriptCalls         int `json:"max_script_calls,omitempty"`
-	MaxChildRuns           int `json:"max_child_runs,omitempty"`
-	MaxChildConcurrency    int `json:"max_child_concurrency,omitempty"`
+	MaxModelCalls       int `json:"max_model_calls,omitempty"`
+	MaxToolCalls        int `json:"max_tool_calls,omitempty"`
+	MaxScriptCalls      int `json:"max_script_calls,omitempty"`
+	MaxChildRuns        int `json:"max_child_runs,omitempty"`
+	MaxChildConcurrency int `json:"max_child_concurrency,omitempty"`
+	// MaxDurationSec caps a run's total wall-clock lifetime from CreatedAt,
+	// including WAITING time. Zero keeps duration unlimited.
+	MaxDurationSec         int `json:"max_duration_sec,omitempty"`
 	RepeatWarningThreshold int `json:"repeat_warning_threshold,omitempty"`
 	NoProgressLimit        int `json:"no_progress_limit,omitempty"`
 }
@@ -206,6 +209,7 @@ func (l RuntimeLimits) Validate() error {
 		{"max_script_calls", l.MaxScriptCalls},
 		{"max_child_runs", l.MaxChildRuns},
 		{"max_child_concurrency", l.MaxChildConcurrency},
+		{"max_duration_sec", l.MaxDurationSec},
 		{"repeat_warning_threshold", l.RepeatWarningThreshold},
 		{"no_progress_limit", l.NoProgressLimit},
 	} {

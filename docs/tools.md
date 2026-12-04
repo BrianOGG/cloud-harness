@@ -153,6 +153,14 @@ rediscovers the tools. The client supports MCP tool
 requests over POST and server session termination over DELETE. It does not
 subscribe to a standalone GET notification stream or the legacy SSE transport.
 
+When the model supplies an `idempotency_key`, the Broker binds that trusted key
+to the executor context and both stdio and Streamable HTTP `tools/call` requests
+forward it as `params._meta["idempotency-key"]`. The key is never mixed into
+model-controlled tool arguments. Requests without a key keep the legacy shape.
+An `UNKNOWN` outcome is not replayed automatically; a server that does not
+support the metadata key must reject or require approval rather than silently
+retrying without it.
+
 For up to 32 MCP tools in a run's filtered catalog, the provider sees the
 individual schemas immediately. Above that threshold it sees
 `search_mcp_tools` when the run permits that tool. Search by name or

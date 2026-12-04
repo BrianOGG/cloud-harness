@@ -138,7 +138,7 @@ const usage = `Cloud Harness M5
   cloud-harness runs inspect RUN_ID
   cloud-harness runs cancel RUN_ID
   cloud-harness runs recover [RUN_ID | --all-expired] [--db path] [--workspace dir]
-  cloud-harness runs resume --decision approve|deny|child_done|reconcile_success|reconcile_fail [--answer TEXT] [--extra-model-calls N] [--extra-tokens N] [--extra-cost-usd USD] RUN_ID
+  cloud-harness runs resume --decision approve|deny|child_done|reconcile_success|reconcile_fail [--answer TEXT] [--extra-model-calls N] [--extra-tokens N] [--extra-cost-usd USD] [--extra-seconds N] RUN_ID
   cloud-harness trace RUN_ID
   cloud-harness retain [--days N] [--sensitive-retention-days N] [--secret-retention-days N] [--prune-runs-days N] [--dry-run] [--db path]
   cloud-harness rewind RUN_ID --to SNAPSHOT_ID [--all|--code-only|--chat-only] [--yes] [--db path] [--workspace dir]
@@ -908,6 +908,7 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 	extra := fs.Int("extra-model-calls", 0, "model calls to add when resuming a budget wait")
 	extraTokens := fs.Int64("extra-tokens", 0, "tokens to add to a run token limit when resuming a budget wait")
 	extraCost := fs.Float64("extra-cost-usd", 0, "USD to add to a run cost limit when resuming a budget wait")
+	extraSeconds := fs.Int("extra-seconds", 0, "seconds to add to a run wall-clock duration limit when resuming a budget wait")
 	allExpired := fs.Bool("all-expired", false, "recover all lease-expired running runs")
 	var leadingID string
 	parseArgs := args[1:]
@@ -993,7 +994,7 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 			}
 			return writeJSON(stdout, run)
 		default:
-			run, err := mgr.Resume(ctx, id, agent.ResumeInput{Decision: *decision, Answer: *answer, ExtraModelCalls: *extra, ExtraTokens: *extraTokens, ExtraCostUSD: *extraCost})
+			run, err := mgr.Resume(ctx, id, agent.ResumeInput{Decision: *decision, Answer: *answer, ExtraModelCalls: *extra, ExtraTokens: *extraTokens, ExtraCostUSD: *extraCost, ExtraDurationSec: *extraSeconds})
 			if err != nil {
 				_, _ = fmt.Fprintln(stderr, err)
 				_ = writeJSON(stdout, run)

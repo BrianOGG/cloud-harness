@@ -546,10 +546,7 @@ func (s *StdioMCP) executeTool(ctx context.Context, origName string, args json.R
 		return nil, asDomain(err)
 	}
 
-	callParams := map[string]any{
-		"name":      origName,
-		"arguments": arguments,
-	}
+	callParams := MCPToolCallParams(cctx, origName, arguments)
 
 	respRaw, meta, err := s.callDetailed(cctx, conn, "tools/call", callParams)
 	if err != nil {

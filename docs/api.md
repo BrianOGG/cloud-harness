@@ -398,9 +398,13 @@ Any other value of `wait` returns HTTP 400 and creates no run.
 `POST /v1/runs/{id}/responses`, `/answer`, and `/budget` resume a waiting run
 and take the same `wait` parameter with the same default. They return HTTP 200.
 
-`/budget` takes `extra_model_calls`, `extra_tokens`, and `extra_cost_usd`, at
-least one of them positive; `/responses` accepts the same three fields. See
-[run token and cost limits](config.md#run-token-and-cost-limits).
+`/budget` takes `extra_model_calls`, `extra_tokens`, `extra_cost_usd`, and
+`extra_duration_seconds`, at least one of them positive; `/responses` accepts the
+same fields. Duration waits keep `wait_reason: "BUDGET"` and set
+`wait_kind: "duration"` / `limit_kind: "duration"`. The run view's budget includes
+`max_duration_sec`; extending duration raises the finite limit without resetting
+usage. See [run token and cost limits](config.md#run-token-and-cost-limits) and
+[runtime limits](config.md#runtime-limits).
 
 ### Child-run waits
 
@@ -1835,6 +1839,24 @@ thinking parameter causes one retry without it, caches unsupported status
 for that provider/model in this process, and records
 `provider.reasoning_unsupported` with only protocol and model. The model
 menu reads the same runtime capability cache. No raw error body is traced.
+
+### Provider continuation boundaries
+
+The OpenAI Responses adapter supports opt-in server-side chaining through
+`Request.PreviousResponseID` / `Request.UsePreviousResponseID`. It is disabled
+by default. When enabled, the request sends `store: true` and the previous
+response id, and `Messages` must contain only incremental input. If the service
+rejects the id, the adapter returns an explicit diagnostic instead of silently
+falling back to a request that may have lost context. Opaque continuation replay
+is unchanged.
+
+Gemini continues to use the official OpenAI compatibility endpoint. The current
+adapter supports text, images, function calling, SSE, usage, and thinking-budget
+negotiation, but does not guarantee native `thought_signature` replay,
+`cachedContent`, `safetySettings`, grounding/code execution, or the complete
+native `usageMetadata` field set. A native REST/SSE transport should be added
+only if one of those capabilities becomes required; the compatibility endpoint
+remains the default.
 
 ### Public models.dev metadata
 

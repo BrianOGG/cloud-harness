@@ -9,6 +9,32 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
+func TestLegacyBudgetJSONWithoutDurationRemainsUnlimited(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t)
+	now := time.Now().UTC()
+	if err := db.CreateSession(ctx, storage.Session{ID: "ses", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateRun(ctx, storage.Run{ID: "legacy", SessionID: "ses", Status: domain.RunRunning, Budget: domain.DefaultBudget(), Version: 1, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"max_model_calls":4,"used_model_calls":1,"max_tool_calls":8,"max_tokens":100,"used_input_tokens":10}`
+	if _, err := db.sql.ExecContext(ctx, `UPDATE runs SET budget_json=? WHERE id='legacy'`, legacy); err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.GetRun(ctx, "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Budget.MaxDurationSec != 0 || run.Budget.UsedModelCalls != 1 || run.Budget.MaxTokens != 100 {
+		t.Fatalf("legacy budget = %+v", run.Budget)
+	}
+	if err := run.Budget.DurationErr(now.Add(-time.Hour), now); err != nil {
+		t.Fatalf("legacy run acquired a duration limit: %v", err)
+	}
+}
+
 func TestChargeUsageCountsChildUsageOnTheParent(t *testing.T) {
 	ctx := context.Background()
 	db := openTest(t)

@@ -6,8 +6,13 @@ const secondaryLabels = new Set(['脚本调用', '子任务']);
 
 export function RunBudget({ budget }: { budget: Budget }) {
   const visible = getBudgetCounters(budget).filter(({ label, used }) => !secondaryLabels.has(label) || used > 0);
+  const maxDuration = budget.max_duration_sec ?? 0;
   return (
     <div className="budget-grid" aria-label="运行预算">
+      {maxDuration > 0 && <div className="budget-stat" key="运行时长" title="运行时长上限；0 表示不限">
+        <div className="budget-stat-top"><span className="budget-icon"><Icon name="activity" /></span><span>运行时长</span></div>
+        <div className="budget-value"><strong>{maxDuration.toLocaleString('en-US')}</strong><span> 秒</span></div>
+      </div>}
       {visible.map(({ label, used, max, icon, usedText, maxText, details, title }) => {
         const ratio = max > 0 ? Math.min(100, Math.round((used / max) * 100)) : 0;
         return (

@@ -447,6 +447,7 @@ limits. Every omitted or zero field keeps the existing default.
     "max_script_calls": 50,
     "max_child_runs": 4,
     "max_child_concurrency": 4,
+    "max_duration_sec": 0,
     "repeat_warning_threshold": 3,
     "no_progress_limit": 4
   }
@@ -456,8 +457,14 @@ limits. Every omitted or zero field keeps the existing default.
 Negative values are invalid. `repeat_warning_threshold` must be at least 2
 when set; `no_progress_limit` must be at least 4 because the alternating
 `A→B→A→B` detector needs four observations. `max_child_concurrency` is carried
-in the run budget and inherited by child runs; scheduling enforcement is added
-with the Sub-Agent concurrency milestone.
+in the run budget, inherited by child runs, and enforced by the delegate scheduler.
+
+`max_duration_sec` caps a run's total wall-clock lifetime from `CreatedAt`,
+including time spent waiting and across resumes; `0` means unlimited. The limit
+is checked before new model, tool, or child work. When it expires, the run enters
+`WAITING(BUDGET)` with `wait_kind` / `limit_kind` set to `duration`. Resume with
+`extra_duration_seconds` to raise the existing finite limit without resetting
+usage or moving `CreatedAt`.
 
 Web model-role selections are stored separately in `model-roles.json` under the
 same user configuration directory. They override only the bound roles and leave

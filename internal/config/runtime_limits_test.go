@@ -20,7 +20,7 @@ func TestRuntimeLimitsDefaultsRemainZero(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "harness.json")
-	body := `{"runtime_limits":{"max_model_calls":0,"max_tool_calls":0,"max_script_calls":0,"max_child_runs":0,"max_child_concurrency":0,"repeat_warning_threshold":0,"no_progress_limit":0}}`
+	body := `{"runtime_limits":{"max_model_calls":0,"max_tool_calls":0,"max_script_calls":0,"max_child_runs":0,"max_child_concurrency":0,"max_duration_sec":0,"repeat_warning_threshold":0,"no_progress_limit":0}}`
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +42,7 @@ func TestRuntimeLimitsFromFile(t *testing.T) {
 			"max_script_calls": 5,
 			"max_child_runs": 6,
 			"max_child_concurrency": 2,
+			"max_duration_sec": 90,
 			"repeat_warning_threshold": 4,
 			"no_progress_limit": 7
 		}
@@ -59,6 +60,7 @@ func TestRuntimeLimitsFromFile(t *testing.T) {
 		MaxScriptCalls:         5,
 		MaxChildRuns:           6,
 		MaxChildConcurrency:    2,
+		MaxDurationSec:         90,
 		RepeatWarningThreshold: 4,
 		NoProgressLimit:        7,
 	}
@@ -74,6 +76,7 @@ func TestRuntimeLimitsRejectNegativeValues(t *testing.T) {
 		"max_script_calls",
 		"max_child_runs",
 		"max_child_concurrency",
+		"max_duration_sec",
 		"repeat_warning_threshold",
 		"no_progress_limit",
 	} {

@@ -153,7 +153,7 @@ func (s *remoteMCP) execute(ctx context.Context, name string, args json.RawMessa
 	if len(args) == 0 || string(args) == "null" {
 		args = json.RawMessage(`{}`)
 	}
-	raw, err := s.post(ctx, "tools/call", map[string]any{"name": name, "arguments": args}, false)
+	raw, err := s.post(ctx, "tools/call", tools.MCPToolCallParams(ctx, name, args), false)
 	if err != nil {
 		return nil, err
 	}

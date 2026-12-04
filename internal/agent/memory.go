@@ -538,6 +538,9 @@ func parseSummaryJSON(text, turnID string) (string, string, []contextpkg.Delta, 
 }
 
 func (m *Manager) injectPlan(ctx context.Context, run storage.Run, messages []provider.Message, userText string) []provider.Message {
+	if err := m.requireRunDuration(ctx, run.ID); err != nil {
+		return messages
+	}
 	if err := m.Store.Charge(ctx, run.ID, domain.ChargeModel, 1); err != nil {
 		return messages
 	}
@@ -569,7 +572,7 @@ func (m *Manager) injectPlan(ctx context.Context, run storage.Run, messages []pr
 		}
 	}
 	started := time.Now()
-	resp, err := m.Provider.Complete(ctx, provider.Request{Messages: []provider.Message{
+	resp, err := m.completeRunModel(ctx, run.ID, m.Provider, provider.Request{Messages: []provider.Message{
 		{Role: "system", Content: "You are the context planner. Return JSON {\"resources\":[{\"id\":\"...\",\"precision\":\"summary|excerpt|verbatim\"}]} and nothing else."},
 		{Role: "user", Content: contextpkg.FormatPlannerPrompt(userText, catalog)},
 	}})

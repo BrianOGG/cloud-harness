@@ -4,8 +4,8 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
 import { Skeleton } from './components/ui/skeleton';
 import { useToast } from './components/ui/toastContext';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DragEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { DragEvent, FormEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 import { ApiError, api } from './api';
 import type { Budget, BudgetExtension, CompactionJob, GoalRunLink, HarnessEvent, ModelOption, ReasoningEffort, RunView, TraceView } from './api';
 import { ApprovalModeMenu } from './ApprovalMode';
@@ -488,6 +488,55 @@ function ReconciliationCard({ run, acting, actions }: { run: RunView; acting: bo
   </div>;
 }
 
+function durationInputError(value: string): string {
+  const seconds = Number(value);
+  return value.trim() && Number.isSafeInteger(seconds) && seconds > 0 ? '' : '请输入大于 0 的整数秒数';
+}
+
+function DurationBudgetForm({ run, acting, actions }: { run: RunView; acting: boolean; actions: TurnActions }) {
+  const [seconds, setSeconds] = useState('');
+  const [error, setError] = useState('');
+  const inputId = useId();
+  const errorId = `${inputId}-error`;
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (acting) return;
+    const nextError = durationInputError(seconds);
+    setError(nextError);
+    if (nextError) return;
+    actions.addBudget(run.id, { extra_duration_seconds: Number(seconds) });
+  };
+  return (
+    <form className="space-y-2" onSubmit={submit} noValidate>
+      <label htmlFor={inputId} className="block text-xs font-medium text-secondary-foreground">增加运行时长（秒）</label>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          id={inputId}
+          name="extra_duration_seconds"
+          type="number"
+          inputMode="numeric"
+          min={1}
+          step={1}
+          required
+          value={seconds}
+          disabled={acting}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? errorId : undefined}
+          className="h-9 min-w-32 flex-1 rounded-md border border-border bg-background px-3 text-sm text-foreground focus-visible:border-ring"
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            setSeconds(value);
+            if (error) setError(durationInputError(value));
+          }}
+          onBlur={() => setError(durationInputError(seconds))}
+        />
+        <Button type="submit" variant="primary" disabled={acting}>{acting ? '提交中…' : '增加运行时长并继续'}</Button>
+      </div>
+      {error && <p id={errorId} role="alert" className="text-xs text-destructive">{error}</p>}
+    </form>
+  );
+}
+
 function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunView; acting: boolean; actions: TurnActions; questionVisible?: boolean }) {
   const pending = run.pending_invocation;
   if (run.wait_reason === 'APPROVAL') {
@@ -521,6 +570,16 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
     );
   }
   if (run.wait_reason === 'BUDGET') {
+    if (run.wait_kind === 'duration' || run.limit_kind === 'duration') {
+      const maxDuration = run.budget.max_duration_sec ?? 0;
+      return (
+        <div className="wait-card" role="group" aria-label="等待补充运行时长">
+          <div className="wait-head"><Badge variant="warn"><Icon name="alert" size={14} />运行时长已达上限</Badge></div>
+          <p className="wait-text">运行已暂停，进度不会丢失。{maxDuration > 0 ? `当前上限为 ${maxDuration.toLocaleString('en-US')} 秒。` : ''}补充运行时长后继续。</p>
+          <DurationBudgetForm run={run} acting={acting} actions={actions} />
+        </div>
+      );
+    }
     const { title, label, extension } = budgetExtension(run.budget);
     return (
       <div className="wait-card" role="group" aria-label="等待补充预算">

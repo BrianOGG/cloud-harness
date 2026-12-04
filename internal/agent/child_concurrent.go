@@ -15,6 +15,9 @@ import (
 // approval-gated, malformed, or otherwise ineligible batch. Only a batch made
 // exclusively of independent, auto-authorized delegate_task calls may fan out.
 func (m *Manager) driveDelegates(ctx context.Context, run storage.Run, batch *domain.Batch, st *loopState) error {
+	if err := m.requireRunDuration(ctx, run.ID); err != nil {
+		return err
+	}
 	if !m.concurrentDelegatesEligible(ctx, run, batch, st) {
 		return m.driveBatch(ctx, run, batch, st)
 	}
@@ -94,8 +97,13 @@ func (m *Manager) driveConcurrentDelegates(ctx context.Context, run storage.Run,
 
 	waiting, unknown, fatal := false, false, false
 	var fatalErr error
+	var durationErr error
 	for index, inv := range batch.Invocations {
 		err := workerErrs[index]
+		if isDurationBudgetErr(err) {
+			durationErr = errors.Join(durationErr, err)
+			continue
+		}
 		if errors.Is(err, domain.ErrChildWaiting) {
 			waiting = true
 			continue
@@ -108,6 +116,15 @@ func (m *Manager) driveConcurrentDelegates(ctx context.Context, run storage.Run,
 			fatal = true
 			fatalErr = errors.Join(fatalErr, err)
 		}
+	}
+	if durationErr != nil {
+		// The concurrent scheduler parks the parent in WAITING(CHILD) before
+		// workers start. Return it to RUNNING so the duration boundary can
+		// atomically replace that wait with WAITING(BUDGET).
+		if err := m.resumeInlineParent(ctx, parent.ID); err != nil {
+			return errors.Join(durationErr, err)
+		}
+		return durationErr
 	}
 	if fatal {
 		return fatalErr
@@ -141,6 +158,9 @@ func (m *Manager) executeConcurrentDelegate(ctx context.Context, parent storage.
 		}
 	}()
 	inv := batch.Invocations[index]
+	if err := m.requireRunDuration(ctx, parent.ID); err != nil {
+		return err
+	}
 	local := cloneDelegateLoopState(st)
 	running := inv
 	running.Status = domain.InvRunning

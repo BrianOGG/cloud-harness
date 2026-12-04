@@ -37,11 +37,12 @@ func TestManagerBudgetAppliesRuntimeLimitOverrides(t *testing.T) {
 			MaxScriptCalls:      5,
 			MaxChildRuns:        6,
 			MaxChildConcurrency: 2,
+			MaxDurationSec:      90,
 		},
 	}
 	got := m.budget()
 	if got.MaxModelCalls != 12 || got.MaxToolCalls != 34 || got.MaxScriptCalls != 5 ||
-		got.MaxChildRuns != 6 || got.MaxChildConcurrency != 2 {
+		got.MaxChildRuns != 6 || got.MaxChildConcurrency != 2 || got.MaxDurationSec != 90 {
 		t.Fatalf("budget overrides = %+v", got)
 	}
 	if got.MaxTokens != 5000 || got.MaxCostUSD != 1.5 {
@@ -52,7 +53,7 @@ func TestManagerBudgetAppliesRuntimeLimitOverrides(t *testing.T) {
 	got = m.budget()
 	if got.MaxModelCalls != 7 || got.MaxToolCalls != domain.DefaultMaxToolCalls ||
 		got.MaxScriptCalls != domain.DefaultMaxScriptCalls || got.MaxChildRuns != domain.DefaultMaxChildRuns ||
-		got.MaxChildConcurrency != domain.DefaultMaxChildConcurrency {
+		got.MaxChildConcurrency != domain.DefaultMaxChildConcurrency || got.MaxDurationSec != 0 {
 		t.Fatalf("zero overrides did not keep defaults = %+v", got)
 	}
 }
@@ -110,7 +111,8 @@ func TestFingerprintInTailUsesConfiguredWindow(t *testing.T) {
 func TestNestedBudgetCarriesChildConcurrency(t *testing.T) {
 	parent := domain.DefaultBudget()
 	parent.MaxChildConcurrency = 2
-	if got := nestedBudget(parent, 0, 0); got.MaxChildConcurrency != 2 {
+	parent.MaxDurationSec = 90
+	if got := nestedBudget(parent, 0, 0); got.MaxChildConcurrency != 2 || got.MaxDurationSec != 90 {
 		t.Fatalf("child budget = %+v", got)
 	}
 }

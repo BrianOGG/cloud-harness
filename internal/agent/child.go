@@ -244,6 +244,9 @@ func (m *Manager) parseDelegate(args json.RawMessage) (delegateRequest, error) {
 }
 
 func (m *Manager) startDelegateChild(ctx context.Context, req delegateRequest, parent storage.Run, parentInvocationID string) (storage.Run, *Manager, context.Context, context.CancelFunc, error) {
+	if err := m.requireRunDuration(ctx, parent.ID); err != nil {
+		return storage.Run{}, nil, nil, nil, err
+	}
 	// A child spends the parent's tokens and cost, so a parent that has none
 	// left cannot start one. Charge is a transactional parent-ledger reservation.
 	if err := parent.Budget.SpendErr(); err != nil {
@@ -1201,6 +1204,7 @@ func nestedBudget(parent domain.Budget, maxModel, maxTool int) domain.Budget {
 		MaxScriptCalls:      remain(parent.MaxScriptCalls, parent.UsedScriptCalls),
 		MaxChildRuns:        0,
 		MaxChildConcurrency: parent.MaxChildConcurrency,
+		MaxDurationSec:      parent.MaxDurationSec,
 	}
 	// The child gets what the parent has left. Zero means unlimited, so a
 	// limited parent never hands down zero.

@@ -73,6 +73,12 @@ type Request struct {
 	Tools                []ToolDefinition
 	ContinuationProvider string
 	Continuation         []domain.ResponseItem
+	// UsePreviousResponseID opts into OpenAI Responses server-side chaining.
+	// It is false by default. When true, the provider stores the response even
+	// before an ID exists. Once PreviousResponseID is set, Messages must contain
+	// only the new input to append; disable this option to use manual replay.
+	PreviousResponseID    string
+	UsePreviousResponseID bool
 	// OnDelta, when non-nil, receives text deltas incrementally as they arrive.
 	OnDelta func(string) `json:"-"`
 

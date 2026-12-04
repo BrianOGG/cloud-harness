@@ -221,6 +221,9 @@ type ResumeInput struct {
 	// it waits for budget. They have no effect on a run without that limit.
 	ExtraTokens  int64
 	ExtraCostUSD float64
+	// ExtraDurationSec raises a finite run wall-clock limit when it waits for
+	// budget. CreatedAt and all used counters are preserved across resume.
+	ExtraDurationSec int
 }
 
 // Resume continues the same waiting run after a lease is acquired.
@@ -329,13 +332,19 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 	m.ensureTools()
 	switch run.WaitReason {
 	case domain.WaitBudget:
-		extension := domain.BudgetExtension{ModelCalls: in.ExtraModelCalls, Tokens: in.ExtraTokens, CostUSD: in.ExtraCostUSD}
+		extension := domain.BudgetExtension{ModelCalls: in.ExtraModelCalls, Tokens: in.ExtraTokens, CostUSD: in.ExtraCostUSD, DurationSec: in.ExtraDurationSec}
 		// Check the whole extension first so a refused resume changes nothing.
 		extended, err := run.Budget.Extend(extension)
 		if err != nil {
 			return run, domain.E(domain.CodeBudget, "budget was not extended").WithRef(run.ID)
 		}
-		if _, err := extended.Charge(domain.ChargeModel, 1); err != nil {
+		if run.Error != nil && isDurationBudgetErr(run.Error) {
+			// A duration-only extension is valid. It must move the absolute
+			// deadline into the future; elapsed time is never reset or refunded.
+			if err := extended.DurationErr(run.CreatedAt, now); err != nil {
+				return run, domain.E(domain.CodeBudget, "budget was not extended enough: "+asDomain(err).Message).WithRef(run.ID)
+			}
+		} else if _, err := extended.Charge(domain.ChargeModel, 1); err != nil {
 			return run, domain.E(domain.CodeBudget, "budget was not extended enough: "+asDomain(err).Message).WithRef(run.ID)
 		}
 		if _, err := m.Store.ExtendBudget(ctx, run.ID, extension); err != nil {
@@ -428,6 +437,7 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 	ctx = withActiveManager(ctx, m)
 	ctx = context.WithValue(ctx, sessionKey, running.SessionID)
 	ctx = context.WithValue(ctx, runKey, running.ID)
+	ctx = m.withRunDurationGuard(ctx, running.ID)
 	switch run.WaitReason {
 	case domain.WaitApproval:
 		return m.resumeApproval(ctx, running, lease.LeaseVersion, snap, st, in.Decision)
@@ -502,6 +512,9 @@ func (m *Manager) resumeChildWait(ctx context.Context, run storage.Run, leaseVer
 	stopHeartbeat := m.startLeaseHeartbeat(ctx, run.ID, leaseVersion)
 	driveErr := m.driveBatch(m.withOracle(ctx, run.ID, leaseVersion, nil), run, &batch, st)
 	stopHeartbeat()
+	if isDurationBudgetErr(driveErr) {
+		return m.waitForDurationBudget(ctx, run, driveErr, snap.Messages, nil, "", st)
+	}
 	if driveErr != nil && !errors.Is(driveErr, domain.ErrUnknownOutcome) && !errors.Is(driveErr, domain.ErrChildWaiting) {
 		return storage.Run{}, driveErr
 	}
@@ -513,6 +526,9 @@ func (m *Manager) resumeChildWait(ctx context.Context, run storage.Run, leaseVer
 	}
 	if err := m.batchEvent(ctx, run.ID, batch); err != nil {
 		return storage.Run{}, err
+	}
+	if durationErr := batchDurationBudgetError(batch); durationErr != nil {
+		return m.waitForDurationBudget(ctx, run, durationErr, snap.Messages, nil, "", st)
 	}
 	if errors.Is(driveErr, domain.ErrChildWaiting) {
 		return m.waitForChildCheckpoint(ctx, run, snap.Messages, snap.Continuation, snap.ContProvider, st)
@@ -640,6 +656,9 @@ func (m *Manager) resumeApproval(ctx context.Context, run storage.Run, leaseVers
 			stopHookHeartbeat := m.startLeaseHeartbeat(ctx, run.ID, leaseVersion)
 			driveErr := m.driveBatch(m.withOracle(ctx, run.ID, leaseVersion, nil), run, &batch, st)
 			stopHookHeartbeat()
+			if isDurationBudgetErr(driveErr) {
+				return m.waitForDurationBudget(ctx, run, driveErr, snap.Messages, nil, "", st)
+			}
 			if err := driveErr; err != nil && !errors.Is(err, domain.ErrUnknownOutcome) {
 				return storage.Run{}, err
 			}
@@ -653,6 +672,9 @@ func (m *Manager) resumeApproval(ctx context.Context, run storage.Run, leaseVers
 	}
 	if err := m.batchEvent(ctx, run.ID, batch); err != nil {
 		return storage.Run{}, err
+	}
+	if durationErr := batchDurationBudgetError(batch); durationErr != nil {
+		return m.waitForDurationBudget(ctx, run, durationErr, snap.Messages, nil, "", st)
 	}
 	messages := append([]provider.Message(nil), snap.Messages...)
 	messages = append(messages, assistantFromContinuation(batch, snap.Continuation, snap.ContProvider))

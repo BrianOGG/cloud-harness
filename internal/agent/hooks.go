@@ -172,6 +172,9 @@ func (m *Manager) preToolHooks(ctx context.Context, run storage.Run, st *loopSta
 // The policy/permission gate runs first. Approval resumes enter exec directly,
 // so they perform the same pre hook there before persisting a dispatch.
 func (m *Manager) driveHooked(ctx context.Context, run storage.Run, batch *domain.Batch, st *loopState) error {
+	if err := m.requireRunDuration(ctx, run.ID); err != nil {
+		return err
+	}
 	gate, execute := m.gate(ctx, run, st), m.execute(ctx, run, st)
 	err := domain.Drive(batch, func(inv domain.Invocation) domain.GateDecision {
 		decision := gate(inv)
@@ -247,6 +250,9 @@ func appendHookDiagnostic(data json.RawMessage, diagnostic string) json.RawMessa
 }
 
 func (m *Manager) invokeNestedHooked(ctx context.Context, request tools.Request) (tools.Result, error) {
+	if err := m.requireRunDuration(ctx, request.RunID); err != nil {
+		return tools.Result{Error: asDomain(err)}, nil
+	}
 	p, ok := ctx.Value(policyContextKey{}).(policyContext)
 	if ok && p.st != nil {
 		if request.DataClassification == "" {
