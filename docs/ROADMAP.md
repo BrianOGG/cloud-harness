@@ -1,6 +1,6 @@
 # Cloud Harness 架构落地对照与演进规划（ROADMAP）
 
-> **最后更新**：2026-12-04
+> **最后更新**：2026-12-05
 > **对照基线**：[总体架构设计 v1.1](architecture.md)
 > **用途**：记录各架构章节的真实落地状态、已超出原设计的增量能力，以及尚未开发到位的缺口与分阶段演进计划，作为后续开发与验收的统一清单。
 
@@ -51,16 +51,17 @@
 
 ### P0｜通用自进化 Agent 的记忆与整理闭环
 
-#### P0-1：生产级异步 `Summarizer` 与多轮自动压缩 `/compact`
+#### P0-1（M2）：生产级异步 `Summarizer` 与多轮自动压缩 `/compact`
 - **对应架构**：§3.3、§3.4
 - **现状问题**：`cmd/cloud-harness/main.go` 未装配 `Summarizer`，导致 `summary_jobs` 默认走本地字符串截断；`CompactSession` 仅在 CLI 可手动运行。
 - **目标实现**：
   1. 在 `serve` / `chat` 启动时按配置自动装配轻量模型 `Summarizer`（优先走 `RoleFast`，未配置则回退当前模型且跳过 Mock）。
   2. 将 `runModelSummary` 改为后台非阻塞协程执行（受 `WaitGroup` 管理并在 `Shutdown` 时收口），失败保留 `summary_jobs` 重试语义。
   3. 暴露 `POST /v1/sessions/{id}/compact` HTTP 接口并在 Web 对话页提供手动压缩入口；支持当未压缩轮次或上下文估算超过阈值时自动触发 `CompactSession`。
-- **涉及模块**：`cmd/cloud-harness/main.go`、`internal/agent/loop.go`、`internal/agent/memory.go`、`internal/transport/server.go`、`web/src/App.tsx`
+  4. 将 `memory_reflect.go` 中的 `containsPotentialSecret` 抽取为公共基础脱敏函数，先覆盖摘要任务、`turn_summaries`、`history_docs` 与相关事件写入；完整 Trace 管道、DataClassification 外发策略与分级保留周期留到 M4 收口。
+- **涉及模块**：`cmd/cloud-harness/main.go`、`internal/agent/loop.go`、`internal/agent/memory.go`、`internal/agent/memory_reflect.go`、`internal/transport/server.go`、`web/src/App.tsx`
 
-#### P0-2：L3 长期记忆全量整理器（Consolidator）与按需召回
+#### P0-2（M3）：L3 长期记忆全量整理器（Consolidator）与按需召回
 - **对应架构**：§3.2、§3.3（向通用自主学习 Agent 演进的 Phase 2）
 - **现状问题**：单轮异步反思仅看前 30 条记忆，长期积累后会出现语义重复、跨项目共性未提炼、超过 16/12 条注入上限的记忆被截断丢失；反思任务无持久化队列。
 - **目标实现**：
@@ -71,9 +72,10 @@
      - 长期零命中/过时记忆软归档（可恢复）。
   3. 为 `project_memories` 建 SQLite FTS5 索引（并预留可选 Embedding 混合检索接口）：置顶约束常驻注入，其余长尾记忆按当前用户输入动态召回 Top-K。
   4. 为 `SearchHistoryByScope` 补齐 `metadata_json` 过滤能力（按 `kind` / 时间窗筛选）。
+  5. 复用 M2 的公共基础脱敏函数，覆盖记忆反思、整理预览/应用、`history_docs` 与相关事件写入；M4 再扩展为统一脱敏管道与完整分类策略。
 - **涉及模块**：`migrations/032_*.sql`、`internal/storage/sqlite/`、`internal/agent/memory_reflect.go`、`internal/transport/project_memory.go`、`web/src/ProjectMemory.tsx`
 
-#### P0-3：Web 端「模型角色路由」配置界面
+#### P0-3（M1）：Web 端「模型角色路由」配置界面
 - **对应架构**：§3.1、§3.2、§3.3
 - **现状问题**：`model_profiles` / `model_roles`（`planner` / `executor` / `fast` + `fallback_model`）仅支持改 JSON/环境变量，Web 设置页无法直接指定哪个快速模型负责摘要、反思、压缩与规划。
 - **目标实现**：在「设置 → 模型服务」增加角色路由配置区，支持直接绑定已有模型作为默认执行器、快速整理模型（`fast`）与上下文规划器（`planner`）及失败备用模型。
@@ -83,7 +85,7 @@
 
 ### P1｜核心编排与通用 Agent 执行力补齐
 
-#### P1-1：子任务（Sub-Agent）暂停审批/提问与受控并发
+#### P1-1（M5）：子任务（Sub-Agent）暂停审批/提问与受控并发
 - **对应架构**：§4.3、§5.3、§11
 - **现状问题**：子 Run 进入 `WAITING(APPROVAL/USER/BUDGET)` 时在 `internal/agent/child.go` 被直接判为 `FAILED`；且单轮多次 `delegate_task` 只能顺序阻塞执行。
 - **目标实现**：
@@ -91,13 +93,13 @@
   2. 支持同一批多个只读/独立 `delegate_task` 受控并发执行，并发数上限可配置（默认 2~4），严格遵守父 Run 总预算原子扣减。
 - **涉及模块**：`internal/agent/child.go`、`internal/agent/resume.go`、`internal/agent/loop.go`、`internal/transport/approvals.go`
 
-#### P1-2：通用 Agent 浏览器自主交互工具集
+#### P1-2（M6）：通用 Agent 浏览器自主交互工具集
 - **对应架构**：§1（通用智能任务定位）、§7（浏览器隔离与授权）
 - **现状问题**：当前 Agent 仅拥有 `browser_navigate` 和 `browser_screenshot` 两个工具，无法自主点击、输入或提取页面 DOM，尽管后端已为人工接管实现了完整 CDP 输入执行器。
 - **目标实现**：复用 `internal/browser/` 的 CDP 执行层，在统一权限审批和人工接管租约互斥保护下，为 Agent 新增受控工具：`browser_click`、`browser_type`、`browser_scroll`、`browser_read_dom`（精简可访问性树/文本提取）。
 - **涉及模块**：`internal/browser/`、`internal/tools/browser.go`、`internal/security/`
 
-#### P1-3：自动化任务中心前端接入（定时 Skill 调度）
+#### P1-3（M7，可并行）：自动化任务中心前端接入（定时 Skill 调度）
 - **现状问题**：后端已完成 `migrations/023_tasks.sql`、`internal/transport/skill_schedules.go`（`/v1/tasks/schedules`）且 `serve` 已启动 `StartSkillScheduler`，但 Web 前端无入口。
 - **目标实现**：以 Focus Canvas 风格在设置或独立任务视图中重新接入定时 Skill 调度管理（新建/编辑/暂停恢复/运行记录收件箱），让 Agent 支持周期性巡检、日报汇总或定时记忆整理。
 - **涉及模块**：`web/src/`（复用现有 `/v1/tasks/schedules` API）
@@ -106,28 +108,45 @@
 
 ### P2｜可靠性加固、安全治理与工程化
 
-#### P2-1：Loop Controller 运行时间上限与全参数配置化
+#### P2-1（M1 / M8）：Loop Controller 运行时间上限与全参数配置化
 - **对应架构**：§6.1、§6.2、§11
 - **目标实现**：
-  - 在 `domain.Budget` 增加 `MaxDurationSec`（单 Run 运行时长上限），超时进入可续跑状态或安全终止；
-  - 将 `MaxModelCalls`、`MaxToolCalls`、`MaxScriptCalls`、`MaxChildRuns`、`MaxChildConcurrency`、`RepeatWarningThreshold`、`NoProgressLimit` 全部接入 `internal/config/` 支持配置覆盖。
+  - **M1**：将 `MaxModelCalls`、`MaxToolCalls`、`MaxScriptCalls`、`MaxChildRuns`、`MaxChildConcurrency`、`RepeatWarningThreshold`、`NoProgressLimit` 全部接入 `internal/config/` 支持配置覆盖，并保持默认值兼容；
+  - **M8**：在 `domain.Budget` 增加 `MaxDurationSec`（单 Run 运行时长上限），超时进入可续跑状态或安全终止，并补齐时长维度的整体边界测试。
 
-#### P2-2：事件与历史统一脱敏管道 & `DataClassification` 策略落地
+#### P2-2（M4）：事件与历史统一脱敏管道 & `DataClassification` 策略落地
 - **对应架构**：§7、§9
 - **目标实现**：
-  - 在 `trace.Persistent` 与 `indexDoc` 写入边界前接入统一脱敏器（复用并扩展 `containsPotentialSecret` 规则，屏蔽 API Key / Bearer / Private Key / 常见凭证字段）；
+  - 在 M2/M3 基础脱敏函数之上，于 `trace.Persistent` 与 `indexDoc` 写入边界前接入统一脱敏管道（屏蔽 API Key / Bearer / Private Key / 常见凭证字段）；
   - 让 `Spec.DataClassification`（`public` / `internal` / `sensitive` / `secret`）真正参与外发策略校验、Trace 脱敏与分类保留周期（`retain`）。
 
-#### P2-3：多协议与外部工具幂等增强
+#### P2-3（M8）：多协议与外部工具幂等增强
 - **对应架构**：§7、§8.4
 - **目标实现**：
   - 评估独立原生 Gemini REST/SSE Transport（或保持 OpenAI 兼容层并明示能力边界）；
   - 为 OpenAI Responses API 可选支持 `previous_response_id` 续接；
   - 为外部 MCP 工具约定可选幂等键透传（metadata / argument convention）。
 
-#### P2-4：跨平台隔离、真实评测基线与 macOS 分发
+#### P2-4（M8）：跨平台隔离、真实评测基线与 macOS 分发
 - **对应架构**：§5.2、§11、[macos-desktop-plan.md](macos-desktop-plan.md)
 - **目标实现**：
   - 定期运行真实模型 `eval suite --live`，基于真实任务数据校准 `Context Planner` 触发条件、`len/4` Token 估算系数、默认预算和无进展阈值；
   - 完善 macOS 桌面端 M2/M3（Keychain 凭据托管、Developer ID 签名、Apple 公证与 DMG 分发）；
   - 调研 macOS Seatbelt / Windows Job Objects 下的 `execute_program` 安全沙箱支持。
+
+---
+
+## 四、开发里程碑编号（M1–M8）
+
+> 详细任务、API 建议与验收门禁见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。M0 为开发前基线工作包，不占用路线图里程碑编号。
+
+| 里程碑 | 范围 | 对应规划 | 依赖 / 并行关系 |
+| --- | --- | --- | --- |
+| **M1** | 运行参数配置骨架 + Web 模型角色路由（`executor` / `fast` / `planner` / fallback） | P0-3、P2-1a | 前置里程碑；先冻结后端契约，Web UI 可并行 |
+| **M2** | 异步摘要（生产 Summarizer）、自动/Web `/compact` 压缩、基础脱敏兜底 | P0-1 | 依赖 M1；基础脱敏供 M3 复用 |
+| **M3** | L3 长期记忆整理闭环：`memory_jobs`、FTS 动态召回、预览/应用整理器、跨项目升全局推荐、归档恢复、历史 Metadata 过滤 | P0-2 | 依赖 M1、M2；复用 M2 基础脱敏 |
+| **M4** | 安全治理：事件与历史统一脱敏管道、`Spec.DataClassification` 外发策略、分级保留周期 | P2-2 | 可与 M1–M3 并行；必须在 M6 前完成 |
+| **M5** | Sub-Agent 暂停恢复（审批/提问/预算原地恢复）与受控并发 | P1-1 | 依赖 M1、M2 |
+| **M6** | 浏览器自主交互工具：`browser_click` / `browser_type` / `browser_scroll` / `browser_read_dom` | P1-2 | 依赖 M4、M5 |
+| **M7（可并行）** | 定时 Skill 任务中心 Web UI | P1-3 | 可在 P0 期间并行，M8 最终验收前汇合 |
+| **M8（收尾演进）** | 运行时长上限、多协议与外部工具幂等增强、真实模型评测校准、跨平台沙箱、macOS 签名公证分发 | P2-1b、P2-3、P2-4 | 依赖 M3、M5、M6、M7 |
