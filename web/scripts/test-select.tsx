@@ -22,10 +22,10 @@ const choices = [
   { value: 'gamma', label: 'Gamma' },
 ];
 
-function Fixture({ initial = 'alpha', disabled = false, required = false, submitted }: { initial?: string; disabled?: boolean; required?: boolean; submitted?: () => void }) {
+function Fixture({ initial = 'alpha', disabled = false, required = false, clearable = false, submitted }: { initial?: string; disabled?: boolean; required?: boolean; clearable?: boolean; submitted?: () => void }) {
   const [value, setValue] = useState(initial);
   return <form onSubmit={(event) => { event.preventDefault(); submitted?.(); }}>
-    <Select ariaLabel="测试选择" menuLabel="测试菜单" placeholder="选择一个值" required={required} disabled={disabled} value={value} options={choices} onChange={(next) => { changes.push(next); setValue(next); }} />
+    <Select ariaLabel="测试选择" menuLabel="测试菜单" placeholder="选择一个值" required={required} disabled={disabled} value={value} options={choices} emptyOption={clearable ? { value: '', label: '未配置' } : undefined} onChange={(next) => { changes.push(next); setValue(next); }} />
     <button type="submit">提交</button>
   </form>;
 }
@@ -141,6 +141,20 @@ try {
     assert.equal(trigger().getAttribute('aria-invalid'), null);
     await interact(() => form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })));
     assert.equal(submissions, 1);
+  });
+  await test('optional empty choice clears the value while keeping the public value empty', async () => {
+    await mount({ clearable: true });
+    await interact(() => trigger().click());
+    assert.equal(options().length, choices.length + 1);
+    assert.equal(options()[0].dataset.value, '');
+    assert.equal(options()[0].textContent, '未配置');
+    await interact(() => options()[0].click());
+    assert.deepEqual(changes, ['']);
+    assert.equal(trigger().dataset.value, '');
+    assert.equal(trigger().textContent, '未配置');
+    await interact(() => trigger().click());
+    await interact(() => options()[0].click());
+    assert.deepEqual(changes, [''], 're-selecting the empty choice is a no-op');
   });
 } finally {
   if (root) await act(async () => root!.unmount());

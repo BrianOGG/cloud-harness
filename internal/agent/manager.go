@@ -47,6 +47,9 @@ type Manager struct {
 	// spend when UseBudget is unset. Zero is unlimited.
 	MaxRunTokens  int64
 	MaxRunCostUSD float64
+	// RuntimeLimits overrides built-in per-run call, child, and progress limits
+	// when UseBudget is false. Zero fields keep the existing defaults.
+	RuntimeLimits config.RuntimeLimits
 	// ModelPrices prices usage per million tokens by model name. Nil reads
 	// the process configuration.
 	ModelPrices map[string]config.ModelPrice
@@ -54,8 +57,10 @@ type Manager struct {
 	Model       string // Empty uses the provider's default model.
 	// ModelRouting overrides process routing settings when set by an embedder.
 	ModelRouting *config.ModelRouting
-	ToolDigest   string
-	Broker       *tools.Broker
+	// modelRoutingMu protects live Web updates to ModelRouting.
+	modelRoutingMu sync.RWMutex
+	ToolDigest     string
+	Broker         *tools.Broker
 	// Browser supervises one session-scoped Chromium runtime per session. Nil
 	// leaves browser tools unregistered in lightweight/embedder managers.
 	Browser          *browser.Manager
@@ -167,9 +172,38 @@ func (m *Manager) budget() domain.Budget {
 		return m.InitialBudget
 	}
 	b := domain.DefaultBudget()
+	if limit := m.RuntimeLimits.MaxModelCalls; limit > 0 {
+		b.MaxModelCalls = limit
+	}
+	if limit := m.RuntimeLimits.MaxToolCalls; limit > 0 {
+		b.MaxToolCalls = limit
+	}
+	if limit := m.RuntimeLimits.MaxScriptCalls; limit > 0 {
+		b.MaxScriptCalls = limit
+	}
+	if limit := m.RuntimeLimits.MaxChildRuns; limit > 0 {
+		b.MaxChildRuns = limit
+	}
+	if limit := m.RuntimeLimits.MaxChildConcurrency; limit > 0 {
+		b.MaxChildConcurrency = limit
+	}
 	b.MaxTokens = m.MaxRunTokens
 	b.MaxCostUSD = m.MaxRunCostUSD
 	return b
+}
+
+func (m *Manager) repeatWarningThreshold() int {
+	if threshold := m.RuntimeLimits.RepeatWarningThreshold; threshold > 0 {
+		return threshold
+	}
+	return domain.DefaultRepeatWarning
+}
+
+func (m *Manager) noProgressLimit() int {
+	if limit := m.RuntimeLimits.NoProgressLimit; limit > 0 {
+		return limit
+	}
+	return domain.DefaultNoProgressLimit
 }
 
 func (m *Manager) owner() string {

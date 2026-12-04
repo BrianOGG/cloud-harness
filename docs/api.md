@@ -1151,6 +1151,32 @@ contains that selected catalog record's effort values. `category` is `chat`
 or `other`. Optional fields also appear in saved/detected catalog entries.
 Credentials are never returned. Unknown or disabled model IDs return 400.
 
+## Model role settings
+
+`GET /v1/settings/model-roles` returns Web-selected routing for the `planner`,
+`executor` and `fast` roles:
+
+```json
+{
+  "version": 1,
+  "planner": {"model_id": "profile:plan", "fallback_model_id": ""},
+  "executor": {"model_id": "default", "fallback_model_id": "profile:backup"},
+  "fast": {"model_id": "custom:local/brief", "fallback_model_id": ""}
+}
+```
+
+`PUT /v1/settings/model-roles` accepts the same object. `version` is required;
+the first save uses `0`, and later saves must match the version returned by GET.
+A stale version returns 409. Empty bindings keep the existing process/file/
+environment routing for that role. Model IDs must exist in `GET /v1/models`.
+A fallback must differ from its primary model and use the same provider; invalid
+bindings return 400. Saving updates subsequent role calls without changing any
+session's selected conversation model.
+
+The settings are stored in the user configuration directory as
+`model-roles.json` with owner-only permissions. CLI `run`, `chat` and `serve`
+load the same file at startup.
+
 ## Project memories
 
 `GET /v1/project-memories` returns the server workspace's confirmed facts and decisions, newest edit first. Each entry contains `id`, `kind`, `content`, `source_session_id`, `source_run_id`, `source_available` and `updated_at` (UTC). The project comes from the configured workspace. With a shared database, sessions and linked Git worktrees of that project share its entries. A separate clone or workspace has its own entries.

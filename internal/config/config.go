@@ -135,6 +135,9 @@ type Config struct {
 	// MaxRunCostUSD limits a root run's estimated cost from ModelPrices, its
 	// child runs included. Zero is unlimited.
 	MaxRunCostUSD float64 `json:"max_run_cost_usd,omitempty"`
+	// RuntimeLimits overrides per-run call, child, and progress-detection limits.
+	// Zero fields keep the existing defaults.
+	RuntimeLimits RuntimeLimits `json:"runtime_limits,omitempty"`
 	// Notify configures optional run lifecycle notifications.
 	Notify notify.Config `json:"notify,omitempty"`
 }
@@ -151,6 +154,54 @@ type BrowserConfig struct {
 }
 
 func (c BrowserConfig) EnabledValue() bool { return c.Enabled == nil || *c.Enabled }
+
+// RuntimeLimits configures per-run execution limits. Every zero field keeps the
+// existing default. Negative values are invalid; the two progress thresholds
+// also have minima because they must describe a meaningful observation window.
+type RuntimeLimits struct {
+	MaxModelCalls          int `json:"max_model_calls,omitempty"`
+	MaxToolCalls           int `json:"max_tool_calls,omitempty"`
+	MaxScriptCalls         int `json:"max_script_calls,omitempty"`
+	MaxChildRuns           int `json:"max_child_runs,omitempty"`
+	MaxChildConcurrency    int `json:"max_child_concurrency,omitempty"`
+	RepeatWarningThreshold int `json:"repeat_warning_threshold,omitempty"`
+	NoProgressLimit        int `json:"no_progress_limit,omitempty"`
+}
+
+const (
+	// MinRepeatWarningThreshold requires at least two identical observations.
+	MinRepeatWarningThreshold = 2
+	// MinNoProgressLimit preserves the A-B-A-B alternating-progress detector's
+	// smallest meaningful window.
+	MinNoProgressLimit = 4
+)
+
+// Validate checks runtime limit overrides without replacing zero defaults.
+func (l RuntimeLimits) Validate() error {
+	for _, field := range []struct {
+		name  string
+		value int
+	}{
+		{"max_model_calls", l.MaxModelCalls},
+		{"max_tool_calls", l.MaxToolCalls},
+		{"max_script_calls", l.MaxScriptCalls},
+		{"max_child_runs", l.MaxChildRuns},
+		{"max_child_concurrency", l.MaxChildConcurrency},
+		{"repeat_warning_threshold", l.RepeatWarningThreshold},
+		{"no_progress_limit", l.NoProgressLimit},
+	} {
+		if field.value < 0 {
+			return domain.E(domain.CodeInvalidArgument, "runtime_limits."+field.name+" must be a non-negative integer")
+		}
+	}
+	if l.RepeatWarningThreshold > 0 && l.RepeatWarningThreshold < MinRepeatWarningThreshold {
+		return domain.E(domain.CodeInvalidArgument, "runtime_limits.repeat_warning_threshold must be at least 2")
+	}
+	if l.NoProgressLimit > 0 && l.NoProgressLimit < MinNoProgressLimit {
+		return domain.E(domain.CodeInvalidArgument, "runtime_limits.no_progress_limit must be at least 4")
+	}
+	return nil
+}
 
 type CommandLimits struct {
 	// Disabled runs commands without any of these limits.
@@ -401,6 +452,9 @@ func Load(path string, env func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if err := ValidateRunLimits(cfg.MaxRunTokens, cfg.MaxRunCostUSD); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.RuntimeLimits.Validate(); err != nil {
 		return Config{}, err
 	}
 	if len(cfg.Servers) == 0 && len(cfg.MCPServers) > 0 {

@@ -17,6 +17,7 @@ export interface Budget {
   used_script_calls: number;
   max_child_runs: number;
   used_child_runs: number;
+  max_child_concurrency?: number;
   // Token and estimated-cost usage. A limit of 0 is unlimited.
   max_tokens?: number;
   used_input_tokens?: number;
@@ -160,6 +161,14 @@ export interface CatalogModel {
 }
 export interface ModelDetection { protocol: ProviderProtocol; models: CatalogModel[]; fetched_at: string; alternatives?: ProviderProtocol[]; }
 export interface SessionPreferences { approval_mode: string; model_id: string; reasoning_effort?: ReasoningEffort; }
+export type ModelRole = 'executor' | 'fast' | 'planner';
+export interface ModelRoleConfig { model_id: string; fallback_model_id: string; }
+export interface ModelRoles {
+  version: number;
+  executor: ModelRoleConfig;
+  fast: ModelRoleConfig;
+  planner: ModelRoleConfig;
+}
 export interface ModelOption {
   supports_images?: boolean;
   id: string;
@@ -507,6 +516,8 @@ export const api = {
   getPreferences: (sessionId: string) => req<SessionPreferences>('/v1/sessions/' + encodeURIComponent(sessionId) + '/preferences'),
   savePreferences: (sessionId: string, value: SessionPreferences) => req<SessionPreferences>('/v1/sessions/' + encodeURIComponent(sessionId) + '/preferences', { method: 'PUT', body: JSON.stringify(value) }),
   listModels: () => req<ModelOption[]>('/v1/models'),
+  getModelRoles: (signal?: AbortSignal) => req<ModelRoles>('/v1/settings/model-roles', { signal }),
+  saveModelRoles: (value: ModelRoles) => req<ModelRoles>('/v1/settings/model-roles', { method: 'PUT', body: JSON.stringify(value) }),
   listSkills: (signal?: AbortSignal) => req<SkillSummary[]>('/v1/skills', { signal }),
   listProviders: () => req<CustomProvider[]>('/v1/providers'),
   saveProvider: (value: { id: string; name: string; base_url: string; model: string; api_key?: string; protocol?: ProviderProtocol; protocol_source?: 'auto' | 'manual'; models?: string[]; catalog?: CatalogModel[]; catalog_fetched_at?: string }) => req<CustomProvider>('/v1/providers', { method: 'PUT', body: JSON.stringify(value) }),

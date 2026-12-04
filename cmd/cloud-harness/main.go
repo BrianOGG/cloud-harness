@@ -327,6 +327,16 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 		provider.SetModelCatalog(p, catalog)
 		return p, nil
 	}
+	roleSettings, err := config.LoadModelRoleSettings()
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
+	routing, err := roleSettings.Apply(cfg.ModelRouting)
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
 	var browserManager *browser.Manager
 	baseDir, baseErr := browser.DefaultBaseDir()
 	if baseErr == nil {
@@ -336,7 +346,7 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 		})
 	}
 	return &agent.Manager{Store: db, Provider: prov, ProviderResolver: providerResolver, Notifier: notifier, ApprovalBaseURL: cfg.Notify.ApprovalBaseURL, OwnerID: cfg.OwnerID, Broker: broker, Browser: browserManager, Workspace: abs, DisableSnapshots: cfg.DisableSnapshots,
-		MaxRunTokens: cfg.MaxRunTokens, MaxRunCostUSD: cfg.MaxRunCostUSD, ModelPrices: prices}, db, nil
+		MaxRunTokens: cfg.MaxRunTokens, MaxRunCostUSD: cfg.MaxRunCostUSD, RuntimeLimits: cfg.RuntimeLimits, ModelPrices: prices, ModelRouting: &routing}, db, nil
 }
 
 func cmdEvalSuite(args []string, stdout, stderr io.Writer) int {
@@ -745,8 +755,11 @@ func shutdownServe(srv *http.Server) {
 func configuredModelOptions(cfg config.Config) []transport.ModelOption {
 	out := []transport.ModelOption{}
 	engine := cfg.Provider
-	if engine == "" || engine == "mock" {
+	if engine == "" {
 		return out
+	}
+	if engine == "mock" {
+		return []transport.ModelOption{{ID: "default", Name: "默认 Mock", Provider: "mock"}}
 	}
 	model := cfg.OpenAIModel
 	if engine == "anthropic" {

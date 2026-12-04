@@ -649,7 +649,11 @@ func TestServeWorktreeCLIProcessWithHTTP(t *testing.T) {
 		}
 		os.Exit(2)
 	}
-	setDiagnosticEnv(t, "", "")
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(configPath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setDiagnosticEnv(t, configPath, "")
 	root, db := lifecycleFixture(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -359,8 +359,9 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 			}
 			reloadExecutor = false
 		}
-		if runtime.NeedsRepeatReminder(st.obs) && !st.reminded {
-			messages = append(messages, provider.Message{Role: "user", Content: runtime.RepeatReminder})
+		repeatThreshold := m.repeatWarningThreshold()
+		if runtime.NeedsRepeatReminderWithThreshold(st.obs, repeatThreshold) && !st.reminded {
+			messages = append(messages, provider.Message{Role: "user", Content: runtime.RepeatReminderForThreshold(repeatThreshold)})
 			st.reminded = true
 		}
 		steered, err := m.applySteering(ctx, run, leaseVersion, &messages, st)
@@ -700,7 +701,8 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 			return nil, err
 		}
 		fp := runtime.Fingerprint(inv.Name, inv.Arguments)
-		if st != nil && (runtime.Blocked(st.obs, fp) || (runtime.AlternatingNoProgress(st.obs) && fingerprintInTail(st.obs, fp))) {
+		noProgressLimit := m.noProgressLimit()
+		if st != nil && (runtime.BlockedWithThreshold(st.obs, fp, noProgressLimit) || (runtime.AlternatingNoProgressWithThreshold(st.obs, noProgressLimit) && fingerprintInTailWithThreshold(st.obs, fp, noProgressLimit))) {
 			return nil, domain.E("no_progress", "repeated tool calls made no progress; replan and do not repeat this call")
 		}
 		if m.Broker == nil {
@@ -858,10 +860,17 @@ func isOrdinaryTool(name string) bool {
 }
 
 func fingerprintInTail(obs []runtime.Observation, fp string) bool {
-	if !runtime.AlternatingNoProgress(obs) {
+	return fingerprintInTailWithThreshold(obs, fp, domain.DefaultNoProgressLimit)
+}
+
+func fingerprintInTailWithThreshold(obs []runtime.Observation, fp string, threshold int) bool {
+	if !runtime.AlternatingNoProgressWithThreshold(obs, threshold) {
 		return false
 	}
-	w := obs[len(obs)-domain.DefaultNoProgressLimit:]
+	if threshold == 0 {
+		threshold = domain.DefaultNoProgressLimit
+	}
+	w := obs[len(obs)-threshold:]
 	return fp == w[0].Fingerprint || fp == w[1].Fingerprint
 }
 

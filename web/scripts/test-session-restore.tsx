@@ -42,6 +42,7 @@ globalThis.fetch = async (input) => {
   let body: unknown;
   if (path === '/healthz') body = { status: 'ok', provider: 'fixture' };
   else if (path === '/v1/approvals' || path === '/v1/providers') body = [];
+  else if (path === '/v1/settings/model-roles') body = { version: 1, executor: { model_id: '', fallback_model_id: '' }, fast: { model_id: '', fallback_model_id: '' }, planner: { model_id: '', fallback_model_id: '' } };
   else if (path === '/v1/models') body = [{ id: 'default', name: '默认模型', model: 'fixture', provider: 'fixture' }];
   else if (path.endsWith('/preferences')) body = { model_id: 'default', approval_mode: 'ask' };
   else if (path === '/v1/sessions') { await holdSessions; body = [session]; }

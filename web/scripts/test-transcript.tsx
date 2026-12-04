@@ -717,7 +717,11 @@ try {
     api.listRuns = async () => [base];
     api.listMessages = async () => ({ messages: audit, next_cursor: '' });
     api.listSessions = async () => [];
-    globalThis.fetch = async input => Response.json(String(input).endsWith('/changes') ? { terminal: true, incomplete: false, batches: [] } : []);
+    globalThis.fetch = async input => {
+      const path = String(input);
+      if (path === '/v1/settings/model-roles') return Response.json({ version: 1, executor: { model_id: '', fallback_model_id: '' }, fast: { model_id: '', fallback_model_id: '' }, planner: { model_id: '', fallback_model_id: '' } });
+      return Response.json(String(input).endsWith('/changes') ? { terminal: true, incomplete: false, batches: [] } : []);
+    };
     localStorage.setItem('cloud-harness.web-session', base.session_id);
     const trigger = 'button[aria-label="运行详情"]';
     async function back(action: () => void) {

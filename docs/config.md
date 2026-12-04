@@ -417,6 +417,36 @@ call, including retries and the backup, uses a slot in `model_calls`. If the
 budget is already exhausted when the switch is recorded, the backup cannot
 be called until the budget is extended.
 
+## Runtime limits
+
+`runtime_limits` overrides the built-in per-run call and progress-detection
+limits. Every omitted or zero field keeps the existing default.
+
+```json
+{
+  "runtime_limits": {
+    "max_model_calls": 100,
+    "max_tool_calls": 300,
+    "max_script_calls": 50,
+    "max_child_runs": 4,
+    "max_child_concurrency": 4,
+    "repeat_warning_threshold": 3,
+    "no_progress_limit": 4
+  }
+}
+```
+
+Negative values are invalid. `repeat_warning_threshold` must be at least 2
+when set; `no_progress_limit` must be at least 4 because the alternating
+`A→B→A→B` detector needs four observations. `max_child_concurrency` is carried
+in the run budget and inherited by child runs; scheduling enforcement is added
+with the Sub-Agent concurrency milestone.
+
+Web model-role selections are stored separately in `model-roles.json` under the
+same user configuration directory. They override only the bound roles and leave
+unbound roles on the routing loaded from the JSON config or environment. See
+[the HTTP API](api.md#model-role-settings).
+
 ## Model prices
 
 `model_prices` is optional JSON configuration used by `cloud-harness stats`

@@ -100,3 +100,39 @@ func TestBudgetExtendRaisesOnlyExistingLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultBudgetKeepsExistingLimitsAndAddsChildConcurrency(t *testing.T) {
+	b := DefaultBudget()
+	if b.MaxModelCalls != DefaultMaxModelCalls ||
+		b.MaxToolCalls != DefaultMaxToolCalls ||
+		b.MaxScriptCalls != DefaultMaxScriptCalls ||
+		b.MaxChildRuns != DefaultMaxChildRuns ||
+		b.MaxChildConcurrency != DefaultMaxChildConcurrency {
+		t.Fatalf("default budget = %+v", b)
+	}
+	if DefaultMaxChildConcurrency != 4 || DefaultRepeatWarning != 3 || DefaultNoProgressLimit != 4 {
+		t.Fatalf("runtime defaults drifted: child concurrency=%d repeat=%d no-progress=%d", DefaultMaxChildConcurrency, DefaultRepeatWarning, DefaultNoProgressLimit)
+	}
+}
+
+func TestBudgetMaxChildConcurrencyJSONRoundTrip(t *testing.T) {
+	want := Budget{MaxChildConcurrency: 9}
+	raw, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["max_child_concurrency"]) != "9" {
+		t.Fatalf("max_child_concurrency missing from JSON: %s", raw)
+	}
+	var got Budget
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.MaxChildConcurrency != 9 {
+		t.Fatalf("round trip = %+v", got)
+	}
+}

@@ -65,6 +65,7 @@ globalThis.fetch = async (input, init) => {
   }
   else if (path === '/v1/mcp/servers') result = [];
   else if (path === '/v1/mcp/management') result = { can_edit: true, can_edit_operator: false };
+  else if (path === '/v1/settings/model-roles') result = { version: 1, planner: { model_id: '', fallback_model_id: '' }, executor: { model_id: '', fallback_model_id: '' }, fast: { model_id: '', fallback_model_id: '' } };
   else if (path === '/healthz') result = { status: 'ok', provider: 'fixture' };
   else if (path === '/v1/models') result = [{ id: 'default', name: 'Agnes', model: 'agnes-3.0-flash', provider: 'openai', thinking, ...modelOverrides }, { id: 'custom:' + customProviderID + '/sonnet', legacy_id: 'custom:' + customProviderID, name: '服务 · sonnet', model: 'sonnet', provider: 'anthropic', provider_id: customProviderID, provider_name: '服务', thinking: 'supported' }];
   else if (path === '/v1/sessions') result = [{ id: 'session', created_at: fetchedAt, updated_at: fetchedAt, run_count: 0 }];

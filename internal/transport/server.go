@@ -201,6 +201,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/providers/detect", s.detectCustomProvider)
 	mux.HandleFunc("POST /v1/providers/enrich", s.enrichCustomModels)
 	mux.HandleFunc("POST /v1/providers/{id}/refresh-models", s.refreshCustomProviderModels)
+	mux.HandleFunc("GET /v1/settings/model-roles", s.modelRoles)
+	mux.HandleFunc("PUT /v1/settings/model-roles", s.modelRoles)
 	mux.HandleFunc("GET /v1/sessions/{id}/settings", s.sessionSettings)
 	mux.HandleFunc("PUT /v1/sessions/{id}/settings", s.sessionSettings)
 	mux.HandleFunc("GET /v1/project-memories", s.projectMemories)

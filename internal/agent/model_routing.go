@@ -15,6 +15,23 @@ type runProviderKey struct{}
 type runModelKey struct{}
 type runFallbackModelKey struct{}
 
+func (m *Manager) ModelRoutingSnapshot() (config.ModelRouting, bool) {
+	m.modelRoutingMu.RLock()
+	defer m.modelRoutingMu.RUnlock()
+	if m.ModelRouting == nil {
+		return config.ModelRouting{}, false
+	}
+	return *m.ModelRouting, true
+}
+
+// SetModelRouting replaces the live role routing used by subsequent model
+// calls. Running loops keep the routing snapshot captured in their context.
+func (m *Manager) SetModelRouting(routing config.ModelRouting) {
+	m.modelRoutingMu.Lock()
+	defer m.modelRoutingMu.Unlock()
+	m.ModelRouting = &routing
+}
+
 func providerFromContext(ctx context.Context, fallback provider.Provider) provider.Provider {
 	if selected, ok := ctx.Value(runProviderKey{}).(provider.Provider); ok && selected != nil {
 		return selected
@@ -28,8 +45,8 @@ func (m *Manager) withModelRouting(ctx context.Context) (context.Context, error)
 	}
 	// A worktree manager gets its routing from the manager that owns the run.
 	for source := m; source != nil; source = source.cancelOwner {
-		if source.ModelRouting != nil {
-			return context.WithValue(ctx, modelRoutingKey{}, *source.ModelRouting), nil
+		if routing, ok := source.ModelRoutingSnapshot(); ok {
+			return context.WithValue(ctx, modelRoutingKey{}, routing), nil
 		}
 	}
 	routing, err := config.LoadModelRouting()
@@ -52,7 +69,17 @@ func (m *Manager) profiledModel(ctx context.Context, runID string, leaseVersion 
 		return nil, nil
 	}
 	inner := providerFromContext(ctx, m.Provider)
-	if role == config.RoleFast {
+	if profile.ProviderID != "" {
+		if m.ProviderResolver == nil {
+			return nil, domain.E(domain.CodeProviderConfig, "selected model role requires a custom provider resolver")
+		}
+		resolved, err := m.ProviderResolver(profile.ProviderID)
+		if err != nil {
+			return nil, err
+		}
+		inner = resolved
+	}
+	if role == config.RoleFast && m.Summarizer != nil && profile.ProviderID == "" {
 		inner = m.Summarizer
 	}
 	if role == config.RoleExecutor && m.childModelOverride {

@@ -1,6 +1,6 @@
 # Cloud Harness Web UI 应用台账（APP_MAP.md）
 
-> 最后同步：2026-12-04（升级设置「记忆中心」，支持全局跨项目偏好/约束与项目记忆分层管理、自动学习标记、置顶与一键作用域升降级）
+> 最后同步：2026-12-05（设置「模型服务」新增 executor / fast / planner 角色路由，支持主模型与 fallback 模型配置、版本化保存及 409 冲突重试）
 > 变更页面、核心入口或公共组件后，必须按 `web/FRONTEND_RULES.md` 同步更新本文件。
 
 ---
@@ -12,7 +12,7 @@
 | 视图 Key | Hash / 路径 | 入口位置（单一入口） | 核心组件 | 职责 |
 | :--- | :--- | :--- | :--- | :--- |
 | `chat` | `/ui/`（无 hash） | 左侧栏「新对话」/ 会话列表 / ⌘K | `App.tsx`, `Chat.tsx`, `SessionHistory.tsx` | 欢迎页、多轮对话转录、内联审批/提问/补预算/对账、Goal 灵动岛与单层 Codex 风格底部输入框 |
-| `settings`（模型服务） | `#settings` | 左侧栏页脚「设置（含服务连接状态）」/ ⌘K | `Settings.tsx` | 自定义模型服务（Providers）与模型发现配置 |
+| `settings`（模型服务） | `#settings` | 左侧栏页脚「设置（含服务连接状态）」/ ⌘K | `Settings.tsx`, `ModelRoleSettings.tsx` | 自定义模型服务（Providers）与模型发现配置；executor / fast / planner 角色路由主模型及 fallback 模型选择、同 provider fallback 过滤、未配置状态、版本化保存与冲突重试 |
 | `settings`（模型用量） | `#usage` | 设置 → 核心配置 → 模型用量 / ⌘K | `ModelUsage.tsx`, `usageHeatmap.ts` | Codex/Magpie 风格日历活动热力图、Token 消耗总览、缓存命中率、平均输出速度与按模型筛选分布 |
 | `settings`（记忆中心） | `#memory` | 设置 → 记忆中心 / ⌘K | `ProjectMemory.tsx` | 统一管理跨项目的全局偏好/约束与当前项目记忆，支持全部/全局/当前项目筛选、手动添加、置顶优先注入、自动学习/命中次数展示、一键项目↔全局升降级、编辑与删除 |
 | `settings`（服务连接） | `#connection` | 设置 → 服务连接 | `HostConnection.tsx` | 同源服务连接状态与 HTTP Token 配置 |
@@ -70,7 +70,7 @@
 - `WorkspaceAppearance.tsx` / `Icon.tsx`：外观主题切换（浅色/深色/系统）与 Lucide 图标映射
 
 ### 协议、数据与状态逻辑层（纯 TS，受 `npm test` 回归保护）
-- `api.ts`：核心 HTTP API 客户端与类型定义
+- `api.ts`：核心 HTTP API 客户端与类型定义（含 `GET/PUT /v1/settings/model-roles` 角色路由契约）
 - `sse.ts` / `timeline.ts` / `eventReads.ts`：SSE 增量事件流（`Last-Event-ID` 续传）、`stream.delta` / `stream.reset` 与步骤投影
 - `history.ts` / `transcript.ts`：游标分页历史同步与根/子运行统一转录投影
 - `budget.ts` / `format.ts` / `workspacePaths.ts` / `modelSpecs.ts` / `usageHeatmap.ts`：预算扩展、回复指标统计、状态文案/时间格式化、工作区路径处理、模型规格格式化与用量热力图日历网格构建

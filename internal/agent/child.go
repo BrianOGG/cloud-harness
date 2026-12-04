@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/BrianOGG/cloud-harness/internal/agents"
+	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
@@ -295,9 +296,15 @@ func (m *Manager) executeDelegate(ctx context.Context, args json.RawMessage) (js
 	if model == "" {
 		model = m.Model
 	}
+	routing, hasRouting := m.ModelRoutingSnapshot()
+	var routingPtr *config.ModelRouting
+	if hasRouting {
+		routingPtr = &routing
+	}
 	childMgr := &Manager{
 		Store:               m.Store,
 		Provider:            m.Provider,
+		ProviderResolver:    m.ProviderResolver,
 		Notifier:            m.Notifier,
 		ApprovalBaseURL:     m.ApprovalBaseURL,
 		OwnerID:             m.owner(),
@@ -318,6 +325,8 @@ func (m *Manager) executeDelegate(ctx context.Context, args json.RawMessage) (js
 		SkipPlanner:         true,
 		Stream:              m.Stream,
 		ModelPrices:         m.prices(),
+		RuntimeLimits:       m.RuntimeLimits,
+		ModelRouting:        routingPtr,
 	}
 	message := childUserMessage(body.Goal, body.RelevantContext, body.SuccessCriteria, body.OutputContract)
 	finished, runErr := childMgr.runPrepared(childCtx, childRun, message)
@@ -1139,10 +1148,11 @@ func simpleStem(w string) string {
 
 func nestedBudget(parent domain.Budget, maxModel, maxTool int) domain.Budget {
 	b := domain.Budget{
-		MaxModelCalls:  remain(parent.MaxModelCalls, parent.UsedModelCalls),
-		MaxToolCalls:   remain(parent.MaxToolCalls, parent.UsedToolCalls),
-		MaxScriptCalls: remain(parent.MaxScriptCalls, parent.UsedScriptCalls),
-		MaxChildRuns:   0,
+		MaxModelCalls:       remain(parent.MaxModelCalls, parent.UsedModelCalls),
+		MaxToolCalls:        remain(parent.MaxToolCalls, parent.UsedToolCalls),
+		MaxScriptCalls:      remain(parent.MaxScriptCalls, parent.UsedScriptCalls),
+		MaxChildRuns:        0,
+		MaxChildConcurrency: parent.MaxChildConcurrency,
 	}
 	// The child gets what the parent has left. Zero means unlimited, so a
 	// limited parent never hands down zero.

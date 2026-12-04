@@ -75,11 +75,11 @@
   5. 复用 M2 的公共基础脱敏函数，覆盖记忆反思、整理预览/应用、`history_docs` 与相关事件写入；M4 再扩展为统一脱敏管道与完整分类策略。
 - **涉及模块**：`migrations/032_*.sql`、`internal/storage/sqlite/`、`internal/agent/memory_reflect.go`、`internal/transport/project_memory.go`、`web/src/ProjectMemory.tsx`
 
-#### P0-3（M1）：Web 端「模型角色路由」配置界面
+#### P0-3（M1，已完成）：Web 端「模型角色路由」配置界面
 - **对应架构**：§3.1、§3.2、§3.3
-- **现状问题**：`model_profiles` / `model_roles`（`planner` / `executor` / `fast` + `fallback_model`）仅支持改 JSON/环境变量，Web 设置页无法直接指定哪个快速模型负责摘要、反思、压缩与规划。
-- **目标实现**：在「设置 → 模型服务」增加角色路由配置区，支持直接绑定已有模型作为默认执行器、快速整理模型（`fast`）与上下文规划器（`planner`）及失败备用模型。
-- **涉及模块**：`internal/transport/settings.go`、`web/src/Settings.tsx`
+- **原缺口**：`model_profiles` / `model_roles`（`planner` / `executor` / `fast` + `fallback_model`）仅支持改 JSON/环境变量，Web 设置页无法直接指定哪个快速模型负责摘要、反思、压缩与规划。
+- **已实现**：「设置 → 模型服务」提供 `executor` / `fast` / `planner` 主模型与 fallback 绑定、同 provider 校验、版本化保存与 409 冲突处理；配置持久化到用户配置目录并由 CLI/HTTP 运行共同加载。
+- **涉及模块**：`internal/config/model_roles.go`、`internal/transport/model_roles.go`、`web/src/ModelRoleSettings.tsx`
 
 ---
 
@@ -108,8 +108,9 @@
 
 ### P2｜可靠性加固、安全治理与工程化
 
-#### P2-1（M1 / M8）：Loop Controller 运行时间上限与全参数配置化
+#### P2-1（M1 已完成 / M8 待完成）：Loop Controller 运行时间上限与全参数配置化
 - **对应架构**：§6.1、§6.2、§11
+- **当前状态**：M1 已完成调用次数、子任务并发与重复/无进展阈值的配置骨架；M8 待补 `MaxDurationSec` 与时长维度边界测试。
 - **目标实现**：
   - **M1**：将 `MaxModelCalls`、`MaxToolCalls`、`MaxScriptCalls`、`MaxChildRuns`、`MaxChildConcurrency`、`RepeatWarningThreshold`、`NoProgressLimit` 全部接入 `internal/config/` 支持配置覆盖，并保持默认值兼容；
   - **M8**：在 `domain.Budget` 增加 `MaxDurationSec`（单 Run 运行时长上限），超时进入可续跑状态或安全终止，并补齐时长维度的整体边界测试。

@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act, StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
-import type { RunView, SessionPreferences } from '../src/api';
+import type { ModelRoles, RunView, SessionPreferences } from '../src/api';
 
 const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://fixture.invalid/ui/', pretendToBeVisual: true });
 installRadixTestGlobals(dom);
@@ -29,6 +29,7 @@ const waiting: RunView = { id: 'run_wait', session_id: 'ses_a', turn_id: 'turn_a
 const container = document.getElementById('root')!;
 let root: Root | undefined;
 let preferences: Record<string, SessionPreferences>;
+let modelRoles: ModelRoles;
 let models = [...initialModels];
 let providers: { id: string; name: string; base_url: string; model: string; has_api_key: boolean }[] = [];
 let seen: { path: string; method: string; body?: Record<string, string> }[] = [];
@@ -48,6 +49,10 @@ globalThis.fetch = async (input, init) => {
   if (path === '/healthz') result = { status: 'ok', provider: 'fixture' };
   else if (path === '/v1/mcp/management') result = { can_edit: true, can_edit_operator: false };
   else if (path === '/v1/mcp/servers' || path === '/v1/skill-definitions' || path.startsWith('/v1/skills')) result = [];
+  else if (path === '/v1/settings/model-roles') {
+    if (method === 'PUT') modelRoles = body as unknown as ModelRoles;
+    result = modelRoles;
+  }
   else if (path === '/v1/models') result = models;
   else if (path.startsWith('/v1/project-files?q=')) result = { files: ['docs/计划.md'], truncated: false };
   else if (path.endsWith('/images')) result = { id: 'img_draft' };
@@ -83,6 +88,7 @@ async function reset(query = '') {
   if (root) await act(async () => { root!.unmount(); root = undefined; });
   localStorage.clear(); window.history.replaceState(null, '', '/ui/' + query);
   preferences = { ses_a: { model_id: 'profile:fast', approval_mode: 'safe' }, ses_b: { ...defaultPrefs } };
+  modelRoles = { version: 1, executor: { model_id: '', fallback_model_id: '' }, fast: { model_id: '', fallback_model_id: '' }, planner: { model_id: '', fallback_model_id: '' } };
   models = [...initialModels]; providers = []; seen = []; linked = false; completedPlan = false; scrolledTo = null; connectionFailure = false; saveFailure = false;
 }
 async function choose(label: string, value: string) {
@@ -442,6 +448,23 @@ try {
     assert.deepEqual([...topbar.children].map((child) => child.tagName.toLowerCase()), ['button', 'button', 'h1', 'button']);
     assert.deepEqual([...topbar.querySelectorAll('button')].map((button) => button.getAttribute('aria-label')), ['展开侧栏', '新对话', '内置浏览器']);
     assert.equal(topbar.querySelector('.lucide-terminal'), null);
+  });
+  await test('saving model role routes preserves the current session model and composer draft', async () => {
+    await reset();
+    preferences.ses_a.model_id = 'default';
+    localStorage.setItem('cloud-harness.web-session', 'ses_a');
+    await mount();
+    await type('.composer textarea', '保留当前会话草稿');
+    await clickText('设置');
+    await act(async () => { container.querySelector<HTMLButtonElement>('#model-role-executor-model')!.click(); });
+    await act(async () => { document.querySelector<HTMLButtonElement>('.select-option[data-value="profile:fast"]')!.click(); });
+    await clickText('保存角色路由');
+    assert.deepEqual(modelRoles.executor, { model_id: 'profile:fast', fallback_model_id: '' });
+    assert.deepEqual(seen.filter((request) => request.method === 'PUT').map((request) => request.path), ['/v1/settings/model-roles']);
+    await clickText('返回会话');
+    assert.equal(container.querySelector<HTMLButtonElement>('.reasoning-trigger')!.dataset.modelId, 'default');
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '保留当前会话草稿');
+    assert.deepEqual(preferences.ses_a, { model_id: 'default', approval_mode: 'safe' });
   });
   await test('settings CRUD, blank key edits and connection checks never auto-select models or lose the draft', async () => {
     await reset(); localStorage.setItem('cloud-harness.web-session', 'ses_a'); await mount();

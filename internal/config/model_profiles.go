@@ -23,6 +23,9 @@ const (
 type ModelProfile struct {
 	Model         string `json:"model"`
 	FallbackModel string `json:"fallback_model,omitempty"`
+	// ProviderID selects a saved custom provider for this role. Empty uses the
+	// provider already bound to the run or the process default.
+	ProviderID string `json:"provider_id,omitempty"`
 }
 
 type ModelRoles struct {
@@ -114,6 +117,9 @@ func (r ModelRouting) validate() error {
 		}
 		if strings.TrimSpace(p.FallbackModel) != p.FallbackModel || p.FallbackModel == p.Model {
 			return domain.E(domain.CodeInvalidArgument, fmt.Sprintf("model_profiles.%s.fallback_model must be different from model and have no surrounding whitespace", name))
+		}
+		if strings.TrimSpace(p.ProviderID) != p.ProviderID {
+			return domain.E(domain.CodeInvalidArgument, fmt.Sprintf("model_profiles.%s.provider_id must have no surrounding whitespace", name))
 		}
 	}
 	for _, role := range []ModelRole{RolePlanner, RoleExecutor, RoleFast} {

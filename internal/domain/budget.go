@@ -20,6 +20,11 @@ type Budget struct {
 	MaxChildRuns    int `json:"max_child_runs"`
 	UsedChildRuns   int `json:"used_child_runs"`
 
+	// MaxChildConcurrency bounds simultaneously active child runs. It is
+	// configuration carried by the budget; enforcement belongs to child
+	// scheduling rather than the call-count ledger.
+	MaxChildConcurrency int `json:"max_child_concurrency"`
+
 	// MaxTokens limits input plus output tokens across every model call of
 	// the run. Cached input and cache creation tokens are part of the input.
 	MaxTokens                    int64 `json:"max_tokens"`
@@ -69,6 +74,8 @@ const (
 	DefaultMaxScriptCalls = 50
 	// DefaultMaxChildRuns bounds delegated child runs.
 	DefaultMaxChildRuns = 4
+	// DefaultMaxChildConcurrency is the configured child-scheduling limit.
+	DefaultMaxChildConcurrency = 4
 	// DefaultRepeatWarning is the confirmed identical-call reminder threshold.
 	DefaultRepeatWarning = 3
 	// DefaultNoProgressLimit is the placeholder sliding-window length.
@@ -87,13 +94,14 @@ const (
 	ChargeChild  ChargeKind = "child"
 )
 
-// DefaultBudget returns the M0 limits. Every field is overridable in config later.
+// DefaultBudget returns the built-in per-run limits.
 func DefaultBudget() Budget {
 	return Budget{
-		MaxModelCalls:  DefaultMaxModelCalls,
-		MaxToolCalls:   DefaultMaxToolCalls,
-		MaxScriptCalls: DefaultMaxScriptCalls,
-		MaxChildRuns:   DefaultMaxChildRuns,
+		MaxModelCalls:       DefaultMaxModelCalls,
+		MaxToolCalls:        DefaultMaxToolCalls,
+		MaxScriptCalls:      DefaultMaxScriptCalls,
+		MaxChildRuns:        DefaultMaxChildRuns,
+		MaxChildConcurrency: DefaultMaxChildConcurrency,
 	}
 }
 

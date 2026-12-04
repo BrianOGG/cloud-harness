@@ -10,7 +10,11 @@ export interface SelectOption {
   title?: string;
 }
 
-export function Select({ value, options, onChange, disabled, required, id, name, ariaLabel, ariaLabelledby, menuLabel, title, placeholder, compact, triggerContent, hideChevron, triggerClassName, popoverClassName, side = 'bottom', align = 'start', ref }: {
+// Radix reserves an empty Item value for "no selection". Map the optional
+// clear choice to an internal sentinel so callers can keep using '' for empty.
+const EMPTY_OPTION_VALUE = '__cloud_harness_select_empty__';
+
+export function Select({ value, options, onChange, disabled, required, id, name, ariaLabel, ariaLabelledby, menuLabel, title, placeholder, compact, triggerContent, hideChevron, triggerClassName, popoverClassName, emptyOption, side = 'bottom', align = 'start', ref }: {
   value: string;
   options: SelectOption[];
   onChange: (value: string) => void;
@@ -28,6 +32,7 @@ export function Select({ value, options, onChange, disabled, required, id, name,
   hideChevron?: boolean;
   triggerClassName?: string;
   popoverClassName?: string;
+  emptyOption?: SelectOption;
   side?: 'top' | 'bottom';
   align?: 'start' | 'center' | 'end';
   ref?: Ref<HTMLButtonElement>;
@@ -65,8 +70,11 @@ export function Select({ value, options, onChange, disabled, required, id, name,
     items[next].focus({ preventScroll: true });
   };
 
-  return <SelectPrimitive.Root value={value} disabled={disabled} required={required} name={name}
-    onValueChange={(next) => { if (next !== value) onChange(next); }}>
+  return <SelectPrimitive.Root value={emptyOption && value === '' ? EMPTY_OPTION_VALUE : value} disabled={disabled} required={required} name={name}
+    onValueChange={(next) => {
+      const normalized = emptyOption && next === EMPTY_OPTION_VALUE ? '' : next;
+      if (normalized !== value) onChange(normalized);
+    }}>
     <SelectPrimitive.Trigger ref={(node) => { triggerRef.current = node; if (typeof ref === 'function') ref(node); else if (ref) ref.current = node; }} id={id} aria-label={ariaLabel} aria-labelledby={ariaLabelledby} aria-invalid={showInvalid || undefined} title={title}
       className={`select-trigger${compact ? ' select-trigger-compact' : ''}${triggerContent ? ' select-trigger-icon' : ''}${triggerClassName ? ' ' + triggerClassName : ''}`}
       data-value={value} data-empty={value === '' || undefined}>
@@ -79,6 +87,10 @@ export function Select({ value, options, onChange, disabled, required, id, name,
         className={`select-popover${popoverClassName ? ' ' + popoverClassName : ''}`} aria-label={menuLabel || ariaLabel || title || '选项列表'}
         onKeyDown={navigate} onEscapeKeyDown={(event) => event.stopPropagation()}>
         <SelectPrimitive.Viewport className="select-viewport">
+          {emptyOption && <SelectPrimitive.Item value={EMPTY_OPTION_VALUE} disabled={emptyOption.disabled} textValue={emptyOption.label} className="select-option" data-select-option="" data-value="" title={emptyOption.title}>
+            <SelectPrimitive.ItemText className="select-option-label">{emptyOption.label}</SelectPrimitive.ItemText>
+            <SelectPrimitive.ItemIndicator className="select-check"><Icon name="check" size={17} /></SelectPrimitive.ItemIndicator>
+          </SelectPrimitive.Item>}
           {options.filter((option) => option.value !== '').map((option) => <SelectPrimitive.Item key={option.value} value={option.value}
             disabled={option.disabled} textValue={option.label} className="select-option" data-select-option="" data-value={option.value} title={option.title}>
             <SelectPrimitive.ItemText className="select-option-label">{option.label}</SelectPrimitive.ItemText>

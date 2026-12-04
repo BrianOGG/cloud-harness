@@ -52,6 +52,9 @@ selection. Select the model in the **conversation header**. The composer keeps
 the multiline draft, send/stop, and a compact approval-mode chip for the
 current session / next run; it contains no API credentials form.
 Connection tests only read the provider's model catalog, not inference.
+The same settings page can bind `executor`, `fast`, and `planner` roles to
+existing models, with per-role fallback selection; CLI runs load these bindings
+from the user configuration directory.
 Approval notifications open `/ui?run=<id>` at the corresponding conversation's
 WaitCard. Old `/approval` links redirect into `/ui`. For protected servers,
 open **设置 → 服务连接** and verify the HTTP token for this browser. API

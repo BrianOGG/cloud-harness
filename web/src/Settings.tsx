@@ -9,6 +9,7 @@ import { HostConnection } from './HostConnection';
 import { SkillSettings } from './SkillSettings';
 import { MCPSettings } from './MCPSettings';
 import { ModelUsage } from './ModelUsage';
+import { ModelRoleSettings } from './ModelRoleSettings';
 import { Observability } from './Observability';
 import { SettingsPanel } from './SettingsPanel';
 import { SettingsEmpty } from './SettingsEmpty';
@@ -234,6 +235,7 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
       </li>;
       })}
     </ul>
+    <ModelRoleSettings />
   </section>;
 }
 
