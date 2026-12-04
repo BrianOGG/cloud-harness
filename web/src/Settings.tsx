@@ -11,6 +11,7 @@ import { MCPSettings } from './MCPSettings';
 import { ModelUsage } from './ModelUsage';
 import { ModelRoleSettings } from './ModelRoleSettings';
 import { Observability } from './Observability';
+import { TaskCenter } from './TaskCenter';
 import { SettingsPanel } from './SettingsPanel';
 import { SettingsEmpty } from './SettingsEmpty';
 import { Select } from './components/ui/select';
@@ -18,7 +19,7 @@ import { Skeleton } from './components/ui/skeleton';
 import { useToast } from './components/ui/toastContext';
 import { EFFORT_VALUE_OPTIONS, MODALITY_OPTIONS, formatModalities, formatReasoningSpec, formatTokenLimit, hasAnySpec, specSourceLabel } from './modelSpecs';
 
-export type SettingsSection = '模型服务' | '模型用量' | '项目记忆' | '服务连接' | 'Skills' | 'MCP 服务' | '观测';
+export type SettingsSection = '模型服务' | '模型用量' | '项目记忆' | '服务连接' | 'Skills' | 'MCP 服务' | '观测' | '任务中心';
 
 const navGroups: { heading: string; items: { value: SettingsSection; label: string; icon: IconName }[] }[] = [
   {
@@ -40,6 +41,7 @@ const navGroups: { heading: string; items: { value: SettingsSection; label: stri
   {
     heading: '运行状态',
     items: [
+      { value: '任务中心', label: '任务中心', icon: 'goal' },
       { value: '观测', label: '观测', icon: 'activity' },
     ],
   },
@@ -100,6 +102,7 @@ export function Settings({ section: controlledSection, onSectionChange, onModels
         <SettingsPanel active={section === '服务连接'}><HostConnection onConnected={() => onConnected?.()} /></SettingsPanel>
         <SettingsPanel active={section === 'Skills'}><SkillSettings /></SettingsPanel>
         <SettingsPanel active={section === 'MCP 服务'}><MCPSettings /></SettingsPanel>
+        <SettingsPanel active={section === '任务中心'}><TaskCenter onOpenRun={(runId) => onOpenRun?.(runId)} onOpenSkills={() => selectSection('Skills')} /></SettingsPanel>
         <SettingsPanel active={section === '观测'}><Observability onOpenRun={(runId) => onOpenRun?.(runId)} /></SettingsPanel>
       </div>
     </div>

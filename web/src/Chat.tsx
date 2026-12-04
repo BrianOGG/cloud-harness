@@ -1,9 +1,13 @@
 import { Button } from './components/ui/button';
 import { Badge } from './components/ui/badge';
-import { useEffect, useRef, useState } from 'react';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './components/ui/dialog';
+import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
+import { Skeleton } from './components/ui/skeleton';
+import { useToast } from './components/ui/toastContext';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DragEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
-import { api } from './api';
-import type { Budget, BudgetExtension, GoalRunLink, HarnessEvent, ModelOption, ReasoningEffort, RunView, TraceView } from './api';
+import { ApiError, api } from './api';
+import type { Budget, BudgetExtension, CompactionJob, GoalRunLink, HarnessEvent, ModelOption, ReasoningEffort, RunView, TraceView } from './api';
 import { ApprovalModeMenu } from './ApprovalMode';
 import { ReasoningEffortPicker, type ReasoningPickerHandle } from './ReasoningEffort';
 import { pickerCommand } from './skills';
@@ -25,6 +29,206 @@ import { ToolImage, toolImageArtifacts } from './ToolImage';
 
 import { ContextInput, ContextMenu, ReferenceChips } from './ComposerContext';
 import { checkImages, hasReferences, type DraftContext } from './composerAttachments';
+
+const compactionStatus = {
+  pending: { label: '排队中', variant: 'warn', description: '压缩请求已提交，正在等待开始。' },
+  running: { label: '压缩中', variant: 'blue', description: '正在压缩当前会话的上下文。' },
+  done: { label: '已完成', variant: 'ok', description: '上下文压缩完成，可查看摘要。' },
+  failed: { label: '失败', variant: 'red', description: '上下文压缩失败，可重试。' },
+} as const;
+
+function compactionRequestError(reason: unknown) {
+  if (reason instanceof ApiError && reason.status === 409) return '当前会话有活跃运行，请先停止或等待当前运行完成后再压缩。';
+  if (reason instanceof ApiError && reason.status === 400) return '当前会话没有可压缩的运行历史，请先完成一轮对话。';
+  return `压缩请求失败：${errorText(reason)}`;
+}
+
+// One top-bar entry owns the full manual compaction lifecycle. The server may
+// reuse an open task, so the returned job id is the only polling identity.
+export function CompactionControl({ sessionId, onCompleted }: { sessionId: string; onCompleted?: () => void }) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [job, setJob] = useState<CompactionJob | null>(null);
+  const [requesting, setRequesting] = useState(false);
+  const [requestError, setRequestError] = useState('');
+  const [pollError, setPollError] = useState('');
+  const [pollAttempt, setPollAttempt] = useState(0);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const requestInFlight = useRef(false);
+  const completedJobs = useRef(new Set<string>());
+  const alive = useRef(true);
+  const onCompletedRef = useRef(onCompleted);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+  useEffect(() => { onCompletedRef.current = onCompleted; }, [onCompleted]);
+
+  const acceptJob = useCallback((next: CompactionJob) => {
+    if (!alive.current) return;
+    setJob(next);
+    setPollError('');
+    if (next.status === 'done' && !completedJobs.current.has(next.id)) {
+      completedJobs.current.add(next.id);
+      toast.show('上下文压缩完成');
+      onCompletedRef.current?.();
+    }
+  }, [toast]);
+
+  const start = useCallback(async () => {
+    if (requestInFlight.current || (job && (job.status === 'pending' || job.status === 'running'))) return;
+    requestInFlight.current = true;
+    setRequesting(true);
+    setRequestError('');
+    setPollError('');
+    try {
+      acceptJob(await api.compactSession(sessionId));
+    } catch (reason) {
+      if (alive.current) setRequestError(compactionRequestError(reason));
+    } finally {
+      if (alive.current) {
+        requestInFlight.current = false;
+        setRequesting(false);
+      }
+    }
+  }, [acceptJob, job, sessionId]);
+
+  const retry = useCallback(async () => {
+    if (!job || job.status !== 'failed' || requestInFlight.current) return;
+    requestInFlight.current = true;
+    setRequesting(true);
+    setRequestError('');
+    setPollError('');
+    try {
+      acceptJob(await api.retryCompaction(job.id));
+    } catch (reason) {
+      if (alive.current) setRequestError(compactionRequestError(reason));
+    } finally {
+      if (alive.current) {
+        requestInFlight.current = false;
+        setRequesting(false);
+      }
+    }
+  }, [acceptJob, job]);
+
+  const jobId = job?.id;
+  const jobStatus = job?.status;
+  const compacting = jobStatus === 'pending' || jobStatus === 'running';
+  useEffect(() => {
+    if (!jobId || (jobStatus !== 'pending' && jobStatus !== 'running')) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const next = await api.getCompaction(jobId, controller.signal);
+        if (cancelled) return;
+        acceptJob(next);
+        if (next.status === 'pending' || next.status === 'running') timer = window.setTimeout(poll, 800);
+      } catch (reason) {
+        if (cancelled || controller.signal.aborted) return;
+        setPollError(`压缩状态读取失败：${errorText(reason)}`);
+      }
+    };
+    timer = window.setTimeout(poll, 400);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [acceptJob, jobId, jobStatus, pollAttempt]);
+
+  // Keep the trigger available while a job runs so the status popover can be
+  // reopened after the user closes it. Only submission itself is disabled.
+  const disabled = requesting;
+  const status = jobStatus ? compactionStatus[jobStatus] : undefined;
+  const title = requesting ? '正在提交压缩请求…'
+    : compacting ? (pollError ? '压缩状态待确认，点击查看' : '上下文压缩正在进行，请等待完成')
+      : '压缩当前会话上下文';
+  const label = requesting ? '提交中…' : compacting ? (pollError ? '查看状态' : '压缩中…') : '压缩上下文';
+  const retryAction = job?.status === 'failed' ? retry : start;
+
+  return (
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label="压缩上下文"
+            title={title}
+            disabled={disabled}
+            onClick={() => { if (!job && !requestError && !pollError && !requesting) void start(); }}
+          >
+            <Icon name={disabled && (requesting || compacting) ? 'loading' : 'archive'} size={14} />
+            <span>{label}</span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-[min(360px,calc(100vw-24px))] rounded-lg p-0">
+          <section className="p-4" aria-label="上下文压缩状态">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold text-foreground">压缩上下文</h2>
+                  {status && <Badge variant={status.variant}>{status.label}</Badge>}
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">{status?.description || '手动压缩当前会话的上下文。'}</p>
+              </div>
+              <Button type="button" variant="ghost" size="icon" aria-label="关闭压缩状态" title="关闭压缩状态" onClick={() => setOpen(false)}>
+                <Icon name="close" size={14} />
+              </Button>
+            </div>
+            <div className="mt-4 space-y-3">
+              {requesting && <div className="space-y-2" role="status" aria-label="正在提交压缩请求">
+                <Skeleton className="h-3 w-4/5" />
+                <Skeleton className="h-3 w-3/5" />
+              </div>}
+              {compacting && !pollError && <div className="space-y-2" role="status">
+                <div className="flex items-center gap-2 text-sm text-foreground"><Icon name="loading" size={14} /><span>{jobStatus === 'pending' ? '等待压缩开始…' : '正在压缩上下文…'}</span></div>
+                <Skeleton className="h-3 w-full" />
+                <Skeleton className="h-3 w-2/3" />
+                <p className="text-xs leading-relaxed text-muted-foreground">完成后会自动刷新会话历史与运行列表，不会修改草稿或会话模型偏好。</p>
+              </div>}
+              {jobStatus === 'done' && <div className="space-y-3" role="status">
+                <div className="flex items-center gap-2 text-sm text-foreground"><Icon name="check" size={14} /><span>压缩完成</span></div>
+                {job?.result && <p className="line-clamp-3 whitespace-pre-wrap break-words text-xs leading-relaxed text-secondary-foreground">{job.result}</p>}
+                <Button type="button" variant="secondary" onClick={() => { setOpen(false); setSummaryOpen(true); }}><Icon name="eye" size={14} />查看摘要</Button>
+              </div>}
+              {jobStatus === 'failed' && <div className="space-y-3" role="alert">
+                <p className="whitespace-pre-wrap break-words text-sm text-destructive">{job?.last_error || '上下文压缩失败，请重试。'}</p>
+                {!requestError && <Button type="button" variant="secondary" disabled={requesting} onClick={() => void retry()}>{requesting ? '提交中…' : '重试压缩'}</Button>}
+              </div>}
+              {requestError && <div className="space-y-3" role="alert">
+                <p className="whitespace-pre-wrap break-words text-sm text-destructive">{requestError}</p>
+                <Button type="button" variant="secondary" disabled={requesting} onClick={() => void retryAction()}>{requesting ? '提交中…' : '重试压缩'}</Button>
+              </div>}
+              {pollError && <div className="space-y-3" role="alert">
+                <p className="whitespace-pre-wrap break-words text-sm text-destructive">{pollError}</p>
+                <Button type="button" variant="secondary" onClick={() => { setPollError(''); setPollAttempt(value => value + 1); }}>重新读取状态</Button>
+              </div>}
+            </div>
+          </section>
+        </PopoverContent>
+      </Popover>
+      <Dialog open={summaryOpen} onOpenChange={setSummaryOpen}>
+        <DialogContent className="rounded-lg p-0">
+          <DialogHeader className="flex-row items-start justify-between gap-3 p-4 pb-0">
+            <div className="space-y-1">
+              <DialogTitle>压缩摘要</DialogTitle>
+              <DialogDescription className="sr-only">当前会话的上下文压缩摘要</DialogDescription>
+            </div>
+            <DialogClose asChild><Button type="button" variant="ghost" size="icon" aria-label="关闭压缩摘要"><Icon name="close" size={14} /></Button></DialogClose>
+          </DialogHeader>
+          <div className="max-h-[60dvh] overflow-y-auto p-4">
+            {job?.result ? <Markdown text={job.result} /> : <p className="text-sm text-muted-foreground">压缩完成，但没有返回摘要。</p>}
+          </div>
+          <DialogFooter className="border-t border-border p-4"><DialogClose asChild><Button type="button">关闭</Button></DialogClose></DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
 
 export interface TurnActions {
   implementPlan?: (run: RunView) => void;

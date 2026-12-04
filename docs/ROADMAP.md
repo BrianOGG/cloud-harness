@@ -51,9 +51,10 @@
 
 ### P0｜通用自进化 Agent 的记忆与整理闭环
 
-#### P0-1（M2）：生产级异步 `Summarizer` 与多轮自动压缩 `/compact`
+#### P0-1（M2，已完成）：生产级异步 `Summarizer` 与多轮自动压缩 `/compact`
 - **对应架构**：§3.3、§3.4
-- **现状问题**：`cmd/cloud-harness/main.go` 未装配 `Summarizer`，导致 `summary_jobs` 默认走本地字符串截断；`CompactSession` 仅在 CLI 可手动运行。
+- **原缺口**：`cmd/cloud-harness/main.go` 未装配 `Summarizer`，导致 `summary_jobs` 默认走本地字符串截断；`CompactSession` 仅在 CLI 可手动运行。
+- **已实现**：非 Mock 生产 Summarizer（优先 `fast` 角色）、异步 turn summary、持久化 compact job、自动阈值、HTTP/Web 手动压缩、失败重试与重启恢复；基础脱敏同步接入摘要和历史写入。
 - **目标实现**：
   1. 在 `serve` / `chat` 启动时按配置自动装配轻量模型 `Summarizer`（优先走 `RoleFast`，未配置则回退当前模型且跳过 Mock）。
   2. 将 `runModelSummary` 改为后台非阻塞协程执行（受 `WaitGroup` 管理并在 `Shutdown` 时收口），失败保留 `summary_jobs` 重试语义。
@@ -99,10 +100,10 @@
 - **目标实现**：复用 `internal/browser/` 的 CDP 执行层，在统一权限审批和人工接管租约互斥保护下，为 Agent 新增受控工具：`browser_click`、`browser_type`、`browser_scroll`、`browser_read_dom`（精简可访问性树/文本提取）。
 - **涉及模块**：`internal/browser/`、`internal/tools/browser.go`、`internal/security/`
 
-#### P1-3（M7，可并行）：自动化任务中心前端接入（定时 Skill 调度）
-- **现状问题**：后端已完成 `migrations/023_tasks.sql`、`internal/transport/skill_schedules.go`（`/v1/tasks/schedules`）且 `serve` 已启动 `StartSkillScheduler`，但 Web 前端无入口。
-- **目标实现**：以 Focus Canvas 风格在设置或独立任务视图中重新接入定时 Skill 调度管理（新建/编辑/暂停恢复/运行记录收件箱），让 Agent 支持周期性巡检、日报汇总或定时记忆整理。
-- **涉及模块**：`web/src/`（复用现有 `/v1/tasks/schedules` API）
+#### P1-3（M7，已完成）：自动化任务中心前端接入（定时 Skill 调度）
+- **原缺口**：后端已完成 `migrations/023_tasks.sql`、`internal/transport/skill_schedules.go`（`/v1/tasks/schedules`）且 `serve` 已启动 `StartSkillScheduler`，但 Web 前端无入口。
+- **已实现**：设置「任务中心」与 `#tasks` 路由，支持固定间隔定时 Skill 新建/编辑、启用/停用、删除确认、下次运行展示与运行收件箱；失败运行复用现有运行详情读取原因。当前后端无 Cron、独立时区或立即运行 API。
+- **涉及模块**：`web/src/TaskCenter.tsx`、`web/src/api.ts`、`web/src/App.tsx`
 
 ---
 

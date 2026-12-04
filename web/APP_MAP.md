@@ -1,6 +1,6 @@
 # Cloud Harness Web UI 应用台账（APP_MAP.md）
 
-> 最后同步：2026-12-05（设置「模型服务」新增 executor / fast / planner 角色路由，支持主模型与 fallback 模型配置、版本化保存及 409 冲突重试）
+> 最后同步：2026-12-05（新增 M7「任务中心」设置分区与 `#tasks` 路由；对话页保留手动「压缩上下文」单一顶栏入口，支持任务轮询、失败重试、409 运行冲突提示与摘要查看）
 > 变更页面、核心入口或公共组件后，必须按 `web/FRONTEND_RULES.md` 同步更新本文件。
 
 ---
@@ -11,20 +11,21 @@
 
 | 视图 Key | Hash / 路径 | 入口位置（单一入口） | 核心组件 | 职责 |
 | :--- | :--- | :--- | :--- | :--- |
-| `chat` | `/ui/`（无 hash） | 左侧栏「新对话」/ 会话列表 / ⌘K | `App.tsx`, `Chat.tsx`, `SessionHistory.tsx` | 欢迎页、多轮对话转录、内联审批/提问/补预算/对账、Goal 灵动岛与单层 Codex 风格底部输入框 |
+| `chat` | `/ui/`（无 hash） | 左侧栏「新对话」/ 会话列表 / ⌘K | `App.tsx`, `Chat.tsx`, `SessionHistory.tsx` | 欢迎页、多轮对话转录、内联审批/提问/补预算/对账、Goal 灵动岛、单层 Codex 风格底部输入框与顶栏单一「压缩上下文」入口（状态轮询、失败重试、409 冲突提示、摘要查看） |
 | `settings`（模型服务） | `#settings` | 左侧栏页脚「设置（含服务连接状态）」/ ⌘K | `Settings.tsx`, `ModelRoleSettings.tsx` | 自定义模型服务（Providers）与模型发现配置；executor / fast / planner 角色路由主模型及 fallback 模型选择、同 provider fallback 过滤、未配置状态、版本化保存与冲突重试 |
 | `settings`（模型用量） | `#usage` | 设置 → 核心配置 → 模型用量 / ⌘K | `ModelUsage.tsx`, `usageHeatmap.ts` | Codex/Magpie 风格日历活动热力图、Token 消耗总览、缓存命中率、平均输出速度与按模型筛选分布 |
 | `settings`（记忆中心） | `#memory` | 设置 → 记忆中心 / ⌘K | `ProjectMemory.tsx` | 统一管理跨项目的全局偏好/约束与当前项目记忆，支持全部/全局/当前项目筛选、手动添加、置顶优先注入、自动学习/命中次数展示、一键项目↔全局升降级、编辑与删除 |
 | `settings`（服务连接） | `#connection` | 设置 → 服务连接 | `HostConnection.tsx` | 同源服务连接状态与 HTTP Token 配置 |
 | `settings`（Skills） | `#skills` | 设置 → 扩展 → Skills / ⌘K | `SkillSettings.tsx`, `ExtensionDiscovery.tsx`, `ClawHubReview.tsx` | 项目级与全局 Skills 管理、`SKILL.md` 导入与扩展发现 |
 | `settings`（MCP 服务） | `#mcp` | 设置 → 扩展 → MCP 服务 / ⌘K | `MCPSettings.tsx`, `MCPConnectorForm.tsx` | MCP 连接器列表、配置与管理 |
+| `settings`（任务中心） | `#tasks` | 设置 → 运行状态 → 任务中心 / ⌘K | `TaskCenter.tsx` | 定时 Skill 列表、新建/编辑、启用/停用、删除确认、固定间隔与下次运行展示、运行收件箱与失败原因；当前后端无 Cron、独立时区或立即运行 API |
 | `settings`（观测） | `#observability` | 设置 → 运行状态 → 观测 / ⌘K | `Observability.tsx` | Focus Canvas 指标卡、策略放行分布、Doctor 系统体检与失败运行跳转 |
 
 ### 浮层 / 抽屉级入口（非独立路由）
 
 | 入口 | 触发方式 | 核心组件 | 职责 |
 | :--- | :--- | :--- | :--- |
-| **全局命令中心（⌘K）** | 快捷键 `Cmd/Ctrl+K`（顶栏已精简移除按钮） | `components/ui/command.tsx` | 快速搜索并跳转会话、启动 Goal 模式、切换分屏与所有设置分区 |
+| **全局命令中心（⌘K）** | 快捷键 `Cmd/Ctrl+K`（顶栏已精简移除按钮） | `components/ui/command.tsx` | 快速搜索并跳转会话、启动 Goal 模式、切换分屏与所有设置分区（含任务中心） |
 | **运行详情双标签分屏** | 对话「运行详情」/ ChangesCard / `?run=<id>` / ⌘K | `RunInspector.tsx`, `RunChanges.tsx`, `ReviewPatch.tsx`, `RunBudget.tsx`, `RuleSources.tsx` | 顶栏双标签切换：「代码变更」（文件 Diff 审查与返修）与「运行轨迹」（精简状态栏、核心四维预算卡、规则来源、执行步骤与事件流） |
 | **右侧工作区侧边栏** | 对话页顶栏唯一右侧边栏展开按钮 / 回复内文件与 URL 链接 / `⌘K`（与运行详情分屏互斥，支持拖拽宽度） | `BrowserEntry.tsx` (`BrowserPanel`), `WorkspaceFilesPanel.tsx`, `WorkspaceTerminalPanel.tsx`, `terminalEmulator.ts`, `browserInput.ts` | 四标签切换：「文件」（工作区目录浏览、搜索、HTML/SVG 独立源实时渲染、Markdown/图片/PDF/代码预览与上传/新建/重命名/删除/下载）、「端口」（仅自动发现当前工作区监听端口，支持手动输入任意本机端口与无缓存切换）、「浏览器」（服务端 Chromium 实时画面与人工接管）、「终端」（真实 Linux PTY 交互式工作区 Shell，支持 ANSI 色彩、自动随分屏尺寸 resize、断线回放、Ctrl+C 与快捷按键） |
 | **工作区选择器** | 欢迎页工作区胶囊 | `WorkspacePicker.tsx`, `SessionWorkspace.tsx`, `SessionDirectory.tsx` | 浏览/选择项目目录、隔离工作树配置与目录缺失提示 |
@@ -56,7 +57,7 @@
 ## 3. 业务模块清单一览（`web/src/`）
 
 ### 对话与输入（Chat & Composer）
-- `Chat.tsx`：回合渲染（`WorkBlock` 胶囊过程折叠、卡片式 WaitCard、对账卡、胶囊式 `ChangesCard`、`ProcessCall`）与单层 Codex 风格底部 `Composer`（`[+ 添加上下文] [工作模式] [审批模式] ... [模型·思考强度] [发送]`）
+- `Chat.tsx`：回合渲染（`WorkBlock` 胶囊过程折叠、卡片式 WaitCard、对账卡、胶囊式 `ChangesCard`、`ProcessCall`）、单层 Codex 风格底部 `Composer`（`[+ 添加上下文] [工作模式] [审批模式] ... [模型·思考强度] [发送]`）与 `CompactionControl` 手动压缩生命周期（单一顶栏入口、pending/running/done/failed、轮询、重试、409 指引、摘要 Dialog）
 - `SessionHistory.tsx` / `MessageList.tsx`：统一转录列表（含骨架屏加载态）与原始审计消息列表
 - `Markdown.tsx` / `workspaceLinkContext.ts`：Markdown 渲染、代码卡片与带 Toast 反馈的复制菜单；在对话页上下文中自动支持工作区文件链接一键侧边栏预览/下载、本地 URL 一键直连端口预览及外链内置打开
 - `ToolImage.tsx`：工具产物截图缩略图与毛玻璃 Lightbox 大图预览
@@ -69,8 +70,12 @@
 - `FollowUpPanel.tsx` / `followUpApi.ts`：运行中追问与排队发送
 - `WorkspaceAppearance.tsx` / `Icon.tsx`：外观主题切换（浅色/深色/系统）与 Lucide 图标映射
 
+### 任务中心
+- `TaskCenter.tsx`：独立设置分区，包含定时 Skill 列表、新建/编辑 Dialog、启用/停用、删除 AlertDialog、Cron 能力边界与本地时区/下次运行展示、运行记录 Tabs 与失败原因读取重试；复用现有 Dialog/Tabs/Select/Button/Skeleton/Toast/Tooltip，不新增暂停/恢复或立即运行接口
+- 契约边界：当前 schedule 仅有 `skill/prompt/minutes/paused/last_at/next_at`（时间为 Unix 毫秒），`configure` 只更新 `skill/prompt/minutes`，启用/停用使用 `PUT {paused}`；inbox 不返回错误详情，`FAILED` 通过现有 `GET /v1/runs/{id}` 补充，`START_FAILED`/`INTERRUPTED` 展示状态原因
+
 ### 协议、数据与状态逻辑层（纯 TS，受 `npm test` 回归保护）
-- `api.ts`：核心 HTTP API 客户端与类型定义（含 `GET/PUT /v1/settings/model-roles` 角色路由契约）
+- `api.ts`：核心 HTTP API 客户端与类型定义（含 `GET/PUT /v1/settings/model-roles` 角色路由契约，`POST /v1/sessions/{id}/compact`、`GET /v1/compactions/{id}`、`POST /v1/compactions/{id}/retry` 压缩任务契约，以及 `GET/POST /v1/tasks/schedules`、`POST /v1/tasks/schedules/{id}/configure`、`PUT /v1/tasks/schedules/{id}`、`DELETE /v1/tasks/schedules/{id}`、`GET /v1/tasks/inbox` 任务中心契约）
 - `sse.ts` / `timeline.ts` / `eventReads.ts`：SSE 增量事件流（`Last-Event-ID` 续传）、`stream.delta` / `stream.reset` 与步骤投影
 - `history.ts` / `transcript.ts`：游标分页历史同步与根/子运行统一转录投影
 - `budget.ts` / `format.ts` / `workspacePaths.ts` / `modelSpecs.ts` / `usageHeatmap.ts`：预算扩展、回复指标统计、状态文案/时间格式化、工作区路径处理、模型规格格式化与用量热力图日历网格构建

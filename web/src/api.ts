@@ -255,6 +255,43 @@ export interface SessionMessage {
   created_at: string;
 }
 
+export interface SkillSchedule {
+  id: string;
+  session_id: string;
+  skill: string;
+  prompt: string;
+  minutes: number;
+  paused: boolean;
+  last_at: number;
+  next_at: number;
+}
+
+export interface SkillScheduleInput {
+  skill: string;
+  prompt: string;
+  minutes: number;
+}
+
+export interface SkillOccurrence {
+  schedule_id: string;
+  skill: string;
+  started_at: number;
+  status: string;
+  run_id?: string;
+}
+
+export interface CompactionJob {
+  id: string;
+  session_id: string;
+  kind: 'compact';
+  status: 'pending' | 'running' | 'done' | 'failed';
+  attempts: number;
+  last_error: string;
+  result: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface SessionMessagesPage {
   messages: SessionMessage[];
   next_cursor: string;
@@ -519,6 +556,21 @@ export const api = {
   getModelRoles: (signal?: AbortSignal) => req<ModelRoles>('/v1/settings/model-roles', { signal }),
   saveModelRoles: (value: ModelRoles) => req<ModelRoles>('/v1/settings/model-roles', { method: 'PUT', body: JSON.stringify(value) }),
   listSkills: (signal?: AbortSignal) => req<SkillSummary[]>('/v1/skills', { signal }),
+  listSkillSchedules: (signal?: AbortSignal) => req<SkillSchedule[]>('/v1/tasks/schedules', { signal }),
+  createSkillSchedule: (value: SkillScheduleInput) => req<SkillSchedule>('/v1/tasks/schedules', {
+    method: 'POST',
+    body: JSON.stringify(value),
+  }),
+  configureSkillSchedule: (id: string, value: SkillScheduleInput) => req<void>(`/v1/tasks/schedules/${encodeURIComponent(id)}/configure`, {
+    method: 'POST',
+    body: JSON.stringify(value),
+  }),
+  setSkillSchedulePaused: (id: string, paused: boolean) => req<void>(`/v1/tasks/schedules/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ paused }),
+  }),
+  deleteSkillSchedule: (id: string) => req<void>(`/v1/tasks/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  listTaskInbox: (signal?: AbortSignal) => req<SkillOccurrence[]>('/v1/tasks/inbox', { signal }),
   listProviders: () => req<CustomProvider[]>('/v1/providers'),
   saveProvider: (value: { id: string; name: string; base_url: string; model: string; api_key?: string; protocol?: ProviderProtocol; protocol_source?: 'auto' | 'manual'; models?: string[]; catalog?: CatalogModel[]; catalog_fetched_at?: string }) => req<CustomProvider>('/v1/providers', { method: 'PUT', body: JSON.stringify(value) }),
   deleteProvider: (id: string) => req<void>('/v1/providers/' + encodeURIComponent(id), { method: 'DELETE' }),
@@ -557,6 +609,9 @@ export const api = {
   clearGoal: (sessionId: string) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { method: 'DELETE' }),
   listGoalRuns: (sessionId: string, signal?: AbortSignal) => req<GoalRunLink[]>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal/runs`, { signal }),
   listRuns: (sessionId: string) => req<RunView[]>(`/v1/sessions/${encodeURIComponent(sessionId)}/runs`),
+  compactSession: (sessionId: string) => req<CompactionJob>(`/v1/sessions/${encodeURIComponent(sessionId)}/compact`, { method: 'POST' }),
+  getCompaction: (id: string, signal?: AbortSignal) => req<CompactionJob>(`/v1/compactions/${encodeURIComponent(id)}`, { signal }),
+  retryCompaction: (id: string) => req<CompactionJob>(`/v1/compactions/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
   previewSessionRewind: (sessionId: string, runId: string) =>
     req<SessionRewindPreview>(`/v1/sessions/${encodeURIComponent(sessionId)}/rewind?run_id=${encodeURIComponent(runId)}`),
   rewindSession: (sessionId: string, body: { run_id: string; mode: 'chat' | 'all' }) =>

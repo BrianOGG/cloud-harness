@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act, StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
-import type { ModelRoles, RunView, SessionPreferences } from '../src/api';
+import type { CompactionJob, ModelRoles, RunView, SessionPreferences } from '../src/api';
 
 const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://fixture.invalid/ui/', pretendToBeVisual: true });
 installRadixTestGlobals(dom);
@@ -37,6 +37,10 @@ let linked = false;
 let completedPlan = false;
 let connectionFailure = false;
 let saveFailure = false;
+let compactionJob: CompactionJob = { id: 'cmp_a', session_id: 'ses_a', kind: 'compact', status: 'done', attempts: 1, last_error: '', result: '集成测试压缩摘要', created_at: now, updated_at: now };
+let compactionPosts = 0;
+let messageReads = 0;
+let runReads = 0;
 
 globalThis.fetch = async (input, init) => {
   const path = String(input), method = init?.method || 'GET';
@@ -76,9 +80,11 @@ globalThis.fetch = async (input, init) => {
     const id = path.split('/')[3];
     if (method === 'PUT') preferences[id] = body as unknown as SessionPreferences;
     result = preferences[id] || defaultPrefs;
-  } else if (path.includes('/messages')) result = { messages: [{ id: 'msg_a', session_id: path.split('/')[3], run_id: 'run_done', turn_id: 'turn_done', role: 'assistant', kind: 'response', status: 'recorded', content: '最终回答始终可见', created_at: now }], next_cursor: '' };
+  } else if (path.includes('/messages')) { messageReads += 1; result = { messages: [{ id: 'msg_a', session_id: path.split('/')[3], run_id: 'run_done', turn_id: 'turn_done', role: 'assistant', kind: 'response', status: 'recorded', content: '最终回答始终可见', created_at: now }], next_cursor: '' }; }
+  else if (path.endsWith('/compact') && method === 'POST') { compactionPosts += 1; result = { ...compactionJob, status: 'pending', result: '' }; }
+  else if (path.startsWith('/v1/compactions/')) result = compactionJob;
   else if (path.endsWith('/runs?wait=0')) result = { ...waiting, id: 'run_created', session_id: path.split('/')[3], status: 'COMPLETED', wait_reason: null };
-  else if (path.endsWith('/runs')) result = completedPlan && path.includes('ses_a') ? [{ ...waiting, id: 'run_done', turn_id: 'turn_done', status: 'COMPLETED', plan_mode: true, final_answer: '最终回答始终可见' }] : linked && path.includes('ses_a') ? [{ ...waiting, id: 'run_done', turn_id: 'turn_done', status: 'COMPLETED', final_answer: '最终回答始终可见' }, waiting] : [];
+  else if (path.endsWith('/runs')) { runReads += 1; result = completedPlan && path.includes('ses_a') ? [{ ...waiting, id: 'run_done', turn_id: 'turn_done', status: 'COMPLETED', plan_mode: true, final_answer: '最终回答始终可见' }] : linked && path.includes('ses_a') ? [{ ...waiting, id: 'run_done', turn_id: 'turn_done', status: 'COMPLETED', final_answer: '最终回答始终可见' }, waiting] : []; }
   else if (path === '/v1/runs/run_wait') result = waiting;
   else throw new Error('Unexpected request: ' + path);
   return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
@@ -90,6 +96,8 @@ async function reset(query = '') {
   preferences = { ses_a: { model_id: 'profile:fast', approval_mode: 'safe' }, ses_b: { ...defaultPrefs } };
   modelRoles = { version: 1, executor: { model_id: '', fallback_model_id: '' }, fast: { model_id: '', fallback_model_id: '' }, planner: { model_id: '', fallback_model_id: '' } };
   models = [...initialModels]; providers = []; seen = []; linked = false; completedPlan = false; scrolledTo = null; connectionFailure = false; saveFailure = false;
+  compactionJob = { id: 'cmp_a', session_id: 'ses_a', kind: 'compact', status: 'done', attempts: 1, last_error: '', result: '集成测试压缩摘要', created_at: now, updated_at: now };
+  compactionPosts = 0; messageReads = 0; runReads = 0;
 }
 async function choose(label: string, value: string) {
   if (label === '审批模式') {
@@ -534,6 +542,32 @@ try {
     assert.equal(container.querySelector<HTMLInputElement>('#provider-name')!.value, 'Fixture');
     assert.equal(providers.length, 0);
     assert.equal(seen.some((r) => r.method === 'PUT' && r.path.includes('/preferences')), false);
+  });
+  await test('manual compaction preserves draft, model preference and transcript while refreshing history and runs', async () => {
+    await reset(); linked = true; localStorage.setItem('cloud-harness.web-session', 'ses_a'); await mount();
+    await type('.composer textarea', '压缩时保留这条草稿');
+    const transcriptBefore = container.querySelector('.thread-inner')?.textContent || '';
+    const modelBefore = container.querySelector<HTMLButtonElement>('.reasoning-trigger')!.dataset.modelId;
+    const preferencesBefore = structuredClone(preferences.ses_a);
+    const messagesBefore = messageReads;
+    const runsBefore = runReads;
+    const entry = container.querySelector<HTMLButtonElement>('button[aria-label="压缩上下文"]')!;
+    assert.ok(entry, 'one manual compaction entry in the chat top bar');
+    assert.equal(container.querySelectorAll('button[aria-label="压缩上下文"]').length, 1);
+    await act(async () => { entry.click(); });
+    assert.equal(compactionPosts, 1);
+    assert.equal(container.querySelector<HTMLButtonElement>('button[aria-label="压缩上下文"]')!.disabled, false, 'running compaction keeps the status entry reopenable');
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '压缩时保留这条草稿');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 700)); });
+    assert.match(document.body.textContent || '', /集成测试压缩摘要/);
+    assert.ok(messageReads > messagesBefore, 'completion refreshes session history');
+    assert.ok(runReads > runsBefore, 'completion refreshes the session run list');
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '压缩时保留这条草稿');
+    assert.equal(container.querySelector<HTMLButtonElement>('.reasoning-trigger')!.dataset.modelId, modelBefore);
+    assert.deepEqual(preferences.ses_a, preferencesBefore);
+    assert.equal(container.querySelector('.thread-inner')?.textContent, transcriptBefore);
+    assert.equal(seen.some(request => request.method === 'PUT' && request.path.includes('/preferences')), false);
+    assert.equal(seen.some(request => request.method === 'POST' && request.path.endsWith('/runs?wait=0')), false);
   });
 } finally {
   if (root) await act(async () => { root!.unmount(); });
