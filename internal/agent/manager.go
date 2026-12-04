@@ -89,6 +89,12 @@ type Manager struct {
 	AutoCompactTokens int
 	// DisableAutoCompact disables both automatic multi-turn triggers.
 	DisableAutoCompact bool
+	// MemoryConsolidationThreshold schedules a preview-only consolidation job
+	// after this many active memories exist in the current scope. Zero uses 32.
+	MemoryConsolidationThreshold int
+	// DisableMemoryConsolidation opts out of automatic preview jobs; the manual
+	// consolidation API remains available.
+	DisableMemoryConsolidation bool
 	// Summarizer is the post-hoc lightweight model. Nil uses a local summary.
 	Summarizer provider.Provider
 	// Reflector overrides the model used for asynchronous cross-session memory
@@ -643,15 +649,18 @@ func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, m
 		_ = m.event(ctx, run.ID, "context.reference", ref)
 	}
 	if run.ParentRunID == "" {
-		memory, hitIDs, err := m.longTermMemoryContext(ctx, run.ProjectID)
+		memory, hits, err := m.dynamicMemoryContext(ctx, run.ProjectID, message)
 		if err != nil {
 			return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
 		}
 		if memory != "" {
 			recent = append([]contextpkg.Message{{Role: "user", Content: memory}}, recent...)
-			if len(hitIDs) > 0 {
-				_ = m.Store.RecordMemoryHits(ctx, hitIDs)
+			if len(hits) > 0 {
+				_ = m.Store.RecordMemoryHits(ctx, hitsMemoryIDs(hits))
 			}
+		}
+		if len(hits) > 0 {
+			_ = m.event(ctx, run.ID, "memory.recall", map[string]any{"memories": memoryRecallItems(hits)})
 		}
 	}
 	if skill := opts.ExplicitSkill; skill != nil {

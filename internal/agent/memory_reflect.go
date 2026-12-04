@@ -134,6 +134,9 @@ func (m *Manager) executeSaveMemory(ctx context.Context, args json.RawMessage) (
 				"op": "add", "id": saved.ID, "scope": saved.Scope, "kind": saved.Kind,
 			})
 		}
+		if current, err := m.Store.GetRun(ctx, runID); err == nil {
+			m.maybeScheduleMemoryConsolidation(ctx, current)
+		}
 		return json.Marshal(map[string]any{"ok": true, "op": "add", "memory": saved})
 
 	case "update":
@@ -350,6 +353,7 @@ func (m *Manager) reflectTurnMemories(ctx context.Context, prov provider.Provide
 	applied := m.applyReflectionOps(ctx, run, ops)
 	if len(applied) > 0 {
 		_ = m.event(ctx, run.ID, "memory.reflected", map[string]any{"operations": applied})
+		m.maybeScheduleMemoryConsolidation(ctx, run)
 	}
 }
 

@@ -628,6 +628,7 @@ func (m *Manager) commitAnswer(ctx context.Context, run storage.Run, resp domain
 		if err == nil {
 			m.scheduleMemoryReflection(ctx, finished, answer)
 			m.scheduleAutoCompaction(ctx, finished)
+			m.maybeScheduleMemoryConsolidation(ctx, finished)
 		}
 		return finished, err
 	}
@@ -643,10 +644,12 @@ func (m *Manager) commitAnswer(ctx context.Context, run storage.Run, resp domain
 	}
 	if err := m.Store.SaveSummaryJob(ctx, job); err != nil {
 		m.scheduleAutoCompaction(ctx, finished)
+		m.maybeScheduleMemoryConsolidation(ctx, finished)
 		return finished, nil
 	}
 	_ = m.runOrScheduleSummaryJob(ctx, finished, job, answer)
 	m.scheduleAutoCompaction(ctx, finished)
+	m.maybeScheduleMemoryConsolidation(ctx, finished)
 	return finished, nil
 }
 

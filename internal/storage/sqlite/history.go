@@ -161,18 +161,36 @@ func (db *DB) SearchHistory(ctx context.Context, sessionID, query string, limit 
 // or all history records. Exact matches are returned before FTS matches and
 // ordered newest-first within each tier.
 func (db *DB) SearchHistoryByScope(ctx context.Context, scope, sessionID, projectID, query string, limit int) ([]storage.Hit, error) {
+	return db.SearchHistoryByScopeFiltered(ctx, scope, sessionID, projectID, query, limit, storage.HistorySearchFilter{})
+}
+
+func historyMetadataFilter(filter storage.HistorySearchFilter) (string, []any) {
+	where := ""
+	args := []any{}
+	if strings.TrimSpace(filter.Kind) != "" {
+		where += ` AND json_extract(CASE WHEN json_valid(d.metadata_json) THEN d.metadata_json ELSE '{}' END, '$.kind') = ?`
+		args = append(args, strings.TrimSpace(filter.Kind))
+	}
+	if !filter.From.IsZero() {
+		where += ` AND d.created_at >= ?`
+		args = append(args, formatTime(filter.From))
+	}
+	if !filter.To.IsZero() {
+		where += ` AND d.created_at <= ?`
+		args = append(args, formatTime(filter.To))
+	}
+	return where, args
+}
+
+// SearchHistoryByScopeFiltered retains the legacy search contract while adding
+// metadata kind and inclusive created_at window filtering.
+func (db *DB) SearchHistoryByScopeFiltered(ctx context.Context, scope, sessionID, projectID, query string, limit int, filter storage.HistorySearchFilter) ([]storage.Hit, error) {
 	scope = strings.ToLower(strings.TrimSpace(scope))
-	if scope == "" || scope == "session" {
-		return db.SearchHistory(ctx, sessionID, query, limit)
+	if scope == "" {
+		scope = "session"
 	}
-	if scope != "project" && scope != "all" {
+	if scope != "session" && scope != "project" && scope != "all" {
 		return nil, domain.E(domain.CodeInvalidArgument, "history scope must be session, project, or all")
-	}
-	if scope == "project" && strings.TrimSpace(projectID) == "" {
-		if strings.TrimSpace(sessionID) == "" {
-			return nil, nil
-		}
-		return db.SearchHistory(ctx, sessionID, query, limit)
 	}
 	plan := history.PlanQuery(query)
 	if plan.FTSMatch == "" && len(plan.Exact) == 0 {
@@ -192,10 +210,15 @@ func (db *DB) SearchHistoryByScope(ctx context.Context, scope, sessionID, projec
 	}
 
 	var allowedSessions map[string]struct{}
-	if scope == "project" {
+	if scope == "session" || (scope == "project" && strings.TrimSpace(projectID) == "") {
+		if strings.TrimSpace(sessionID) == "" {
+			return nil, nil
+		}
+		allowedSessions = map[string]struct{}{strings.TrimSpace(sessionID): {}}
+	} else if scope == "project" {
 		allowedSessions = map[string]struct{}{}
 		if strings.TrimSpace(sessionID) != "" {
-			allowedSessions[sessionID] = struct{}{}
+			allowedSessions[strings.TrimSpace(sessionID)] = struct{}{}
 		}
 		rows, err := db.sql.QueryContext(ctx, `SELECT DISTINCT session_id FROM runs WHERE project_id = ? AND project_id <> ''`, projectID)
 		if err != nil {
@@ -219,13 +242,15 @@ func (db *DB) SearchHistoryByScope(ctx context.Context, scope, sessionID, projec
 		}
 	}
 
+	filterWhere, filterArgs := historyMetadataFilter(filter)
 	for _, term := range plan.Exact {
+		args := append([]any{term}, filterArgs...)
 		rows, err := db.sql.QueryContext(ctx, `
 			SELECT d.source_id, d.session_id, d.raw_text
 			FROM history_exact e
 			JOIN history_docs d ON d.source_id = e.source_id
-			WHERE e.term = ?
-			ORDER BY d.created_at DESC`, term)
+			WHERE e.term = ?`+filterWhere+`
+			ORDER BY d.created_at DESC`, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -250,12 +275,13 @@ func (db *DB) SearchHistoryByScope(ctx context.Context, scope, sessionID, projec
 	}
 
 	if !plan.ExactOnly && plan.FTSMatch != "" {
+		args := append([]any{plan.FTSMatch}, filterArgs...)
 		rows, err := db.sql.QueryContext(ctx, `
 			SELECT f.source_id, d.session_id, d.raw_text
 			FROM history_fts f
 			JOIN history_docs d ON d.source_id = f.source_id
-			WHERE history_fts MATCH ?
-			ORDER BY d.created_at DESC`, plan.FTSMatch)
+			WHERE history_fts MATCH ?`+filterWhere+`
+			ORDER BY d.created_at DESC`, args...)
 		if err != nil {
 			return nil, err
 		}

@@ -200,9 +200,11 @@ cancels every run that is executing, all at the same time. A run that is
 waiting on a child run it delegated to counts as executing, and its child is
 cancelled with it. Each of those runs is recorded as `CANCELLED` with a
 `run.cancelled` event, so none is left `RUNNING`, and open event streams
-receive that event. Background turn-summary and compaction jobs are cancelled
-and joined before the store closes; interrupted jobs remain persisted as
-retryable `pending` or `failed` rows. `serve` then waits up to 5 seconds for the cancelled
+receive that event. Background turn-summary, compaction, and memory-consolidation
+preview jobs are cancelled and joined before the store closes; interrupted jobs
+remain persisted as retryable `pending` or `failed` rows. Memory previews are
+requeued at startup for at most three attempts and are never applied
+automatically. `serve` then waits up to 5 seconds for the cancelled
 runs and background jobs to unwind. A run that is `WAITING` for approval, an
 answer, or budget is not touched and can be resumed after a restart.
 
@@ -1242,19 +1244,177 @@ The settings are stored in the user configuration directory as
 `model-roles.json` with owner-only permissions. CLI `run`, `chat` and `serve`
 load the same file at startup.
 
-## Project memories
+## Project memories and long-term consolidation
 
-`GET /v1/project-memories` returns the server workspace's confirmed facts and decisions, newest edit first. Each entry contains `id`, `kind`, `content`, `source_session_id`, `source_run_id`, `source_available` and `updated_at` (UTC). The project comes from the configured workspace. With a shared database, sessions and linked Git worktrees of that project share its entries. A separate clone or workspace has its own entries.
+`GET /v1/project-memories` returns active memories visible to the server workspace, pinned first and newest edit first. `scope=all` (the default) combines global memories with the current project's memories; `scope=global` and `scope=project` narrow the view. `include_archived=true` (or `1`) includes soft-archived rows for audit. A separate clone or workspace still has its own project scope.
+
+Each memory contains:
+
+```json
+{
+  "id": "mem_01JEXAMPLE",
+  "scope": "project",
+  "project_id": "proj_01JEXAMPLE",
+  "kind": "decision",
+  "content": "Use SQLite WAL",
+  "origin": "manual",
+  "pinned": false,
+  "hit_count": 2,
+  "last_hit_at": "2026-12-04T19:00:00Z",
+  "status": "active",
+  "archive_reason": "",
+  "source_session_id": "ses_01JEXAMPLE",
+  "source_run_id": "run_01JEXAMPLE",
+  "source_available": true,
+  "updated_at": "2026-12-04T19:00:00Z"
+}
+```
+
+`status` is `active` or `archived`. `kind` accepts `preference`, `constraint`, `fact`, `decision`, or `lesson`. The trimmed text must contain 1–500 Unicode characters. Source IDs stay attached through corrections and consolidation. Opening `/ui/?session={source_session_id}&run={source_run_id}` follows the source. If retention has pruned the run, `source_available` becomes false but the memory remains editable.
 
 | Method | Path | JSON body | Success |
 |---|---|---|---|
-| POST | `/v1/project-memories` | `{"kind":"decision","content":"Use SQLite","source_session_id":"ses_…","source_run_id":"run_…"}` | 201 with the saved entry |
-| PUT | `/v1/project-memories/{id}` | `{"kind":"fact","content":"SQLite stores local history"}` | 204 |
+| POST | `/v1/project-memories` | `{"scope":"project","kind":"decision","content":"Use SQLite","source_session_id":"ses_…","source_run_id":"run_…"}` | 201 with the saved memory |
+| PUT | `/v1/project-memories/{id}` | `{"kind":"fact","content":"SQLite stores local history","scope":"global","pinned":true}` | 204 |
 | DELETE | `/v1/project-memories/{id}` | — | 204 |
+| POST | `/v1/project-memories/{id}/restore` | — | 200 with the restored memory |
 
-`kind` accepts `fact` or `decision`. The trimmed text must contain 1–500 Unicode characters. Creation checks the source run against both its session and the server's project. A missing or mismatched source or an entry outside the project returns 404. Source IDs stay attached through corrections. Opening `/ui/?session={source_session_id}&run={source_run_id}` follows the source. If retention has pruned the run, its memory remains editable and `source_available` becomes false.
+When `source_session_id`/`source_run_id` are supplied, creation checks both against the server's project; a missing or mismatched source returns 404. Without source IDs, an explicit operator POST creates a manual memory. Potential credentials are redacted before durable memory is written.
 
-Each new root run reads up to 12 recently confirmed or corrected entries within a 4 KiB budget, presented as reference data ahead of the user's current message. Saving a project memory requires an explicit POST with user-confirmed text.
+### Dynamic recall
+
+Each root run injects pinned constraints as resident reference data, then recalls the remaining active global/project memories with FTS5 Top-K ranking from the current user input. Global memory remains capped at 16 entries / 4 KiB and project memory at 12 entries / 4 KiB. Archived and other-project memories are never injected. Every injected memory increments `hit_count` and sets `last_hit_at`.
+
+`GET /v1/runs/{id}/memory-recall` returns the exact recall audit for that run:
+
+```json
+[
+  {"id":"mem_01JGLOBAL","scope":"global","pinned":true,"score":1,"reason":"pinned"},
+  {"id":"mem_01JPROJECT","scope":"project","pinned":false,"score":0.9,"reason":"fts"}
+]
+```
+
+An unknown run returns 404. A run with no recalled memories returns `[]`.
+
+### POST /v1/project-memories/consolidations/preview
+
+Accepts an optional JSON body `{"scope":"project"}`. `scope` is `project`, `global`, or `all`; omitting it selects the current project when a workspace is active, otherwise `global`. A `global`/`all` preview can inspect cross-project commonality and suggest promotion to global memory. Success is HTTP 202 with a durable job:
+
+```json
+{
+  "id": "memjob_01JEXAMPLE",
+  "scope": "project",
+  "project_id": "proj_01JEXAMPLE",
+  "kind": "preview",
+  "status": "pending",
+  "attempts": 0,
+  "preview": {"operations": []},
+  "result": null,
+  "last_error": "",
+  "created_at": "2026-12-04T19:00:00Z",
+  "updated_at": "2026-12-04T19:00:00Z"
+}
+```
+
+The worker changes `status` to `running`, then `done` or `failed`. A completed preview contains auditable operations:
+
+```json
+{
+  "operations": [
+    {
+      "id": "memop_01JEXAMPLE",
+      "type": "merge",
+      "memory_id": "mem_01JTARGET",
+      "before": "部署使用 SQLite WAL 模式",
+      "after": "部署使用 SQLite WAL 模式；并开启外键",
+      "reason": "语义相似，合并 2 条重复记忆",
+      "source_memory_ids": ["mem_01JSOURCE"],
+      "source_befores": {"mem_01JSOURCE": "部署使用 SQLite WAL 模式，并开启外键"},
+      "kind": "lesson"
+    }
+  ]
+}
+```
+
+Operation types are `merge`, `compress`, `archive`, and `promote`. Preview generation never modifies formal memories and never applies suggestions automatically. Automatic threshold triggers create the same preview-only jobs; manual preview remains available when automatic consolidation is disabled.
+
+### GET /v1/project-memories/jobs/{id}
+
+Returns HTTP 200 and the same job object, including `preview.operations`, `result`, `last_error`, timestamps, and attempt count. Unknown ids return 404. `status` is `pending`, `running`, `done`, `failed`, or `applied`; `attempts` counts executions and is capped at three.
+
+### GET /v1/project-memories/jobs
+
+Returns a job array, newest first. Optional query parameters are `scope=all|global|project` and `limit=1..200` (default 50). Project scope is bound to the server workspace.
+
+### POST /v1/project-memories/jobs/{id}/retry
+
+Resets a failed preview with `attempts < 3` to `pending` and schedules it again. Success is HTTP 202 with the job. A non-failed job or an exhausted job returns 409.
+
+### POST /v1/project-memories/consolidations/{id}/apply
+
+Accepts `{"operation_ids":["memop_…"]}` and applies only those preview operations. Success is HTTP 200 with the job in `status: "applied"` and an audit result:
+
+```json
+{
+  "id": "memjob_01JEXAMPLE",
+  "scope": "project",
+  "project_id": "proj_01JEXAMPLE",
+  "kind": "preview",
+  "status": "applied",
+  "attempts": 1,
+  "preview": {
+    "operations": [
+      {
+        "id": "memop_01JEXAMPLE",
+        "type": "merge",
+        "memory_id": "mem_01JTARGET",
+        "before": "部署使用 SQLite WAL 模式",
+        "after": "部署使用 SQLite WAL 模式；并开启外键",
+        "reason": "语义相似，合并 2 条重复记忆",
+        "source_memory_ids": ["mem_01JSOURCE"],
+        "source_befores": {"mem_01JSOURCE": "部署使用 SQLite WAL 模式，并开启外键"},
+        "kind": "lesson"
+      }
+    ]
+  },
+  "result": {
+    "consolidation_id": "memjob_01JEXAMPLE",
+    "applied_operation_ids": ["memop_01JEXAMPLE"],
+    "operations": [
+      {
+        "id": "memop_01JEXAMPLE",
+        "type": "merge",
+        "memory_id": "mem_01JTARGET",
+        "before": "部署使用 SQLite WAL 模式",
+        "after": "部署使用 SQLite WAL 模式；并开启外键",
+        "reason": "语义相似，合并 2 条重复记忆",
+        "source_memory_ids": ["mem_01JSOURCE"],
+        "source_befores": {"mem_01JSOURCE": "部署使用 SQLite WAL 模式，并开启外键"},
+        "kind": "lesson",
+        "applied_at": "2026-12-04T19:01:00Z",
+        "archived_sources": [
+          {
+            "id": "mem_01JSOURCE",
+            "scope": "project",
+            "project_id": "proj_01JEXAMPLE",
+            "source_session_id": "ses_01JSOURCE",
+            "source_run_id": "run_01JSOURCE",
+            "before": "部署使用 SQLite WAL 模式，并开启外键"
+          }
+        ]
+      }
+    ],
+    "applied_at": "2026-12-04T19:01:00Z"
+  },
+  "last_error": "",
+  "created_at": "2026-12-04T19:00:00Z",
+  "updated_at": "2026-12-04T19:01:00Z"
+}
+```
+
+The entire selected set commits atomically. Every operation checks its `id` and `before` content (plus merge/promote source before-images); a stale row returns HTTP 409 `conflict` and rolls back the whole set. Repeating an already-applied operation id returns the stored result without rechecking its stale before-image, so retries are idempotent. Source provenance remains on the surviving memory and archived source links are retained in `result.operations[].archived_sources`.
+
+Potential API keys, bearer tokens, private keys, passwords, and common credential fields are replaced with `[REDACTED]` at save, preview, and apply boundaries.
 
 ## GET /v1/sessions/{id}/preferences
 ## PUT /v1/sessions/{id}/preferences

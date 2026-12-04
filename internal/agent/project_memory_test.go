@@ -50,7 +50,7 @@ func TestConfirmedMemoryAcrossManagedWorktreesAndLegacySource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := m.RunMessage(ctx, next.ID, "new isolated session")
+	run, err := m.RunMessage(ctx, next.ID, "new isolated session: recall the shared worktree fact and legacy decision")
 	if err != nil || run.WorktreePath == source.WorktreePath || run.ProjectID != projectID {
 		t.Fatalf("next run: %+v, %v", run, err)
 	}

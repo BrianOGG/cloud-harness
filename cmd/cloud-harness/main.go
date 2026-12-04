@@ -351,9 +351,15 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 			IdleTimeout: time.Duration(cfg.Browser.IdleTimeoutMS) * time.Millisecond,
 		})
 	}
-	return &agent.Manager{Store: db, Provider: prov, ProviderResolver: providerResolver, Notifier: notifier, ApprovalBaseURL: cfg.Notify.ApprovalBaseURL, OwnerID: cfg.OwnerID, Broker: broker, Browser: browserManager, Workspace: abs, DisableSnapshots: cfg.DisableSnapshots,
+	mgr := &agent.Manager{Store: db, Provider: prov, ProviderResolver: providerResolver, Notifier: notifier, ApprovalBaseURL: cfg.Notify.ApprovalBaseURL, OwnerID: cfg.OwnerID, Broker: broker, Browser: browserManager, Workspace: abs, DisableSnapshots: cfg.DisableSnapshots,
 		AutoCompactTurns: cfg.AutoCompactTurns, AutoCompactTokens: cfg.AutoCompactTokens, DisableAutoCompact: cfg.DisableAutoCompact,
-		MaxRunTokens: cfg.MaxRunTokens, MaxRunCostUSD: cfg.MaxRunCostUSD, RuntimeLimits: cfg.RuntimeLimits, ModelPrices: prices, ModelRouting: &routing, Summarizer: summarizer}, db, nil
+		MemoryConsolidationThreshold: cfg.MemoryConsolidationThreshold, DisableMemoryConsolidation: cfg.DisableMemoryConsolidation,
+		MaxRunTokens: cfg.MaxRunTokens, MaxRunCostUSD: cfg.MaxRunCostUSD, RuntimeLimits: cfg.RuntimeLimits, ModelPrices: prices, ModelRouting: &routing, Summarizer: summarizer}
+	if err := mgr.RecoverMemoryJobs(ctx); err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
+	return mgr, db, nil
 }
 
 // configuredSummarizer assembles the production post-hoc model. Mock keeps the

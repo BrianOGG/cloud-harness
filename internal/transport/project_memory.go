@@ -27,7 +27,8 @@ func (s *Server) projectMemories(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, projectErr)
 			return
 		}
-		items, err := store.ListScopedMemories(ctx, scope, projectID, 0)
+		includeArchived := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("include_archived")), "true") || strings.TrimSpace(r.URL.Query().Get("include_archived")) == "1"
+		items, err := store.ListScopedMemoriesWithOptions(ctx, scope, projectID, 0, storage.MemoryListOptions{IncludeArchived: includeArchived})
 		if err != nil {
 			writeErr(w, err)
 			return

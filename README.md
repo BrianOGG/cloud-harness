@@ -206,7 +206,9 @@ Web 会话按 `turn_id` / `run_id` 投影为一轮：用户输入与根运行终
 历史审计仍完整保留；刷新、重连和恢复使用相同规则。真正待审批的操作、用户提问、
 预算暂停与结果待确认继续在折叠区外显示，失败或无最终答复时如实显示状态。
 
-打开 **设置 → 记忆中心**（`#memory`）可以统一管理跨项目的**全局偏好与约束**以及当前工作区的**项目记忆**：支持手动添加、置顶优先注入、一键项目↔全局升降级、编辑与删除，也可由 Agent 通过内置 `save_memory` 工具及对话后的异步后台反思自动学习沉淀。全局记忆在所有项目与通用对话中自动生效（最多 16 条 / 4 KiB），项目记忆按工作区严格隔离（最多 12 条 / 4 KiB）。
+打开 **设置 → 记忆中心**（`#memory`）可以统一管理跨项目的**全局偏好与约束**以及当前工作区的**项目记忆**：支持手动添加、置顶优先注入、一键项目↔全局升降级、编辑与删除，也可由 Agent 通过内置 `save_memory` 工具及对话后的异步后台反思自动学习沉淀。全局记忆对所有项目与通用对话可见，项目记忆按工作区严格隔离；每轮根运行将置顶约束常驻，其余活跃记忆按当前输入做 FTS Top-K 召回（global 最多 16 条 / 4 KiB，project 最多 12 条 / 4 KiB）；`GET /v1/runs/{id}/memory-recall` 可查阅本轮召回及命中原因。
+
+长期记忆整理通过 `POST /v1/project-memories/consolidations/preview` 异步生成可审计建议（语义合并、长条目压缩、跨项目共性提升、零命中/过时软归档），预览不会修改正式记忆。确认操作 ID 后调用 `POST /v1/project-memories/consolidations/{id}/apply` 原子应用，支持 before-content 乐观并发校验与重复应用幂等；任务状态在 `GET /v1/project-memories/jobs/{id}`，归档记忆可用 `POST /v1/project-memories/{id}/restore` 恢复。自动整理只创建预览任务（默认活跃记忆超过 32 条，可用 `memory_consolidation_threshold` / `disable_memory_consolidation` 配置），不会自动应用。详见 [记忆 API](docs/api.md#project-memories-and-long-term-consolidation) 与 [配置](docs/config.md#long-term-memory-recall-and-consolidation)。
 
 对话页右侧可拖拽工作区侧边栏集成四类实时工具：**文件**（工作区目录浏览、HTML/SVG 独立源预览与上传下载管理）、**端口**（当前工作区本地端口自动发现与隔离代理预览）、**浏览器**（服务端 Chromium 实时画面与人工接管）与**终端**（真实 Linux PTY 交互式 Shell）。
 

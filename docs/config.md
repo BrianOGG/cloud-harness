@@ -30,6 +30,8 @@ baseline denials, examples, and run snapshot behavior.
   "auto_compact_turns": 12,
   "auto_compact_tokens": 0,
   "disable_auto_compact": false,
+  "memory_consolidation_threshold": 32,
+  "disable_memory_consolidation": false,
   "command_env_allow": [],
   "command_limits": {},
   "servers": [
@@ -190,6 +192,8 @@ omitted, the notification contains no approval link.
 | `CLOUD_HARNESS_AUTO_COMPACT_TURNS` | `0` | Uncompressed turns that schedule background multi-turn compaction; `0` uses the default of 12 |
 | `CLOUD_HARNESS_AUTO_COMPACT_TOKENS` | `0` | Optional estimated carried-history token threshold for background compaction; `0` disables this trigger |
 | `CLOUD_HARNESS_DISABLE_AUTO_COMPACT` | `false` | Disable automatic multi-turn compaction (`1` or `true`); manual compaction remains available |
+| `CLOUD_HARNESS_MEMORY_CONSOLIDATION_THRESHOLD` | `0` | Active memories in the current scope that schedule a preview-only consolidation; `0` uses 32 |
+| `CLOUD_HARNESS_DISABLE_MEMORY_CONSOLIDATION` | `false` | Disable automatic memory preview jobs (`1` or `true`); manual preview/apply remains available |
 | `CLOUD_HARNESS_COMMAND_LIMITS` | unset | `off`, or `name=value` pairs overriding single `command_limits` fields; see [Command resource limits](#command-resource-limits) |
 | `CLOUD_HARNESS_MODEL_PROFILES` | unset | JSON object replacing `model_profiles` from the file |
 | `CLOUD_HARNESS_MODEL_ROLES` | unset | JSON object replacing `model_roles` from the file |
@@ -590,6 +594,33 @@ Before summaries, searchable history documents, or durable summary/compaction
 memory are written, common credential shapes are replaced with `[REDACTED]`.
 This is a basic boundary guard; complete trace classification and retention
 policy are separate work.
+
+## Long-term memory recall and consolidation
+
+Durable global and project memories are active by default. Soft-archived memories
+remain in SQLite for audit, disappear from normal listings and recall, and can be
+restored explicitly. Root runs keep pinned constraints resident and use FTS5
+Top-K recall for the remaining active memories. Global injection is limited to
+16 entries / 4 KiB; project injection is limited to 12 entries / 4 KiB.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `memory_consolidation_threshold` | `0` | `0` uses 32. A positive value schedules a preview-only `memory_jobs` row after the current scope has more than this many active memories. |
+| `disable_memory_consolidation` | `false` | Disables automatic preview creation only; manual preview, apply, retry, and restore API routes still work. |
+
+Automatic consolidation never applies suggestions. A deterministic consolidator
+proposes semantic duplicate merges, compression of entries over 240 characters,
+cross-project promotion of shared preferences/constraints/lessons to global, and
+soft archive of non-constraint memories with zero hits and no update for 30 days.
+All suggestions are persisted as preview operations with before-images. Applying
+is an explicit HTTP operation with atomic optimistic concurrency checks and
+per-operation idempotency.
+
+Preview jobs share the background lifecycle used by turn summaries and
+compaction: they are cancelled and joined before the database closes, and
+interrupted `pending`/`running` rows are requeued at startup for at most three
+attempts. Credential-shaped text is redacted at memory save, preview, and apply
+boundaries. See the [memory API](api.md#project-memories-and-long-term-consolidation).
 
 When a run's context grows past the limit, the run asks a model to summarise
 the turn's older work (the `fast` [model profile](#model-profiles) when one is

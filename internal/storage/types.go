@@ -400,6 +400,7 @@ type Store interface {
 	IndexHistory(ctx context.Context, doc HistoryDoc) error
 	SearchHistory(ctx context.Context, sessionID, query string, limit int) ([]Hit, error)
 	SearchHistoryByScope(ctx context.Context, scope, sessionID, projectID, query string, limit int) ([]Hit, error)
+	SearchHistoryByScopeFiltered(ctx context.Context, scope, sessionID, projectID, query string, limit int, filter HistorySearchFilter) ([]Hit, error)
 	RebuildHistory(ctx context.Context, sessionID string) error
 	PruneHistory(ctx context.Context, before time.Time) (int, error)
 	PruneRuns(ctx context.Context, before time.Time) (PruneRunsResult, error)

@@ -126,6 +126,12 @@ type Config struct {
 	AutoCompactTokens int `json:"auto_compact_tokens,omitempty"`
 	// DisableAutoCompact opts out of automatic multi-turn compaction.
 	DisableAutoCompact bool `json:"disable_auto_compact,omitempty"`
+	// MemoryConsolidationThreshold schedules preview-only long-term memory
+	// consolidation after this many active memories. Zero uses 32.
+	MemoryConsolidationThreshold int `json:"memory_consolidation_threshold,omitempty"`
+	// DisableMemoryConsolidation opts out of automatic preview jobs; manual
+	// consolidation remains available.
+	DisableMemoryConsolidation bool `json:"disable_memory_consolidation,omitempty"`
 	// Browser configures the session-scoped agent browser runtime.
 	Browser BrowserConfig `json:"browser,omitempty"`
 	// Servers declares local stdio MCP servers.
@@ -405,6 +411,20 @@ func Load(path string, env func(string) string) (Config, error) {
 		}
 		cfg.DisableAutoCompact = disabled
 	}
+	if v := env("CLOUD_HARNESS_MEMORY_CONSOLIDATION_THRESHOLD"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return Config{}, domain.E(domain.CodeInvalidArgument, "CLOUD_HARNESS_MEMORY_CONSOLIDATION_THRESHOLD must be a non-negative integer")
+		}
+		cfg.MemoryConsolidationThreshold = n
+	}
+	if v := env("CLOUD_HARNESS_DISABLE_MEMORY_CONSOLIDATION"); v != "" {
+		disabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, domain.E(domain.CodeInvalidArgument, "CLOUD_HARNESS_DISABLE_MEMORY_CONSOLIDATION must be a boolean")
+		}
+		cfg.DisableMemoryConsolidation = disabled
+	}
 	cfg.AllowExternal = env("CLOUD_HARNESS_ALLOW_EXTERNAL") == "1"
 	if v := env("CLOUD_HARNESS_RETENTION_DAYS"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -491,6 +511,9 @@ func Load(path string, env func(string) string) (Config, error) {
 	}
 	if cfg.AutoCompactTokens < 0 {
 		return Config{}, domain.E(domain.CodeInvalidArgument, "auto_compact_tokens must be a non-negative integer")
+	}
+	if cfg.MemoryConsolidationThreshold < 0 {
+		return Config{}, domain.E(domain.CodeInvalidArgument, "memory_consolidation_threshold must be a non-negative integer")
 	}
 	if len(cfg.Servers) == 0 && len(cfg.MCPServers) > 0 {
 		cfg.Servers = cfg.MCPServers

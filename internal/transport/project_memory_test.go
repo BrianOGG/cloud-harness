@@ -67,14 +67,18 @@ func TestProjectMemoryIsolationEditsAndSources(t *testing.T) {
 	}
 	assertContext := func(manager *agent.Manager, want, absent string) {
 		t.Helper()
-		sourceRun(manager, "next turn")
+		message := "next turn"
+		if want != "" {
+			message += ": recall " + want
+		}
+		sourceRun(manager, message)
 		requests := manager.Provider.(*provider.Mock).Requests
 		msgs := requests[len(requests)-1].Messages
 		found := false
 		for _, msg := range msgs {
-			if want != "" && strings.Contains(msg.Content, want) {
+			if want != "" && strings.Contains(msg.Content, "reference data") && strings.Contains(msg.Content, want) {
 				found = true
-				if msg.Role != "user" || !strings.Contains(msg.Content, "reference data") {
+				if msg.Role != "user" {
 					t.Fatalf("memory role/framing: %+v", msg)
 				}
 			}
