@@ -36,15 +36,16 @@ type Step struct {
 
 // Node is one run. Children are sub-agent runs, not a copy of this run's tools.
 type Node struct {
-	PlanMode        bool   `json:"plan_mode,omitempty"`
-	PlanSourceRunID string `json:"plan_source_run_id,omitempty"`
-	ID              string `json:"id"`
-	ParentID        string `json:"parent_id,omitempty"`
-	SessionID       string `json:"session_id"`
-	Status          string `json:"status"`
-	WaitReason      string `json:"wait_reason,omitempty"`
-	Steps           []Step `json:"steps"`
-	Children        []Node `json:"children,omitempty"`
+	PlanMode           bool   `json:"plan_mode,omitempty"`
+	PlanSourceRunID    string `json:"plan_source_run_id,omitempty"`
+	ID                 string `json:"id"`
+	ParentID           string `json:"parent_id,omitempty"`
+	ParentInvocationID string `json:"parent_invocation_id,omitempty"`
+	SessionID          string `json:"session_id"`
+	Status             string `json:"status"`
+	WaitReason         string `json:"wait_reason,omitempty"`
+	Steps              []Step `json:"steps"`
+	Children           []Node `json:"children,omitempty"`
 }
 
 // View is the Session → Run → Step → Tool / Sub-Agent / Batch reading of one run.
@@ -69,7 +70,7 @@ func Assemble(run storage.Run, responses []storage.StoredResponse, batches []sto
 		byResponse[batch.ModelResponseID] = append(byResponse[batch.ModelResponseID], view)
 	}
 	node := Node{PlanMode: run.PlanMode, PlanSourceRunID: run.PlanSourceRunID,
-		ID: run.ID, ParentID: run.ParentRunID, SessionID: run.SessionID,
+		ID: run.ID, ParentID: run.ParentRunID, ParentInvocationID: run.ParentInvocationID, SessionID: run.SessionID,
 		Status: string(run.Status), WaitReason: string(run.WaitReason),
 		Children: children,
 	}

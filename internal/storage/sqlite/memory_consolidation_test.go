@@ -50,7 +50,7 @@ func TestMigration033UpgradesLegacyMemoryAndCreatesDurableIndexes(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if version, err := db.SchemaVersion(ctx); err != nil || version != 34 {
+	if version, err := db.SchemaVersion(ctx); err != nil || version != 35 {
 		t.Fatalf("schema version = %d, %v", version, err)
 	}
 	items, err := db.ListScopedMemories(ctx, storage.MemoryScopeProject, "proj_old", 10)

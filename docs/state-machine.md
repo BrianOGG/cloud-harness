@@ -55,6 +55,56 @@ SUCCEEDED, FAILED, DENIED, SKIPPED, and CANCELLED are terminal. UNKNOWN is not. 
 - Approval pauses the blocked call and leaves later calls PENDING. A denial marks that call DENIED and later pending calls SKIPPED.
 - After a crash, RUNNING becomes UNKNOWN. SUCCEEDED calls are not dispatched again. Drive will not continue past UNKNOWN.
 
+## Child suspension and completion
+
+A `delegate_task` invocation is dispatched normally (`PENDING → RUNNING`). If
+its child enters `WAITING (USER)`, `WAITING (APPROVAL)`, `WAITING (BUDGET)`, or
+`WAITING (RECONCILIATION)`, the child keeps its run id, checkpoint, and pending
+request. The delegate returns the internal `child_waiting` sentinel instead of a
+tool failure, so the parent invocation intentionally remains `RUNNING` with no
+result and the parent run enters `WAITING (CHILD)`.
+
+Resuming the child through the existing response, answer, budget, or
+reconciliation endpoint continues that same child run. When the child becomes
+terminal, one storage transaction writes the judged `{child_run_id, status,
+summary, success, unmet}` result to the parent delegate invocation and appends a
+`child.done` event with `decision: "child_done"`. The transaction is idempotent:
+a repeated completion cannot change a terminal invocation or append a second
+event. The normal `resume` edge then moves the parent from `WAITING (CHILD)` to
+`RUNNING`; the parent model receives the original batch's tool results and does
+not repeat the delegate call.
+
+A child failure or cancellation also produces a terminal parent invocation
+result. Cancelling a parent first terminates its delegate invocations and then
+cancels all non-terminal children, so neither side is left suspended. A parent
+that is already terminal is never woken.
+
+`RecoverExpired` also scans `WAITING (CHILD)` parents. If all linked children are
+terminal, it fills any missing parent invocation result and performs the same
+`child_done` wake. An expired `RUNNING` child still follows the existing recovery
+rule: in-flight calls become `UNKNOWN`, side effects are probed rather than
+replayed, and the child waits for reconciliation. The parent remains suspended
+until that child reaches a terminal state.
+
+## Controlled delegate concurrency
+
+A model response containing multiple independent `delegate_task` calls may run
+concurrently only when every call is valid and auto-authorized. The worker count
+is bounded by the parent budget's `max_child_concurrency` (default `4`, configured
+through `RuntimeLimits.MaxChildConcurrency`). Parent child/tool/model charges and
+nested child charges remain atomic SQLite ledger operations.
+
+The parent enters `WAITING (CHILD)` once for the concurrent group. Completed
+children write their own parent invocation results while siblings continue. The
+parent resumes only after every child in the group is terminal. If any child
+waits, the others are allowed to finish before the parent execution returns to
+`WAITING (CHILD)`.
+
+Mixed batches, any approval-gated or invalid delegate, plan-mode restrictions,
+and insufficient child budget keep the historical ordered `Drive` path. They do
+not fan out. Cancellation and `UNKNOWN` handling use the same broker and recovery
+paths as serial execution.
+
 ## Continuation rules
 
 - Replay keeps item order and the opaque payload and signature bytes.

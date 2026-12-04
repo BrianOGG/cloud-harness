@@ -386,7 +386,7 @@ func TestDelegateTaskSuccessCriteriaUnmet(t *testing.T) {
 	}
 }
 
-func TestChildWaitingReturnsStructuredErrorWithoutOrphaning(t *testing.T) {
+func TestChildWaitingSuspendsParentAndKeepsChildRunID(t *testing.T) {
 	ctx := context.Background()
 	mock := &provider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
@@ -399,6 +399,7 @@ func TestChildWaitingReturnsStructuredErrorWithoutOrphaning(t *testing.T) {
 			Name:           domain.ToolAskUser,
 			Arguments:      json.RawMessage(`{"question":"what should I do?"}`),
 		}),
+		textOnly("child-answered-in-place"),
 		textOnly("parent-handled-child-wait"),
 	}}
 	m, db, _ := testManager(t, mock)
@@ -407,33 +408,37 @@ func TestChildWaitingReturnsStructuredErrorWithoutOrphaning(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, err := m.RunMessage(ctx, ses.ID, "delegate interactive task")
-	if err != nil || run.Status != domain.RunCompleted || run.FinalAnswer != "parent-handled-child-wait" {
+	if err != nil || run.Status != domain.RunWaiting || run.WaitReason != domain.WaitChild {
 		t.Fatalf("parent run %+v %v", run, err)
 	}
 	batches, err := db.LoadBatches(ctx, run.ID)
 	if err != nil || len(batches) != 1 || len(batches[0].Invocations) != 1 {
 		t.Fatalf("batches %+v %v", batches, err)
 	}
-	var got struct {
-		ChildRunID string `json:"child_run_id"`
-		Status     string `json:"status"`
-		WaitReason string `json:"wait_reason"`
-		Success    bool   `json:"success"`
-		Unmet      string `json:"unmet"`
-		Error      string `json:"error"`
+	inv := batches[0].Invocations[0]
+	if inv.Status != domain.InvRunning || inv.Result != nil {
+		t.Fatalf("parent delegate must remain unfinished: %+v", inv)
 	}
-	if err := json.Unmarshal(batches[0].Invocations[0].Result.Data, &got); err != nil {
-		t.Fatal(err)
+	var childID string
+	for _, candidate := range m5Children(t, db, run) {
+		if candidate.ParentInvocationID == inv.ID {
+			childID = candidate.ID
+		}
 	}
-	if got.ChildRunID == "" || got.Success || got.Unmet == "" || got.Error == "" {
-		t.Fatalf("expected structured failure on child WAITING, got %+v", got)
+	if childID == "" {
+		t.Fatal("child was not linked to its parent invocation")
 	}
-	child, err := db.GetRun(ctx, got.ChildRunID)
-	if err != nil {
-		t.Fatal(err)
+	child, err := db.GetRun(ctx, childID)
+	if err != nil || child.Status != domain.RunWaiting || child.WaitReason != domain.WaitUser {
+		t.Fatalf("child run %+v %v", child, err)
 	}
-	if child.Status == domain.RunWaiting || child.Status == domain.RunCompleted {
-		t.Fatalf("child run was orphaned or marked completed: %+v", child)
+	resumed, err := m.Resume(ctx, childID, ResumeInput{Answer: "do it"})
+	if err != nil || resumed.ID != childID || resumed.Status != domain.RunCompleted {
+		t.Fatalf("child resume %+v %v", resumed, err)
+	}
+	finished := m5WaitRun(t, db, run.ID, domain.RunCompleted, domain.WaitNone)
+	if finished.FinalAnswer != "parent-handled-child-wait" {
+		t.Fatalf("parent run %+v", finished)
 	}
 }
 

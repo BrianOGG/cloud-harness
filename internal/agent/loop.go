@@ -549,12 +549,52 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 			}
 			return m.finishWithCheckpoint(ctx, run, domain.EventAskUser, "", nil, messages, resp.Items, resp.Provider, st)
 		}
-		driveErr := m.driveBatch(ctx, run, &batch, st)
+		driveErr := m.driveDelegates(ctx, run, &batch, st)
 		persist := ctx
 		if ctx.Err() != nil {
 			persist = context.WithoutCancel(ctx)
+			if current, err := m.Store.GetRun(persist, run.ID); err == nil && domain.TerminalRun(current.Status) {
+				return current, nil
+			}
 		}
-		if driveErr != nil && !errors.Is(driveErr, domain.ErrUnknownOutcome) && batch.Status != domain.BatchProtocolError && ctx.Err() == nil {
+		if errors.Is(driveErr, domain.ErrChildWaiting) {
+			stored.Status = batch.Status
+			stored.Action = batch.Action
+			stored.Invocations = batch.Invocations
+			if err := m.Store.UpdateBatch(persist, stored); err != nil {
+				return storage.Run{}, err
+			}
+			if err := m.syncChildCompletions(persist, run.ID); err != nil {
+				return storage.Run{}, err
+			}
+			ready, err := m.childWaitReady(persist, run.ID)
+			if err != nil {
+				return storage.Run{}, err
+			}
+			if !ready {
+				if err := m.batchEvent(persist, run.ID, batch); err != nil {
+					return storage.Run{}, err
+				}
+				return m.waitForChildCheckpoint(persist, run, messages, resp.Items, resp.Provider, st)
+			}
+			// A child was resumed while the original parent execution was
+			// unwinding. Consume the now-complete batch here instead of losing
+			// the wakeup or creating a second parent lease holder.
+			batches, err := m.Store.LoadBatches(persist, run.ID)
+			if err != nil || len(batches) == 0 {
+				return storage.Run{}, err
+			}
+			latest := batches[len(batches)-1]
+			batch = domain.Batch{ID: latest.ID, RunID: latest.RunID, Action: latest.Action, Status: latest.Status, Invocations: latest.Invocations}
+			stored = latest
+			for _, inv := range batch.Invocations {
+				st.setVersion(inv.ID, inv.Version)
+			}
+			if err := m.resumeInlineParent(persist, run.ID); err != nil {
+				return storage.Run{}, err
+			}
+		}
+		if driveErr != nil && !errors.Is(driveErr, domain.ErrUnknownOutcome) && !errors.Is(driveErr, domain.ErrChildWaiting) && batch.Status != domain.BatchProtocolError && ctx.Err() == nil {
 			return m.finish(ctx, run, domain.EventFatal, "", asDomain(driveErr))
 		} else if errors.Is(driveErr, domain.ErrUnknownOutcome) {
 			if err := m.saveCheckpoint(persist, run, messages, resp.Items, resp.Provider, st); err != nil {
@@ -563,6 +603,9 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 			current, gerr := m.Store.GetRun(persist, run.ID)
 			if gerr != nil {
 				return storage.Run{}, gerr
+			}
+			if current.Status == domain.RunWaiting && current.WaitReason == domain.WaitChild {
+				return m.finishWithCheckpoint(persist, current, domain.EventNeedsReconcile, "", domain.E(domain.CodeConflict, "a tool result is unknown and was not replayed"), messages, resp.Items, resp.Provider, st)
 			}
 			return current, nil
 		}
@@ -721,19 +764,9 @@ func (m *Manager) goalAwareDefaultAllow(name string) []string {
 }
 
 func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) domain.ExecFunc {
-	child := m.isChildRun(run)
-	auth := m.authorizer()
 	return func(inv domain.Invocation) (json.RawMessage, error) {
-		if err := auth.CheckExecution(ctx, run, st, inv); err != nil {
+		if err := m.checkToolExecution(ctx, run, st, inv); err != nil {
 			return nil, err
-		}
-		fp := runtime.Fingerprint(inv.Name, inv.Arguments)
-		noProgressLimit := m.noProgressLimit()
-		if st != nil && (runtime.BlockedWithThreshold(st.obs, fp, noProgressLimit) || (runtime.AlternatingNoProgressWithThreshold(st.obs, noProgressLimit) && fingerprintInTailWithThreshold(st.obs, fp, noProgressLimit))) {
-			return nil, domain.E("no_progress", "repeated tool calls made no progress; replan and do not repeat this call")
-		}
-		if m.Broker == nil {
-			return nil, domain.E(domain.CodeToolError, "no tool broker is configured")
 		}
 		running := inv
 		running.Status = domain.InvRunning
@@ -747,122 +780,149 @@ func (m *Manager) execute(ctx context.Context, run storage.Run, st *loopState) d
 		if m.CrashOnTool != "" && m.CrashOnTool == inv.Name {
 			return nil, domain.ErrUnknownOutcome
 		}
-		callCtx := withActiveManager(ctx, m)
-		if child {
-			callCtx = context.WithValue(callCtx, childExecutionKey{}, true)
+		return m.executeStarted(ctx, run, st, inv)
+	}
+}
+
+func (m *Manager) checkToolExecution(ctx context.Context, run storage.Run, st *loopState, inv domain.Invocation) error {
+	if err := m.authorizer().CheckExecution(ctx, run, st, inv); err != nil {
+		return err
+	}
+	fp := runtime.Fingerprint(inv.Name, inv.Arguments)
+	noProgressLimit := m.noProgressLimit()
+	if st != nil && (runtime.BlockedWithThreshold(st.obs, fp, noProgressLimit) || (runtime.AlternatingNoProgressWithThreshold(st.obs, noProgressLimit) && fingerprintInTailWithThreshold(st.obs, fp, noProgressLimit))) {
+		return domain.E("no_progress", "repeated tool calls made no progress; replan and do not repeat this call")
+	}
+	if m.Broker == nil {
+		return domain.E(domain.CodeToolError, "no tool broker is configured")
+	}
+	return nil
+}
+
+// executeStarted runs an invocation whose RUNNING transition is already
+// committed. Concurrent independent delegates use the same broker, hook,
+// budget, and result-commit path as serial Drive.
+func (m *Manager) executeStarted(ctx context.Context, run storage.Run, st *loopState, inv domain.Invocation) (json.RawMessage, error) {
+	child := m.isChildRun(run)
+	fp := runtime.Fingerprint(inv.Name, inv.Arguments)
+	callCtx := withActiveManager(ctx, m)
+	if child {
+		callCtx = context.WithValue(callCtx, childExecutionKey{}, true)
+	}
+	if inv.Name == searchMCPName {
+		callCtx = context.WithValue(callCtx, mcpCatalogKey{}, m.filteredRegistry(st.planTools, st.goalID != ""))
+	}
+	res, err := m.invokeHooked(callCtx, run, st, inv, tools.Request{
+		RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
+		DefaultAllow:       m.goalAwareDefaultAllow(inv.Name),
+		IdempotencyKey:     jsonString(inv.Arguments, "idempotency_key"),
+		ApprovalPossible:   false,
+		ApprovalMode:       st.approvalMode,
+		SensitiveSeen:      st.sensitive,
+		DataClassification: st.dataClassification(),
+		Egress:             isEgressTool(m.Broker, inv.Name),
+		Now:                m.now(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if res.NeedsApproval {
+		return nil, domain.E(domain.CodeAuthDenied, "approval required")
+	}
+	if res.Error != nil && domain.IsCode(res.Error, domain.CodeChildWaiting) {
+		return nil, domain.ErrChildWaiting
+	}
+	if res.Dispatched {
+		st.observe(res.DataClassification)
+	}
+	if res.Error != nil {
+		if res.UncertainOutcome {
+			return nil, domain.ErrUncertainOutcome
 		}
-		if inv.Name == searchMCPName {
-			callCtx = context.WithValue(callCtx, mcpCatalogKey{}, m.filteredRegistry(st.planTools, st.goalID != ""))
+		if inv.Name == tools.ToolAskOracle && !res.Dispatched && res.Error.Code == domain.CodeBudget {
+			return nil, m.oracleFailure(ctx, run.ID, res.Error)
 		}
-		res, err := m.invokeHooked(callCtx, run, st, inv, tools.Request{
-			RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
-			DefaultAllow:       m.goalAwareDefaultAllow(inv.Name),
-			IdempotencyKey:     jsonString(inv.Arguments, "idempotency_key"),
-			ApprovalPossible:   false,
-			ApprovalMode:       st.approvalMode,
-			SensitiveSeen:      st.sensitive,
-			DataClassification: st.dataClassification(),
-			Egress:             isEgressTool(m.Broker, inv.Name),
-			Now:                m.now(),
-		})
-		if err != nil {
-			return nil, err
-		}
-		if res.NeedsApproval {
-			return nil, domain.E(domain.CodeAuthDenied, "approval required")
-		}
-		if res.Dispatched {
-			st.observe(res.DataClassification)
-		}
-		if res.Error != nil {
-			if res.UncertainOutcome {
-				return nil, domain.ErrUncertainOutcome
+		return nil, res.Error
+	}
+	data := res.Data
+	var stagedImages []storage.ToolImageArtifact
+	if len(res.Attachments) > 0 {
+		images := make([]provider.Image, 0, len(res.Attachments))
+		persisted := true
+		for _, attachment := range res.Attachments {
+			if len(attachment.Data) == 0 {
+				continue
 			}
-			if inv.Name == tools.ToolAskOracle && !res.Dispatched && res.Error.Code == domain.CodeBudget {
-				return nil, m.oracleFailure(ctx, run.ID, res.Error)
+			artifactPath := ""
+			artifact, stageErr := m.Store.StageToolImage(ctx, run.ID, inv.ID, storage.ToolImageInput{
+				MediaType: attachment.MediaType, Data: attachment.Data, Width: attachment.Width, Height: attachment.Height,
+			})
+			if stageErr != nil {
+				persisted = false
+			} else {
+				artifactPath = artifact.Path
+				stagedImages = append(stagedImages, artifact)
 			}
-			return nil, res.Error
-		}
-		data := res.Data
-		var stagedImages []storage.ToolImageArtifact
-		if len(res.Attachments) > 0 {
-			images := make([]provider.Image, 0, len(res.Attachments))
-			persisted := true
-			for _, attachment := range res.Attachments {
-				if len(attachment.Data) == 0 {
-					continue
-				}
-				artifactPath := ""
-				artifact, stageErr := m.Store.StageToolImage(ctx, run.ID, inv.ID, storage.ToolImageInput{
-					MediaType: attachment.MediaType, Data: attachment.Data, Width: attachment.Width, Height: attachment.Height,
-				})
-				if stageErr != nil {
-					persisted = false
-				} else {
-					artifactPath = artifact.Path
-					stagedImages = append(stagedImages, artifact)
-				}
-				images = append(images, provider.Image{
-					Path: artifactPath, MediaType: attachment.MediaType, SizeBytes: len(attachment.Data), Width: attachment.Width, Height: attachment.Height,
-					SHA256: fmt.Sprintf("%x", sha256.Sum256(attachment.Data)), Data: attachment.Data,
-				})
-				if !persisted {
-					break
-				}
-			}
+			images = append(images, provider.Image{
+				Path: artifactPath, MediaType: attachment.MediaType, SizeBytes: len(attachment.Data), Width: attachment.Width, Height: attachment.Height,
+				SHA256: fmt.Sprintf("%x", sha256.Sum256(attachment.Data)), Data: attachment.Data,
+			})
 			if !persisted {
-				for _, artifact := range stagedImages {
-					_ = m.Store.RemoveStagedToolImage(context.WithoutCancel(ctx), artifact)
-				}
-				stagedImages = nil
-				for i := range images {
-					images[i].Path = ""
-				}
-			}
-			data = toolDataWithImages(data, stagedImages, len(stagedImages) > 0)
-			if len(images) > 0 {
-				if st.toolImages == nil {
-					st.toolImages = map[string][]provider.Image{}
-				}
-				st.toolImages[inv.ID] = images
+				break
 			}
 		}
-		if inv.Name == searchMCPName {
-			var page mcpPage
-			if json.Unmarshal(data, &page) == nil {
-				st.mcpSelected = page.Names
-			}
-		}
-		if len(data) == 0 {
-			data = json.RawMessage(`{}`)
-		}
-		if inv.Name == "read_file" && tools.SensitivePath(jsonString(inv.Arguments, "path")) {
-			st.sensitive = true
-			st.observe(security.ClassSensitive)
-		}
-		if isOrdinaryTool(inv.Name) {
-			st.obs = append(st.obs, runtime.Observation{Fingerprint: fp, ResultHash: runtime.HashResult(data)})
-		}
-		done := inv
-		done.Status = domain.InvSucceeded
-		done.Dispatched = true
-		done.Result = &domain.CallResult{OK: true, Data: data}
-		nextVer, err = m.commitInv(ctx, run.ID, done, st.version(inv.ID), stagedImages...)
-		if err != nil {
+		if !persisted {
 			for _, artifact := range stagedImages {
 				_ = m.Store.RemoveStagedToolImage(context.WithoutCancel(ctx), artifact)
 			}
-			return nil, err
-		}
-		st.setVersion(inv.ID, nextVer)
-		if text := string(data); !domain.ContainsOpaqueBytes([]byte(text), nil) {
-			m.indexDoc(ctx, inv.ID, run.SessionID, text, "tool")
-			if st != nil {
-				st.setToolRef(inv.ProviderCallID, inv.ID)
+			stagedImages = nil
+			for i := range images {
+				images[i].Path = ""
 			}
 		}
-		return data, nil
+		data = toolDataWithImages(data, stagedImages, len(stagedImages) > 0)
+		if len(images) > 0 {
+			if st.toolImages == nil {
+				st.toolImages = map[string][]provider.Image{}
+			}
+			st.toolImages[inv.ID] = images
+		}
 	}
+	if inv.Name == searchMCPName {
+		var page mcpPage
+		if json.Unmarshal(data, &page) == nil {
+			st.mcpSelected = page.Names
+		}
+	}
+	if len(data) == 0 {
+		data = json.RawMessage(`{}`)
+	}
+	if inv.Name == "read_file" && tools.SensitivePath(jsonString(inv.Arguments, "path")) {
+		st.sensitive = true
+		st.observe(security.ClassSensitive)
+	}
+	if isOrdinaryTool(inv.Name) {
+		st.obs = append(st.obs, runtime.Observation{Fingerprint: fp, ResultHash: runtime.HashResult(data)})
+	}
+	done := inv
+	done.Status = domain.InvSucceeded
+	done.Dispatched = true
+	done.Result = &domain.CallResult{OK: true, Data: data}
+	nextVer, err := m.commitInv(ctx, run.ID, done, st.version(inv.ID), stagedImages...)
+	if err != nil {
+		for _, artifact := range stagedImages {
+			_ = m.Store.RemoveStagedToolImage(context.WithoutCancel(ctx), artifact)
+		}
+		return nil, err
+	}
+	st.setVersion(inv.ID, nextVer)
+	if text := string(data); !domain.ContainsOpaqueBytes([]byte(text), nil) {
+		m.indexDoc(ctx, inv.ID, run.SessionID, text, "tool")
+		if st != nil {
+			st.setToolRef(inv.ProviderCallID, inv.ID)
+		}
+	}
+	return data, nil
 }
 
 func (m *Manager) finishCancelled(ctx context.Context, run storage.Run) (storage.Run, error) {

@@ -244,6 +244,32 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 	if executor != m {
 		return executor.Resume(ctx, runID, in)
 	}
+	_, backgroundExecution := ctx.Value(startedKey).(func(context.Context, storage.Run))
+	defer func() {
+		persist := context.WithoutCancel(ctx)
+		if run.ParentRunID == "" {
+			if result.Status == domain.RunWaiting && result.WaitReason == domain.WaitChild {
+				if backgroundExecution {
+					_ = m.maybeWakeParent(persist, run.ID)
+				} else {
+					_ = m.maybeWakeParentAndWait(persist, run.ID)
+				}
+			}
+			return
+		}
+		if !domain.TerminalRun(result.Status) {
+			return
+		}
+		if completeErr := m.completeChildParent(persist, result, err); completeErr != nil {
+			err = errors.Join(err, childCompletionError(run.ID, completeErr))
+			return
+		}
+		if backgroundExecution {
+			_ = m.maybeWakeParent(persist, run.ParentRunID)
+		} else {
+			_ = m.maybeWakeParentAndWait(persist, run.ParentRunID)
+		}
+	}()
 	if run.Status != domain.RunWaiting {
 		return run, domain.E(domain.CodeNotWaiting, "run is not waiting").WithRef(runID)
 	}
@@ -336,6 +362,16 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 		if in.Decision != "child_done" {
 			return run, domain.E(domain.CodeInvalidArgument, "child wait resumes with decision child_done").WithRef(run.ID)
 		}
+		if err := m.syncChildCompletions(ctx, run.ID); err != nil {
+			return run, err
+		}
+		ready, err := m.childWaitReady(ctx, run.ID)
+		if err != nil {
+			return run, err
+		}
+		if !ready {
+			return run, domain.E(domain.CodeConflict, "child runs have not all completed").WithRef(run.ID)
+		}
 	default:
 		return run, domain.E(domain.CodeConflict, "unsupported wait reason "+string(run.WaitReason)).WithRef(run.ID)
 	}
@@ -397,8 +433,10 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 		return m.resumeApproval(ctx, running, lease.LeaseVersion, snap, st, in.Decision)
 	case domain.WaitUser:
 		return m.resumeUser(ctx, running, lease.LeaseVersion, snap, st, in.Answer, in.Images)
-	case domain.WaitBudget, domain.WaitChild:
+	case domain.WaitBudget:
 		return m.loopFrom(ctx, running, lease.LeaseVersion, snap.Messages, snap.Continuation, snap.ContProvider, st)
+	case domain.WaitChild:
+		return m.resumeChildWait(ctx, running, lease.LeaseVersion, snap, st)
 	case domain.WaitReconciliation:
 		return m.resumeReconcile(ctx, running, lease.LeaseVersion, snap, st, in.Decision == "reconcile_success")
 	default:
@@ -444,6 +482,66 @@ func (m *Manager) resumeUser(ctx context.Context, run storage.Run, leaseVersion 
 			return storage.Run{}, err
 		}
 	}
+	return m.loopFrom(ctx, run, leaseVersion, messages, snap.Continuation, snap.ContProvider, st)
+}
+
+func (m *Manager) resumeChildWait(ctx context.Context, run storage.Run, leaseVersion int64, snap snapshot, st *loopState) (storage.Run, error) {
+	batches, err := m.Store.LoadBatches(ctx, run.ID)
+	if err != nil {
+		return storage.Run{}, err
+	}
+	if len(batches) == 0 {
+		// Compatibility with the public WaitForChild helper and pre-M5 runs.
+		return m.loopFrom(ctx, run, leaseVersion, snap.Messages, snap.Continuation, snap.ContProvider, st)
+	}
+	stored := batches[len(batches)-1]
+	batch := domain.Batch{ID: stored.ID, RunID: stored.RunID, Action: stored.Action, Status: stored.Status, Invocations: stored.Invocations}
+	for _, inv := range batch.Invocations {
+		st.setVersion(inv.ID, inv.Version)
+	}
+	stopHeartbeat := m.startLeaseHeartbeat(ctx, run.ID, leaseVersion)
+	driveErr := m.driveBatch(m.withOracle(ctx, run.ID, leaseVersion, nil), run, &batch, st)
+	stopHeartbeat()
+	if driveErr != nil && !errors.Is(driveErr, domain.ErrUnknownOutcome) && !errors.Is(driveErr, domain.ErrChildWaiting) {
+		return storage.Run{}, driveErr
+	}
+	if err := m.Store.UpdateBatch(ctx, storage.StoredBatch{
+		ID: batch.ID, ModelResponseID: stored.ModelResponseID, RunID: run.ID,
+		Status: batch.Status, Action: batch.Action, Invocations: batch.Invocations,
+	}); err != nil {
+		return storage.Run{}, err
+	}
+	if err := m.batchEvent(ctx, run.ID, batch); err != nil {
+		return storage.Run{}, err
+	}
+	if errors.Is(driveErr, domain.ErrChildWaiting) {
+		return m.waitForChildCheckpoint(ctx, run, snap.Messages, snap.Continuation, snap.ContProvider, st)
+	}
+	if errors.Is(driveErr, domain.ErrUnknownOutcome) {
+		if err := m.saveCheckpoint(ctx, run, snap.Messages, snap.Continuation, snap.ContProvider, st); err != nil {
+			return storage.Run{}, err
+		}
+		current, err := m.Store.GetRun(ctx, run.ID)
+		if err != nil {
+			return storage.Run{}, err
+		}
+		if current.Status == domain.RunRunning {
+			return m.finishWithCheckpoint(ctx, current, domain.EventNeedsReconcile, "", domain.E(domain.CodeConflict, "a tool result is unknown and was not replayed"), snap.Messages, snap.Continuation, snap.ContProvider, st)
+		}
+		return current, nil
+	}
+	switch batch.Status {
+	case domain.BatchWaitingApproval:
+		if err := m.recordPendingApproval(ctx, run, batch); err != nil {
+			return storage.Run{}, err
+		}
+		return m.finishWithCheckpoint(ctx, run, domain.EventApproval, "", nil, snap.Messages, snap.Continuation, snap.ContProvider, st)
+	case domain.BatchNeedsReconciliation:
+		return m.finishWithCheckpoint(ctx, run, domain.EventNeedsReconcile, "", domain.E(domain.CodeConflict, "a tool result is unknown and was not replayed"), snap.Messages, snap.Continuation, snap.ContProvider, st)
+	}
+	messages := append([]provider.Message(nil), snap.Messages...)
+	messages = append(messages, assistantFromContinuation(batch, snap.Continuation, snap.ContProvider))
+	messages = append(messages, toolResultMessages(batch, st, provider.SupportsModelImages(providerFromContext(ctx, m.Provider), st.model))...)
 	return m.loopFrom(ctx, run, leaseVersion, messages, snap.Continuation, snap.ContProvider, st)
 }
 
@@ -643,7 +741,7 @@ func (m *Manager) grantApprovedInvocation(ctx context.Context, run storage.Run, 
 			// Browser approval is origin authorization for this Cloud Harness
 			// session. It covers observation after navigation and is not scoped
 			// to one invocation or run; child runs exclude browser tools entirely.
-			for _, tool := range []string{tools.BrowserNavigateName, tools.BrowserScreenshotName} {
+			for _, tool := range tools.BrowserToolNames() {
 				for _, op := range []string{"call", "egress"} {
 					g := domain.Grant{ID: domain.NewID("grd_"), Subject: "approval", SessionID: run.SessionID, Tool: tool, Op: op, ResourceScope: r, State: "active"}
 					if err := m.Store.SaveGrant(ctx, g, now); err != nil {
@@ -892,6 +990,11 @@ func (m *Manager) recoverExpired(ctx context.Context, includeLegacy bool) ([]sto
 		}
 		recovered = append(recovered, got)
 	}
+	childWaiting, err := m.recoverChildWaits(ctx, includeLegacy, root, scope)
+	if err != nil {
+		return recovered, err
+	}
+	recovered = append(recovered, childWaiting...)
 	return recovered, nil
 }
 

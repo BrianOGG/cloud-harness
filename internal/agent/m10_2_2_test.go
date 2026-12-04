@@ -168,13 +168,36 @@ func TestDelegateAgentBudgetCaps(t *testing.T) {
 			if child.Budget.MaxModelCalls != tc.wantModelCap || child.Budget.MaxToolCalls != tc.wantToolCap || child.Budget.UsedToolCalls != 1 {
 				t.Fatalf("unexpected child budget: %+v", child.Budget)
 			}
-			if child.Budget.UsedModelCalls != len(childReplies) || len(mock.Requests) != len(childReplies)+2 {
+			wantRequests := len(childReplies) + 2
+			if tc.wantExhausted {
+				wantRequests = len(childReplies) + 1
+			}
+			if child.Budget.UsedModelCalls != len(childReplies) || len(mock.Requests) != wantRequests {
 				t.Fatalf("unexpected model calls: child budget = %+v, recorded requests = %d", child.Budget, len(mock.Requests))
 			}
-			finished := checkDelegateEvents(t, db, parent, child, "custom")
 			if tc.wantExhausted {
-				if child.Status != domain.RunFailed || finished["wait_reason"] != string(domain.WaitBudget) || finished["success"] != false {
-					t.Fatalf("expected budget exhaustion to fail the child: %+v, event = %v", child, finished)
+				if parent.Status != domain.RunWaiting || parent.WaitReason != domain.WaitChild {
+					t.Fatalf("parent did not suspend for exhausted child: %+v", parent)
+				}
+				if child.Status != domain.RunWaiting || child.WaitReason != domain.WaitBudget {
+					t.Fatalf("expected budget exhaustion to wait in the child: %+v", child)
+				}
+				batches, err := db.LoadBatches(context.Background(), parent.ID)
+				if err != nil || len(batches) != 1 || batches[0].Invocations[0].Status != domain.InvRunning {
+					t.Fatalf("parent delegate was completed before child resume: %+v, %v", batches, err)
+				}
+				events, err := db.ListEvents(context.Background(), child.ID, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				waiting := false
+				for _, event := range events {
+					if event.Type == "run.WAITING" && strings.Contains(string(event.Payload), string(domain.WaitBudget)) {
+						waiting = true
+					}
+				}
+				if !waiting {
+					t.Fatalf("child budget wait event missing: %+v", events)
 				}
 				if tc.wantToolCap == 1 {
 					batches, err := db.LoadBatches(context.Background(), child.ID)
@@ -186,7 +209,10 @@ func TestDelegateAgentBudgetCaps(t *testing.T) {
 						t.Fatalf("second tool did not exhaust the tool cap: %+v", attempt)
 					}
 				}
-			} else if child.Status != domain.RunCompleted || child.FinalAnswer != "child done" {
+				return
+			}
+			checkDelegateEvents(t, db, parent, child, "custom")
+			if child.Status != domain.RunCompleted || child.FinalAnswer != "child done" {
 				t.Fatalf("child did not complete with the derived budget: %+v", child)
 			}
 		})
@@ -330,7 +356,7 @@ func runAgentDelegate(t *testing.T, m *Manager) storage.Run {
 		t.Fatal(err)
 	}
 	parent, err := m.RunMessage(ctx, session.ID, "delegate an inspection")
-	if err != nil || parent.Status != domain.RunCompleted || parent.FinalAnswer != "parent done" {
+	if err != nil || !((parent.Status == domain.RunCompleted && parent.FinalAnswer == "parent done") || (parent.Status == domain.RunWaiting && parent.WaitReason == domain.WaitChild)) {
 		t.Fatalf("parent run = %+v, err = %v", parent, err)
 	}
 	return parent

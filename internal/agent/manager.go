@@ -425,6 +425,33 @@ func (m *Manager) runPrepared(ctx context.Context, run storage.Run, message stri
 }
 
 func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, message string, opts RunOptions) (result storage.Run, err error) {
+	initialCtx := ctx
+	defer func() {
+		if run.ParentRunID == "" {
+			if result.Status == domain.RunWaiting && result.WaitReason == domain.WaitChild {
+				_, backgroundExecution := initialCtx.Value(startedKey).(func(context.Context, storage.Run))
+				if backgroundExecution {
+					_ = m.maybeWakeParent(context.WithoutCancel(initialCtx), run.ID)
+				} else {
+					_ = m.maybeWakeParentAndWait(context.WithoutCancel(initialCtx), run.ID)
+				}
+			}
+			return
+		}
+		if !domain.TerminalRun(result.Status) {
+			return
+		}
+		inline, _ := initialCtx.Value(inlineChildKey{}).(bool)
+		if inline {
+			return
+		}
+		persist := context.WithoutCancel(initialCtx)
+		if completeErr := m.completeChildParent(persist, result, err); completeErr != nil {
+			err = errors.Join(err, childCompletionError(run.ID, completeErr))
+			return
+		}
+		_ = m.maybeWakeParentAndWait(persist, run.ParentRunID)
+	}()
 	defer m.finishWorktreeExecution(ctx, run, &result, &err)
 	defer m.releaseRunSnapshotter(ctx, run.ID)
 	// Cancel must be able to stop this execution from the moment a caller
@@ -1009,10 +1036,11 @@ func (m *Manager) Cancel(ctx context.Context, runID string) (storage.Run, error)
 		defer unlock()
 	}
 	if run.Status == domain.RunCancelled {
+		cancelErr := m.cancelChildRuns(ctx, run)
 		if !active {
-			return run, m.summarizeWorktree(ctx, run)
+			return run, errors.Join(cancelErr, m.summarizeWorktree(ctx, run))
 		}
-		return run, nil
+		return run, cancelErr
 	}
 	hookErr := m.cancelHooks(ctx, run)
 	next, err := domain.TransitionRun(domain.RunState{RunID: run.ID, Status: run.Status, Reason: run.WaitReason}, domain.EventCancel)
@@ -1027,7 +1055,7 @@ func (m *Manager) Cancel(ctx context.Context, runID string) (storage.Run, error)
 		// The model call may also reach Cancel when it wakes from backoff.
 		if domain.IsCode(err, domain.CodeConflict) {
 			if current, readErr := m.Store.GetRun(ctx, runID); readErr == nil && current.Status == domain.RunCancelled {
-				return current, nil
+				return current, m.cancelChildRuns(ctx, current)
 			}
 		}
 		return storage.Run{}, err
@@ -1036,6 +1064,7 @@ func (m *Manager) Cancel(ctx context.Context, runID string) (storage.Run, error)
 		return storage.Run{}, err
 	}
 	m.notifyTransition(ctx, run, nil)
+	cancelErr := m.cancelChildRuns(ctx, run)
 	// Active execution emits its summary after its last tool has unwound.
 	if !active {
 		if err := m.summarizeWorktree(ctx, run); err != nil {
@@ -1043,7 +1072,7 @@ func (m *Manager) Cancel(ctx context.Context, runID string) (storage.Run, error)
 		}
 	}
 	finished, err := m.Store.GetRun(ctx, runID)
-	return finished, errors.Join(err, hookErr)
+	return finished, errors.Join(err, hookErr, cancelErr)
 }
 
 func asDomain(err error) *domain.Error {

@@ -200,99 +200,97 @@ func excludedByChildToolLimit(ctx context.Context, tool string) bool {
 	return limited && !slices.Contains(allowed, tool)
 }
 
-func (m *Manager) executeDelegate(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-	if m.Depth > 0 {
-		return nil, domain.E(domain.CodeScriptPolicy, "a child run cannot delegate")
+type delegateRequest struct {
+	Goal            string   `json:"goal"`
+	Agent           string   `json:"agent"`
+	RelevantContext string   `json:"relevant_context"`
+	SuccessCriteria string   `json:"success_criteria"`
+	OutputContract  string   `json:"output_contract"`
+	AllowedTools    []string `json:"allowed_tools"`
+	MaxModelCalls   int      `json:"max_model_calls"`
+	MaxToolCalls    int      `json:"max_tool_calls"`
+	Definition      agents.Definition
+	KnownTools      []string
+	IgnoredTools    []string
+}
+
+type concurrentDelegateKey struct{}
+type inlineChildKey struct{}
+
+func (m *Manager) parseDelegate(args json.RawMessage) (delegateRequest, error) {
+	var req delegateRequest
+	if err := json.Unmarshal(args, &req); err != nil || req.Goal == "" {
+		return delegateRequest{}, domain.E(domain.CodeInvalidArgument, "delegate_task requires a goal")
 	}
-	var body struct {
-		Goal            string   `json:"goal"`
-		Agent           string   `json:"agent"`
-		RelevantContext string   `json:"relevant_context"`
-		SuccessCriteria string   `json:"success_criteria"`
-		OutputContract  string   `json:"output_contract"`
-		AllowedTools    []string `json:"allowed_tools"`
-		MaxModelCalls   int      `json:"max_model_calls"`
-		MaxToolCalls    int      `json:"max_tool_calls"`
-	}
-	if err := json.Unmarshal(args, &body); err != nil || body.Goal == "" {
-		return nil, domain.E(domain.CodeInvalidArgument, "delegate_task requires a goal")
-	}
-	def, err := m.delegateDefinition(body.Agent)
+	def, err := m.delegateDefinition(req.Agent)
 	if err != nil {
-		return nil, err
+		return delegateRequest{}, err
 	}
-	knownTools, ignoredTools := m.partitionAllowedTools(body.AllowedTools)
-	if len(body.AllowedTools) > 0 && len(knownTools) == 0 {
-		return nil, domain.E(domain.CodeInvalidArgument, "allowed_tools contains no known tools: "+strings.Join(ignoredTools, ", "))
+	req.KnownTools, req.IgnoredTools = m.partitionAllowedTools(req.AllowedTools)
+	if len(req.AllowedTools) > 0 && len(req.KnownTools) == 0 {
+		return delegateRequest{}, domain.E(domain.CodeInvalidArgument, "allowed_tools contains no known tools: "+strings.Join(req.IgnoredTools, ", "))
 	}
 	if def.Tools != nil {
-		if body.AllowedTools == nil {
-			knownTools = def.Tools
+		if req.AllowedTools == nil {
+			req.KnownTools = def.Tools
 		} else {
-			knownTools = slices.DeleteFunc(knownTools, func(tool string) bool {
+			req.KnownTools = slices.DeleteFunc(req.KnownTools, func(tool string) bool {
 				return !slices.Contains(def.Tools, tool)
 			})
 		}
 	}
-	parentID, _ := ctx.Value(runKey).(string)
-	if parentID == "" {
-		return nil, domain.E(domain.CodeToolError, "delegate_task has no parent run")
-	}
-	parent, err := m.Store.GetRun(ctx, parentID)
-	if err != nil {
-		return nil, err
-	}
+	req.Definition = def
+	return req, nil
+}
+
+func (m *Manager) startDelegateChild(ctx context.Context, req delegateRequest, parent storage.Run, parentInvocationID string) (storage.Run, *Manager, context.Context, context.CancelFunc, error) {
 	// A child spends the parent's tokens and cost, so a parent that has none
-	// left cannot start one.
+	// left cannot start one. Charge is a transactional parent-ledger reservation.
 	if err := parent.Budget.SpendErr(); err != nil {
-		return nil, err
+		return storage.Run{}, nil, nil, nil, err
 	}
 	if err := m.Store.Charge(ctx, parent.ID, domain.ChargeChild, 1); err != nil {
-		return nil, err
+		return storage.Run{}, nil, nil, nil, err
 	}
 	now := m.now()
-	turn := storage.Turn{ID: domain.NewID("trn_"), SessionID: parent.SessionID, UserInput: body.Goal, Status: "completed", CreatedAt: now}
+	turn := storage.Turn{ID: domain.NewID("trn_"), SessionID: parent.SessionID, UserInput: req.Goal, Status: "completed", CreatedAt: now}
 	if err := m.Store.CreateTurn(ctx, turn); err != nil {
-		return nil, err
+		return storage.Run{}, nil, nil, nil, err
 	}
-	childBudget := nestedBudget(parent.Budget, body.MaxModelCalls, body.MaxToolCalls)
-	if def.MaxModelCalls > 0 {
-		childBudget.MaxModelCalls = min(childBudget.MaxModelCalls, def.MaxModelCalls)
+	childBudget := nestedBudget(parent.Budget, req.MaxModelCalls, req.MaxToolCalls)
+	if req.Definition.MaxModelCalls > 0 {
+		childBudget.MaxModelCalls = min(childBudget.MaxModelCalls, req.Definition.MaxModelCalls)
 	}
-	if def.MaxToolCalls > 0 {
-		childBudget.MaxToolCalls = min(childBudget.MaxToolCalls, def.MaxToolCalls)
+	if req.Definition.MaxToolCalls > 0 {
+		childBudget.MaxToolCalls = min(childBudget.MaxToolCalls, req.Definition.MaxToolCalls)
 	}
 	childRun := storage.Run{
-		ID: domain.NewID("run_"), ParentRunID: parent.ID, SessionID: parent.SessionID, TurnID: turn.ID,
-		Status: domain.RunRunning, Budget: childBudget, Version: 1, CreatedAt: now, UpdatedAt: now,
+		ID: domain.NewID("run_"), ParentRunID: parent.ID, ParentInvocationID: parentInvocationID,
+		SessionID: parent.SessionID, TurnID: turn.ID, Status: domain.RunRunning,
+		Budget: childBudget, Version: 1, CreatedAt: now, UpdatedAt: now,
 		WorkspaceID: parent.WorkspaceID, WorkspacePath: parent.WorkspacePath, ProjectID: parent.ProjectID,
 	}
 	if err := m.Store.CreateRun(ctx, childRun); err != nil {
-		return nil, err
+		return storage.Run{}, nil, nil, nil, err
 	}
-	if err := m.event(ctx, childRun.ID, "run.created", map[string]string{"parent_run_id": parent.ID}); err != nil {
-		return nil, err
-	}
-	if _, err := m.setStatus(ctx, parent.ID, domain.EventWaitChild); err != nil {
-		return nil, err
+	if err := m.event(ctx, childRun.ID, "run.created", map[string]string{"parent_run_id": parent.ID, "parent_invocation_id": parentInvocationID}); err != nil {
+		return storage.Run{}, nil, nil, nil, err
 	}
 	childEvent := map[string]any{"child_run_id": childRun.ID}
-	if def.Name != "" {
-		childEvent["agent"] = def.Name
+	if req.Definition.Name != "" {
+		childEvent["agent"] = req.Definition.Name
 	}
 	if err := m.event(ctx, parent.ID, "child.started", childEvent); err != nil {
-		return nil, err
+		return storage.Run{}, nil, nil, nil, err
 	}
+
 	childCtx, cancel := context.WithCancel(ctx)
+	childCtx = context.WithValue(childCtx, inlineChildKey{}, true)
 	m.trackCancel(childRun.ID, cancel)
-	defer func() {
-		cancel()
-		m.untrackCancel(childRun.ID)
-	}()
-	if def.Tools != nil {
-		childCtx = context.WithValue(childCtx, childToolLimitKey{}, knownTools)
+	if req.Definition.Tools != nil {
+		childCtx = context.WithValue(childCtx, childToolLimitKey{}, req.KnownTools)
 	}
-	model := def.Model
+	model := req.Definition.Model
 	if model == "" {
 		model = m.Model
 	}
@@ -310,87 +308,137 @@ func (m *Manager) executeDelegate(ctx context.Context, args json.RawMessage) (js
 		OwnerID:             m.owner(),
 		Now:                 m.Now,
 		LeaseFor:            m.LeaseFor,
-		System:              childSystemPrompt(def.System, body.SuccessCriteria, body.OutputContract),
+		System:              childSystemPrompt(req.Definition.System, req.SuccessCriteria, req.OutputContract),
 		Model:               model,
-		childModelOverride:  def.Model != "",
+		childModelOverride:  req.Definition.Model != "",
 		Broker:              m.Broker,
 		Workspace:           m.Workspace,
 		controlWorkspace:    m.controlWorkspace,
 		DisableRepoMap:      m.DisableRepoMap,
 		DisableSnapshots:    m.DisableSnapshots,
+		CrashOnTool:         m.CrashOnTool,
 		Depth:               m.Depth + 1,
-		AllowedTools:        knownTools,
-		definitionToolLimit: def.Tools != nil,
-		failOnToolBudget:    def.MaxToolCalls > 0,
+		AllowedTools:        req.KnownTools,
+		definitionToolLimit: req.Definition.Tools != nil,
+		failOnToolBudget:    req.Definition.MaxToolCalls > 0,
 		SkipPlanner:         true,
 		Stream:              m.Stream,
 		ModelPrices:         m.prices(),
 		RuntimeLimits:       m.RuntimeLimits,
 		ModelRouting:        routingPtr,
 	}
-	message := childUserMessage(body.Goal, body.RelevantContext, body.SuccessCriteria, body.OutputContract)
+	return childRun, childMgr, childCtx, cancel, nil
+}
+
+func (m *Manager) executeDelegate(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+	if m.Depth > 0 {
+		return nil, domain.E(domain.CodeScriptPolicy, "a child run cannot delegate")
+	}
+	req, err := m.parseDelegate(args)
+	if err != nil {
+		return nil, err
+	}
+	parentID, _ := ctx.Value(runKey).(string)
+	if parentID == "" {
+		return nil, domain.E(domain.CodeToolError, "delegate_task has no parent run")
+	}
+	parentInvocationID := tools.InvocationIDFromContext(ctx)
+	if parentInvocationID == "" {
+		return nil, domain.E(domain.CodeToolError, "delegate_task has no parent invocation")
+	}
+	parent, err := m.Store.GetRun(ctx, parentID)
+	if err != nil {
+		return nil, err
+	}
+	childRun, childMgr, childCtx, cancel, err := m.startDelegateChild(ctx, req, parent, parentInvocationID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		cancel()
+		m.untrackCancel(childRun.ID)
+	}()
+	concurrent, _ := ctx.Value(concurrentDelegateKey{}).(bool)
+	if !concurrent {
+		if _, err := m.setStatus(ctx, parent.ID, domain.EventWaitChild); err != nil {
+			_, _ = childMgr.finish(context.WithoutCancel(ctx), childRun, domain.EventCancel, "", domain.E(domain.CodeCancelled, "child cancelled before execution"))
+			return nil, err
+		}
+	}
+	message := childUserMessage(req.Goal, req.RelevantContext, req.SuccessCriteria, req.OutputContract)
 	finished, runErr := childMgr.runPrepared(childCtx, childRun, message)
 	if ctx.Err() != nil {
-		if finished.Status == domain.RunRunning || finished.Status == domain.RunWaiting || finished.ID == "" {
-			_, _ = childMgr.setStatus(context.Background(), childRun.ID, domain.EventCancel)
+		if !domain.TerminalRun(finished.Status) {
+			_, _ = childMgr.finish(context.WithoutCancel(ctx), childRun, domain.EventCancel, "", domain.E(domain.CodeCancelled, "child cancelled"))
 		}
 		return nil, ctx.Err()
 	}
-	if _, err := m.setStatus(ctx, parent.ID, domain.EventResume); err != nil {
-		return nil, err
+	if !domain.TerminalRun(finished.Status) {
+		// WAITING(USER/APPROVAL/BUDGET/RECONCILIATION) and an unresolved
+		// RUNNING child both keep their id, checkpoint and pending request.
+		return nil, domain.ErrChildWaiting
 	}
-	if finished.Status == domain.RunWaiting {
-		waitReason := finished.WaitReason
-		waitErr := domain.E(domain.CodeConflict, "child run entered WAITING ("+string(waitReason)+") and cannot be resumed").WithRef(childRun.ID)
-		if failed, ferr := childMgr.finish(ctx, finished, domain.EventFatal, "", waitErr); ferr == nil {
-			finished = failed
-		} else {
-			finished.Status = domain.RunFailed
-			finished.WaitReason = domain.WaitNone
-			finished.Error = waitErr
+	if !concurrent {
+		if err := m.resumeInlineParent(ctx, parent.ID); err != nil {
+			return nil, err
 		}
-		if runErr == nil {
-			runErr = waitErr
-		}
-		childEvent["status"] = string(finished.Status)
-		childEvent["wait_reason"] = string(waitReason)
-		childEvent["success"] = false
-		childEvent["unmet"] = waitErr.Message
-		childEvent["error"] = waitErr.Error()
-		_ = m.event(ctx, parent.ID, "child.finished", childEvent)
-		waitOut := map[string]any{
-			"child_run_id": childRun.ID,
-			"status":       finished.Status,
-			"wait_reason":  waitReason,
-			"summary":      finished.FinalAnswer,
-			"success":      false,
-			"unmet":        waitErr.Message,
-			"error":        waitErr.Error(),
-		}
-		if len(ignoredTools) > 0 {
-			waitOut["ignored_tools"] = ignoredTools
-		}
-		return json.Marshal(waitOut)
 	}
-	success, unmet := judgeChildOutcome(finished, runErr, body.SuccessCriteria, body.OutputContract)
-	childEvent["status"] = string(finished.Status)
-	childEvent["success"] = success
-	childEvent["unmet"] = unmet
-	_ = m.event(ctx, parent.ID, "child.finished", childEvent)
-	out := map[string]any{
+	result := m.buildDelegateResult(finished, args, runErr)
+	childEvent := map[string]any{
 		"child_run_id": childRun.ID,
-		"status":       finished.Status,
-		"summary":      finished.FinalAnswer,
-		"success":      success,
-		"unmet":        unmet,
+		"status":       result.Status, "success": result.Success, "unmet": result.Unmet,
 	}
-	if len(ignoredTools) > 0 {
-		out["ignored_tools"] = ignoredTools
+	if req.Definition.Name != "" {
+		childEvent["agent"] = req.Definition.Name
+	}
+	if result.Error != "" {
+		childEvent["error"] = result.Error
+	}
+	_ = m.event(ctx, parent.ID, "child.finished", childEvent)
+	return json.Marshal(result)
+}
+
+func (m *Manager) resumeInlineParent(ctx context.Context, parentID string) error {
+	parent, err := m.Store.GetRun(ctx, parentID)
+	if err != nil {
+		return err
+	}
+	if parent.Status != domain.RunWaiting || parent.WaitReason != domain.WaitChild {
+		return nil
+	}
+	_, err = m.setStatus(ctx, parentID, domain.EventResume)
+	return err
+}
+
+type delegateResult struct {
+	ChildRunID   string   `json:"child_run_id"`
+	Status       string   `json:"status"`
+	Summary      string   `json:"summary"`
+	Success      bool     `json:"success"`
+	Unmet        string   `json:"unmet"`
+	Error        string   `json:"error,omitempty"`
+	IgnoredTools []string `json:"ignored_tools,omitempty"`
+}
+
+func (m *Manager) buildDelegateResult(child storage.Run, args json.RawMessage, runErr error) delegateResult {
+	var body struct {
+		SuccessCriteria string   `json:"success_criteria"`
+		OutputContract  string   `json:"output_contract"`
+		AllowedTools    []string `json:"allowed_tools"`
+	}
+	_ = json.Unmarshal(args, &body)
+	success, unmet := judgeChildOutcome(child, runErr, body.SuccessCriteria, body.OutputContract)
+	result := delegateResult{
+		ChildRunID: child.ID, Status: string(child.Status), Summary: child.FinalAnswer,
+		Success: success, Unmet: unmet,
 	}
 	if runErr != nil {
-		out["error"] = asDomain(runErr).Error()
+		result.Error = asDomain(runErr).Error()
 	}
-	return json.Marshal(out)
+	if len(body.AllowedTools) > 0 {
+		_, result.IgnoredTools = m.partitionAllowedTools(body.AllowedTools)
+	}
+	return result
 }
 
 func childSystemPrompt(definitionSystem, successCriteria, outputContract string) string {

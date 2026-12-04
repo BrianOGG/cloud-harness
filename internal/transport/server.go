@@ -947,7 +947,7 @@ func childNodes(ctx context.Context, store storage.Store, run storage.Run) ([]tr
 			continue
 		}
 		out = append(out, trace.Node{
-			ID: child.ID, ParentID: child.ParentRunID, SessionID: child.SessionID,
+			ID: child.ID, ParentID: child.ParentRunID, ParentInvocationID: child.ParentInvocationID, SessionID: child.SessionID,
 			Status: string(child.Status), WaitReason: string(child.WaitReason),
 		})
 	}
@@ -1044,6 +1044,7 @@ type view struct {
 	SessionID          string                    `json:"session_id"`
 	TurnID             string                    `json:"turn_id,omitempty"`
 	ParentID           string                    `json:"parent_id,omitempty"`
+	ParentInvocationID string                    `json:"parent_invocation_id,omitempty"`
 	ApprovalMode       string                    `json:"approval_mode,omitempty"`
 	ReasoningEffort    string                    `json:"reasoning_effort,omitempty"`
 	Workspace          string                    `json:"workspace,omitempty"`
@@ -1062,7 +1063,7 @@ type view struct {
 
 func (s *Server) runView(ctx context.Context, run storage.Run) view {
 	v := view{PlanMode: run.PlanMode, PlanSourceRunID: run.PlanSourceRunID,
-		ID: run.ID, SessionID: run.SessionID, TurnID: run.TurnID, ParentID: run.ParentRunID, Status: run.Status, WaitReason: run.WaitReason,
+		ID: run.ID, SessionID: run.SessionID, TurnID: run.TurnID, ParentID: run.ParentRunID, ParentInvocationID: run.ParentInvocationID, Status: run.Status, WaitReason: run.WaitReason,
 		WaitKind: run.WaitReason, Budget: run.Budget, FinalAnswer: run.FinalAnswer,
 		Error: run.Error, Version: run.Version,
 	}

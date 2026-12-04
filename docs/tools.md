@@ -65,6 +65,25 @@ The workspace file and command tools below resolve paths through `resolveInside`
 
 `success_criteria` tells the child what counts as done, and `output_contract` gives the expected output shape. The parent checks the child's summary and self-assessment against the criteria. It returns `{child_run_id, status, summary, success, unmet}` and adds `error` on failure. Unmet criteria set `success` to `false` in the result. The child has its own trace and checkpoint, and cancelling the parent cancels the child.
 
+A child that needs user input, approval, more budget, or reconciliation is not
+failed or orphaned. Its run stays `WAITING` with the same id and checkpoint, its
+parent delegate invocation stays `RUNNING`, and the parent run enters
+`WAITING (CHILD)`. Resume the child through the ordinary run response/answer/
+budget/reconciliation endpoint. When the child becomes terminal, the harness
+atomically stores the result on the parent invocation, appends `child.done`
+(`decision: "child_done"`), and resumes the parent with the original batch's tool
+results. Child failure and cancellation produce the same explicit parent result.
+Service recovery scans these parent waits and retries an interrupted wake without
+replaying an `UNKNOWN` tool call.
+
+Multiple independent, valid, auto-authorized `delegate_task` calls in one model
+response can run concurrently. `max_child_concurrency` (default `4`, from
+`RuntimeLimits.MaxChildConcurrency`) bounds active children; all parent and child
+budget charges remain atomic. The parent waits once for the group, allows
+finished siblings to record results while another child is waiting, and continues
+only when every child is terminal. A mixed batch, invalid delegate, or any call
+that needs approval falls back to the existing ordered serial `Drive` path.
+
 ## Expert consultation
 
 The main model can call `ask_oracle` to get a second opinion on a difficult
@@ -109,7 +128,11 @@ failed consultation records `oracle.failed` with `budget_exhausted`, `budget`,
 
 `browser_screenshot` observes the current page. `full_page` defaults to `false`. Its JSON result contains `ok`, `url`, `title`, `image_persisted`, and—after successful persistence—an `image_artifacts` array with `id`, `sha256`, `media_type`, `width`, `height`, and `size_bytes`. Image bytes are never encoded into tool text, events, or checkpoints. The JPEG is stored out of line under the harness configuration directory and is scoped to the producing run; the chat process tool card uses that metadata to fetch and render it when `image_persisted` is true. For a vision-capable model the harness also attaches the bounded JPEG as image input subject to the normal image limits; a text-only model receives only the JSON metadata. If persistence fails the model must not tell the user that the image is visible. The screenshot is read-only on the target but is still origin-scoped egress because page content returns to the model.
 
-Both browser tools go through the Broker and are classified `sensitive`: navigation can send state and screenshots return page content to the model. They require an active origin-scoped `egress` grant or an explicit approval; a normal call grant alone is not enough. After the legacy sensitive-file-read guard fires, only an `egress` grant authorizes non-secret egress. Later classified sensitive results use the grant/approval matrix, and secret results are always denied. Plan mode exposes neither tool, and child runs do not inherit the parent browser session or browser grants.
+`browser_click(x, y, button?, click_count?)`、`browser_type(text, clear?)` 和 `browser_scroll(delta_y, delta_x?, x?, y?)` 操作当前页面。有效的人工接管租约会暂停这些 Agent 输入；坐标、按钮、点击次数、文本长度和滚动增量都有边界校验。
+
+`browser_read_dom(max_nodes?, max_bytes?)` 返回当前主框架的精简可访问性文本，包含 `url`、`title`、`text`、`truncated`、`nodes` 和 `data_classification`。脚本、样式、隐藏元素、密码值和嵌入框架文档会被过滤或明确标记省略；文本在页面侧和 Go 侧分别限制节点数与 UTF-8 字节数。它属于观察操作，在人工接管期间仍可读取，但同样受到 origin 授权约束。
+
+所有浏览器工具都经过 Broker 并分类为 `sensitive`：导航和输入可能发送状态，截图和 DOM 读取会把页面内容返回给模型。它们需要有效的 origin-scoped `egress` grant 或显式审批；普通 call grant 不足。legacy 敏感文件读取守卫触发后，只有 `egress` grant 可以授权非 secret 外发；后续分类结果按 grant/审批矩阵处理，secret 结果始终拒绝。计划模式不暴露这些工具，子 Run 不继承父浏览器会话或浏览器授权。
 
 ## MCP
 
@@ -189,11 +212,13 @@ sensitive data it is denied unless an explicit egress grant exists.
 `readonly` is a declaration by whoever wrote the configuration; the harness
 cannot verify it.
 
-Child runs started by `delegate_task` never receive a grant for an MCP tool,
-including when the tool is named in `allowed_tools`. A child cannot wait for
-approval and `policy.json` `allow` rules do not widen a child's permissions, so
-a child's MCP call ends the child with `WAITING (APPROVAL)` reported to the
-parent. Agent definitions under `.cloud-harness/agents` cannot list MCP tools.
+Child runs started by `delegate_task` never receive an automatic grant for an
+MCP tool, including when the tool is named in `allowed_tools`, and
+`policy.json` `allow` rules do not widen a child's permissions. A child MCP call
+that needs approval leaves the child in `WAITING (APPROVAL)` and the parent in
+`WAITING (CHILD)`; the approval queue and response endpoint operate on the child
+run id. After approval, the child resumes in place and its terminal result wakes
+the parent. Agent definitions under `.cloud-harness/agents` cannot list MCP tools.
 
 OpenAI-compatible endpoints only accept function names made of letters, digits,
 `_`, and `-`, up to 64 characters. The provider adapter therefore sends

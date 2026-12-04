@@ -234,11 +234,11 @@ func loadRunTx(ctx context.Context, tx *sql.Tx, id string) (storage.Run, error) 
 	var planMode int
 	var workspacePath sql.NullString
 	err := tx.QueryRowContext(ctx, `
-		SELECT id, parent_run_id, session_id, turn_id, workspace_id, workspace_path, project_id,
+		SELECT id, parent_run_id, parent_invocation_id, session_id, turn_id, workspace_id, workspace_path, project_id,
 		       worktree_base_sha, worktree_branch, worktree_path, worktree_state,
 		       plan_mode, plan_source_run_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at
 		FROM runs WHERE id = ?`, id).Scan(
-		&r.ID, &r.ParentRunID, &r.SessionID, &r.TurnID, &r.WorkspaceID, &workspacePath, &r.ProjectID,
+		&r.ID, &r.ParentRunID, &r.ParentInvocationID, &r.SessionID, &r.TurnID, &r.WorkspaceID, &workspacePath, &r.ProjectID,
 		&r.WorktreeBaseSHA, &r.WorktreeBranch, &r.WorktreePath, &r.WorktreeState,
 		&planMode, &r.PlanSourceRunID, &status, &waitReason, &budgetJSON, &r.Version, &r.FinalAnswer, &errJSON, &created, &updated,
 	)

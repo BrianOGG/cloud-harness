@@ -402,6 +402,26 @@ and take the same `wait` parameter with the same default. They return HTTP 200.
 least one of them positive; `/responses` accepts the same three fields. See
 [run token and cost limits](config.md#run-token-and-cost-limits).
 
+### Child-run waits
+
+A delegated child that needs approval, an answer, budget, or reconciliation is
+resumed through the same endpoints using the **child run id**. The child keeps
+its id, checkpoint, and pending request. Its parent run remains `WAITING` with
+`wait_reason: "CHILD"`, and the parent's `delegate_task` invocation remains
+`RUNNING` until the child is terminal.
+
+When the child completes, fails, or is cancelled, the server stores the judged
+child result on the parent invocation and emits `child.done` with
+`decision: "child_done"`. The parent then resumes automatically and receives the
+original tool-batch results; clients do not submit a second delegate call. A
+concurrent delegate group wakes only after all of its children are terminal.
+Repeated completion and service recovery are idempotent, and `UNKNOWN` tool
+outcomes are never replayed.
+
+Run views for child runs include `parent_id` and `parent_invocation_id`. The
+latter is the exact parent `delegate_task` invocation, which lets clients relate
+an approval or question back to the suspended parent without parsing messages.
+
 **Changed in M13-2.** These four requests used to answer only once the run had
 stopped, with the final answer or the wait in the response. A client that
 relies on that adds `?wait=1`:
@@ -719,6 +739,7 @@ entry has exactly the same fields as the run view from `GET /v1/runs/{id}`.
 | `session_id` | string | Owning session ID. |
 | `turn_id` | string, optional | Persisted turn identity; use with `parent_id` to group root and child runs without inferring relationships from message text. |
 | `parent_id` | string, optional | ID of the run that delegated this child run. Absent for a run started by a message. |
+| `parent_invocation_id` | string, optional | Exact parent `delegate_task` invocation id for a child run. Absent for root runs and legacy child rows. |
 | `reasoning_effort` | string, optional | Thinking level frozen in the run checkpoint: `default`, `off`, `low`, `medium`, `high`. |
 | `approval_mode` | string, optional | Actual `ask`, `safe`, `workspace-write`, or `full-auto` mode frozen in this run's checkpoint. It is independent of the session's next-turn preference. Omitted when a legacy or unavailable checkpoint cannot establish the mode; clients must not substitute current session preferences. |
 | `workspace` | string, optional | Execution workspace root from this run's checkpoint policy. A command's optional `pending_invocation.arguments.cwd` is relative to this workspace (or an absolute path subject to the existing boundary check). Omitted when no checkpoint policy is available. |
@@ -1101,7 +1122,9 @@ Legacy records with no waiting event fall back to their stored `updated_at`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `run_id` | string | Existing run ID to use for inspection or a response. |
+| `run_id` | string | Existing run ID to use for inspection or a response. For a child wait this is the child run id. |
+| `parent_run_id` | string, optional | Parent run id when this queue entry belongs to a delegated child. |
+| `parent_invocation_id` | string, optional | Parent `delegate_task` invocation id when this queue entry belongs to a delegated child. |
 | `session_id` | string | Session that owns the run. |
 | `status` | string | Always `WAITING`. |
 | `wait_reason` | string | `approval` for a tool approval, or `ask_user` for a question. |
@@ -1153,8 +1176,10 @@ This is a read-only endpoint. Inspect the full pending invocation or question
 with `GET /v1/runs/{id}`. Submit approval decisions through the existing
 `POST /v1/runs/{id}/responses` endpoint (`{"decision":"approve"}` or
 `{"decision":"deny"}`); submit user answers through that endpoint or
-`POST /v1/runs/{id}/answer` (`{"answer":"..."}`). Open the `approval_url` in
-a browser to handle the wait on the embedded approval page.
+`POST /v1/runs/{id}/answer` (`{"answer":"..."}`). For a child entry, use the
+listed child `run_id`; the parent relationship is informational and the parent
+is woken automatically after the child reaches a terminal state. Open the
+`approval_url` in a browser to handle the wait on the embedded approval page.
 
 ## GET /v1/skills
 

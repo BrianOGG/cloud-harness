@@ -37,6 +37,10 @@ func (s *messagesUnitStore) ListExpiredRunningRuns(context.Context, time.Time) (
 	return nil, nil
 }
 
+func (s *messagesUnitStore) ListRunsByStatus(context.Context, domain.RunStatus) ([]storage.Run, error) {
+	return nil, nil
+}
+
 func (s *messagesUnitStore) GetSession(_ context.Context, id string) (storage.Session, error) {
 	s.calls = append(s.calls, "session:"+id)
 	return storage.Session{ID: id}, s.sessionErr

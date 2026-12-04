@@ -101,27 +101,28 @@ type MessageSyncPage struct {
 
 // Run is the persisted execution record.
 type Run struct {
-	PlanMode        bool
-	PlanSourceRunID string
-	ID              string
-	ParentRunID     string
-	SessionID       string
-	TurnID          string
-	WorkspaceID     string
-	WorkspacePath   string
-	ProjectID       string // Canonical project for explicitly confirmed memory.
-	WorktreeBaseSHA string
-	WorktreeBranch  string
-	WorktreePath    string
-	WorktreeState   string // Empty until a successful merge or explicit discard.
-	Status          domain.RunStatus
-	WaitReason      domain.WaitReason
-	Budget          domain.Budget
-	Version         int64
-	FinalAnswer     string
-	Error           *domain.Error
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	PlanMode           bool
+	PlanSourceRunID    string
+	ID                 string
+	ParentRunID        string
+	ParentInvocationID string
+	SessionID          string
+	TurnID             string
+	WorkspaceID        string
+	WorkspacePath      string
+	ProjectID          string // Canonical project for explicitly confirmed memory.
+	WorktreeBaseSHA    string
+	WorktreeBranch     string
+	WorktreePath       string
+	WorktreeState      string // Empty until a successful merge or explicit discard.
+	Status             domain.RunStatus
+	WaitReason         domain.WaitReason
+	Budget             domain.Budget
+	Version            int64
+	FinalAnswer        string
+	Error              *domain.Error
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 // ChatRewindResult describes the persistent events removed by a rewind.
@@ -387,6 +388,11 @@ type Store interface {
 	RemoveStagedToolImage(ctx context.Context, artifact ToolImageArtifact) error
 	ReadToolImage(ctx context.Context, runID, artifactRef string) (ToolImageArtifact, []byte, error)
 	CommitInvocation(ctx context.Context, runID string, inv domain.Invocation, expectedVersion int64, ev Event, artifacts ...ToolImageArtifact) error
+	// CompleteChildInvocation atomically records a terminal child result on its
+	// parent delegate invocation and appends the child_done event. The parent
+	// run remains WAITING(CHILD) until Resume performs the normal CAS transition.
+	// Repeating a completion after the invocation is terminal is a no-op.
+	CompleteChildInvocation(ctx context.Context, childRunID string, inv domain.Invocation, ev Event) error
 	CommitRunTransition(ctx context.Context, next Run, expectedVersion int64, ev Event) error
 	CommitCheckpointAndTransition(ctx context.Context, next Run, expectedVersion int64, ev Event, checkpoint []byte) error
 	SaveCheckpoint(ctx context.Context, runID string, version int64, snapshot []byte, now time.Time) error

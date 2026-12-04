@@ -87,17 +87,19 @@
 
 ### P1｜核心编排与通用 Agent 执行力补齐
 
-#### P1-1（M5）：子任务（Sub-Agent）暂停审批/提问与受控并发
+#### P1-1（M5，已完成）：子任务（Sub-Agent）暂停审批/提问与受控并发
 - **对应架构**：§4.3、§5.3、§11
-- **现状问题**：子 Run 进入 `WAITING(APPROVAL/USER/BUDGET)` 时在 `internal/agent/child.go` 被直接判为 `FAILED`；且单轮多次 `delegate_task` 只能顺序阻塞执行。
+- **原缺口**：子 Run 进入 `WAITING(APPROVAL/USER/BUDGET)` 时在 `internal/agent/child.go` 被直接判为 `FAILED`；且单轮多次 `delegate_task` 只能顺序阻塞执行。
+- **已实现**：Child 审批/提问/预算/对账原地恢复，父 invocation 保持 RUNNING 并由 `child.done` 幂等唤醒；重启补写恢复；独立 delegate 受控并发、预算原子守恒，混合/审批批次回退串行。
 - **目标实现**：
   1. 打通子 Run 挂起恢复链：子 Run 进入 `WAITING` 时保持挂起并出现在统一 `/v1/approvals` 队列；用户批准/回答后原地恢复子 Run，子 Run 完成后唤醒父 Run（`WAITING(CHILD) → RUNNING`）。
   2. 支持同一批多个只读/独立 `delegate_task` 受控并发执行，并发数上限可配置（默认 2~4），严格遵守父 Run 总预算原子扣减。
 - **涉及模块**：`internal/agent/child.go`、`internal/agent/resume.go`、`internal/agent/loop.go`、`internal/transport/approvals.go`
 
-#### P1-2（M6）：通用 Agent 浏览器自主交互工具集
+#### P1-2（M6，已完成）：通用 Agent 浏览器自主交互工具集
 - **对应架构**：§1（通用智能任务定位）、§7（浏览器隔离与授权）
-- **现状问题**：当前 Agent 仅拥有 `browser_navigate` 和 `browser_screenshot` 两个工具，无法自主点击、输入或提取页面 DOM，尽管后端已为人工接管实现了完整 CDP 输入执行器。
+- **原缺口**：当前 Agent 仅拥有 `browser_navigate` 和 `browser_screenshot` 两个工具，无法自主点击、输入或提取页面 DOM，尽管后端已为人工接管实现了完整 CDP 输入执行器。
+- **已实现**：`browser_click` / `browser_type` / `browser_scroll` / `browser_read_dom`，复用 CDP 输入执行层，具备 origin 审批、敏感分类、人工接管互斥、DOM 边界限制与结构化脱敏。
 - **目标实现**：复用 `internal/browser/` 的 CDP 执行层，在统一权限审批和人工接管租约互斥保护下，为 Agent 新增受控工具：`browser_click`、`browser_type`、`browser_scroll`、`browser_read_dom`（精简可访问性树/文本提取）。
 - **涉及模块**：`internal/browser/`、`internal/tools/browser.go`、`internal/security/`
 

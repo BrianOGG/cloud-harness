@@ -343,12 +343,12 @@ func equalDatabaseSnapshot(a, b []databaseSnapshotFile) bool {
 
 func readExport(ctx context.Context, db *sql.DB, runID string, cfg config.Config) (exportDocument, error) {
 	var (
-		parentID, sessionID, turnID, workspaceID     string
-		status, waitReason, created, updated, errRaw string
+		parentID, parentInvocationID, sessionID, turnID, workspaceID string
+		status, waitReason, created, updated, errRaw                 string
 	)
 	if err := db.QueryRowContext(ctx, `
-		SELECT parent_run_id, session_id, turn_id, workspace_id, status, wait_reason, error_json, created_at, updated_at
-		FROM runs WHERE id = ?`, runID).Scan(&parentID, &sessionID, &turnID, &workspaceID, &status, &waitReason, &errRaw, &created, &updated); err != nil {
+		SELECT parent_run_id, parent_invocation_id, session_id, turn_id, workspace_id, status, wait_reason, error_json, created_at, updated_at
+		FROM runs WHERE id = ?`, runID).Scan(&parentID, &parentInvocationID, &sessionID, &turnID, &workspaceID, &status, &waitReason, &errRaw, &created, &updated); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return exportDocument{}, fmt.Errorf("run %q not found", runID)
 		}
@@ -371,7 +371,7 @@ func readExport(ctx context.Context, db *sql.DB, runID string, cfg config.Config
 	}
 	run := map[string]any{
 		"id": runID, "status": status, "wait_reason": waitReason,
-		"parent_run_id": parentID, "session_id": sessionID, "turn_id": turnID,
+		"parent_run_id": parentID, "parent_invocation_id": parentInvocationID, "session_id": sessionID, "turn_id": turnID,
 		"workspace_id": workspaceID, "started_at": startedAt, "updated_at": updatedAt,
 		"error": runError,
 	}

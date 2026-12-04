@@ -451,6 +451,11 @@ var ErrUnknownOutcome = errors.New("tool outcome unknown")
 // reconciliation instead of recording an ordinary failure.
 var ErrUncertainOutcome = errors.New("tool outcome uncertain")
 
+// ErrChildWaiting suspends a delegate invocation without recording a tool
+// failure. The invocation intentionally remains RUNNING until the child reaches
+// a terminal state and its result is committed to the parent.
+var ErrChildWaiting = E(CodeChildWaiting, "child run has not completed")
+
 // ExecFunc performs one external tool call. It is not used for protocol errors.
 type ExecFunc func(Invocation) (json.RawMessage, error)
 
@@ -467,7 +472,7 @@ func Drive(b *Batch, gate func(Invocation) GateDecision, exec ExecFunc) error {
 				return E(CodeConflict, "running invocation requires an executor")
 			}
 			data, err := exec(*inv)
-			if errors.Is(err, ErrUnknownOutcome) {
+			if errors.Is(err, ErrUnknownOutcome) || errors.Is(err, ErrChildWaiting) {
 				return err
 			}
 			if errors.Is(err, ErrUncertainOutcome) {

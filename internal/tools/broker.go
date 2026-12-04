@@ -111,6 +111,16 @@ type requestKeyType struct{}
 
 var requestKey requestKeyType
 
+// InvocationIDFromContext returns the trusted invocation id bound by Broker for
+// the current executor call. It is read-only; callers cannot mutate Request.
+func InvocationIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	req, _ := ctx.Value(requestKey).(Request)
+	return req.InvocationID
+}
+
 type dispatchObserverKey struct{}
 
 // WithDispatchObserver brackets actual executor calls, after authorization,

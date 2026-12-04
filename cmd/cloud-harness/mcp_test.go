@@ -488,12 +488,12 @@ func TestMCPChildRunDoesNotGetMCPToolsWithoutApproval(t *testing.T) {
 				}
 			}
 			env := newMCPTestEnv(t, script, oneEchoServer(false))
-			status, _, _, stderr := env.run("delegate the echo")
+			status, wait, runID, stderr := env.run("delegate the echo")
 			if calls := env.calls(); len(calls) != 0 {
 				t.Fatalf("child run executed an mcp tool nobody approved: %v", calls)
 			}
-			if status != domain.RunCompleted {
-				t.Fatalf("parent status %s stderr %q", status, stderr)
+			if status != domain.RunWaiting || wait != domain.WaitChild {
+				t.Fatalf("parent status %s/%s stderr %q", status, wait, stderr)
 			}
 			attempted := false
 			for _, req := range env.modelRequests() {
@@ -501,11 +501,35 @@ func TestMCPChildRunDoesNotGetMCPToolsWithoutApproval(t *testing.T) {
 					attempted = true
 				}
 			}
-			if got := env.lastToolResults(); !strings.Contains(got, "child run entered WAITING (APPROVAL)") {
-				t.Fatalf("parent was not told the child needed approval: %q", got)
-			}
 			if !attempted {
 				t.Fatal("child run was never offered the mcp tool, so the test proved nothing")
+			}
+			db, err := sqlite.Open(context.Background(), env.db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			parent, err := db.GetRun(context.Background(), runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs, err := db.ListRuns(context.Background(), parent.SessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, child := range runs {
+				if child.ParentRunID != parent.ID || child.Status != domain.RunWaiting || child.WaitReason != domain.WaitApproval {
+					continue
+				}
+				approvals, err := db.ListApprovals(context.Background(), child.ID)
+				if err != nil || len(approvals) != 1 || approvals[0].State != "pending" {
+					t.Fatalf("child approvals = %+v, %v", approvals, err)
+				}
+				found = true
+			}
+			if !found {
+				t.Fatal("child MCP approval was not durably queued")
 			}
 		})
 	}

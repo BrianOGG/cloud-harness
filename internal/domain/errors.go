@@ -70,4 +70,5 @@ const (
 	CodeNotImplemented    = "not_implemented"
 	CodeExternalBind      = "external_bind_refused"
 	CodeCancelled         = "cancelled"
+	CodeChildWaiting      = "child_waiting"
 )

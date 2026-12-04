@@ -10,14 +10,16 @@ import (
 )
 
 type approvalView struct {
-	RunID          string           `json:"run_id"`
-	SessionID      string           `json:"session_id"`
-	Status         domain.RunStatus `json:"status"`
-	WaitReason     string           `json:"wait_reason"`
-	Summary        string           `json:"summary"`
-	WaitingSince   time.Time        `json:"waiting_since"`
-	WaitingSeconds int64            `json:"waiting_seconds"`
-	ApprovalURL    string           `json:"approval_url,omitempty"`
+	RunID              string           `json:"run_id"`
+	ParentRunID        string           `json:"parent_run_id,omitempty"`
+	ParentInvocationID string           `json:"parent_invocation_id,omitempty"`
+	SessionID          string           `json:"session_id"`
+	Status             domain.RunStatus `json:"status"`
+	WaitReason         string           `json:"wait_reason"`
+	Summary            string           `json:"summary"`
+	WaitingSince       time.Time        `json:"waiting_since"`
+	WaitingSeconds     int64            `json:"waiting_seconds"`
+	ApprovalURL        string           `json:"approval_url,omitempty"`
 }
 
 func (s *Server) approvals(w http.ResponseWriter, r *http.Request) {
@@ -58,7 +60,7 @@ func (s *Server) approvals(w http.ResponseWriter, r *http.Request) {
 			seconds = 0
 		}
 		queue = append(queue, approvalView{
-			RunID: run.ID, SessionID: run.SessionID, Status: run.Status,
+			RunID: run.ID, ParentRunID: run.ParentRunID, ParentInvocationID: run.ParentInvocationID, SessionID: run.SessionID, Status: run.Status,
 			WaitReason: reason, Summary: info.Summary(), WaitingSince: since,
 			WaitingSeconds: seconds, ApprovalURL: s.Manager.ApprovalURL(run.ID),
 		})
