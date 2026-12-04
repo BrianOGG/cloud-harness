@@ -4,6 +4,7 @@ import { EventStreamDecoder, parseEventStream } from './sse';
 import type { BrowserInputEvent } from './browserInput';
 import type { MCPInput } from './mcpDraft';
 import type { SkillSummary } from './skills';
+import type { ProjectMemory } from './projectMemoryApi';
 import type { HarnessEvent } from './sse';
 export { parseEventStream } from './sse';
 export type { HarnessEvent } from './sse';
@@ -290,6 +291,70 @@ export interface CompactionJob {
   result: string;
   created_at: string;
   updated_at: string;
+}
+
+export type MemoryConsolidationScope = 'all' | 'global' | 'project';
+export type MemoryJobStatus = 'pending' | 'running' | 'done' | 'failed' | 'applied';
+export type MemoryOperationType = 'merge' | 'compress' | 'archive' | 'promote' | 'update';
+
+export interface MemoryOperation {
+  id: string;
+  type: MemoryOperationType;
+  memory_id: string;
+  before: string;
+  after: string;
+  reason: string;
+  source_memory_ids?: string[];
+  source_befores?: Record<string, string>;
+  kind?: string;
+  scope?: 'global' | 'project';
+  project_id?: string;
+  pinned?: boolean;
+}
+
+export interface MemorySourceRecord {
+  id: string;
+  scope: 'global' | 'project';
+  project_id?: string;
+  source_session_id: string;
+  source_run_id: string;
+  before: string;
+}
+
+export interface MemoryAppliedOperation extends MemoryOperation {
+  applied_at: string;
+  archived_sources?: MemorySourceRecord[];
+}
+
+export interface MemoryApplyResult {
+  consolidation_id: string;
+  applied_operation_ids: string[];
+  operations: MemoryAppliedOperation[];
+  applied_at: string;
+}
+
+export interface MemoryJob {
+  id: string;
+  scope: MemoryConsolidationScope;
+  project_id?: string;
+  kind: 'preview';
+  status: MemoryJobStatus;
+  attempts: number;
+  preview: { operations: MemoryOperation[] };
+  result: MemoryApplyResult | null;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// The recall endpoint is intentionally compact and read-only. It does not
+// return memory content; callers can explain ranking without copying memories.
+export interface MemoryRecallItem {
+  id: string;
+  scope: 'global' | 'project';
+  pinned: boolean;
+  score: number;
+  reason: string;
 }
 
 export interface SessionMessagesPage {
@@ -612,6 +677,25 @@ export const api = {
   compactSession: (sessionId: string) => req<CompactionJob>(`/v1/sessions/${encodeURIComponent(sessionId)}/compact`, { method: 'POST' }),
   getCompaction: (id: string, signal?: AbortSignal) => req<CompactionJob>(`/v1/compactions/${encodeURIComponent(id)}`, { signal }),
   retryCompaction: (id: string) => req<CompactionJob>(`/v1/compactions/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
+  previewMemoryConsolidation: (scope: MemoryConsolidationScope) => req<MemoryJob>('/v1/project-memories/consolidations/preview', {
+    method: 'POST',
+    body: JSON.stringify({ scope }),
+  }),
+  listMemoryJobs: (options?: { scope?: MemoryConsolidationScope; limit?: number; signal?: AbortSignal }) => {
+    const params = new URLSearchParams();
+    if (options?.scope) params.set('scope', options.scope);
+    if (options?.limit !== undefined) params.set('limit', String(options.limit));
+    const query = params.toString();
+    return req<MemoryJob[]>(`/v1/project-memories/jobs${query ? `?${query}` : ''}`, { signal: options?.signal });
+  },
+  getMemoryJob: (id: string, signal?: AbortSignal) => req<MemoryJob>(`/v1/project-memories/jobs/${encodeURIComponent(id)}`, { signal }),
+  retryMemoryJob: (id: string) => req<MemoryJob>(`/v1/project-memories/jobs/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
+  applyMemoryConsolidation: (id: string, operationIds: string[]) => req<MemoryJob>(`/v1/project-memories/consolidations/${encodeURIComponent(id)}/apply`, {
+    method: 'POST',
+    body: JSON.stringify({ operation_ids: operationIds }),
+  }),
+  restoreProjectMemory: (id: string) => req<ProjectMemory>(`/v1/project-memories/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
+  getRunMemoryRecall: (runId: string, signal?: AbortSignal) => req<MemoryRecallItem[]>(`/v1/runs/${encodeURIComponent(runId)}/memory-recall`, { signal }),
   previewSessionRewind: (sessionId: string, runId: string) =>
     req<SessionRewindPreview>(`/v1/sessions/${encodeURIComponent(sessionId)}/rewind?run_id=${encodeURIComponent(runId)}`),
   rewindSession: (sessionId: string, body: { run_id: string; mode: 'chat' | 'all' }) =>

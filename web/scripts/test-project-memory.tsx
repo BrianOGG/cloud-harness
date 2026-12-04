@@ -20,7 +20,7 @@ await test('project memories are managed in Settings without manual chat-side cr
   const container = document.getElementById('root')!;
   const root = createRoot(container);
   const click = async (label: string) => {
-    const button = [...container.querySelectorAll('button')].find(b => b.textContent?.startsWith(label));
+    const button = [...document.querySelectorAll('button')].find(b => b.textContent?.startsWith(label));
     assert.ok(button && !button.disabled, label);
     await act(async () => button.click());
   };
@@ -69,7 +69,7 @@ await test('project memories are managed in Settings without manual chat-side cr
     assert.equal(link().searchParams.get('run'), 'run');
     await click('删除');
     await click('确认删除');
-    assert.match(container.querySelector('.memory-actions [role="alert"]')!.textContent!, /删除失败/);
+    assert.match(document.querySelector('[role="alertdialog"] [role="alert"]')!.textContent!, /删除失败/);
     failDelete = false;
     await click('重试删除');
     assert.deepEqual(calls, ['GET', 'PUT', 'DELETE', 'DELETE']);

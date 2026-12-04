@@ -1,6 +1,6 @@
 # Cloud Harness Web UI 应用台账（APP_MAP.md）
 
-> 最后同步：2026-12-05（新增 M7「任务中心」设置分区与 `#tasks` 路由；对话页保留手动「压缩上下文」单一顶栏入口，支持任务轮询、失败重试、409 运行冲突提示与摘要查看）
+> 最后同步：M3 记忆中心（新增 AI 整理预览/轮询/勾选应用/冲突刷新/失败重试、归档查看与恢复、运行记忆召回 API 契约）
 > 变更页面、核心入口或公共组件后，必须按 `web/FRONTEND_RULES.md` 同步更新本文件。
 
 ---
@@ -14,7 +14,7 @@
 | `chat` | `/ui/`（无 hash） | 左侧栏「新对话」/ 会话列表 / ⌘K | `App.tsx`, `Chat.tsx`, `SessionHistory.tsx` | 欢迎页、多轮对话转录、内联审批/提问/补预算/对账、Goal 灵动岛、单层 Codex 风格底部输入框与顶栏单一「压缩上下文」入口（状态轮询、失败重试、409 冲突提示、摘要查看） |
 | `settings`（模型服务） | `#settings` | 左侧栏页脚「设置（含服务连接状态）」/ ⌘K | `Settings.tsx`, `ModelRoleSettings.tsx` | 自定义模型服务（Providers）与模型发现配置；executor / fast / planner 角色路由主模型及 fallback 模型选择、同 provider fallback 过滤、未配置状态、版本化保存与冲突重试 |
 | `settings`（模型用量） | `#usage` | 设置 → 核心配置 → 模型用量 / ⌘K | `ModelUsage.tsx`, `usageHeatmap.ts` | Codex/Magpie 风格日历活动热力图、Token 消耗总览、缓存命中率、平均输出速度与按模型筛选分布 |
-| `settings`（记忆中心） | `#memory` | 设置 → 记忆中心 / ⌘K | `ProjectMemory.tsx` | 统一管理跨项目的全局偏好/约束与当前项目记忆，支持全部/全局/当前项目筛选、手动添加、置顶优先注入、自动学习/命中次数展示、一键项目↔全局升降级、编辑与删除 |
+| `settings`（记忆中心） | `#memory` | 设置 → 记忆中心 / ⌘K | `ProjectMemory.tsx` | 统一管理跨项目的全局偏好/约束与当前项目记忆，支持全部/全局/当前项目筛选、手动添加、置顶优先注入、自动学习/命中次数展示、一键项目↔全局升降级、编辑与删除；「AI 整理记忆」单一入口支持范围选择、后台任务轮询、可审计 before/after 预览、勾选应用、applied 结果、409 冲突刷新与失败重试；有效/归档列表切换，归档展示原因并支持恢复 |
 | `settings`（服务连接） | `#connection` | 设置 → 服务连接 | `HostConnection.tsx` | 同源服务连接状态与 HTTP Token 配置 |
 | `settings`（Skills） | `#skills` | 设置 → 扩展 → Skills / ⌘K | `SkillSettings.tsx`, `ExtensionDiscovery.tsx`, `ClawHubReview.tsx` | 项目级与全局 Skills 管理、`SKILL.md` 导入与扩展发现 |
 | `settings`（MCP 服务） | `#mcp` | 设置 → 扩展 → MCP 服务 / ⌘K | `MCPSettings.tsx`, `MCPConnectorForm.tsx` | MCP 连接器列表、配置与管理 |
@@ -74,8 +74,12 @@
 - `TaskCenter.tsx`：独立设置分区，包含定时 Skill 列表、新建/编辑 Dialog、启用/停用、删除 AlertDialog、Cron 能力边界与本地时区/下次运行展示、运行记录 Tabs 与失败原因读取重试；复用现有 Dialog/Tabs/Select/Button/Skeleton/Toast/Tooltip，不新增暂停/恢复或立即运行接口
 - 契约边界：当前 schedule 仅有 `skill/prompt/minutes/paused/last_at/next_at`（时间为 Unix 毫秒），`configure` 只更新 `skill/prompt/minutes`，启用/停用使用 `PUT {paused}`；inbox 不返回错误详情，`FAILED` 通过现有 `GET /v1/runs/{id}` 补充，`START_FAILED`/`INTERRUPTED` 展示状态原因
 
+### 记忆中心
+- `ProjectMemory.tsx`：记忆 CRUD、置顶与作用域升降级；AI 整理 Dialog 读取当前范围的持久化任务，pending/running 每 800ms 轮询，done 展示类型/理由/before-after/来源审计并按勾选 operation_ids 应用，applied 展示持久化结果，failed 在尝试上限内重试，409 自动重新生成预览并清空选择
+- 契约边界：默认记忆列表仅返回 active；归档视图使用 `include_archived=true` 后按 `status` 过滤，恢复调用 `POST /v1/project-memories/{id}/restore`。`GET /v1/runs/{id}/memory-recall` 仅返回 `id/scope/pinned/score/reason`，不包含记忆正文，因此当前只提供只读 API 封装与契约测试，不新增重复的记忆内容页面
+
 ### 协议、数据与状态逻辑层（纯 TS，受 `npm test` 回归保护）
-- `api.ts`：核心 HTTP API 客户端与类型定义（含 `GET/PUT /v1/settings/model-roles` 角色路由契约，`POST /v1/sessions/{id}/compact`、`GET /v1/compactions/{id}`、`POST /v1/compactions/{id}/retry` 压缩任务契约，以及 `GET/POST /v1/tasks/schedules`、`POST /v1/tasks/schedules/{id}/configure`、`PUT /v1/tasks/schedules/{id}`、`DELETE /v1/tasks/schedules/{id}`、`GET /v1/tasks/inbox` 任务中心契约）
+- `api.ts`：核心 HTTP API 客户端与类型定义（含 `GET/PUT /v1/settings/model-roles` 角色路由契约，`POST /v1/sessions/{id}/compact`、`GET /v1/compactions/{id}`、`POST /v1/compactions/{id}/retry` 压缩任务契约，`GET/POST /v1/tasks/schedules`、`POST /v1/tasks/schedules/{id}/configure`、`PUT /v1/tasks/schedules/{id}`、`DELETE /v1/tasks/schedules/{id}`、`GET /v1/tasks/inbox` 任务中心契约，以及记忆整理 preview/jobs/retry/apply、记忆 restore、`GET /v1/runs/{id}/memory-recall` 契约）
 - `sse.ts` / `timeline.ts` / `eventReads.ts`：SSE 增量事件流（`Last-Event-ID` 续传）、`stream.delta` / `stream.reset` 与步骤投影
 - `history.ts` / `transcript.ts`：游标分页历史同步与根/子运行统一转录投影
 - `budget.ts` / `format.ts` / `workspacePaths.ts` / `modelSpecs.ts` / `usageHeatmap.ts`：预算扩展、回复指标统计、状态文案/时间格式化、工作区路径处理、模型规格格式化与用量热力图日历网格构建

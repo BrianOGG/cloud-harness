@@ -62,9 +62,10 @@
   4. 将 `memory_reflect.go` 中的 `containsPotentialSecret` 抽取为公共基础脱敏函数，先覆盖摘要任务、`turn_summaries`、`history_docs` 与相关事件写入；完整 Trace 管道、DataClassification 外发策略与分级保留周期留到 M4 收口。
 - **涉及模块**：`cmd/cloud-harness/main.go`、`internal/agent/loop.go`、`internal/agent/memory.go`、`internal/agent/memory_reflect.go`、`internal/transport/server.go`、`web/src/App.tsx`
 
-#### P0-2（M3）：L3 长期记忆全量整理器（Consolidator）与按需召回
+#### P0-2（M3，已完成）：L3 长期记忆全量整理器（Consolidator）与按需召回
 - **对应架构**：§3.2、§3.3（向通用自主学习 Agent 演进的 Phase 2）
-- **现状问题**：单轮异步反思仅看前 30 条记忆，长期积累后会出现语义重复、跨项目共性未提炼、超过 16/12 条注入上限的记忆被截断丢失；反思任务无持久化队列。
+- **原缺口**：单轮异步反思仅看前 30 条记忆，长期积累后会出现语义重复、跨项目共性未提炼、超过 16/12 条注入上限的记忆被截断丢失；反思任务无持久化队列。
+- **已实现**：`memory_jobs` 持久队列、FTS 动态召回、置顶约束常驻、可审计预览/选择应用、跨项目升全局建议、软归档/幂等恢复、历史 Metadata 过滤与记忆中心 UI。
 - **目标实现**：
   1. 新增持久化 `memory_jobs` 队列（复用 `summary_jobs` 模式）记录后台反思与整理任务、重试状态和审计日志。
   2. 新增全量记忆整理器（支持阈值自动触发 + 「记忆中心」手动「AI 整理记忆」预览/应用）：
