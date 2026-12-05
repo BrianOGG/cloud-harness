@@ -191,6 +191,14 @@ func (b *Broker) Register(spec Spec) error {
 	return nil
 }
 
+// MustRegister registers a static tool spec whose classification is part of
+// the binary. A failure is a programming error, not runtime input validation.
+func (b *Broker) MustRegister(spec Spec) {
+	if err := b.Register(spec); err != nil {
+		panic("register tool " + spec.Name + ": " + err.Error())
+	}
+}
+
 func (b *Broker) spec(name string) (Spec, bool) {
 	b.mu.RLock()
 	spec, ok := b.reg[name]

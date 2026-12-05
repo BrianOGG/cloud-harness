@@ -353,12 +353,14 @@ func TestGoSelfCheckDetectsCommandAndFailedToolChanges(t *testing.T) {
 			putAgentPolicy(t, filepath.Join(workspace, "break.sh"), "printf 'package demo\nfunc Bad( {\n' > demo.go\n")
 			putAgentPolicy(t, filepath.Join(workspace, ".cloud-harness", "policy.json"), `{"rules":[{"tool":"*","effect":"allow"}]}`)
 			if failed {
-				m.Broker.Register(tools.Spec{Name: name, SideEffectClass: "write", Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+				if err := m.Broker.Register(tools.Spec{Name: name, SideEffectClass: "write", Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
 					if err := os.WriteFile(filepath.Join(workspace, "demo.go"), []byte("package demo\nfunc Bad( {\n"), 0o600); err != nil {
 						return nil, err
 					}
 					return nil, domain.E(domain.CodeToolError, "executor failed after writing")
-				}})
+				}}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			run, err := runHookMessage(t, m)
 			if err != nil || run.Status != domain.RunCompleted || !modelSawTool(mock, "gofmt -l") || !modelSawTool(mock, "go vet") {

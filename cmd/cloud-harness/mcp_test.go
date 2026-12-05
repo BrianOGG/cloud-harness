@@ -508,7 +508,7 @@ func TestMCPChildRunDoesNotGetMCPToolsWithoutApproval(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.Close()
+			defer func() { _ = db.Close() }()
 			parent, err := db.GetRun(context.Background(), runID)
 			if err != nil {
 				t.Fatal(err)

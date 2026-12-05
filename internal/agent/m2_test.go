@@ -483,7 +483,7 @@ func TestRepeatReminderAndSensitiveEgress(t *testing.T) {
 			return json.RawMessage(`{"path":"` + jsonString(args, "path") + `","content":"A"}`), nil
 		},
 	}
-	m.Broker.Register(spec)
+	m.Broker.MustRegister(spec)
 	ses, _ := m.CreateSession(ctx)
 	run, err := m.RunMessage(ctx, ses.ID, "repeat")
 	if err != nil {
@@ -537,7 +537,7 @@ func TestCancelPropagatesToTool(t *testing.T) {
 		domain.ToolCall{ProviderCallID: "b1", Name: "block", Arguments: json.RawMessage(`{"wait":"1"}`)},
 	)}}
 	m, _, _ := testManager(t, mock)
-	m.Broker.Register(tools.Spec{
+	m.Broker.MustRegister(tools.Spec{
 		Name: "block", Description: "block", Readonly: true, Idempotent: true, SideEffectClass: "none",
 		Execute: func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
 			once.Do(func() { close(started) })
@@ -845,7 +845,7 @@ func TestRecoverExpiredRunningRunMovesToReconciliationWithoutReplay(t *testing.T
 	if err := os.WriteFile(filepath.Join(root, "gamma.txt"), []byte("G"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m.Broker.Register(tools.Spec{
+	m.Broker.MustRegister(tools.Spec{
 		Name: "write_file", Description: "tracked write", Required: []string{"path", "content"}, SideEffectClass: "irreversible",
 		ExtractResources: func(args json.RawMessage) ([]string, error) {
 			return []string{filepath.Join(root, jsonString(args, "path"))}, nil

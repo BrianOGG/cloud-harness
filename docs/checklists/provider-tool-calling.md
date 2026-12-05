@@ -13,7 +13,7 @@ Live provider calls are not part of CI. Rows marked "httptest" are covered by st
 | Opaque reasoning / thinking items kept in order | Reasoning items | Thinking and redacted thinking, with signature | Not available on this endpoint | Fixture order tests plus httptest continuation replay for Responses and Anthropic. Chat Completions returns `opaque_replay_unsupported` instead of stripping bytes. |
 | Signature bytes unchanged across a follow-up | Required | Required | n/a | Anthropic thinking payload and signature are replayed from continuation bytes in httptest. |
 | Prefix caching metrics | `cached_input_tokens` when reported | cache fields when reported | Not requested | Usage structs are populated from httptest responses for all three clients. |
-| `previous_response_id` vs manual replay | Provider rule | n/a | n/a | Manual replay is used for Responses input items; `previous_response_id` is not implemented. |
+| `previous_response_id` vs manual replay | Provider rule | n/a | n/a | Manual replay remains the default. Provider-level `UsePreviousResponseID` request chaining is covered in httptest, including rejection diagnostics, but the agent runtime does not expose or enable it yet. |
 | Switching provider drops opaque state | Required | Required | Required | `PrepareContinuation` degrades and removes opaque items. |
 | Official Go SDK | Planned | Planned | Not required for the probe | Not imported. Stdlib HTTP only, so SDK types cannot leak into domain. |
 

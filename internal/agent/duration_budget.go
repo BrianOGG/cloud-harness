@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"sync"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
@@ -14,6 +15,13 @@ import (
 // budget raises the limit but never changes CreatedAt or resets usage. Terminal
 // runs are not blocked so post-completion summary jobs can finish.
 func (m *Manager) requireRunDuration(ctx context.Context, runID string) error {
+	if check, ok := ctx.Value(runDurationCheckerKey{}).(runDurationChecker); ok && check.runID == runID {
+		return check.check()
+	}
+	return m.requireRunDurationUncached(ctx, runID)
+}
+
+func (m *Manager) requireRunDurationUncached(ctx context.Context, runID string) error {
 	if m == nil || m.Store == nil || runID == "" {
 		return nil
 	}
@@ -36,13 +44,53 @@ func (m *Manager) requireRunDuration(ctx context.Context, runID string) error {
 	return nil
 }
 
-// withRunDurationGuard binds the persisted duration check to every broker
-// dispatch in this execution, including nested poll and program tool calls.
+type runDurationCheckerKey struct{}
+
+type runDurationChecker struct {
+	runID string
+	check func() error
+}
+
+// withRunDurationGuard binds the duration check to every broker dispatch in
+// this execution, including nested poll and program tool calls. CreatedAt and
+// the configured limit are immutable while the run is executing; duration can
+// only be extended before a waiting run resumes, which creates a fresh
+// execution context. Caching those two fields keeps the hard boundary exact
+// without adding one serialized SQLite read to every tool invocation.
 func (m *Manager) withRunDurationGuard(ctx context.Context, runID string) context.Context {
-	base := ctx
-	return tools.WithExecutionGuard(ctx, func() error {
-		return m.requireRunDuration(base, runID)
-	})
+	if m == nil || m.Store == nil || runID == "" {
+		return ctx
+	}
+	var mu sync.Mutex
+	loaded := false
+	var createdAt = m.now()
+	maxDurationSec := 0
+	check := func() error {
+		mu.Lock()
+		if !loaded {
+			run, err := m.Store.GetRun(ctx, runID)
+			if err != nil {
+				mu.Unlock()
+				if domain.IsCode(err, domain.CodeNotFound) {
+					return nil
+				}
+				return err
+			}
+			createdAt = run.CreatedAt
+			maxDurationSec = run.Budget.MaxDurationSec
+			loaded = true
+		}
+		created, limit := createdAt, maxDurationSec
+		mu.Unlock()
+		if err := (domain.Budget{MaxDurationSec: limit}).DurationErr(created, m.now()); err != nil {
+			// At the boundary, re-read the row so a concurrent terminal transition
+			// or a resume-time extension keeps the exact persisted semantics.
+			return m.requireRunDurationUncached(ctx, runID)
+		}
+		return nil
+	}
+	ctx = context.WithValue(ctx, runDurationCheckerKey{}, runDurationChecker{runID: runID, check: check})
+	return tools.WithExecutionGuard(ctx, check)
 }
 
 // completeRunModel is the single preflight for run-scoped provider calls. An

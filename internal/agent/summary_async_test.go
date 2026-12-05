@@ -330,6 +330,45 @@ func TestRunningCompactionRecoversAfterNextRunFinishes(t *testing.T) {
 	}
 }
 
+func TestCompactionRejectsActiveRunEvenWhenJobStartedEarlier(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	m, _, _ := testManager(t, &provider.Mock{})
+	m.Provider = providerFunc(func(ctx context.Context, _ provider.Request) (domain.ModelResponse, error) {
+		close(started)
+		select {
+		case <-release:
+			return textOnly("answer"), nil
+		case <-ctx.Done():
+			return domain.ModelResponse{}, ctx.Err()
+		}
+	})
+	session, err := m.CreateSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.RunMessage(t.Context(), session.ID, "active")
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("run did not start")
+	}
+	if _, err := m.CompactSession(t.Context(), session.ID); !domain.IsCode(err, domain.CodeConflict) {
+		t.Fatalf("compact during active run error = %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCompactionRedactsSummaryBeforeSavingMemory(t *testing.T) {
 	const secret = "sk-1234567890abcdefghij123456"
 	m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{textOnly("answer")}})

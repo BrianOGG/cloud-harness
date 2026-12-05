@@ -220,7 +220,7 @@ func TestProviderSchemasContainOnlyStandardKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Register a tool whose raw Parameters embeds non-standard internal metadata keys.
-	b.Register(Spec{
+	b.MustRegister(Spec{
 		Name:            "custom_polluted",
 		Description:     "Tool with polluted raw schema",
 		Readonly:        true,

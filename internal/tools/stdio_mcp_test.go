@@ -385,7 +385,9 @@ func TestStdioMCPDiscoverAndInvoke(t *testing.T) {
 	}}}
 	broker := NewBroker(charge, grants)
 	for _, sp := range specs {
-		broker.Register(sp)
+		if err := broker.Register(sp); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	res, err := broker.Invoke(ctx, Request{
@@ -439,7 +441,9 @@ func TestStdioMCPBrokerGate(t *testing.T) {
 	// 没有 grants
 	broker := NewBroker(charge, memGrants{})
 	for _, sp := range specs {
-		broker.Register(sp)
+		if err := broker.Register(sp); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// Case 1a: ApprovalPossible = false -> 拒绝路径
@@ -484,7 +488,9 @@ func TestStdioMCPBrokerGate(t *testing.T) {
 	}
 	brokerWithGrant := NewBroker(charge, memGrants{grants: []domain.Grant{callGrant}})
 	for _, sp := range specs {
-		brokerWithGrant.Register(sp)
+		if err := brokerWithGrant.Register(sp); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// 未读敏感内容：调用成功
@@ -522,7 +528,9 @@ func TestStdioMCPBrokerGate(t *testing.T) {
 	}
 	brokerWithEgress := NewBroker(charge, memGrants{grants: []domain.Grant{callGrant, egressGrant}})
 	for _, sp := range specs {
-		brokerWithEgress.Register(sp)
+		if err := brokerWithEgress.Register(sp); err != nil {
+			t.Fatal(err)
+		}
 	}
 	resEgressAllowed, err := brokerWithEgress.Invoke(ctx, Request{
 		RunID:         "run_egress_allowed",
@@ -586,7 +594,9 @@ func TestStdioMCPTruncateAndTimeout(t *testing.T) {
 	}}
 	broker := NewBroker(charge, grants)
 	for _, sp := range specs {
-		broker.Register(sp)
+		if err := broker.Register(sp); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// 1. 超大返回被截断至 64 KiB

@@ -361,7 +361,7 @@ func registerHTTPFetch(broker *tools.Broker, client *http.Client) {
 	if client == nil {
 		client = http.DefaultClient
 	}
-	broker.Register(tools.Spec{
+	broker.MustRegister(tools.Spec{
 		Name:            "http_fetch",
 		Description:     "Perform an HTTP GET request to a URL and return the status code and body.",
 		Required:        []string{"url"},

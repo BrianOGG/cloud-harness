@@ -94,10 +94,6 @@ func (m *Manager) injectSkillCatalog(messages []provider.Message, st *loopState)
 	return assembled
 }
 
-func (m *Manager) tokenLimit() int {
-	return m.tokenLimitFor(context.Background(), "")
-}
-
 func (m *Manager) tokenLimitFor(ctx context.Context, modelName string) int {
 	if m.ContextTokenLimit > 0 {
 		return m.ContextTokenLimit
@@ -170,6 +166,9 @@ func (m *Manager) CompactSession(ctx context.Context, sessionID string) (string,
 	}
 	var latest storage.Run
 	for _, r := range runs {
+		if r.Status == domain.RunRunning || r.Status == domain.RunWaiting {
+			return "", domain.E(domain.CodeConflict, "session has an active run").WithRef(r.ID)
+		}
 		if latest.ID == "" || r.CreatedAt.After(latest.CreatedAt) {
 			latest = r
 		}
@@ -230,6 +229,18 @@ func (m *Manager) CompactSession(ctx context.Context, sessionID string) (string,
 	m.recordMemoryCall(ctx, latest.ID, model, resp, err, started)
 	if err != nil {
 		return "", err
+	}
+	// A user can start the next turn while the compaction model is running.
+	// Re-check before committing so that turn is never hidden inside the
+	// compaction boundary or overwritten as part of older history.
+	runs, err = m.Store.ListRuns(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range runs {
+		if r.Status == domain.RunRunning || r.Status == domain.RunWaiting {
+			return "", domain.E(domain.CodeConflict, "session has an active run").WithRef(r.ID)
+		}
 	}
 	summary := security.Redact(contextpkg.NormalizeCompactionSummary(resp.Text()))
 	if summary == "" {

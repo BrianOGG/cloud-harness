@@ -23,14 +23,14 @@ const (
 // the broker's trusted session id; model arguments never select the session.
 func RegisterBrowser(b *Broker, sessions *browser.Manager) {
 	for _, spec := range BrowserSpecs(sessions) {
-		_ = b.Register(spec)
+		b.MustRegister(spec)
 	}
 }
 
 func EnsureBrowser(b *Broker, sessions *browser.Manager) {
 	for _, spec := range BrowserSpecs(sessions) {
 		if !b.Has(spec.Name) {
-			b.Register(spec)
+			b.MustRegister(spec)
 		}
 	}
 }

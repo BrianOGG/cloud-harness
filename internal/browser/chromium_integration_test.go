@@ -45,7 +45,12 @@ func TestChromiumNavigateScreencastAndScreenshot(t *testing.T) {
 		if frame.ViewportWidth != browserViewportWidth || frame.ViewportHeight != browserViewportHeight {
 			t.Fatalf("screencast viewport metadata = %dx%d", frame.ViewportWidth, frame.ViewportHeight)
 		}
-		if frame.ImageWidth != browserViewportWidth || frame.ImageHeight != browserViewportHeight {
+		// Chromium versions differ in whether the encoded JPEG keeps the exact
+		// device-metrics size or scales it inside the requested bounding box
+		// (notably when a scrollbar is present). Consumers use the encoded
+		// dimensions carried with each frame, so require valid bounded images
+		// rather than one Chromium-specific rasterization size.
+		if frame.ImageWidth <= 0 || frame.ImageWidth > screencastMaxWidth || frame.ImageHeight <= 0 || frame.ImageHeight > screencastMaxHeight {
 			t.Fatalf("screencast encoded dimensions = %dx%d", frame.ImageWidth, frame.ImageHeight)
 		}
 	case <-time.After(5 * time.Second):

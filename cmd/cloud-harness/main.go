@@ -1331,7 +1331,7 @@ func cmdProgram(args []string, stdout, stderr io.Writer) int {
 		ID: "g_echo", Tool: "harness.echo", Op: "call", State: "active", RunID: "diag",
 	}}}
 	broker := tools.NewBroker(charge, grants)
-	broker.Register(tools.Spec{
+	broker.MustRegister(tools.Spec{
 		Name: "harness.echo", Description: "returns its arguments", Readonly: true, Idempotent: true, SideEffectClass: "none",
 		Execute: func(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
 			return args, nil

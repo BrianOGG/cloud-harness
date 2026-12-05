@@ -446,7 +446,7 @@ func TestWorkspaceSnapshotsUseBrokerSideEffectFacts(t *testing.T) {
 		toolResp(domain.ToolCall{ProviderCallID: "test", Name: "go_test", Arguments: json.RawMessage(`{}`)}), textOnly("done"),
 	}})
 	// A readonly annotation alone cannot suppress a non-none side effect class.
-	m.Broker.Register(tools.Spec{
+	m.Broker.MustRegister(tools.Spec{
 		Name: "go_test", Readonly: true, SideEffectClass: "reversible",
 		Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
 			return json.RawMessage(`{"ok":true}`), nil
@@ -484,7 +484,7 @@ func TestWorkspaceSnapshotsConcurrentRuns(t *testing.T) {
 			m, db, root := testManager(t, &provider.Mock{})
 			const rounds = 3
 			var calls atomic.Int64
-			m.Broker.Register(tools.Spec{
+			m.Broker.MustRegister(tools.Spec{
 				Name: "write_file", SideEffectClass: "reversible", Required: []string{"path", "content"},
 				ExtractResources: func(json.RawMessage) ([]string, error) { return []string{root}, nil },
 				Execute: func(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
@@ -562,7 +562,7 @@ func TestWorkspaceSnapshotsPostAfterCancellation(t *testing.T) {
 		toolResp(domain.ToolCall{ProviderCallID: "write", Name: "write_file", Arguments: json.RawMessage(`{"path":"out.txt","content":"written"}`)}),
 	}})
 	started := make(chan struct{})
-	m.Broker.Register(tools.Spec{
+	m.Broker.MustRegister(tools.Spec{
 		Name: "write_file", SideEffectClass: "reversible",
 		ExtractResources: func(json.RawMessage) ([]string, error) { return []string{root}, nil },
 		Execute: func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {

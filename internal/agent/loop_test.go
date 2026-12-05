@@ -456,7 +456,7 @@ func TestInstallGrantsIncludesListDir(t *testing.T) {
 func TestProviderSchemasContainOnlyStandardKeys(t *testing.T) {
 	mock := &provider.Mock{}
 	m, _, _ := testManager(t, mock)
-	m.Broker.Register(tools.Spec{
+	m.Broker.MustRegister(tools.Spec{
 		Name:            "polluted_spec",
 		Description:     "Tool with internal metadata in raw parameters",
 		Readonly:        true,
