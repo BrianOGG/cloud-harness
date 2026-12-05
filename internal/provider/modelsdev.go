@@ -27,6 +27,12 @@ type modelsDevReasoningOption struct {
 	Values []string `json:"values"`
 }
 
+type modelsDevCost struct {
+	Input  float64 `json:"input"`
+	Output float64 `json:"output"`
+	Cached float64 `json:"cache_read"`
+}
+
 type modelsDevModel struct {
 	ID               string                           `json:"id"`
 	Name             string                           `json:"name"`
@@ -38,12 +44,8 @@ type modelsDevModel struct {
 		Input   int `json:"input"`
 		Output  int `json:"output"`
 	} `json:"limit"`
-	ToolCall bool `json:"tool_call"`
-	Cost     struct {
-		Input  float64 `json:"input"`
-		Output float64 `json:"output"`
-		Cached float64 `json:"cache_read"`
-	} `json:"cost"`
+	ToolCall bool           `json:"tool_call"`
+	Cost     *modelsDevCost `json:"cost"`
 }
 type modelsDevProvider struct {
 	ID     string                    `json:"id"`
@@ -403,15 +405,15 @@ func (c *ModelsDev) Enrich(base, protocol string, models []modelconfig.Model) []
 			m.MaxOutputTokens = found.Limit.Output
 			usedFallback = true
 		}
-		if m.InputCost == 0 && found.Cost.Input > 0 {
+		if m.InputCost == 0 && found.Cost != nil && found.Cost.Input > 0 {
 			m.InputCost = found.Cost.Input
 			usedFallback = true
 		}
-		if m.OutputCost == 0 && found.Cost.Output > 0 {
+		if m.OutputCost == 0 && found.Cost != nil && found.Cost.Output > 0 {
 			m.OutputCost = found.Cost.Output
 			usedFallback = true
 		}
-		if m.CachedCost == 0 && found.Cost.Cached > 0 {
+		if m.CachedCost == 0 && found.Cost != nil && found.Cost.Cached > 0 {
 			m.CachedCost = found.Cost.Cached
 			usedFallback = true
 		}
@@ -455,7 +457,7 @@ func (c *ModelsDev) Price(base, model string) (input, output, cached float64, ok
 	defer c.mu.Unlock()
 	c.load()
 	record, found := c.match(base, model)
-	if !found || record.Cost.Input < 0 || record.Cost.Output < 0 || record.Cost.Cached < 0 {
+	if !found || record.Cost == nil || record.Cost.Input < 0 || record.Cost.Output < 0 || record.Cost.Cached < 0 {
 		return 0, 0, 0, false
 	}
 	return record.Cost.Input, record.Cost.Output, record.Cost.Cached, true

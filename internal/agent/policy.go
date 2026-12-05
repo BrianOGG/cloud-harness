@@ -141,6 +141,9 @@ func (m *Manager) allowPolicyInvocation(ctx context.Context, run storage.Run, st
 	if !decision.Allow {
 		return false, nil
 	}
+	if err := m.grantScriptTools(ctx, run, inv); err != nil {
+		return false, err
+	}
 	exactCommand := inv.Name == "run_command" && len(resources) == 1 && resources[0] == strings.TrimSpace(jsonString(inv.Arguments, "command"))
 	if legacy.OK && !exactCommand {
 		return true, nil
@@ -160,9 +163,6 @@ func (m *Manager) allowPolicyInvocation(ctx context.Context, run storage.Run, st
 		InvocationID: inv.ID, Tool: inv.Name, Op: "call", ResourceScope: scope, State: "active",
 	}
 	if err := m.Store.SaveGrant(ctx, g, m.now()); err != nil {
-		return false, err
-	}
-	if err := m.grantScriptTools(ctx, run, inv); err != nil {
 		return false, err
 	}
 	return true, nil

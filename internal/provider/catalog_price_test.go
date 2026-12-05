@@ -7,6 +7,15 @@ import (
 	"testing"
 )
 
+func TestCatalogModelPriceDoesNotInventZeroCost(t *testing.T) {
+	catalog := NewModelsDev("")
+	p := &OpenAICompatible{BaseURL: "https://api.stepfun.com/v1"}
+	SetModelCatalog(p, catalog)
+	if _, _, _, ok := CatalogModelPrice(p, "step-5"); ok {
+		t.Fatal("missing price metadata was reported as a known zero cost")
+	}
+}
+
 func TestCatalogModelPriceUsesCachedCost(t *testing.T) {
 	dir := t.TempDir()
 	cache := `{

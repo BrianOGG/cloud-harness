@@ -118,7 +118,7 @@ export function ContextMenu({ context, onContext, imagesAllowed, disabled, menti
       <button type="button" disabled={!imagesAllowed} title={imagesAllowed ? '上传图片附件' : '当前模型不支持图片'} onClick={() => choose(() => input.current?.click())}><Icon name="image" size={15} />上传图片附件</button>
       <button type="button" onClick={() => choose(mention)}><Icon name="skill" size={15} />引用工作区文件</button>
     </div>}
-    <input type="file" ref={input} multiple accept={imageAccept} hidden aria-label="上传截图或照片" onChange={event => {
+    <input type="file" ref={input} multiple accept={imageAccept} hidden aria-label="上传截图或照片" data-testid="image-upload-input" onChange={event => {
       const images = [...context.images, ...Array.from(event.target.files ?? [])];
       event.target.value = '';
       const reason = checkImages(images);
