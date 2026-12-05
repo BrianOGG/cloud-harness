@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ChevronRight,
@@ -80,6 +80,23 @@ function parentDirOf(path: string): string {
 function baseNameOf(path: string): string {
   const parts = path.split('/').filter(Boolean);
   return parts.at(-1) || path;
+}
+
+function previewAspectRatio(content: string): number {
+  const viewBox = /<svg[^>]*\bviewBox=["']([^"']+)["']/i.exec(content)?.[1]
+  if (viewBox) {
+    const values = viewBox.trim().split(/[\s,]+/).map(Number)
+    if (values.length === 4 && values[2] > 0 && values[3] > 0) return values[2] / values[3]
+  }
+  const svg = /<svg[^>]*>/i.exec(content)?.[0] || ''
+  const width = Number(/\bwidth=["'](\d+(?:\.\d+)?)/i.exec(svg)?.[1])
+  const height = Number(/\bheight=["'](\d+(?:\.\d+)?)/i.exec(svg)?.[1])
+  if (width > 0 && height > 0) return width / height
+  const canvas = /<canvas[^>]*>/i.exec(content)?.[0] || ''
+  const canvasWidth = Number(/\bwidth=["'](\d+)/i.exec(canvas)?.[1])
+  const canvasHeight = Number(/\bheight=["'](\d+)/i.exec(canvas)?.[1])
+  if (canvasWidth > 0 && canvasHeight > 0) return canvasWidth / canvasHeight
+  return 16 / 9
 }
 
 export function WorkspaceFilesPanel({
@@ -362,6 +379,7 @@ export function WorkspaceFilesPanel({
     const canToggleView = fileData && (fileData.kind === 'html' || fileData.kind === 'svg' || fileData.kind === 'markdown');
     const effectiveView = canToggleView ? previewMode : 'source';
     const mediaSrc = fileData?.preview_url || blobUrl;
+    const previewRatio = fileData ? previewAspectRatio(fileData.content || '') : 16 / 9;
 
     return <div className="ws-files-shell">
       <div className="ws-preview-bar">
@@ -436,22 +454,26 @@ export function WorkspaceFilesPanel({
           </div>
         </div> : fileData ? <>
           {(fileData.kind === 'html' || fileData.kind === 'svg') && effectiveView === 'preview' ? (
-            fileData.preview_url ? (
-              <iframe
-                key={`${fileData.preview_url}#${iframeReload}`}
-                src={fileData.preview_url}
-                title={`预览 ${fileData.name}`}
-                className="browser-native-iframe"
-              />
-            ) : (
-              <iframe
-                key={`${fileData.path}#${iframeReload}`}
-                sandbox="allow-scripts allow-forms allow-popups"
-                srcDoc={fileData.content || ''}
-                title={`预览 ${fileData.name}`}
-                className="browser-native-iframe"
-              />
-            )
+            <div className="ws-html-preview-stage">
+              <div className="ws-html-preview-frame" style={{ '--preview-ratio': previewRatio } as CSSProperties}>
+                {fileData.preview_url ? (
+                  <iframe
+                    key={`${fileData.preview_url}#${iframeReload}`}
+                    src={fileData.preview_url}
+                    title={`预览 ${fileData.name}`}
+                    className="browser-native-iframe"
+                  />
+                ) : (
+                  <iframe
+                    key={`${fileData.path}#${iframeReload}`}
+                    sandbox="allow-scripts allow-forms allow-popups"
+                    srcDoc={fileData.content || ''}
+                    title={`预览 ${fileData.name}`}
+                    className="browser-native-iframe"
+                  />
+                )}
+              </div>
+            </div>
           ) : fileData.kind === 'image' ? (
             <div className="ws-image-stage">
               {mediaSrc ? <img src={mediaSrc} alt={fileData.name} style={{ transform: 'scale(' + previewZoom + ')', transformOrigin: 'center center' }} /> : <Skeleton className="h-48 w-64 rounded-xl" />}

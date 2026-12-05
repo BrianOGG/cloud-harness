@@ -993,17 +993,17 @@ export function BrowserPanel({
       </div>)}
     </div>}
 
-    {openTabs.includes('files') && <div hidden={activeMode !== 'files'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-xl" /><p>正在加载工作区文件…</p></div>}><WorkspaceFilesPanel
+    {openTabs.includes('files') && <div className="browser-dock-pane" hidden={activeMode !== 'files'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-xl" /><p>正在加载工作区文件…</p></div>}><WorkspaceFilesPanel
       sessionId={sessionId}
       requestedPath={requestedFile.path || undefined}
       requestNonce={requestedFile.nonce}
       resizing={resizing}
     /></Suspense></div>}
-    {openTabs.includes('terminal') && <div hidden={activeMode !== 'terminal'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-xl" /><p>正在加载工作区终端…</p></div>}><WorkspaceTerminalPanel
+    {openTabs.includes('terminal') && <div className="browser-dock-pane" hidden={activeMode !== 'terminal'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-xl" /><p>正在加载工作区终端…</p></div>}><WorkspaceTerminalPanel
       sessionId={sessionId}
       onRunningChange={setTerminalRunning}
     /></Suspense></div>}
-    {openTabs.includes('port') && <div hidden={activeMode !== 'port'}>
+    {openTabs.includes('port') && <div className="browser-dock-pane" hidden={activeMode !== 'port'}>
       <form className="browser-preview-toolbar" onSubmit={submitPort}>
         <button
           type="button"
@@ -1111,7 +1111,7 @@ export function BrowserPanel({
         </div>}
       </div>
     </div>}
-    {openTabs.includes('agent') && <div hidden={activeMode !== 'agent'}>
+    {openTabs.includes('agent') && <div className="browser-dock-pane" hidden={activeMode !== 'agent'}>
       <form className="browser-preview-toolbar" onSubmit={submit}>
         <button type="button" className="icon-button" disabled={!sessionId || index <= 0} aria-label="上一个预览地址" title="上一个预览地址"
           onClick={() => void navigate(index - 1, history[index - 1])}><Icon name="left" /></button>

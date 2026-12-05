@@ -238,7 +238,8 @@
   position: relative; flex: 1; min-height: 80px; display: flex; align-items: center; justify-content: center;
   overflow: hidden; border-top: 1px solid var(--line); background: var(--surface-2);
 }
-.browser-frame img { object-fit: contain; display: block; flex: none; max-width: 100%; max-height: 100%; }
+/* frameViewSize already fits the image; secondary max constraints distort its box. */
+.browser-frame img { object-fit: contain; display: block; flex: none; }
 .browser-frame[data-controlling='true'] { cursor: default; touch-action: none; }
 .browser-frame[data-controlling='true']:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .browser-input-capture {
@@ -607,6 +608,16 @@
 .ws-preview-stage[data-resizing='true'] .browser-native-iframe {
   pointer-events: none;
 }
+.ws-html-preview-stage {
+  flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+  overflow: auto; padding: 12px; background: var(--surface-2); container-type: size;
+}
+.ws-html-preview-frame {
+  width: 100%; width: min(100cqw, calc(100cqh * var(--preview-ratio)));
+  aspect-ratio: var(--preview-ratio); max-width: 100%; max-height: 100%;
+  overflow: hidden; border-radius: 10px; background: var(--sheet); box-shadow: var(--sh-sheet);
+}
+.ws-html-preview-frame .browser-native-iframe { width: 100%; height: 100%; flex: none; }
 .ws-preview-loading {
   padding: 20px;
   display: flex;
@@ -890,6 +901,7 @@
 .browser-dock-tab-close { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: 3px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-3); cursor: pointer; }
 .browser-dock-tab-close:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .browser-dock-tab-close:disabled { opacity: 0.3; cursor: not-allowed; }
+.browser-dock-pane { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
 .browser-preview-body > [hidden] { display: none !important; }
 
 @media (max-width: 480px) {

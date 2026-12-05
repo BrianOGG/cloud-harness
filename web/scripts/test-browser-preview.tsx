@@ -78,6 +78,11 @@ function frames() {
 }
 
 try {
+  await test('dock panes retain the flex height needed by file and terminal previews', () => {
+    assert.match(previewStyles.textContent || '', /\.browser-dock-pane\s*\{[^}]*flex:\s*1/)
+    assert.match(previewStyles.textContent || '', /\.browser-dock-pane\s*\{[^}]*min-height:\s*0/)
+  })
+
   await test('empty state does not start the frame stream or pretend localhost is a page', async () => {
     const requested: string[] = [];
     Object.defineProperty(globalThis, 'fetch', {
@@ -592,7 +597,7 @@ try {
             mod_time: '2026-12-04T00:00:00Z',
             mime_type: 'text/html; charset=utf-8',
             kind: 'html',
-            content: '<h1>Pelican Preview</h1>',
+            content: '<svg viewBox="0 0 1200 600"><rect width="1200" height="600" fill="green"/></svg>',
             preview_url: 'https://preview.example.ts.net:8448/__ch_workspace/tok123/index.html',
           });
         }
@@ -630,14 +635,15 @@ try {
     // Open index.html -> isolated iframe preview -> toggle to source view.
     await act(async () => htmlRow!.click());
     await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
-    assert.equal(frame()?.getAttribute('src'), 'https://preview.example.ts.net:8448/__ch_workspace/tok123/index.html');
+    assert.equal(frame()?.getAttribute('src'), 'https://preview.example.ts.net:8448/__ch_workspace/tok123/index.html')
+    assert.equal(document.querySelector<HTMLElement>('.ws-html-preview-frame')?.style.getPropertyValue('--preview-ratio'), '2');
 
     const sourceRadio = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(el => el.textContent === '源码');
     assert.ok(sourceRadio, 'expected source toggle');
     await act(async () => sourceRadio!.click());
     await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
     assert.equal(frame(), null);
-    assert.match(document.querySelector('.ws-code-pre')?.textContent || '', /<h1>Pelican Preview<\/h1>/)
+    assert.match(document.querySelector('.ws-code-pre')?.textContent || '', /<svg viewBox="0 0 1200 600">/)
     assert.equal(document.querySelectorAll('.ws-code-line').length, 1)
     assert.equal(document.querySelector('.ws-code-line-number')?.textContent, '1')
     await click('放大文件预览')

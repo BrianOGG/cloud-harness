@@ -53,7 +53,7 @@ await test('turn memo comparison ignores other runs but observes its own render 
 
 await test('Markdown keeps parser configuration stable and exports a memo boundary', () => {
   const source = readFileSync(new URL('../src/Markdown.tsx', import.meta.url), 'utf8');
-  assert.ok(source.includes('const REMARK_PLUGINS = [remarkGfm];'));
+  assert.ok(source.includes('const REMARK_PLUGINS = [remarkGfm, remarkWorkspaceLinks];'));
   assert.match(source, /const MARKDOWN_COMPONENTS =/);
   assert.match(source, /const REPLY_MARKDOWN_COMPONENTS =/);
   assert.equal((Markdown as unknown as { $$typeof?: symbol }).$$typeof, Symbol.for('react.memo'));

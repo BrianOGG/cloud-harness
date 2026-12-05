@@ -7,7 +7,8 @@ import { extractLocalPortTarget } from './browserInput';
 import { useToast } from './components/ui/toastContext';
 import { Icon } from './Icon';
 import { resolveWorkspaceFileHref, useWorkspaceLinks } from './workspaceLinkContext';
-import { updateIncrementalMarkdown } from './markdownIncremental';
+import { updateIncrementalMarkdown } from './markdownIncremental'
+import { remarkWorkspaceLinks } from './remarkWorkspaceLinks';
 import type { IncrementalMarkdownState, RenderedMarkdownBlock } from './markdownIncremental';
 
 function plainText(node: ReactNode): string {
@@ -176,7 +177,7 @@ function TableWrapper({ children }: { children?: ReactNode }) {
 // react-markdown rebuilds its processor from these props on every render. Keep
 // both variants stable so memoized historical messages are not reparsed while a
 // different response is streaming.
-const REMARK_PLUGINS = [remarkGfm];
+const REMARK_PLUGINS = [remarkGfm, remarkWorkspaceLinks];
 const MARKDOWN_COMPONENTS = { pre: CodeBlock, a: ReplyLink, table: TableWrapper };
 const REPLY_MARKDOWN_COMPONENTS = { ...MARKDOWN_COMPONENTS, pre: ReplyCodeBlock };
 
