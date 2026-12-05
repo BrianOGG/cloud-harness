@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,13 +18,52 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
 
-func testManager(t *testing.T, mock *provider.Mock) (*Manager, *sqlite.DB, string) {
+var testDBTemplate struct {
+	once sync.Once
+	data []byte
+	err  error
+}
+
+// openTestDB copies one migrated empty database instead of parsing every
+// migration script for every test. The agent suite creates hundreds of
+// independent databases in parallel; modernc.org/sqlite's pure-Go parser makes
+// repeated schema creation dominate CI time even though each database is tiny.
+func openTestDB(t *testing.T, path string) *sqlite.DB {
 	t.Helper()
-	root := t.TempDir()
-	db, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "h.db"))
+	testDBTemplate.once.Do(func() {
+		dir, err := os.MkdirTemp("", "cloud-harness-test-schema-")
+		if err != nil {
+			testDBTemplate.err = err
+			return
+		}
+		defer func() { _ = os.RemoveAll(dir) }()
+		templatePath := filepath.Join(dir, "template.db")
+		db, err := sqlite.Open(context.Background(), templatePath)
+		if err == nil {
+			err = db.Close()
+		}
+		if err == nil {
+			testDBTemplate.data, err = os.ReadFile(templatePath)
+		}
+		testDBTemplate.err = err
+	})
+	if testDBTemplate.err != nil {
+		t.Fatal(testDBTemplate.err)
+	}
+	if err := os.WriteFile(path, testDBTemplate.data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sqlite.Open(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return db
+}
+
+func testManager(t *testing.T, mock *provider.Mock) (*Manager, *sqlite.DB, string) {
+	t.Helper()
+	root := t.TempDir()
+	db := openTestDB(t, filepath.Join(t.TempDir(), "h.db"))
 	t.Cleanup(func() { _ = db.Close() })
 	broker := tools.NewBroker(db, db)
 	if err := tools.RegisterLocal(broker, root); err != nil {
