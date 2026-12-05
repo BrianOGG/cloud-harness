@@ -84,13 +84,13 @@ func (m *Manager) ensureTools() {
 		tools.EnsureBrowser(m.Broker, m.Browser)
 	}
 	if !m.Broker.Has(searchMCPName) {
-		m.Broker.Register(searchMCPSpec())
+		_ = m.Broker.Register(searchMCPSpec())
 	}
 	if !m.Broker.Has(tools.ToolAskOracle) {
-		m.Broker.Register(tools.AskOracleSpec())
+		_ = m.Broker.Register(tools.AskOracleSpec())
 	}
 	if !m.Broker.Has("update_plan") {
-		m.Broker.Register(tools.Spec{
+		_ = m.Broker.Register(tools.Spec{
 			Name: "update_plan", Description: "Replace the current run plan (non-empty string, max 32 KiB).",
 			Required: []string{"plan"}, Readonly: true, Idempotent: true, SideEffectClass: "none",
 			Parameters: json.RawMessage(`{"type":"object","properties":{"plan":{"type":"string"}},"required":["plan"],"additionalProperties":false}`),
@@ -98,12 +98,12 @@ func (m *Manager) ensureTools() {
 		})
 	}
 	if !m.Broker.Has(tools.LoadSkillName) {
-		m.Broker.Register(tools.LoadSkillSpecFunc(func(ctx context.Context) string {
+		_ = m.Broker.Register(tools.LoadSkillSpecFunc(func(ctx context.Context) string {
 			return m.activeManager(ctx).Workspace
 		}))
 	}
 	if !m.Broker.Has("retrieve_resource") {
-		m.Broker.Register(tools.Spec{
+		_ = m.Broker.Register(tools.Spec{
 			Name: "retrieve_resource", Description: "Load one history row by id at summary, excerpt, or verbatim precision.",
 			Required: []string{"id"}, Readonly: true, Idempotent: true, SideEffectClass: "none",
 			Parameters: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"},"precision":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
@@ -131,7 +131,7 @@ func (m *Manager) ensureTools() {
 		})
 	}
 	if !m.Broker.Has("retrieve_history") {
-		m.Broker.Register(tools.Spec{
+		_ = m.Broker.Register(tools.Spec{
 			Name: "retrieve_history", Description: "Search conversation history across the current session (default), the current project, or all sessions.",
 			Required: []string{"query"}, Readonly: true, Idempotent: true, SideEffectClass: "none",
 			Parameters: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"Keywords, identifiers, or paths to search."},"scope":{"type":"string","enum":["session","project","all"],"description":"Search scope: session (default), project (all sessions in this workspace), or all (cross-project)."}},"required":["query"],"additionalProperties":false}`),
@@ -157,7 +157,7 @@ func (m *Manager) ensureTools() {
 		})
 	}
 	if !m.Broker.Has(domain.ToolSaveMemory) {
-		m.Broker.Register(tools.Spec{
+		_ = m.Broker.Register(tools.Spec{
 			Name:        domain.ToolSaveMemory,
 			Description: "Persist, update, or delete a durable long-term memory. Use scope='global' for cross-project user preferences, constraints, and habits; use scope='project' for workspace-specific facts, decisions, or lessons. Never store secrets or credentials.",
 			Readonly:    true, Idempotent: true, SideEffectClass: "none",
@@ -168,7 +168,7 @@ func (m *Manager) ensureTools() {
 		})
 	}
 	if !m.Broker.Has(domain.ToolPoll) {
-		m.Broker.Register(tools.Spec{
+		_ = m.Broker.Register(tools.Spec{
 			Name: domain.ToolPoll, Description: "Poll a readonly tool until a JSON field matches or the attempt cap is hit.",
 			Required: []string{"target_tool", "until", "max_attempts"}, Readonly: true, Idempotent: true, SideEffectClass: "none",
 			Parameters: json.RawMessage(`{"type":"object","properties":{"target_tool":{"type":"string"},"target_args":{"type":"object"},"until":{"type":"object"},"interval_seconds":{"type":"number"},"max_attempts":{"type":"number"},"timeout_seconds":{"type":"number"}},"required":["target_tool","until","max_attempts"],"additionalProperties":false}`),
@@ -178,7 +178,7 @@ func (m *Manager) ensureTools() {
 		})
 	}
 	if !m.Broker.Has(domain.ToolExecuteProgram) {
-		m.Broker.Register(tools.Spec{
+		_ = m.Broker.Register(tools.Spec{
 			Name: domain.ToolExecuteProgram, Description: "Run a pre-authorized Starlark script. The script cannot request new permissions.",
 			Required: []string{"script", "allow"}, Readonly: true, Idempotent: false, SideEffectClass: "none",
 			Parameters: json.RawMessage(`{"type":"object","properties":{"script":{"type":"string"},"allow":{"type":"array","items":{"type":"string"}},"confirm_side_effects":{"type":"array","items":{"type":"string"}}},"required":["script","allow"],"additionalProperties":false}`),
@@ -188,7 +188,7 @@ func (m *Manager) ensureTools() {
 		})
 	}
 	if !m.Broker.Has(domain.ToolDelegateTask) {
-		m.Broker.Register(tools.Spec{
+		_ = m.Broker.Register(tools.Spec{
 			Name: domain.ToolDelegateTask, Description: "Run a child task with its own trace, checkpoint, and budget. Optionally select an agent: built-in explorer or reviewer, or a workspace definition in .agents/agents/*.md.",
 			Required: []string{"goal"}, Readonly: true, Idempotent: false, SideEffectClass: "none",
 			Parameters: json.RawMessage(`{"type":"object","properties":{"goal":{"type":"string"},"agent":{"type":"string","description":"Optional child-agent definition name."},"relevant_context":{"type":"string"},"success_criteria":{"type":"string","description":"Natural-language conditions for the subtask to count as done."},"output_contract":{"type":"string","description":"Expected output shape or format."},"allowed_tools":{"type":"array","items":{"type":"string"}},"max_model_calls":{"type":"number"},"max_tool_calls":{"type":"number"}},"required":["goal"],"additionalProperties":false}`),
@@ -199,7 +199,7 @@ func (m *Manager) ensureTools() {
 	}
 	m.registerGoalTools()
 	if !m.Broker.Has(domain.ToolFinishTurn) {
-		m.Broker.Register(tools.Spec{
+		_ = m.Broker.Register(tools.Spec{
 			Name:            domain.ToolFinishTurn,
 			Description:     "End the current turn with a final answer, turn summary, and structured memory updates. Must be the only tool call in the response.",
 			Required:        []string{"final_answer"},
@@ -210,7 +210,7 @@ func (m *Manager) ensureTools() {
 		})
 	}
 	if !m.Broker.Has(domain.ToolAskUser) {
-		m.Broker.Register(tools.Spec{
+		_ = m.Broker.Register(tools.Spec{
 			Name:            domain.ToolAskUser,
 			Description:     "Pause the run and ask the user a question when a decision is needed from the user. Must be the only tool call in the response.",
 			Required:        []string{"question"},
@@ -971,10 +971,6 @@ func isOrdinaryTool(name string) bool {
 	default:
 		return true
 	}
-}
-
-func fingerprintInTail(obs []runtime.Observation, fp string) bool {
-	return fingerprintInTailWithThreshold(obs, fp, domain.DefaultNoProgressLimit)
 }
 
 func fingerprintInTailWithThreshold(obs []runtime.Observation, fp string, threshold int) bool {

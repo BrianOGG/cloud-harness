@@ -196,6 +196,7 @@ func copyStableDatabase(sourcePath, destinationPath string) error {
 			return fmt.Errorf("read database snapshot: %w", err)
 		}
 		if !equalDatabaseSnapshot(before, after) {
+			time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
 			continue
 		}
 		if !before[0].exists {

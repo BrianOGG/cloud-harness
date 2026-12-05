@@ -514,12 +514,18 @@ func cmdEvalSuite(args []string, stdout, stderr io.Writer) int {
 }
 
 var providerBuilder = buildProvider
+var smokeProviderBuilder func() (provider.Provider, error)
 var modelOptionsBuilder = configuredModelOptions
 
 func buildProvider(cfg config.Config) (provider.Provider, error) {
 	switch cfg.Provider {
 	case "":
 		return nil, nil
+	case "mock":
+		if smokeProviderBuilder != nil {
+			return smokeProviderBuilder()
+		}
+		return nil, domain.E(domain.CodeInvalidArgument, "unknown provider "+cfg.Provider)
 	case "openai":
 		return &provider.OpenAICompatible{
 			BaseURL:               cfg.OpenAIBaseURL,
@@ -1388,7 +1394,7 @@ func cmdProgram(args []string, stdout, stderr io.Writer) int {
 		ID: "g_echo", Tool: "harness.echo", Op: "call", State: "active", RunID: "diag",
 	}}}
 	broker := tools.NewBroker(charge, grants)
-	broker.Register(tools.Spec{
+	_ = broker.Register(tools.Spec{
 		Name: "harness.echo", Description: "returns its arguments", Readonly: true, Idempotent: true, SideEffectClass: "none",
 		Execute: func(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
 			return args, nil

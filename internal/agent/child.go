@@ -243,6 +243,11 @@ func (m *Manager) parseDelegate(args json.RawMessage) (delegateRequest, error) {
 	return req, nil
 }
 
+const (
+	defaultChildMaxModelCalls = 12
+	minimumChildModelCalls    = 2
+)
+
 func (m *Manager) startDelegateChild(ctx context.Context, req delegateRequest, parent storage.Run, parentInvocationID string) (storage.Run, *Manager, context.Context, context.CancelFunc, error) {
 	if err := m.requireRunDuration(ctx, parent.ID); err != nil {
 		return storage.Run{}, nil, nil, nil, err
@@ -252,6 +257,19 @@ func (m *Manager) startDelegateChild(ctx context.Context, req delegateRequest, p
 	if err := parent.Budget.SpendErr(); err != nil {
 		return storage.Run{}, nil, nil, nil, err
 	}
+	childBudget := nestedBudget(parent.Budget, req.MaxModelCalls, req.MaxToolCalls)
+	if req.Definition.MaxModelCalls > 0 {
+		childBudget.MaxModelCalls = min(childBudget.MaxModelCalls, req.Definition.MaxModelCalls)
+	}
+	if req.Definition.MaxToolCalls > 0 {
+		childBudget.MaxToolCalls = min(childBudget.MaxToolCalls, req.Definition.MaxToolCalls)
+	}
+	if req.MaxModelCalls <= 0 && req.Definition.MaxModelCalls <= 0 {
+		if childBudget.MaxModelCalls > 0 && childBudget.MaxModelCalls < minimumChildModelCalls {
+			return storage.Run{}, nil, nil, nil, domain.E(domain.CodeBudget, "parent has insufficient model-call budget for a child; increase the parent budget or set an explicit child max_model_calls")
+		}
+		childBudget.MaxModelCalls = min(childBudget.MaxModelCalls, defaultChildMaxModelCalls)
+	}
 	if err := m.Store.Charge(ctx, parent.ID, domain.ChargeChild, 1); err != nil {
 		return storage.Run{}, nil, nil, nil, err
 	}
@@ -259,13 +277,6 @@ func (m *Manager) startDelegateChild(ctx context.Context, req delegateRequest, p
 	turn := storage.Turn{ID: domain.NewID("trn_"), SessionID: parent.SessionID, UserInput: req.Goal, Status: "completed", CreatedAt: now}
 	if err := m.Store.CreateTurn(ctx, turn); err != nil {
 		return storage.Run{}, nil, nil, nil, err
-	}
-	childBudget := nestedBudget(parent.Budget, req.MaxModelCalls, req.MaxToolCalls)
-	if req.Definition.MaxModelCalls > 0 {
-		childBudget.MaxModelCalls = min(childBudget.MaxModelCalls, req.Definition.MaxModelCalls)
-	}
-	if req.Definition.MaxToolCalls > 0 {
-		childBudget.MaxToolCalls = min(childBudget.MaxToolCalls, req.Definition.MaxToolCalls)
 	}
 	childRun := storage.Run{
 		ID: domain.NewID("run_"), ParentRunID: parent.ID, ParentInvocationID: parentInvocationID,

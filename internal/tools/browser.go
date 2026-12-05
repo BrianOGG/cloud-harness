@@ -30,7 +30,7 @@ func RegisterBrowser(b *Broker, sessions *browser.Manager) {
 func EnsureBrowser(b *Broker, sessions *browser.Manager) {
 	for _, spec := range BrowserSpecs(sessions) {
 		if !b.Has(spec.Name) {
-			b.Register(spec)
+			_ = b.Register(spec)
 		}
 	}
 }

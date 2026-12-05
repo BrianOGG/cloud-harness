@@ -92,6 +92,8 @@ jobs:
       - name: Check skill management on the macOS filesystem
         run: go test ./internal/context -count=1 -run Skill
       - name: Build native desktop bundle
+        env:
+          CLOUD_HARNESS_BUILD_TAGS: smoke
         run: scripts/build-macos.sh
       - name: Smoke-test the bundled workspace in Aqua and Dark Aqua
         timeout-minutes: 5

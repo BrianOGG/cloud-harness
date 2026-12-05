@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -265,6 +266,7 @@ func TestM10MilestoneSanitizedExport(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	waitForStableExportFiles(t, dbPath)
 	setDiagnosticEnv(t, "", "")
 
 	var out, stderr bytes.Buffer
@@ -363,7 +365,28 @@ func createExportFixture(t *testing.T) (string, string, exportSecrets) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	waitForStableExportFiles(t, dbPath)
 	return dbPath, run.ID, secrets
+}
+
+func waitForStableExportFiles(t *testing.T, path string) {
+	t.Helper()
+	paths := []string{path, path + "-wal"}
+	var previous []int64
+	for attempt := 0; attempt < 20; attempt++ {
+		current := make([]int64, len(paths))
+		for i, file := range paths {
+			if info, err := os.Stat(file); err == nil {
+				current[i] = info.Size()
+			}
+		}
+		if attempt > 0 && slices.Equal(previous, current) {
+			return
+		}
+		previous = current
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("export fixture files did not stabilize")
 }
 
 func assertExportSecretsAbsent(t *testing.T, output string, secrets ...string) {

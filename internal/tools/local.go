@@ -939,7 +939,7 @@ func gitCeilingDirs(workDir string) string {
 func runCommandSpec(b *Broker, abs string) Spec {
 	return Spec{
 		Name:            "run_command",
-		Description:     "Run a single command (default cwd: workspace root). Shell syntax and cwd outside the workspace are only available in full-auto mode. Whether commands, including outside-workspace path arguments, need approval depends on the session's approval mode. Harness control files stay protected.",
+		Description:     "Run a single command (default cwd: workspace root). Shell syntax and cwd outside the workspace require approval unless the session is in full-auto mode. Whether commands, including outside-workspace path arguments, need approval depends on the session's approval mode. Harness control files stay protected.",
 		Required:        []string{"command"},
 		Timeout:         defaultCommandTimeout,
 		Readonly:        true,
@@ -969,7 +969,7 @@ func runCommandSpec(b *Broker, abs string) Spec {
 				dangerous = true
 			}
 			if dangerous {
-				if len(argv) == 0 && req.ApprovalMode == "full-auto" {
+				if len(argv) == 0 {
 					argv = []string{"/bin/sh", "-c", command}
 				}
 				if len(argv) == 0 || !b.isApprovedCommand(ctx, command) {

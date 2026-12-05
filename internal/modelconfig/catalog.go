@@ -23,6 +23,9 @@ type Model struct {
 	ContextWindow   int      `json:"context_window,omitempty"`
 	MaxOutputTokens int      `json:"max_output_tokens,omitempty"`
 	InputModalities []string `json:"input_modalities,omitempty"`
+	InputCost       float64  `json:"input_cost,omitempty"`
+	OutputCost      float64  `json:"output_cost,omitempty"`
+	CachedCost      float64  `json:"cached_cost,omitempty"`
 	SpecSource      string   `json:"spec_source,omitempty"`
 }
 type Detection struct {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/program"
+	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
 
@@ -198,6 +199,49 @@ func (m *Manager) authorizeScript(ctx context.Context, runID, sessionID string, 
 		})
 	}
 	return facts, nil
+}
+
+// grantScriptTools turns an approved or policy-allowed execute_program call into
+// run-scoped authority for the tools it explicitly declares. The grants are not
+// invocation-scoped: authorizeScript requires broad grants before a script starts.
+func (m *Manager) grantScriptTools(ctx context.Context, run storage.Run, inv domain.Invocation) error {
+	if inv.Name != domain.ToolExecuteProgram || m.Store == nil || m.Broker == nil {
+		return nil
+	}
+	var body struct {
+		Allow              []string `json:"allow"`
+		ConfirmSideEffects []string `json:"confirm_side_effects"`
+	}
+	if err := json.Unmarshal(inv.Arguments, &body); err != nil {
+		return nil
+	}
+	confirmed := make(map[string]bool, len(body.ConfirmSideEffects))
+	for _, name := range body.ConfirmSideEffects {
+		confirmed[name] = true
+	}
+	child := m.isChildRun(run)
+	for _, name := range body.Allow {
+		if child && rootOnlyTool(name) || excludedByChildToolLimit(ctx, name) {
+			continue
+		}
+		fact, ok := m.Broker.Lookup(name)
+		if !ok || sideEffectTool(fact) && !confirmed[name] {
+			continue
+		}
+		scope := ""
+		switch name {
+		case "read_file", "write_file", "edit_file", "list_dir", "list_files", "grep":
+			scope = m.Workspace
+		}
+		g := domain.Grant{
+			ID: "grd_script_" + inv.ID + "_" + name, Subject: "script", RunID: run.ID,
+			SessionID: run.SessionID, Tool: name, Op: "call", ResourceScope: scope, State: "active",
+		}
+		if err := m.Store.SaveGrant(ctx, g, m.now()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func sideEffectTool(fact tools.Fact) bool {

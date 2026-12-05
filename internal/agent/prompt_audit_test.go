@@ -251,7 +251,7 @@ func TestPromptAuditToolRegistryNeutral(t *testing.T) {
 					t.Fatal("file-write description hardcodes authorization")
 				}
 			case "run_command":
-				for _, phrase := range []string{"single command (default cwd: workspace root)", "Shell syntax and cwd outside the workspace are only available in full-auto mode", "outside-workspace path arguments", "session's approval mode"} {
+				for _, phrase := range []string{"single command (default cwd: workspace root)", "Shell syntax and cwd outside the workspace require approval unless the session is in full-auto mode", "outside-workspace path arguments", "session's approval mode"} {
 					if !strings.Contains(definition.Description, phrase) {
 						t.Errorf("command description missing %q", phrase)
 					}

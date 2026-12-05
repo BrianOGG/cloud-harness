@@ -254,12 +254,8 @@ func TestFullAutoShellModeIsFrozenAcrossResume(t *testing.T) {
 				t.Fatalf("resumed run=%+v err=%v", run, err)
 			}
 			inv := commandInvocation(t, db, run.ID, 1)
-			if mode == "full-auto" {
-				if inv.Status != domain.InvSucceeded || inv.Result == nil || !strings.Contains(string(inv.Result.Data), "frozen-mode") {
-					t.Fatalf("snapshot shell execution failed: %+v", inv)
-				}
-			} else if inv.Status != domain.InvFailed || inv.Result == nil || inv.Result.Error == nil || inv.Result.Error.Code != domain.CodeAuthDenied {
-				t.Fatalf("shell syntax executed in %s: %+v", mode, inv)
+			if inv.Status != domain.InvSucceeded || inv.Result == nil || !strings.Contains(string(inv.Result.Data), "frozen-mode") {
+				t.Fatalf("approved shell syntax did not execute in %s: %+v", mode, inv)
 			}
 		})
 	}

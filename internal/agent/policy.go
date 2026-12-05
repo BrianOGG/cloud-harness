@@ -162,6 +162,9 @@ func (m *Manager) allowPolicyInvocation(ctx context.Context, run storage.Run, st
 	if err := m.Store.SaveGrant(ctx, g, m.now()); err != nil {
 		return false, err
 	}
+	if err := m.grantScriptTools(ctx, run, inv); err != nil {
+		return false, err
+	}
 	return true, nil
 }
 

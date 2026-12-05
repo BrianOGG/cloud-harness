@@ -231,7 +231,7 @@ func TestWorktreeCancellationSummaryIncludesLastToolWrite(t *testing.T) {
 		toolResp(domain.ToolCall{ProviderCallID: "block", Name: "block_write", Arguments: json.RawMessage(`{}`)}),
 	}})
 	started := make(chan string, 1)
-	m.Broker.Register(tools.Spec{
+	_ = m.Broker.Register(tools.Spec{
 		Name: "block_write", SideEffectClass: "reversible",
 		Execute: func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
 			runs, err := db.ListRuns(ctx, "")

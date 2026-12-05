@@ -39,6 +39,11 @@ type modelsDevModel struct {
 		Output  int `json:"output"`
 	} `json:"limit"`
 	ToolCall bool `json:"tool_call"`
+	Cost     struct {
+		Input  float64 `json:"input"`
+		Output float64 `json:"output"`
+		Cached float64 `json:"cache_read"`
+	} `json:"cost"`
 }
 type modelsDevProvider struct {
 	ID     string                    `json:"id"`
@@ -398,6 +403,18 @@ func (c *ModelsDev) Enrich(base, protocol string, models []modelconfig.Model) []
 			m.MaxOutputTokens = found.Limit.Output
 			usedFallback = true
 		}
+		if m.InputCost == 0 && found.Cost.Input > 0 {
+			m.InputCost = found.Cost.Input
+			usedFallback = true
+		}
+		if m.OutputCost == 0 && found.Cost.Output > 0 {
+			m.OutputCost = found.Cost.Output
+			usedFallback = true
+		}
+		if m.CachedCost == 0 && found.Cost.Cached > 0 {
+			m.CachedCost = found.Cost.Cached
+			usedFallback = true
+		}
 		if len(m.InputModalities) == 0 && len(found.Modalities.Input) > 0 {
 			if normalized := modelconfig.NormalizeModalities(found.Modalities.Input); len(normalized) > 0 {
 				m.InputModalities = normalized
@@ -427,6 +444,21 @@ func (c *ModelsDev) Enrich(base, protocol string, models []modelconfig.Model) []
 		}
 	}
 	return out
+}
+
+// Price returns models.dev per-million-token pricing for a matched model.
+func (c *ModelsDev) Price(base, model string) (input, output, cached float64, ok bool) {
+	if c == nil {
+		return 0, 0, 0, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.load()
+	record, found := c.match(base, model)
+	if !found || record.Cost.Input < 0 || record.Cost.Output < 0 || record.Cost.Cached < 0 {
+		return 0, 0, 0, false
+	}
+	return record.Cost.Input, record.Cost.Output, record.Cost.Cached, true
 }
 
 func metadataImageInput(metadata map[string]modelconfig.Model, model string) (enabled, known bool) {

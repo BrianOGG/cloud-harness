@@ -83,7 +83,7 @@ func TestSnapshotReviewRetryAfterPartialWrite(t *testing.T) {
 	}})
 	m.Store = &missingDispatchPost{DB: db}
 	calls := 0
-	m.Broker.Register(tools.Spec{
+	_ = m.Broker.Register(tools.Spec{
 		Name: "write_file", SideEffectClass: "reversible",
 		ExtractResources: func(json.RawMessage) ([]string, error) { return []string{root}, nil },
 		Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {

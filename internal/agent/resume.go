@@ -755,6 +755,9 @@ func (m *Manager) grantApprovedInvocation(ctx context.Context, run storage.Run, 
 	if resourceErr != nil {
 		return domain.E(domain.CodeAuthDenied, resourceErr.Error()), nil
 	}
+	if err := m.grantScriptTools(ctx, run, inv); err != nil {
+		return nil, err
+	}
 	if len(resources) == 0 {
 		resources = []string{""}
 	}

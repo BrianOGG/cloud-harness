@@ -21,7 +21,11 @@ minimum="$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist"
 arch="$(uname -m)"
 (
   cd "$root"
-  CGO_ENABLED=0 go build -trimpath -o "$app/Contents/Helpers/cloud-harness" ./cmd/cloud-harness
+  if [[ -n "${CLOUD_HARNESS_BUILD_TAGS:-}" ]]; then
+    CGO_ENABLED=0 go build -tags "$CLOUD_HARNESS_BUILD_TAGS" -trimpath -o "$app/Contents/Helpers/cloud-harness" ./cmd/cloud-harness
+  else
+    CGO_ENABLED=0 go build -trimpath -o "$app/Contents/Helpers/cloud-harness" ./cmd/cloud-harness
+  fi
 )
 xcrun swiftc -O -target "$arch-apple-macosx$minimum" "$root"/desktop/macos/*.swift -framework AppKit -framework WebKit -framework Security -o "$app/Contents/MacOS/CloudHarness"
 for binary in "$app/Contents/MacOS/CloudHarness" "$app/Contents/Helpers/cloud-harness"; do

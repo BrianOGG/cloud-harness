@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"testing/synctest"
 
@@ -13,6 +15,35 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
+
+func TestAnnotateUsageFallsBackToCatalogPricing(t *testing.T) {
+	dir := t.TempDir()
+	cache := `{
+  "schema_version": 2,
+  "fetched_at": "2026-12-06T00:00:00Z",
+  "providers": {
+    "stepfun": {
+      "api": "https://api.stepfun.com/v1",
+      "models": {
+        "step-5": {"id": "step-5", "cost": {"input": 2, "output": 4, "cache_read": 0.5}}
+      }
+    }
+  }
+}`
+	if err := os.WriteFile(filepath.Join(dir, "models-dev-cache.json"), []byte(cache), 0600); err != nil {
+		t.Fatal(err)
+	}
+	catalog := provider.NewModelsDev(dir)
+	p := &provider.OpenAICompatible{BaseURL: "https://api.stepfun.com/v1"}
+	provider.SetModelCatalog(p, catalog)
+	manager := &Manager{Provider: p, ModelPrices: map[string]config.ModelPrice{}}
+	resp := domain.ModelResponse{Items: []domain.ResponseItem{{Kind: domain.ItemUsage, Usage: &domain.Usage{InputTokens: 100, OutputTokens: 20, CachedInputTokens: 40}}}}
+	usage := manager.annotateUsage(p, "step-5", resp)
+	want := (60*2 + 20*4 + 40*0.5) / 1_000_000
+	if !usage.CostKnown || usage.CostUSD != want {
+		t.Fatalf("usage=%+v want cost=%v", usage, want)
+	}
+}
 
 func TestC4OracleCostSnapshotSurvivesPriceChanges(t *testing.T) {
 	events := []storage.Event{

@@ -54,7 +54,14 @@ func usageCostKnown(prices map[string]config.ModelPrice, model string, usage dom
 // the price result in usage_json. ProfileProvider is inspected after Complete,
 // so a fallback response is attributed to its backup model.
 func (m *Manager) annotateUsage(model provider.Provider, requested string, resp domain.ModelResponse) domain.Usage {
-	return m.usageForModel(m.pricedModel(model, requested), resp)
+	name := m.pricedModel(model, requested)
+	usage := m.usageForModel(name, resp)
+	if !usage.CostKnown && (usage.InputTokens > 0 || usage.OutputTokens > 0 || usage.CachedInputTokens > 0) {
+		if input, output, cached, ok := provider.CatalogModelPrice(model, name); ok {
+			usage.CostUSD, usage.CostKnown = usageCostKnown(map[string]config.ModelPrice{name: {Input: input, Output: output, Cached: cached}}, name, usage)
+		}
+	}
+	return usage
 }
 
 func (m *Manager) usageForModel(model string, resp domain.ModelResponse) domain.Usage {

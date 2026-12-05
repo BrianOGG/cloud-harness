@@ -105,9 +105,19 @@ func (s *Server) configuredModels() []ModelOption {
 				}
 			}
 		}
-		return items
+		return filterChatModelOptions(items)
 	}
 	return []ModelOption{{ID: "default", Name: "默认模型"}}
+}
+
+func filterChatModelOptions(items []ModelOption) []ModelOption {
+	out := make([]ModelOption, 0, len(items))
+	for _, item := range items {
+		if modelconfig.ChatModel(modelconfig.Model{ID: item.Model, DisplayName: item.DisplayName, Category: item.Category, InputModalities: item.InputModalities}) {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func (s *Server) defaultModelID() string {
@@ -117,10 +127,12 @@ func (s *Server) defaultModelID() string {
 	if s.ProviderSettings.Directory != "" {
 		if providers, err := s.ProviderSettings.List(); err == nil {
 			for _, p := range providers {
-				if len(p.Models) > 0 {
-					return "custom:" + p.ID + "/" + p.Models[0]
+				for _, model := range p.Models {
+					if !modelconfig.LikelyNonChatModelID(model) {
+						return "custom:" + p.ID + "/" + model
+					}
 				}
-				if p.Model != "" {
+				if p.Model != "" && !modelconfig.LikelyNonChatModelID(p.Model) {
 					return "custom:" + p.ID + "/" + p.Model
 				}
 			}
@@ -153,6 +165,9 @@ func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 		for _, p := range providers {
 			p = s.enrichProvider(p)
 			for _, model := range p.Models {
+				if !modelconfig.ChatModel(customModelEntry(p, model)) {
+					continue
+				}
 				items = append(items, customModelOption(p, model))
 			}
 		}
@@ -238,7 +253,7 @@ func (s *Server) deleteCustomProvider(w http.ResponseWriter, r *http.Request) {
 func customProviderInfo(p config.CustomProvider) config.CustomProviderInfo {
 	return config.CustomProviderInfo{ID: p.ID, Name: p.Name, Model: p.Model, Protocol: p.Protocol, Models: p.Models, Catalog: p.Catalog, BaseURL: p.BaseURL}
 }
-func customModelOption(p config.CustomProviderInfo, model string) ModelOption {
+func customModelEntry(p config.CustomProviderInfo, model string) modelconfig.Model {
 	entry := modelconfig.Model{ID: model, Thinking: "unknown"}
 	for _, candidate := range p.Catalog {
 		if candidate.ID == model {
@@ -246,6 +261,11 @@ func customModelOption(p config.CustomProviderInfo, model string) ModelOption {
 			break
 		}
 	}
+	return entry
+}
+
+func customModelOption(p config.CustomProviderInfo, model string) ModelOption {
+	entry := customModelEntry(p, model)
 	option := ModelOption{
 		ID:              "custom:" + p.ID + "/" + model,
 		Name:            p.Name + " · " + displayModel(entry),
@@ -312,7 +332,7 @@ func (s *Server) detectCustomProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.ModelsDev.Refresh(r.Context())
-	result.Models = s.ModelsDev.Enrich(base, result.Protocol, result.Models)
+	result.Models = modelconfig.FilterChatModels(s.ModelsDev.Enrich(base, result.Protocol, result.Models))
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -386,7 +406,7 @@ func (s *Server) refreshCustomProviderModels(w http.ResponseWriter, r *http.Requ
 			result.Models[i] = saved
 		}
 	}
-	result.Models = s.ModelsDev.Enrich(p.BaseURL, p.Protocol, result.Models)
+	result.Models = modelconfig.FilterChatModels(s.ModelsDev.Enrich(p.BaseURL, p.Protocol, result.Models))
 	info, err := s.ProviderSettings.UpdateCatalog(p, result)
 	if err != nil {
 		writeErr(w, err)

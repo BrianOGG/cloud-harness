@@ -2,14 +2,7 @@
 
 package program
 
-import (
-	"context"
-	"os/exec"
-)
-
-func applySysProc(*exec.Cmd) {}
-
-func killGroup(*exec.Cmd) error { return nil }
+import "context"
 
 func supervise(context.Context, wire, Invoker) (Result, error) {
 	reason := staticDisableReason()

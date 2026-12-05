@@ -112,7 +112,7 @@ func TestPlanRunKeepsReadOnlyToolsAcrossResume(t *testing.T) {
 	m.SkipPlanner = true
 	allowSnapshotWrite(m, root)
 	// Exercise side-effect metadata separately from the local write tools.
-	m.Broker.Register(tools.Spec{Name: "snapshot_write", Readonly: true, SideEffectClass: "reversible"})
+	_ = m.Broker.Register(tools.Spec{Name: "snapshot_write", Readonly: true, SideEffectClass: "reversible"})
 	session, err := m.CreateSession(ctx)
 	if err != nil {
 		t.Fatal(err)

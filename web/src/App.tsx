@@ -231,6 +231,8 @@ export default function App() {
   const openSidebarButton = useRef<HTMLButtonElement>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_KEY) !== 'closed' && !window.matchMedia(NARROW).matches);
   const [sessions, setSessions] = useState<SessionView[]>([]);
+  const sessionsRef = useRef<SessionView[]>([]);
+  useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
   const [missingSession, setMissingSession] = useState<string | null>(null);
   const sessionValidationRequest = useRef<string | null>(null);
   const [listState, setListState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -283,6 +285,7 @@ export default function App() {
   const [modelsError, setModelsError] = useState('');
   const [connectionRevision, setConnectionRevision] = useState(0);
   const [workspaceSelection, setWorkspaceSelection] = useState('');
+  const [workspaceOverride, setWorkspaceOverride] = useState('');
   const [workspaceBlocked, setWorkspaceBlocked] = useState('');
   const onWorkspaceBlocked = useCallback((id: string, blocked: boolean) => {
     setWorkspaceBlocked(current => blocked ? id : current === id ? '' : current);
@@ -358,6 +361,9 @@ export default function App() {
   const selectionVersion = useRef(0);
   const navRevision = useRef(0);
   const selectSession = useCallback((sessionId: string | null, updateURL = true, trusted = true) => {
+    setWorkspaceOverride('');
+    const selectedWorkspace = sessionId ? sessionsRef.current.find(session => session.id === sessionId)?.workspace : '';
+    if (selectedWorkspace) setWorkspaceSelection(selectedWorkspace);
     if (trusted && sessionId) trustedSessionIds.add(sessionId);
     setMissingSession(null);
     setSessionLinkId(null);
@@ -900,7 +906,7 @@ export default function App() {
     let created = false;
     try {
       if (!sessionId) {
-        let workspace = workspaceSelection || undefined;
+        let workspace = workspaceOverride || sessionSummary?.workspace || workspaceSelection || undefined;
         if (!workspace && !perRunDefault) {
           const roots = await api.workspaceRoots().catch(() => undefined);
           workspace = roots ? preferredWorkspace(roots) || undefined : undefined;
@@ -956,7 +962,7 @@ export default function App() {
     let sessionId = loadedSession;
     try {
       if (!sessionId) {
-        let workspace = workspaceSelection || undefined;
+        let workspace = workspaceOverride || sessionSummary?.workspace || workspaceSelection || undefined;
         if (!workspace && !perRunDefault) {
           const roots = await api.workspaceRoots().catch(() => undefined);
           workspace = roots ? preferredWorkspace(roots) || undefined : undefined;
@@ -1333,6 +1339,7 @@ export default function App() {
   });
   const actions = useMemo<TurnActions>(() => ({
     implementPlan: run => turnActionHandlers.current?.implementPlan?.(run),
+    revisePlan: (run, feedback) => turnActionHandlers.current?.revisePlan?.(run, feedback),
     rewind: run => turnActionHandlers.current?.rewind?.(run),
     retry: run => turnActionHandlers.current?.retry?.(run),
     respond: (runId, body) => turnActionHandlers.current?.respond(runId, body),
@@ -1896,7 +1903,7 @@ export default function App() {
             <div className="composer-wrap">
               <div className="tray">
                 {!activeSession && <div className="tray-top session-context-row">
-                  <WorkspacePicker value={workspaceSelection} onChange={setWorkspaceSelection} disabled={sending} perRun={perRunDefault} />
+                  <WorkspacePicker value={workspaceOverride || sessionSummary?.workspace || workspaceSelection} onChange={value => { setWorkspaceOverride(value); setWorkspaceSelection(value); }} disabled={sending} perRun={perRunDefault} />
                 </div>}
                 {composer}
               </div>

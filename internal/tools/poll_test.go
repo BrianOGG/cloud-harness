@@ -15,7 +15,7 @@ func TestPollStopsOnConditionOrCap(t *testing.T) {
 	}}}
 	b := NewBroker(charge, grants)
 	n := 0
-	b.Register(Spec{
+	_ = b.Register(Spec{
 		Name: "status", Description: "status", Readonly: true, Idempotent: true, Pollable: true, SideEffectClass: "none",
 		Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
 			n++
@@ -35,7 +35,7 @@ func TestPollStopsOnConditionOrCap(t *testing.T) {
 	}
 	n = 0
 	charge.b.UsedToolCalls = 0
-	b.Register(Spec{
+	_ = b.Register(Spec{
 		Name: "status", Readonly: true, Idempotent: true, Pollable: true, SideEffectClass: "none",
 		Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
 			n++

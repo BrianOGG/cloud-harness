@@ -89,19 +89,54 @@ func NormalizeCompactionSummary(raw string) string {
 
 func summaryStrings(raw any) []string {
 	var out []string
-	switch value := raw.(type) {
-	case string:
-		if strings.TrimSpace(value) != "" {
-			out = append(out, value)
-		}
-	case []any:
-		for _, item := range value {
-			if text, ok := item.(string); ok && strings.TrimSpace(text) != "" {
+	var appendValue func(any)
+	appendValue = func(item any) {
+		switch value := item.(type) {
+		case string:
+			if text := strings.TrimSpace(value); text != "" {
 				out = append(out, text)
+			}
+		case map[string]any:
+			text := firstSummaryText(value, "text", "content", "summary", "statement", "value", "description")
+			if text == "" {
+				if path := firstSummaryText(value, "path", "file", "file_path"); path != "" {
+					text = path
+					if decision := firstSummaryText(value, "decision", "reason", "rationale"); decision != "" {
+						text += ": " + decision
+					}
+				}
+			}
+			if text == "" {
+				if encoded, err := json.Marshal(value); err == nil {
+					text = string(encoded)
+				}
+			}
+			if text != "" {
+				if id := firstSummaryText(value, "id"); id != "" && !strings.HasPrefix(text, id+":") {
+					text = id + ": " + text
+				}
+				if source := firstSummaryText(value, "source"); source != "" {
+					text += " [source: " + source + "]"
+				}
+				out = append(out, text)
+			}
+		case []any:
+			for _, nested := range value {
+				appendValue(nested)
 			}
 		}
 	}
+	appendValue(raw)
 	return out
+}
+
+func firstSummaryText(value map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if text, ok := value[key].(string); ok && strings.TrimSpace(text) != "" {
+			return strings.TrimSpace(text)
+		}
+	}
+	return ""
 }
 
 // ToolRef is the id pairing a call with its result. Compaction keeps both.

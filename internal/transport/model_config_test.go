@@ -288,25 +288,29 @@ func TestModelsDevMetadataAcrossSettingsAndModelMenu(t *testing.T) {
 	provider.SetModelCatalog(primary, catalog)
 	s := &Server{Token: approvalTestToken, ProviderSettings: store, ModelsDev: catalog, Manager: &agent.Manager{Provider: primary}, Models: []ModelOption{{ID: "default", Name: "默认 · agnes-3.0-flash", Model: "agnes-3.0-flash", Provider: "openai"}}}
 	h := s.Handler()
-	input := config.CustomProvider{ID: "step", Name: "StepFun", BaseURL: "https://api.stepfun.com/v1", APIKey: key, Model: "step-3.5-flash", Models: []string{"step-5-preview", "stepaudio-2.5-tts"}, Catalog: []modelconfig.Model{{ID: "step-3.5-flash"}, {ID: "step-5-preview"}, {ID: "stepaudio-2.5-tts"}}}
+	input := config.CustomProvider{ID: "step", Name: "StepFun", BaseURL: "https://api.stepfun.com/v1", APIKey: key, Model: "step-3.5-flash", Models: []string{"step-5-preview"}, Catalog: []modelconfig.Model{{ID: "step-3.5-flash"}, {ID: "step-5-preview"}}}
 	rec := modelConfigRequest(t, h, "PUT", "/v1/providers", input, 200, key)
 	var saved config.CustomProviderInfo
-	if json.Unmarshal(rec.Body.Bytes(), &saved) != nil || len(saved.Catalog) != 3 || saved.Catalog[0].ReasoningType != "effort" || !reflect.DeepEqual(saved.Catalog[0].ReasoningValues, []string{"low", "high"}) {
+	if json.Unmarshal(rec.Body.Bytes(), &saved) != nil || len(saved.Catalog) != 2 || saved.Catalog[0].ReasoningType != "effort" || !reflect.DeepEqual(saved.Catalog[0].ReasoningValues, []string{"low", "high"}) {
 		t.Fatal("saved catalog missing metadata")
 	}
+	audioInput := input
+	audioInput.Models = []string{"stepaudio-2.5-tts"}
+	audioInput.Catalog = []modelconfig.Model{{ID: "stepaudio-2.5-tts"}}
+	modelConfigRequest(t, h, "PUT", "/v1/providers", audioInput, 400, key)
 	persisted, err := store.Get("step")
 	if err != nil || persisted.Catalog[0].ReasoningType != "effort" {
 		t.Fatal("new optional fields failed strict on-disk reload")
 	}
 	rec = modelConfigRequest(t, h, "GET", "/v1/models", nil, 200, key)
 	var options []ModelOption
-	if json.Unmarshal(rec.Body.Bytes(), &options) != nil || len(options) != 4 {
+	if json.Unmarshal(rec.Body.Bytes(), &options) != nil || len(options) != 3 {
 		t.Fatal("wrong model menu")
 	}
 	if options[0].ReasoningType != "toggle" || options[0].Thinking != "supported" || options[0].DisplayName != "Agnes 3.0 Flash" {
 		t.Fatalf("default metadata=%+v", options[0])
 	}
-	if options[1].Name != "StepFun · Step 3.5 Flash" || options[1].ReasoningType != "effort" || options[3].Category != "other" || options[3].Thinking != "unsupported" {
+	if options[1].Name != "StepFun · Step 3.5 Flash" || options[1].ReasoningType != "effort" || options[2].DisplayName != "Step 5 Preview" {
 		t.Fatalf("custom menu=%+v", options)
 	}
 	// Old records get the same enriched view without writing or exposing credentials.
@@ -329,7 +333,7 @@ func TestModelsDevMetadataAcrossSettingsAndModelMenu(t *testing.T) {
 	defer upstream.Close()
 	rec = modelConfigRequest(t, h, "POST", "/v1/providers/detect", map[string]string{"base_url": upstream.URL, "api_key": key, "protocol": "openai"}, 200, key)
 	var detected modelconfig.Detection
-	if json.Unmarshal(rec.Body.Bytes(), &detected) != nil || detected.Models[0].DisplayName != "Step 5 Preview" || len(detected.Models[0].ReasoningValues) != 3 || detected.Models[1].Category != "other" {
+	if json.Unmarshal(rec.Body.Bytes(), &detected) != nil || len(detected.Models) != 1 || detected.Models[0].DisplayName != "Step 5 Preview" || len(detected.Models[0].ReasoningValues) != 3 {
 		t.Fatal("detected catalog not enriched")
 	}
 	persisted.BaseURL = upstream.URL
@@ -338,7 +342,7 @@ func TestModelsDevMetadataAcrossSettingsAndModelMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec = modelConfigRequest(t, h, "POST", "/v1/providers/step/refresh-models", nil, 200, key)
-	if json.Unmarshal(rec.Body.Bytes(), &saved) != nil || saved.Catalog[0].ReasoningType != "effort" || saved.Catalog[1].Category != "other" {
+	if json.Unmarshal(rec.Body.Bytes(), &saved) != nil || len(saved.Catalog) != 1 || saved.Catalog[0].ReasoningType != "effort" {
 		t.Fatal("refreshed catalog not enriched")
 	}
 }

@@ -189,7 +189,7 @@ func TestParentCancelReachesChild(t *testing.T) {
 		textOnly("should-not-finish"),
 	}}
 	m, db, _ := testManager(t, mock)
-	m.Broker.Register(tools.Spec{
+	_ = m.Broker.Register(tools.Spec{
 		Name: "block", Description: "block until cancelled", Readonly: true, Idempotent: true, SideEffectClass: "none",
 		Execute: func(ctx context.Context, _ json.RawMessage) (json.RawMessage, error) {
 			close(started)

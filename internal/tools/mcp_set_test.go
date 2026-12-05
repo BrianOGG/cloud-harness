@@ -105,7 +105,7 @@ func TestMCPSetProbeWithoutBrokerRegistersNothing(t *testing.T) {
 func TestMCPSetSkipsToolNamesAlreadyRegistered(t *testing.T) {
 	bin, args := helperArgs()
 	broker := NewBroker(&memCharge{b: domain.Budget{MaxToolCalls: 10}}, memGrants{})
-	broker.Register(Spec{Name: "mcp.dup.echo", Description: "pre-existing", Readonly: true, SideEffectClass: "none"})
+	_ = broker.Register(Spec{Name: "mcp.dup.echo", Description: "pre-existing", Readonly: true, SideEffectClass: "none"})
 	set := StartMCPServers(context.Background(), broker, []StdioMCPConfig{{Name: "dup", Command: bin, Args: args}}, 5*time.Second)
 	defer func() { _ = set.Close() }()
 	status := set.Status()

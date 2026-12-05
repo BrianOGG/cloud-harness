@@ -182,9 +182,15 @@ func (s CustomProviderStore) Save(input CustomProvider) (CustomProviderInfo, err
 	if len(input.Models) > modelconfig.MaxCatalogModels || len(input.Catalog) > modelconfig.MaxCatalogModels {
 		return CustomProviderInfo{}, domain.E(domain.CodeInvalidArgument, "模型列表最多 1000 项")
 	}
+	if modelconfig.LikelyNonChatModelID(input.Model) {
+		return CustomProviderInfo{}, domain.E(domain.CodeInvalidArgument, "所选模型不支持聊天，请选择聊天模型")
+	}
 	for _, model := range input.Models {
 		if model == "" || len(model) > 200 {
 			return CustomProviderInfo{}, domain.E(domain.CodeInvalidArgument, "无效的模型 ID")
+		}
+		if modelconfig.LikelyNonChatModelID(model) {
+			return CustomProviderInfo{}, domain.E(domain.CodeInvalidArgument, "模型 "+model+" 不支持聊天，请移除后重试")
 		}
 	}
 	for _, model := range input.Catalog {
@@ -338,7 +344,15 @@ func (s CustomProviderStore) ResolveModelID(id string) (CustomProvider, string, 
 		return CustomProvider{}, "", err
 	}
 	if model == "" {
-		return p, p.Model, nil
+		model = p.Model
+	}
+	if modelconfig.LikelyNonChatModelID(model) {
+		return CustomProvider{}, "", domain.E(domain.CodeInvalidArgument, "所选模型不支持聊天，请选择聊天模型")
+	}
+	for _, entry := range p.Catalog {
+		if entry.ID == model && !modelconfig.ChatModel(entry) {
+			return CustomProvider{}, "", domain.E(domain.CodeInvalidArgument, "所选模型不支持聊天，请选择聊天模型")
+		}
 	}
 	for _, enabled := range p.Models {
 		if enabled == model {

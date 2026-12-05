@@ -98,6 +98,9 @@ func FetchModelCatalog(ctx context.Context, base, key, protocol string) (modelco
 			if err == nil && !ok {
 				err = errors.New("服务未返回有效的模型列表")
 			}
+			if err == nil {
+				models = modelconfig.FilterChatModels(models)
+			}
 			if err == nil && key != "" {
 				for _, model := range models {
 					if strings.Contains(model.ID, key) || strings.Contains(model.DisplayName, key) {

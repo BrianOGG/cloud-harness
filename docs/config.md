@@ -483,11 +483,12 @@ of input tokens; the estimate charges the remaining input tokens at `input`,
 including cache creation tokens. Reasoning tokens are already part of output
 and are not priced a second time. No separate cache-write or reasoning price
 is configured.
-No default prices are supplied, so an unpriced model is reported with cost
-`—` rather than an invented amount. The current database schema does not store
-the model id on each response; stats therefore maps OpenAI rows to the current
-`openai_model` and uses the persisted provider value for other rows. Keep the
-matching key aligned with that attribution when enabling estimates.
+Explicit `model_prices` entries always win. When a model has no configured price,
+inference can use cached public models.dev pricing for a matching custom provider;
+this fallback never makes a network request during inference. A model with no
+known price is still reported with cost `—` rather than an invented amount. Usage
+rows persist the model that actually answered, so stats and cost limits use that
+attribution instead of guessing from the provider's current default.
 With model profiles, stats estimates use the default model's price; they cannot
 break down costs by the models actually called. Oracle estimates use the model
 recorded in each `oracle.asked` event and its input/output token counts. An
@@ -547,9 +548,9 @@ for output; no Gemini request transport is introduced.
 `max_run_tokens` (`CLOUD_HARNESS_MAX_RUN_TOKENS`) limits input plus output
 tokens for a root run, and `max_run_cost_usd`
 (`CLOUD_HARNESS_MAX_RUN_COST_USD`) limits its estimated cost. Both default to
-`0`, which is unlimited. Cost uses [`model_prices`](#model-prices): a model
-without a price counts tokens and costs zero, so a cost limit needs a price for
-each model the run calls.
+`0`, which is unlimited. Cost uses explicit [`model_prices`](#model-prices) or
+the cached models.dev fallback. A model without either source counts tokens and
+costs zero, so a cost limit needs a known price for each model the run calls.
 
 Token counts are known only after a call returns, so a limit is checked before
 each model call: the call that crosses a limit completes and is recorded, and

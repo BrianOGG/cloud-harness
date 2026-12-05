@@ -105,7 +105,7 @@ func registerCatalog(ctx context.Context, broker *tools.Broker) ([]domain.Grant,
 	}
 	var grants []domain.Grant
 	for _, spec := range specs {
-		broker.Register(spec)
+		_ = broker.Register(spec)
 		grants = append(grants, domain.Grant{Tool: spec.Name, Op: "call", State: "active", Subject: "eval"})
 	}
 	return grants, nil

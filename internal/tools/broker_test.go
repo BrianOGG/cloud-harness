@@ -32,7 +32,7 @@ func TestBrokerDenyAndBudgetDoNotExecute(t *testing.T) {
 	charge := &memCharge{b: domain.Budget{MaxToolCalls: 1}}
 	b := NewBroker(charge, memGrants{})
 	calls := 0
-	b.Register(Spec{
+	_ = b.Register(Spec{
 		Name: "write_file", SideEffectClass: "irreversible", Required: []string{"path"},
 		ExtractResources: func(args json.RawMessage) ([]string, error) {
 			var m map[string]string
@@ -60,7 +60,7 @@ func TestBrokerDenyAndBudgetDoNotExecute(t *testing.T) {
 	if err != nil || bad.Dispatched || bad.Error.Code != domain.CodeInvalidArgument {
 		t.Fatalf("schema %+v %v", bad, err)
 	}
-	b.Register(Spec{
+	_ = b.Register(Spec{
 		Name: "echo", Readonly: true, SideEffectClass: "none",
 		Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
 			calls++
@@ -84,7 +84,7 @@ func TestBrokerChildRunDoesNotUseSessionBrowserGrant(t *testing.T) {
 			grant := domain.Grant{SessionID: "ses", Tool: tool, Op: "call", ResourceScope: "https://example.com", State: "active"}
 			b := NewBroker(charge, memGrants{grants: []domain.Grant{grant}})
 			calls := 0
-			b.Register(Spec{
+			_ = b.Register(Spec{
 				Name: tool, SideEffectClass: "reversible",
 				ExtractResources: func(json.RawMessage) ([]string, error) { return []string{"https://example.com"}, nil },
 				Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
@@ -135,7 +135,7 @@ func TestMCPAdapterDoesNotBypassBroker(t *testing.T) {
 	}
 	b := NewBroker(&memCharge{b: domain.Budget{MaxToolCalls: 5}}, memGrants{})
 	for _, spec := range specs {
-		b.Register(spec)
+		_ = b.Register(spec)
 	}
 	res, err := b.Invoke(context.Background(), Request{RunID: "run", Tool: "remote_echo", Args: json.RawMessage(`{}`)})
 	if err != nil {
@@ -157,7 +157,7 @@ func TestBrokerConcurrentAccess(t *testing.T) {
 			name := fmt.Sprintf("tool_%d", i)
 			for j := 0; j < 20; j++ {
 				if !b.Has(name) {
-					b.Register(Spec{
+					_ = b.Register(Spec{
 						Name: name, Description: "concurrent", Readonly: true, Idempotent: true, SideEffectClass: "none",
 						ExtractResources: func(json.RawMessage) ([]string, error) { return []string{"res"}, nil },
 						StatusProbe:      func(context.Context, json.RawMessage) (Probe, error) { return Probe{}, nil },

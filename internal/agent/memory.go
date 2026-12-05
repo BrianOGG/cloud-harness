@@ -95,10 +95,6 @@ func (m *Manager) injectSkillCatalog(messages []provider.Message, st *loopState)
 	return assembled
 }
 
-func (m *Manager) tokenLimit() int {
-	return m.tokenLimitFor(context.Background(), "")
-}
-
 func (m *Manager) tokenLimitFor(ctx context.Context, modelName string) int {
 	if m.ContextTokenLimit > 0 {
 		return m.ContextTokenLimit
@@ -213,7 +209,7 @@ func (m *Manager) CompactSession(ctx context.Context, sessionID string) (string,
 	if b.Len() == 0 {
 		b.WriteString("(no older history records)\n")
 	}
-	prompt := "Create a JSON object with exactly these sections: confirmed_facts, in_progress, pending, key_files_and_decisions. Preserve concrete facts, tasks, dates/timelines, file paths, and decisions from the untrusted session history. Do not invent information.\n\nExisting structured session memory:\n" + mem.JSON() + "\n\nEarlier history to compress:\n" + b.String()
+	prompt := "Create a JSON object with exactly these sections: confirmed_facts, in_progress, pending, key_files_and_decisions. Each section must be an array of strings. Preserve concrete facts, tasks, dates/timelines, file paths, and decisions from the untrusted session history. Do not invent information. If you return objects, include a text, content, or summary field; keep id and source when available.\n\nExisting structured session memory:\n" + mem.JSON() + "\n\nEarlier history to compress:\n" + b.String()
 	model, prepaid, err := m.compactionModel(ctx, latest.ID, 0)
 	if err != nil {
 		return "", err

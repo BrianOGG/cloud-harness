@@ -15,14 +15,14 @@ func TestMCPSearchUsesFilteredRegistry(t *testing.T) {
 	for i := range 40 {
 		name := fmt.Sprintf("mcp.local.search_%02d", i)
 		m.AllowedTools = append(m.AllowedTools, name)
-		b.Register(tools.Spec{Name: name, Description: "indexed lookup", Readonly: true, SideEffectClass: "none"})
+		_ = b.Register(tools.Spec{Name: name, Description: "indexed lookup", Readonly: true, SideEffectClass: "none"})
 	}
 	// Neither a child-excluded tool nor a plan-excluded tool can leak in a
 	// search response or be reintroduced by a stale checkpoint selection.
 	childHidden := "mcp.local.search_outside"
 	planHidden := "mcp.local.search_write"
-	b.Register(tools.Spec{Name: childHidden, Readonly: true, SideEffectClass: "none"})
-	b.Register(tools.Spec{Name: planHidden, SideEffectClass: "reversible"})
+	_ = b.Register(tools.Spec{Name: childHidden, Readonly: true, SideEffectClass: "none"})
+	_ = b.Register(tools.Spec{Name: planHidden, SideEffectClass: "reversible"})
 	m.AllowedTools = append(m.AllowedTools, planHidden)
 	m.ensureTools()
 	plan := m.registerPlanTools()

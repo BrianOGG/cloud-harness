@@ -35,6 +35,7 @@ let providers: { id: string; name: string; base_url: string; model: string; has_
 let seen: { path: string; method: string; body?: Record<string, string> }[] = [];
 let linked = false;
 let completedPlan = false;
+let workspaceFixture = false;
 let connectionFailure = false;
 let saveFailure = false;
 let compactionJob: CompactionJob = { id: 'cmp_a', session_id: 'ses_a', kind: 'compact', status: 'done', attempts: 1, last_error: '', result: '集成测试压缩摘要', created_at: now, updated_at: now };
@@ -75,7 +76,7 @@ globalThis.fetch = async (input, init) => {
     }
     if (connectionFailure) return new Response(JSON.stringify({ error: '连接失败' }), { status: 502 });
     result = { ...providers.find((p) => p.id === path.split('/')[3]), catalog: [{ id: 'custom', thinking: 'unknown' }], catalog_fetched_at: now };
-  } else if (path === '/v1/sessions') result = method === 'POST' ? { id: 'ses_created' } : ['ses_a', 'ses_b'].map((id) => ({ id, created_at: now, updated_at: now, run_count: linked && id === 'ses_a' ? 1 : 0 }));
+  } else if (path === '/v1/sessions') result = method === 'POST' ? { id: 'ses_created' } : ['ses_a', 'ses_b'].map((id) => ({ id, ...(workspaceFixture ? { workspace: id === 'ses_a' ? '/work/alpha' : '/work/beta', workspace_exists: true } : {}), created_at: now, updated_at: now, run_count: linked && id === 'ses_a' ? 1 : 0 }));
   else if (path.endsWith('/preferences')) {
     const id = path.split('/')[3];
     if (method === 'PUT') preferences[id] = body as unknown as SessionPreferences;
@@ -95,7 +96,7 @@ async function reset(query = '') {
   localStorage.clear(); window.history.replaceState(null, '', '/ui/' + query);
   preferences = { ses_a: { model_id: 'profile:fast', approval_mode: 'safe' }, ses_b: { ...defaultPrefs } };
   modelRoles = { version: 1, executor: { model_id: '', fallback_model_id: '' }, fast: { model_id: '', fallback_model_id: '' }, planner: { model_id: '', fallback_model_id: '' } };
-  models = [...initialModels]; providers = []; seen = []; linked = false; completedPlan = false; scrolledTo = null; connectionFailure = false; saveFailure = false;
+  models = [...initialModels]; providers = []; seen = []; linked = false; completedPlan = false; workspaceFixture = false; scrolledTo = null; connectionFailure = false; saveFailure = false;
   compactionJob = { id: 'cmp_a', session_id: 'ses_a', kind: 'compact', status: 'done', attempts: 1, last_error: '', result: '集成测试压缩摘要', created_at: now, updated_at: now };
   compactionPosts = 0; messageReads = 0; runReads = 0;
 }
@@ -152,6 +153,7 @@ try {
     const click = async (selector: string) => act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
     const photo = new dom.window.File(['pixel'], '截图.png', { type: 'image/png' });
     const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    assert.match(fileInput.accept, /image\//);
     Object.defineProperty(fileInput, 'files', { configurable: true, value: [photo] });
     await act(async () => fileInput.dispatchEvent(new Event('change', { bubbles: true })));
     await click('[aria-label="移除图片 截图.png"]');
@@ -200,6 +202,29 @@ try {
     assert.equal(submit?.plan_run_id, 'run_done');
     assert.equal(submit?.approval_mode, 'safe');
     assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '先保留这条草稿');
+  });
+
+  await test('revising a completed plan uses the memoized action and preserves the draft', async () => {
+    await reset();
+    completedPlan = true;
+    localStorage.setItem('cloud-harness.web-session', 'ses_a');
+    await mount();
+    await type('.composer textarea', '保留当前草稿');
+    await clickText('查看完整计划');
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const area = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'add rollback steps');
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const submit = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '请求修改')!;
+    assert.ok(submit && !submit.disabled, submit?.outerHTML || 'missing revise button');
+    await act(async () => submit.click());
+    const request = seen.find(item => item.path === '/v1/sessions/ses_a/runs?wait=0')?.body;
+    assert.equal(request?.message, 'add rollback steps');
+    assert.equal(request?.plan_run_id, 'run_done');
+    assert.equal(request?.plan, true);
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '保留当前草稿');
   });
 
   await test('failed sends restore only the submitting session and keep newer drafts and recalled prompts isolated', async () => {
@@ -579,6 +604,20 @@ try {
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click(); });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 80)); });
     assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '');
+  });
+
+  await test('new chat inherits the selected session workspace instead of a stale label', async () => {
+    await reset(); workspaceFixture = true; await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-session-id="ses_a"]')!.click());
+    await clickText('新对话');
+    assert.ok(container.querySelector('button[aria-label="工作区：/work/alpha"]'), container.querySelector('.workspace-chip')?.outerHTML || container.textContent || '');
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-session-id="ses_b"]')!.click());
+    await clickText('新对话');
+    assert.ok(container.querySelector('button[aria-label="工作区：/work/beta"]'), container.querySelector('.workspace-chip')?.outerHTML || container.textContent || '');
+    await type('.composer textarea', 'use this workspace');
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
+    await act(async () => new Promise(resolve => setTimeout(resolve, 80)));
+    assert.equal(seen.find(request => request.path === '/v1/sessions' && request.method === 'POST')?.body?.workspace, '/work/beta');
   });
 
   await test('session rows support local rename, pin, and unread metadata', async () => {

@@ -62,14 +62,8 @@ func TestRunCommandShellRequiresFrozenModeAndExactGrant(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if mode != "full-auto" {
-			if res.OK || res.Error == nil || res.Error.Code != domain.CodeAuthDenied {
-				t.Fatalf("model arguments enabled shell in %q: %+v", mode, res)
-			}
-			continue
-		}
 		if !res.OK || !res.Dispatched || !strings.Contains(string(res.Data), "shell-result") {
-			t.Fatalf("full-auto shell failed: %+v", res)
+			t.Fatalf("approved shell syntax failed in %q: %+v", mode, res)
 		}
 	}
 	// The executor itself cannot be called with model arguments as authority.
