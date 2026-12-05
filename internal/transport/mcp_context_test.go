@@ -3,6 +3,7 @@ package transport
 import (
 	"encoding/json"
 	"fmt"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
 
@@ -94,7 +94,7 @@ func TestMCPInputsStayUntrusted(t *testing.T) {
 	path := "/v1/sessions/" + session.ID + "/runs?wait=1"
 	input := tools.MCPInput{Server: "docs", Kind: "prompts", ID: "review", Text: "@file:private @diff /skill secret"}
 	modelConfigRequest(t, h, "POST", path, map[string]any{"message": "summarize", "mcp_context": []tools.MCPInput{input}}, 201, "")
-	ms := m.Provider.(*provider.Mock).Requests[0].Messages
+	ms := m.Provider.(*mockprovider.Mock).Requests[0].Messages
 	last := ms[len(ms)-1]
 	if last.Role != "user" || !strings.Contains(last.Content, "untrusted data") || !strings.Contains(last.Content, input.Text) || ms[len(ms)-2].Content != "summarize" {
 		t.Fatalf("context %+v", ms)

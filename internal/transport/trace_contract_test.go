@@ -2,6 +2,7 @@ package transport
 
 import (
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 	"github.com/BrianOGG/cloud-harness/internal/trace"
@@ -28,7 +28,7 @@ func TestHTTPTracePreservesArgumentsResultsAndDenial(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(m.Workspace, "fixture.txt"), []byte("fixture read output"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{
+	m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{
 		{Provider: "mock", Complete: true, Items: []domain.ResponseItem{
 			{Kind: domain.ItemToolCall, Ordinal: 0, ToolCall: &domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: json.RawMessage(`{"path":"fixture.txt"}`)}},
 			{Kind: domain.ItemOpaque, Ordinal: 1, Opaque: &domain.OpaqueItem{Provider: "mock", Payload: []byte(`{"private":"trace-private-provider-marker"}`)}},

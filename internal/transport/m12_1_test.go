@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
@@ -32,7 +32,7 @@ func TestHTTPApprovalCarriesBehaviorFileWarning(t *testing.T) {
 	if err := tools.RegisterLocal(broker, ws); err != nil {
 		t.Fatal(err)
 	}
-	mock := &provider.Mock{Responses: []domain.ModelResponse{{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{{
 		Provider: "mock", Complete: true,
 		Items: []domain.ResponseItem{{Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{
 			ProviderCallID: "write", Name: "write_file",

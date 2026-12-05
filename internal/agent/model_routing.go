@@ -39,6 +39,34 @@ func providerFromContext(ctx context.Context, fallback provider.Provider) provid
 	return fallback
 }
 
+func (m *Manager) withRunProvider(ctx context.Context, runID string) (context.Context, error) {
+	if _, ok := ctx.Value(runProviderKey{}).(provider.Provider); ok || runID == "" || m.Store == nil {
+		return ctx, nil
+	}
+	raw, err := m.Store.LatestCheckpoint(ctx, runID)
+	if domain.IsCode(err, domain.CodeNotFound) {
+		return ctx, nil
+	}
+	if err != nil {
+		return ctx, err
+	}
+	var snap snapshot
+	if json.Unmarshal(raw, &snap) != nil || snap.ProviderID == "" {
+		return ctx, nil
+	}
+	if m.ProviderResolver == nil {
+		return ctx, domain.E(domain.CodeProviderConfig, "selected custom provider is unavailable")
+	}
+	resolved, err := m.ProviderResolver(snap.ProviderID)
+	if err != nil {
+		return ctx, err
+	}
+	if resolved == nil {
+		return ctx, domain.E(domain.CodeProviderConfig, "selected custom provider is unavailable")
+	}
+	return context.WithValue(ctx, runProviderKey{}, resolved), nil
+}
+
 func (m *Manager) withModelRouting(ctx context.Context) (context.Context, error) {
 	if _, ok := ctx.Value(modelRoutingKey{}).(config.ModelRouting); ok {
 		return ctx, nil
@@ -197,6 +225,13 @@ func (m *Manager) retryModelSummaries(ctx context.Context, sessionID string) {
 }
 
 func (m *Manager) runModelSummary(ctx context.Context, run storage.Run, job storage.SummaryJob, answer string) error {
+	if m.Summarizer != nil {
+		var err error
+		ctx, err = m.withRunProvider(ctx, run.ID)
+		if err != nil {
+			return m.failSummaryJob(ctx, job, err)
+		}
+	}
 	if m.Summarizer == nil {
 		return m.runSummaryJob(ctx, run, job, answer)
 	}

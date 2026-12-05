@@ -14,7 +14,7 @@ baseline denials, examples, and run snapshot behavior.
 {
   "listen": "127.0.0.1:19421",
   "db": ".cloud-harness/harness.db",
-  "provider": "mock",
+  "provider": "",
   "openai_base_url": "https://api.openai.com/v1",
   "openai_model": "gpt-4.1-mini",
   "anthropic_base_url": "https://api.anthropic.com",
@@ -52,6 +52,8 @@ baseline denials, examples, and run snapshot behavior.
   }
 }
 ```
+
+An empty `provider` is the default. The service starts with an empty model list; configure a real API in **设置 → 模型服务**.
 
 ## MCP servers
 
@@ -181,7 +183,7 @@ omitted, the notification contains no approval link.
 | `CLOUD_HARNESS_ADDR` | `127.0.0.1:19421` | HTTP listen address |
 | `CLOUD_HARNESS_DB` | `.cloud-harness/harness.db` | SQLite file |
 | `CLOUD_HARNESS_WORKSPACE_ROOTS` | unset | Comma-separated absolute directories `serve` may expose to the workspace browser; see [Workspace roots](#workspace-roots) |
-| `CLOUD_HARNESS_PROVIDER` | `mock` | `mock`, `openai`, `openai-responses`, or `anthropic` |
+| `CLOUD_HARNESS_PROVIDER` | empty | `openai`, `openai-responses`, or `anthropic` |
 | `CLOUD_HARNESS_HTTP_TOKEN` | `""` | Bearer token required on `/v1/` endpoints (minimum 16 characters when set) |
 | `CLOUD_HARNESS_HTTP_ALLOWED_HOSTS` | unset | Comma-separated extra `Host` header values `serve` accepts, replacing `http_allowed_hosts` from the file |
 | `CLOUD_HARNESS_HTTP_ALLOW_INSECURE` | `false` | Deprecated compatibility setting; non-loopback `serve` still requires `http_token` |
@@ -409,10 +411,10 @@ Both models use the configured provider, endpoint, and credentials. For example:
 | `executor` | The main model loop and delegated runs without a child agent `model` override |
 | `fast` | Background turn summaries, memory reflection, and multi-turn/in-run compaction summaries |
 
-`serve` and `chat` assemble a summarizer for every non-mock provider. The `fast`
+`serve` and `chat` assemble a summarizer for every configured provider. The `fast`
 role is preferred; a profile with `provider_id` resolves that saved custom
-provider. Without a `fast` role, the primary non-mock provider and its default
-model are used. Mock keeps local turn summaries, and an embedded `Manager` with
+provider. Without a `fast` role, the configured primary provider and its default
+model are used. Without a configured provider no summarizer is assembled; an embedded `Manager` with
 no `Summarizer` also keeps the deterministic local fallback. A child agent with
 a `model` override uses that model and does not switch to the executor profile's
 backup. Any role you leave unmapped keeps its existing default model and retry
@@ -582,11 +584,11 @@ After a root turn reaches a terminal state, its post-hoc turn summary is saved
 through a recoverable `summary_jobs` row. Model-backed summaries run in the
 background and never delay the final answer. Failed jobs retain their error and
 are retried on a later run in the same session for up to three attempts. The
-`fast` role is used when configured; otherwise the non-mock primary provider is
-used. Mock and embedded managers without a summarizer use the local summary.
+`fast` role is used when configured; otherwise the configured primary provider is
+used. Embedded managers without a summarizer use the local summary.
 
 Multi-turn compaction also runs as a persistent background job. Automatic
-compaction is disabled for mock providers without an assembled summarizer. The
+compaction is disabled when no summarizer can be assembled. The
 controls are:
 
 | Field | Default | Meaning |

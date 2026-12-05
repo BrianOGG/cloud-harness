@@ -14,6 +14,7 @@ import (
 )
 
 func TestRunsResumeExtraSecondsExtendsDurationOnly(t *testing.T) {
+	useTestProvider(t)
 	setDiagnosticEnv(t, "", "")
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "duration.db")
@@ -49,7 +50,7 @@ func TestRunsResumeExtraSecondsExtendsDurationOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, stderr bytes.Buffer
-	code := Main([]string{"runs", "resume", "--extra-seconds", "30", "--db", dbPath, "--provider", "mock", "--workspace", root, run.ID}, &out, &stderr)
+	code := Main([]string{"runs", "resume", "--extra-seconds", "30", "--db", dbPath, "--workspace", root, run.ID}, &out, &stderr)
 	if code != 0 {
 		t.Fatalf("resume code=%d out=%q stderr=%q", code, out.String(), stderr.String())
 	}

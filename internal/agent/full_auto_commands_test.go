@@ -2,13 +2,13 @@ package agent
 
 import (
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
@@ -45,7 +45,7 @@ func TestFullAutoOutsideAndShellCommands(t *testing.T) {
 			case "outside-cwd":
 				args["command"], args["cwd"] = "pwd", outside
 			}
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "command", Name: "run_command", Arguments: must(t, args)}), textOnly("done"),
 			}}
 			m, db, _ := testManager(t, mock)
@@ -97,7 +97,7 @@ func TestOutsideCommandStillWaitsAndCanBeApproved(t *testing.T) {
 	for _, mode := range []string{"ask", "safe", "workspace-write"} {
 		t.Run(mode, func(t *testing.T) {
 			isolatedPolicyConfig(t)
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "command", Name: "run_command", Arguments: json.RawMessage(`{"command":"ls -la /","approval_mode":"full-auto","ApprovalMode":"full-auto"}`)}), textOnly("done"),
 			}}
 			m, db, _ := testManager(t, mock)
@@ -131,7 +131,7 @@ func TestFullAutoShellCommandDenyStages(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			global := isolatedPolicyConfig(t)
 			putAgentPolicy(t, global, `{"rules":[{"tool":"run_command","command_prefix":"touch","effect":"deny"}]}`)
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "command", Name: "run_command", Arguments: must(t, map[string]string{"command": command})}), textOnly("denied"),
 			}}
 			m, db, root := testManager(t, mock)
@@ -168,7 +168,7 @@ func TestApprovalResourceFailureReturnsToolDenialAndContinues(t *testing.T) {
 	for _, mode := range []string{"ask", "safe", "workspace-write", "full-auto"} {
 		t.Run(mode, func(t *testing.T) {
 			isolatedPolicyConfig(t)
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "control", Name: "run_command", Arguments: json.RawMessage(`{"command":"ls .cloud-harness"}`)}), textOnly("replanned after denial"),
 			}}
 			m, db, root := testManager(t, mock)
@@ -221,7 +221,7 @@ func TestFullAutoShellModeIsFrozenAcrossResume(t *testing.T) {
 	for _, mode := range []string{"ask", "safe", "workspace-write", "full-auto"} {
 		t.Run(mode, func(t *testing.T) {
 			isolatedPolicyConfig(t)
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "question", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"continue?"}`)}),
 				toolResp(domain.ToolCall{ProviderCallID: "command", Name: "run_command", Arguments: json.RawMessage(`{"command":"printf frozen-mode | cat","approval_mode":"full-auto"}`)}), textOnly("done"),
 			}}
@@ -272,7 +272,7 @@ func TestFullAutoMissingCwdReportsInvalidArgumentAndPreservesBatch(t *testing.T)
 	badArgs, _ := json.Marshal(map[string]string{"command": "pwd", "cwd": missingCwd})
 	goodArgs, _ := json.Marshal(map[string]string{"command": "pwd"})
 
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		{
 			Provider: "mock", Complete: true,
 			Items: []domain.ResponseItem{

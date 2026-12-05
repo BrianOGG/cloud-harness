@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +18,7 @@ import (
 
 func TestScriptRefusesSideEffectsAndNewPermissions(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "p1", Name: "execute_program", Arguments: json.RawMessage(`{"script":"def main(:\n","allow":["write_file"]}`)}),
 		textOnly("stopped"),
 	}}
@@ -39,7 +40,7 @@ func TestScriptRefusesSideEffectsAndNewPermissions(t *testing.T) {
 		t.Fatal("unconfirmed write created a file")
 	}
 
-	mock2 := &provider.Mock{Responses: []domain.ModelResponse{
+	mock2 := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "p2", Name: "execute_program", Arguments: json.RawMessage(`{"script":"def main():\n  b = broker.invoke(\"write_file\", {\"path\": \"pwn.txt\", \"content\": \"x\"})\n  code = \"\"\n  if b[\"error\"] != None:\n    code = b[\"error\"][\"code\"]\n  return {\"code\": code}\n","allow":["read_file"]}`)}),
 		textOnly("done"),
 	}}
@@ -65,7 +66,7 @@ func TestScriptRefusesSideEffectsAndNewPermissions(t *testing.T) {
 
 func TestChildHasItsOwnTraceBudgetAndContext(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "d1", Name: "delegate_task", Arguments: json.RawMessage(`{"goal":"CHILD-GOAL","allowed_tools":["read_file"],"max_model_calls":4,"max_tool_calls":4}`)}),
 		toolResp(domain.ToolCall{ProviderCallID: "c1", Name: "read_file", Arguments: json.RawMessage(`{"path":"note.txt"}`)}),
 		textOnly("child-done"),
@@ -129,7 +130,7 @@ func TestChildHasItsOwnTraceBudgetAndContext(t *testing.T) {
 
 func TestChildWriteFileWithAllowedTools(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
 			ProviderCallID: "d1",
 			Name:           "delegate_task",
@@ -182,7 +183,7 @@ func TestChildWriteFileWithAllowedTools(t *testing.T) {
 func TestParentCancelReachesChild(t *testing.T) {
 	ctx := context.Background()
 	started := make(chan struct{})
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "d1", Name: "delegate_task", Arguments: json.RawMessage(`{"goal":"wait","allowed_tools":["block"]}`)}),
 		toolResp(domain.ToolCall{ProviderCallID: "b1", Name: "block", Arguments: json.RawMessage(`{}`)}),
 		textOnly("should-not-finish"),
@@ -251,7 +252,7 @@ func TestDelegateTaskSuccessCriteriaMet(t *testing.T) {
 	criteria := "output includes runnable test file paths and go test passes"
 	contract := "return only JSON: {files:[], tests_passed:bool}"
 	childAnswer := `{"files":["internal/agent/m4_test.go"],"tests_passed":true}`
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
 			ProviderCallID: "d1",
 			Name:           "delegate_task",
@@ -308,7 +309,7 @@ func TestDelegateTaskSuccessCriteriaMet(t *testing.T) {
 func TestDelegateTaskSuccessCriteriaUnmet(t *testing.T) {
 	ctx := context.Background()
 	criteria := "output includes runnable test file paths and go test passes"
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
 			ProviderCallID: "d1",
 			Name:           "delegate_task",
@@ -388,7 +389,7 @@ func TestDelegateTaskSuccessCriteriaUnmet(t *testing.T) {
 
 func TestChildWaitingSuspendsParentAndKeepsChildRunID(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
 			ProviderCallID: "d1",
 			Name:           "delegate_task",
@@ -502,7 +503,7 @@ func TestChildRunReadsWorkspaceWithoutApproval(t *testing.T) {
 			}
 		},
 	}
-	m, db, root := testManager(t, &provider.Mock{})
+	m, db, root := testManager(t, &mockprovider.Mock{})
 	m.Provider = prov
 	if err := os.WriteFile(filepath.Join(root, "notes.txt"), []byte(wantContent), 0o644); err != nil {
 		t.Fatal(err)
@@ -616,7 +617,7 @@ func TestChildGrantsRespectAllowedTools(t *testing.T) {
 			}
 		},
 	}
-	m, db, root := testManager(t, &provider.Mock{})
+	m, db, root := testManager(t, &mockprovider.Mock{})
 	m.Provider = prov
 	if err := os.WriteFile(filepath.Join(root, "notes.txt"), []byte("secret-value"), 0o644); err != nil {
 		t.Fatal(err)
@@ -701,7 +702,7 @@ func TestLongChildWaitDoesNotExpireParentLease(t *testing.T) {
 			}
 		},
 	}
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	m.Provider = prov
 	m.LeaseFor = leaseTTL
 	ses, err := m.CreateSession(ctx)
@@ -748,7 +749,7 @@ func TestLongModelCallDoesNotExpireLease(t *testing.T) {
 		},
 	}
 	var db interface{ Close() error }
-	m, db, _ = testManager(t, &provider.Mock{})
+	m, db, _ = testManager(t, &mockprovider.Mock{})
 	_ = db
 	m.Provider = prov
 	m.LeaseFor = leaseTTL
@@ -808,7 +809,7 @@ func TestDelegateAllowedToolsUnknownNames(t *testing.T) {
 				}
 			},
 		}
-		m, db, root := testManager(t, &provider.Mock{})
+		m, db, root := testManager(t, &mockprovider.Mock{})
 		m.Provider = prov
 		if err := os.WriteFile(filepath.Join(root, "notes.txt"), []byte(wantContent), 0o644); err != nil {
 			t.Fatal(err)
@@ -864,7 +865,7 @@ func TestDelegateAllowedToolsUnknownNames(t *testing.T) {
 	})
 
 	t.Run("all_unknown_tools_rejected_without_child", func(t *testing.T) {
-		mock := &provider.Mock{Responses: []domain.ModelResponse{
+		mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 			toolResp(domain.ToolCall{
 				ProviderCallID: "del_bad",
 				Name:           domain.ToolDelegateTask,

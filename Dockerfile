@@ -21,8 +21,7 @@ WORKDIR /workspace
 COPY --from=build /out/cloud-harness /usr/local/bin/cloud-harness
 USER harness
 ENV CLOUD_HARNESS_ADDR=0.0.0.0:19421 \
-    CLOUD_HARNESS_DB=/data/harness.db \
-    CLOUD_HARNESS_PROVIDER=mock
+    CLOUD_HARNESS_DB=/data/harness.db
 EXPOSE 19421
 ENTRYPOINT ["cloud-harness"]
 CMD ["serve", "--addr", "0.0.0.0:19421", "--db", "/data/harness.db", "--workspace", "/workspace"]

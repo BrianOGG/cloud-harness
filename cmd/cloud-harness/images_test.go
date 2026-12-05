@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -124,17 +125,18 @@ func TestChatImageInputReachesModelWithoutPersistingImageBytes(t *testing.T) {
 }
 
 func TestRunImageInputAndChatMockMetadata(t *testing.T) {
+	useTestProvider(t)
 	workspace := t.TempDir()
 	data, _ := base64.StdEncoding.DecodeString(cliImageBase64)
 	if err := os.WriteFile(filepath.Join(workspace, "shot.png"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var out, stderr bytes.Buffer
-	code := MainWithIO([]string{"run", "--db", filepath.Join(t.TempDir(), "run.db"), "--workspace", workspace, "--provider", "mock", "--message", "inspect @image:shot.png"}, nil, &out, &stderr)
+	code := MainWithIO([]string{"run", "--db", filepath.Join(t.TempDir(), "run.db"), "--workspace", workspace, "--message", "inspect @image:shot.png"}, nil, &out, &stderr)
 	if code != 0 || !strings.Contains(out.String(), "Mock answer: inspect") || strings.Contains(out.String(), "@image:") {
 		t.Fatalf("run exit=%d out=%s stderr=%s", code, &out, &stderr)
 	}
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	mgr, _, root := newChatTestManager(t, mock)
 	if err := os.WriteFile(filepath.Join(root, "shot.png"), data, 0o600); err != nil {
 		t.Fatal(err)
@@ -156,7 +158,7 @@ func TestRunImageInputAndChatMockMetadata(t *testing.T) {
 func TestChatRejectsBadImageWithoutStartingTurnOrRequest(t *testing.T) {
 	for _, input := range []string{"inspect @image:", "inspect @image:missing.png", "inspect @image:not-image.png", "inspect @image:shot.png @image:missing.png"} {
 		t.Run(input, func(t *testing.T) {
-			mock := &provider.Mock{}
+			mock := &mockprovider.Mock{}
 			mgr, db, root := newChatTestManager(t, mock)
 			if err := os.WriteFile(filepath.Join(root, "not-image.png"), []byte("plain text"), 0o600); err != nil {
 				t.Fatal(err)
@@ -204,7 +206,7 @@ func TestChatRejectsUnsupportedProviderWithoutCallingIt(t *testing.T) {
 func TestChatAskUserAnswerCanAttachImage(t *testing.T) {
 	for _, answer := range []string{"top left @image:shot.png", "@image:"} {
 		t.Run(answer, func(t *testing.T) {
-			mock := &provider.Mock{Responses: []domain.ModelResponse{{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{{
 				Provider: "mock", Complete: true,
 				Items: []domain.ResponseItem{{Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{
 					ProviderCallID: "ask", Name: domain.ToolAskUser, Arguments: []byte(`{"question":"Show me the error"}`),

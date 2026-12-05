@@ -2,19 +2,19 @@ package agent
 
 import (
 	"fmt"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	workspacesnapshot "github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
 func TestConfirmedMemoryAcrossManagedWorktreesAndLegacySource(t *testing.T) {
 	ctx := t.Context()
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m, db, root := isolationManager(t, mock)
 	m.DisableSnapshots, m.DisableRepoMap = true, true
 	session, err := m.CreateSession(ctx)
@@ -65,7 +65,7 @@ func TestConfirmedMemoryAcrossManagedWorktreesAndLegacySource(t *testing.T) {
 
 func TestConfirmedMemoryContextIsBounded(t *testing.T) {
 	ctx := t.Context()
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	session, err := m.CreateSession(ctx)
 	if err != nil {
 		t.Fatal(err)

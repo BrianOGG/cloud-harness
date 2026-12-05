@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,7 +18,6 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/browser"
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
@@ -30,7 +31,7 @@ func newServer(t *testing.T) (*agent.Manager, http.Handler) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
 	return m, (&Server{Manager: m}).Handler()
 }
 
@@ -161,7 +162,7 @@ func TestMockRunOverHTTP(t *testing.T) {
 
 func TestBudgetRouteRaisesTheTokenLimit(t *testing.T) {
 	m, h := newServer(t)
-	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{
+	m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{
 		{Provider: "mock", Complete: true, Items: []domain.ResponseItem{
 			{Ordinal: 0, Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{ProviderCallID: "c1", Name: "retrieve_history", Arguments: json.RawMessage(`{"query":"anything"}`)}},
 			{Ordinal: 1, Kind: domain.ItemUsage, Usage: &domain.Usage{InputTokens: 90, OutputTokens: 20, CachedInputTokens: 12, CacheCreationInputTokens: 5, ReasoningTokens: 7, CacheReported: true, ReasoningReported: true}},
@@ -276,7 +277,7 @@ func TestServeStartupAutoRecoversExpiredRunningRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
 	h := (&Server{Manager: m}).Handler()
 
 	rec := httptest.NewRecorder()
@@ -292,7 +293,7 @@ func TestServeStartupAutoRecoversExpiredRunningRuns(t *testing.T) {
 
 func TestHTTPAnswerEndpointResumesRun(t *testing.T) {
 	m, h := newServer(t)
-	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{
+	m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{
 		{
 			Provider: "mock", Complete: true,
 			Items: []domain.ResponseItem{{
@@ -385,7 +386,7 @@ func TestHTTPGetRunState(t *testing.T) {
 	if err := tools.RegisterLocal(broker, ws); err != nil {
 		t.Fatal(err)
 	}
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		{
 			Provider: "mock", Complete: true,
 			Items: []domain.ResponseItem{{
@@ -520,7 +521,7 @@ func TestHTTPTokenAuthRequired(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	token := "super-secret-token-12345"
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
 	ses, err := m.CreateSession(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -579,6 +580,45 @@ func TestHTTPTokenAuthRequired(t *testing.T) {
 	}
 }
 
+func TestHealthCustomProviderFallback(t *testing.T) {
+	const enabled = `{"providers":[{"id":"stepfun","name":"StepFun","base_url":"https://api.stepfun.com/v1","model":"step-5","models":["step-5"],"protocol":"openai"}]}`
+	for _, tc := range []struct {
+		name            string
+		raw             string
+		primaryProvider bool
+		wantProvider    string
+	}{
+		{name: "enabled custom provider", raw: enabled, wantProvider: "StepFun"},
+		{name: "primary provider takes precedence", raw: enabled, primaryProvider: true, wantProvider: "mock"},
+		{name: "catalog is not an enabled model", raw: `{"providers":[{"id":"stepfun","name":"StepFun","base_url":"https://api.stepfun.com/v1","model":"","models":[],"protocol":"openai","catalog":[{"id":"step-5"}]}]}`},
+		{name: "malformed settings", raw: `{`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "compatible-providers.json"), []byte(tc.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			manager := &agent.Manager{}
+			if tc.primaryProvider {
+				manager.Provider = &mockprovider.Mock{}
+			}
+			server := &Server{Manager: manager, ProviderSettings: config.CustomProviderStore{Directory: dir}}
+			rec := httptest.NewRecorder()
+			server.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("health status=%d body=%s", rec.Code, rec.Body)
+			}
+			var body map[string]string
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body["status"] != "ok" || body["provider"] != tc.wantProvider {
+				t.Fatalf("health body=%s", rec.Body)
+			}
+		})
+	}
+}
+
 func TestServeRefusesNonLoopbackWithoutToken(t *testing.T) {
 	token := "0123456789abcdef"
 
@@ -632,7 +672,7 @@ func TestSSELastEventIDReplay(t *testing.T) {
 		}
 	}
 
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
 	srv := &Server{
 		Manager:           m,
 		HeartbeatInterval: 20 * time.Millisecond,
@@ -749,14 +789,17 @@ func TestHTTPBodyTooLarge(t *testing.T) {
 	}
 }
 
-type browserFrameTestRuntime struct{ frame browser.Frame }
+type browserFrameTestRuntime struct {
+	frame      browser.Frame
+	screenshot browser.Screenshot
+}
 
 func (r browserFrameTestRuntime) Navigate(context.Context, string) (browser.Page, error) {
 	return browser.Page{OK: true}, nil
 }
 
 func (r browserFrameTestRuntime) Screenshot(context.Context, bool) (browser.Screenshot, error) {
-	return browser.Screenshot{OK: true}, nil
+	return r.screenshot, nil
 }
 
 func (r browserFrameTestRuntime) SubscribeFrames(ctx context.Context) (<-chan browser.Frame, error) {
@@ -779,6 +822,65 @@ func (r browserFrameTestRuntime) Status(context.Context) (browser.Status, error)
 
 func (r browserFrameTestRuntime) Close(context.Context) error { return nil }
 
+func TestBrowserFramesSeedsReconnectWithScreenshot(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "h.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
+	runtime := browserFrameTestRuntime{screenshot: browser.Screenshot{OK: true, Data: []byte("seed"), MediaType: "image/jpeg", Width: 1280, Height: 800}}
+	browserManager := browser.NewManagerWithFactory(browser.Options{
+		BaseDir: t.TempDir(), IdleTimeout: time.Minute, JanitorInterval: time.Minute,
+	}, func(context.Context, string, browser.SessionOptions) (browser.Runtime, error) {
+		return runtime, nil
+	})
+	t.Cleanup(browserManager.Close)
+	m.Browser = browserManager
+	session, err := m.CreateSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browserManager.Navigate(ctx, session.ID, "https://example.com/"); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer((&Server{Manager: m}).Handler())
+	defer ts.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/v1/sessions/"+session.ID+"/browser/frames", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	reader := bufio.NewReader(resp.Body)
+	eventLine, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataLine, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eventLine != "event: browser.frame\n" || !strings.HasPrefix(dataLine, "data: ") {
+		t.Fatalf("unexpected initial frame: %q %q", eventLine, dataLine)
+	}
+	var payload struct {
+		Data           string `json:"data"`
+		ViewportWidth  int    `json:"viewport_width"`
+		ViewportHeight int    `json:"viewport_height"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(dataLine, "data: "))), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Data != "c2VlZA==" || payload.ViewportWidth != 1280 || payload.ViewportHeight != 800 {
+		t.Fatalf("initial screenshot payload = %+v", payload)
+	}
+}
+
 func TestBrowserFramesStreamSeparatesViewportAndEncodedSize(t *testing.T) {
 	ctx := context.Background()
 	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "h.db"))
@@ -786,7 +888,7 @@ func TestBrowserFramesStreamSeparatesViewportAndEncodedSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
 	at := time.Date(2026, time.November, 30, 12, 0, 0, 0, time.UTC)
 	runtime := browserFrameTestRuntime{frame: browser.Frame{
 		Data: []byte("jpeg"), MediaType: "image/jpeg",

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/browser"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 )
 
@@ -58,7 +58,7 @@ func browserAPIFixture(t *testing.T) (*agent.Manager, *browserAPIRuntime, http.H
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
 	runtime := &browserAPIRuntime{}
 	browserManager := browser.NewManagerWithFactory(browser.Options{
 		BaseDir: t.TempDir(), IdleTimeout: time.Hour, JanitorInterval: time.Hour,

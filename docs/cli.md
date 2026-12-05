@@ -6,6 +6,8 @@
 cloud-harness run --message TEXT [--workspace dir] [--no-repomap]
 ```
 
+`run` and `chat` require a configured provider. No provider is selected by default; configure a real API first.
+
 Each model request includes a Repo-Map when the workspace contains parseable
 source files. The map follows project rules and is regenerated from the workspace
 for each request, with an 8 KiB output limit. Use `--no-repomap` to disable it
@@ -14,9 +16,11 @@ for a run; project rules and the remaining context are assembled as usual.
 ## serve
 
 ```bash
-cloud-harness serve [--addr 127.0.0.1:19421] [--http-token TOKEN] [--http-allowed-hosts HOST[,HOST]] [--workspace dir] [--workspace-root DIR]... [--db path] [--provider mock|openai] [--worktree]
+cloud-harness serve [--addr 127.0.0.1:19421] [--http-token TOKEN] [--http-allowed-hosts HOST[,HOST]] [--workspace dir] [--workspace-root DIR]... [--db path] [--provider openai|openai-responses|anthropic] [--worktree]
 CLOUD_HARNESS_HTTP_TOKEN='replace-with-a-long-random-token' cloud-harness serve --addr 0.0.0.0:19421
 ```
+
+When no provider is configured, `serve` starts with an empty model list. Open `/ui` → **设置 → 模型服务** to add a real API.
 
 The default loopback listener can start without a token for local development.
 Non-loopback listeners require an HTTP token of at least 16 characters, set
@@ -269,8 +273,8 @@ the caller names a definition.
 ## run / chat
 
 ```bash
-cloud-harness run --message TEXT [--plan] [--stream] [--workspace dir] [--worktree] [--provider mock|openai] [--db path]
-cloud-harness chat [--message TEXT] [--session ID] [--stream=false] [--workspace dir] [--worktree] [--provider mock|openai] [--db path]
+cloud-harness run --message TEXT [--plan] [--stream] [--workspace dir] [--worktree] [--provider openai|openai-responses|anthropic] [--db path]
+cloud-harness chat [--message TEXT] [--session ID] [--stream=false] [--workspace dir] [--worktree] [--provider openai|openai-responses|anthropic] [--db path]
 ```
 
 `chat` prints model text while the model is still generating it. `run` does
@@ -370,7 +374,7 @@ truncation marker. A missing name produces a clear error.
 ```bash
 cloud-harness worktrees list [--json] [--workspace dir] [--db path]
 cloud-harness worktrees diff <run-id> [--json] [--workspace dir] [--db path]
-cloud-harness worktrees merge <run-id> [--test-command "go test ./..."] [--provider mock|openai] [--workspace dir] [--db path]
+cloud-harness worktrees merge <run-id> [--test-command "go test ./..."] [--provider openai|openai-responses|anthropic] [--workspace dir] [--db path]
 cloud-harness worktrees discard <run-id> [--force] [--workspace dir] [--db path]
 ```
 
@@ -430,8 +434,8 @@ an explicit error. List and diff do not create a DB or modify the real index.
    Repairs use the same worktree and main DB, restricted read/write/edit tools,
    no command/delegation tools and no extra snapshots. Git staging and commits
    remain in the coordinator. Conflict-marker/whitespace checks and tests
-   must pass before committing a resolution. The default mock does not repair
-   conflicts; select the intended provider explicitly for model repairs.
+   must pass before committing a resolution. A test-only scripted provider does not repair
+   conflicts; select a real provider for model repairs.
 3. If repair fails, stop and print the conflict file list. Main remains
    unchanged; the agent worktree, merge index and branch are retained. Resolve
    and stage (or commit) conflicts there manually, then retry `merge`. A retry
@@ -494,7 +498,7 @@ app. Arguments are separated by spaces and executed without a shell.
 ### serve --worktree
 
 ```bash
-cloud-harness serve --worktree [--workspace dir] [--db path] [--provider mock|openai] [--addr 127.0.0.1:19421]
+cloud-harness serve --worktree [--workspace dir] [--db path] [--provider openai|openai-responses|anthropic] [--addr 127.0.0.1:19421]
 ```
 
 `serve --worktree` uses the same `openRunManager` isolation path as run/chat.
@@ -572,7 +576,7 @@ OpenAI-compatible requests send the remaining text as a `text` content block
 and each image as an `image_url` block containing an inline base64 data URL.
 The wire structure follows the [official OpenAI vision guide](https://developers.openai.com/api/docs/guides/images-vision).
 Text-only messages retain the existing string content representation. The
-mock provider makes no network request and records only image references,
+test-only scripted provider makes no network request and records only image references,
 count, byte sizes, dimensions, MIME types, and hashes for test assertions.
 Providers must explicitly support image input; otherwise the turn fails
 before execution. Established text-only OpenAI models (such as `gpt-3.5-turbo`,
@@ -593,7 +597,7 @@ Storage tables, workspace snapshot behavior, retain, and rewind are unchanged.
 ## doctor
 
 ```bash
-cloud-harness doctor [--db path] [--workspace dir] [--provider mock|openai]
+cloud-harness doctor [--db path] [--workspace dir] [--provider openai|openai-responses|anthropic]
 cloud-harness doctor --json
 ```
 

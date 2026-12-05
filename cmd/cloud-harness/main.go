@@ -127,12 +127,12 @@ func MainWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 const usage = `Cloud Harness M5
 
   cloud-harness version
-  cloud-harness serve [--worktree] [--addr 127.0.0.1:19421] [--preview-addr 127.0.0.1:19448] [--preview-public-url URL] [--http-token TOKEN] [--http-allowed-hosts HOST[,HOST]] [--db path] [--workspace dir] [--workspace-root DIR]... [--provider mock|openai|openai-responses|anthropic]
-  cloud-harness run --message TEXT [--plan] [--stream] [--worktree] [--no-repomap] [--db path] [--workspace dir] [--provider mock|openai|openai-responses|anthropic]
-  cloud-harness chat [--message TEXT] [--session ID] [--stream=false] [--worktree] [--db path] [--workspace dir] [--provider mock|openai|openai-responses|anthropic]
-  cloud-harness compact --session ID [--db path] [--workspace dir] [--provider mock|openai|openai-responses|anthropic]
-  cloud-harness eval run --task TASK [--provider mock|openai|openai-responses|anthropic] [--db path] [--workspace dir]
-  cloud-harness eval suite [--live] [--provider mock|openai|openai-responses|anthropic] [--db path] [--workspace dir] [--out path] [--compare path]
+  cloud-harness serve [--worktree] [--addr 127.0.0.1:19421] [--preview-addr 127.0.0.1:19448] [--preview-public-url URL] [--http-token TOKEN] [--http-allowed-hosts HOST[,HOST]] [--db path] [--workspace dir] [--workspace-root DIR]... [--provider openai|openai-responses|anthropic]
+  cloud-harness run --message TEXT [--plan] [--stream] [--worktree] [--no-repomap] [--db path] [--workspace dir] [--provider openai|openai-responses|anthropic]
+  cloud-harness chat [--message TEXT] [--session ID] [--stream=false] [--worktree] [--db path] [--workspace dir] [--provider openai|openai-responses|anthropic]
+  cloud-harness compact --session ID [--db path] [--workspace dir] [--provider openai|openai-responses|anthropic]
+  cloud-harness eval run --task TASK [--provider openai|openai-responses|anthropic] [--db path] [--workspace dir]
+  cloud-harness eval suite [--live] [--provider openai|openai-responses|anthropic] [--db path] [--workspace dir] [--out path] [--compare path]
   cloud-harness eval compare BASELINE.json CURRENT.json
   cloud-harness runs list [--session ID] [--db path]
   cloud-harness runs inspect RUN_ID
@@ -142,7 +142,7 @@ const usage = `Cloud Harness M5
   cloud-harness trace RUN_ID
   cloud-harness retain [--days N] [--sensitive-retention-days N] [--secret-retention-days N] [--prune-runs-days N] [--dry-run] [--db path]
   cloud-harness rewind RUN_ID --to SNAPSHOT_ID [--all|--code-only|--chat-only] [--yes] [--db path] [--workspace dir]
-  cloud-harness doctor [--db path] [--workspace dir] [--provider mock|openai|openai-responses|anthropic] [--json]
+  cloud-harness doctor [--db path] [--workspace dir] [--provider openai|openai-responses|anthropic] [--json]
   cloud-harness stats [--days N] [--by day|model|run] [--db path] [--json]
   cloud-harness export RUN_ID [--out path] [--sanitize|--raw] [--force] [--json] [--db path]
   cloud-harness review [--workspace dir] [--json] [--diff]
@@ -156,7 +156,7 @@ const usage = `Cloud Harness M5
   cloud-harness program check
 
 Flags for runs resume come before the run id.
-The API key is read only from OPENAI_API_KEY or ANTHROPIC_API_KEY. Default provider is mock.
+The API key is read only from OPENAI_API_KEY or ANTHROPIC_API_KEY. No provider is configured by default; configure a real API in Settings > Model Services.
 Default listen address is 127.0.0.1:19421.`
 
 type commonFlags struct {
@@ -219,6 +219,15 @@ func cmdCompact(args []string, stdout, stderr io.Writer) int {
 	}
 	defer func() { _ = db.Close() }()
 	defer func() { stopRuns(mgr, stderr) }()
+	providerStore, storeErr := config.NewCustomProviderStore()
+	if storeErr != nil {
+		_, _ = fmt.Fprintln(stderr, storeErr)
+		return 1
+	}
+	if err := ensureDefaultCustomProvider(mgr, providerStore); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
 	summary, err := mgr.CompactSessionWithJob(context.Background(), *session)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -231,7 +240,7 @@ func cmdCompact(args []string, stdout, stderr io.Writer) int {
 func addCommon(fs *flag.FlagSet) *commonFlags {
 	c := &commonFlags{}
 	fs.StringVar(&c.db, "db", "", "sqlite database path")
-	fs.StringVar(&c.provider, "provider", "", "mock, openai, openai-responses, or anthropic")
+	fs.StringVar(&c.provider, "provider", "", "openai, openai-responses, or anthropic")
 	fs.StringVar(&c.addr, "addr", "", "listen address")
 	fs.StringVar(&c.workspace, "workspace", "", "workspace root for file and command tools")
 	fs.StringVar(&c.httpToken, "http-token", "", "bearer token for HTTP API")
@@ -279,7 +288,7 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 	if err != nil {
 		return nil, nil, err
 	}
-	prov, err := buildProvider(cfg)
+	prov, err := providerBuilder(cfg)
 	if err != nil {
 		_ = db.Close()
 		return nil, nil, err
@@ -362,11 +371,36 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 	return mgr, db, nil
 }
 
-// configuredSummarizer assembles the production post-hoc model. Mock keeps the
-// deterministic local summary. A fast role selects its profile (including a
-// saved custom provider); without one the primary non-mock provider is used.
+// configuredSummarizer assembles the production post-hoc model. A fast role
+// selects its profile (including a saved custom provider); without one the
+// configured primary provider is used.
+func ensureDefaultCustomProvider(mgr *agent.Manager, store config.CustomProviderStore) error {
+	if mgr == nil || mgr.Provider != nil || mgr.ProviderResolver == nil {
+		return nil
+	}
+	providers, err := store.List()
+	if err != nil {
+		return err
+	}
+	for _, candidate := range providers {
+		if !candidate.HasAPIKey || len(candidate.Models) == 0 {
+			continue
+		}
+		resolved, resolveErr := mgr.ProviderResolver(candidate.ID)
+		if resolveErr != nil || resolved == nil {
+			continue
+		}
+		mgr.Provider = resolved
+		if mgr.Summarizer == nil {
+			mgr.Summarizer = resolved
+		}
+		return nil
+	}
+	return nil
+}
+
 func configuredSummarizer(primary provider.Provider, resolver func(string) (provider.Provider, error), routing config.ModelRouting) (provider.Provider, error) {
-	if primary == nil || primary.Name() == "mock" {
+	if primary == nil {
 		return nil, nil
 	}
 	if _, profile, ok := routing.Profile(config.RoleFast); ok && profile.ProviderID != "" {
@@ -377,7 +411,7 @@ func configuredSummarizer(primary provider.Provider, resolver func(string) (prov
 		if err != nil {
 			return nil, err
 		}
-		if selected == nil || selected.Name() == "mock" {
+		if selected == nil {
 			return nil, domain.E(domain.CodeProviderConfig, "fast role resolved to an unavailable provider")
 		}
 		return selected, nil
@@ -416,9 +450,6 @@ func cmdEvalSuite(args []string, stdout, stderr io.Writer) int {
 		} else {
 			cfg.OpenAIModel = strings.TrimSpace(*modelOverride)
 		}
-	}
-	if c.provider == "" && prov == nil && !*live {
-		cfg.Provider = "mock"
 	}
 	if c.db == "" {
 		cfg.DBPath = filepath.Join(os.TempDir(), "cloud-harness-eval-suite.db")
@@ -482,10 +513,13 @@ func cmdEvalSuite(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+var providerBuilder = buildProvider
+var modelOptionsBuilder = configuredModelOptions
+
 func buildProvider(cfg config.Config) (provider.Provider, error) {
 	switch cfg.Provider {
-	case "", "mock":
-		return &provider.Mock{}, nil
+	case "":
+		return nil, nil
 	case "openai":
 		return &provider.OpenAICompatible{
 			BaseURL:               cfg.OpenAIBaseURL,
@@ -687,7 +721,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if *useWorktree {
 		cfg.DBPath = worktreeDBPath(cfg, mgr.Workspace)
 	}
-	diagnostics := serveDiagnostics{cfg: cfg, workspace: mgr.Workspace, mcp: mcpSet}
+	diagnostics := serveDiagnostics{cfg: cfg, workspace: mgr.Workspace, mcp: mcpSet, doctorCache: &doctorCache{}}
 	providerStore, err := config.NewCustomProviderStore()
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -699,11 +733,20 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	terminals := transport.NewTerminalManager()
 	defer terminals.Close()
+	healthProviderName := ""
+	if cfg.Provider == "" {
+		if p, ok := firstEnabledCustomProvider(); ok {
+			healthProviderName = strings.TrimSpace(p.Name)
+			if healthProviderName == "" {
+				healthProviderName = p.ID
+			}
+		}
+	}
 	apiServer := &transport.Server{
 		GitHub:        githubClient,
 		WorktreeMerge: sessionMergeOptions(mgr.Provider, db, *mergeGate),
 		ModelsDev:     catalog,
-		Manager:       mgr, Models: configuredModelOptions(cfg), ProviderSettings: providerStore, Token: cfg.HTTPToken, Stats: diagnostics.stats, Usage: diagnostics.usage, Doctor: diagnostics.doctor, WorkspaceRoots: &workspaceRoots,
+		Manager:       mgr, Models: modelOptionsBuilder(cfg), ProviderSettings: providerStore, ProviderName: healthProviderName, Token: cfg.HTTPToken, Stats: diagnostics.stats, Usage: diagnostics.usage, Doctor: diagnostics.doctor, WorkspaceRoots: &workspaceRoots,
 		MCP:          mcpSet,
 		Preview:      previewProxy,
 		Terminals:    terminals,
@@ -793,9 +836,6 @@ func configuredModelOptions(cfg config.Config) []transport.ModelOption {
 	engine := cfg.Provider
 	if engine == "" {
 		return out
-	}
-	if engine == "mock" {
-		return []transport.ModelOption{{ID: "default", Name: "默认 Mock", Provider: "mock"}}
 	}
 	model := cfg.OpenAIModel
 	if engine == "anthropic" {

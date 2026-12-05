@@ -22,7 +22,7 @@ function isUnconfigured(roles: ModelRoles) {
 }
 
 function modelLabel(model: ModelOption) {
-  return [model.name || model.display_name || model.model || model.id, model.provider_name].filter(Boolean).join(' · ');
+  return model.name || model.display_name || model.model || model.id;
 }
 
 function sameProvider(left: ModelOption, right: ModelOption) {

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +18,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
 
-func testManager(t *testing.T, mock *provider.Mock) (*Manager, *sqlite.DB, string) {
+func testManager(t *testing.T, mock *mockprovider.Mock) (*Manager, *sqlite.DB, string) {
 	t.Helper()
 	root := t.TempDir()
 	db, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "h.db"))
@@ -43,7 +44,7 @@ func toolResp(calls ...domain.ToolCall) domain.ModelResponse {
 
 func TestThreeReadsExecuteInOrderOnce(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(
 			domain.ToolCall{ProviderCallID: "c1", Name: "read_file", Arguments: json.RawMessage(`{"path":"alpha.txt"}`)},
 			domain.ToolCall{ProviderCallID: "c2", Name: "read_file", Arguments: json.RawMessage(`{"path":"beta.txt"}`)},
@@ -88,7 +89,7 @@ func TestThreeReadsExecuteInOrderOnce(t *testing.T) {
 
 func TestMixedControlHasNoSideEffects(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{{
 		Provider: "mock", Complete: true,
 		Items: []domain.ResponseItem{
 			{Ordinal: 0, Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{ProviderCallID: "f", Name: "finish_turn", Arguments: json.RawMessage(`{"final_answer":"no"}`)}},
@@ -111,7 +112,7 @@ func TestMixedControlHasNoSideEffects(t *testing.T) {
 
 func TestFinishTurnAndTextSummaryPaths(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{{
 		Provider: "mock", Complete: true,
 		Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{
 			ProviderCallID: "f1", Name: "finish_turn",
@@ -138,7 +139,7 @@ func TestFinishTurnAndTextSummaryPaths(t *testing.T) {
 
 func TestDangerousCommandWaitsWithoutRunning(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{toolResp(
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(
 		domain.ToolCall{ProviderCallID: "d1", Name: "run_command", Arguments: json.RawMessage(`{"command":"rm -rf ."}`)},
 	)}}
 	m, db, root := testManager(t, mock)
@@ -166,7 +167,7 @@ func TestDangerousCommandWaitsWithoutRunning(t *testing.T) {
 
 func TestToolDefsExposeControlTools(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
 			ProviderCallID: "d1",
 			Name:           domain.ToolDelegateTask,
@@ -298,7 +299,7 @@ func TestToolDefsExposeControlTools(t *testing.T) {
 
 func TestFinishTurnPersistsMemoryDelta(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
 			ProviderCallID: "ft_1",
 			Name:           domain.ToolFinishTurn,
@@ -374,7 +375,7 @@ func TestEnsureToolsRegistersFileToolsetAndEditApproval(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	// Do not call tools.RegisterLocal manually: verify ensureTools registers the toolset.
 	broker := tools.NewBroker(db, db)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(
 			domain.ToolCall{ProviderCallID: "lf1", Name: "list_files", Arguments: json.RawMessage(`{"pattern":"*.txt"}`)},
 			domain.ToolCall{ProviderCallID: "gr1", Name: "grep", Arguments: json.RawMessage(`{"pattern":"OLD_VAL","literal":true}`)},
@@ -454,7 +455,7 @@ func TestInstallGrantsIncludesListDir(t *testing.T) {
 }
 
 func TestProviderSchemasContainOnlyStandardKeys(t *testing.T) {
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m, _, _ := testManager(t, mock)
 	m.Broker.Register(tools.Spec{
 		Name:            "polluted_spec",
@@ -543,7 +544,7 @@ func TestUpdatePlanRejectsEmptyAndOversize(t *testing.T) {
 	ctx := context.Background()
 	oversizePlan := strings.Repeat("p", 32*1024+1)
 	validPlan := "1. Inspect loop.go\n2. Validate update_plan input\n3. Run tests"
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
 			ProviderCallID: "up_empty",
 			Name:           domain.ToolUpdatePlan,

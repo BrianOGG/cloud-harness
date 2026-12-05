@@ -20,6 +20,10 @@ func (m *Manager) compactionModel(ctx context.Context, runID string, leaseVersio
 	if err != nil {
 		return nil, false, err
 	}
+	ctx, err = m.withRunProvider(ctx, runID)
+	if err != nil {
+		return nil, false, err
+	}
 	profiled, err := m.profiledModel(ctx, runID, leaseVersion, config.RoleFast)
 	if err != nil {
 		return nil, false, err

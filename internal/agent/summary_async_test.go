@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,7 +33,7 @@ func waitSummaryJob(t *testing.T, store storage.Store, id string, want string) s
 }
 
 func TestSlowSummarizerDoesNotBlockFinalAnswer(t *testing.T) {
-	m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{textOnly("visible answer")}})
+	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("visible answer")}})
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var releaseOnce sync.Once
@@ -91,7 +92,7 @@ func TestSlowSummarizerDoesNotBlockFinalAnswer(t *testing.T) {
 }
 
 func TestShutdownCancelsAndWaitsForSummaryBeforeStoreCloses(t *testing.T) {
-	m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{textOnly("answer")}})
+	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("answer")}})
 	started := make(chan struct{})
 	returned := make(chan struct{})
 	m.Summarizer = providerFunc(func(ctx context.Context, _ provider.Request) (domain.ModelResponse, error) {
@@ -140,7 +141,7 @@ func TestShutdownCancelsAndWaitsForSummaryBeforeStoreCloses(t *testing.T) {
 }
 
 func TestFailedSummaryRetriesOnNextRun(t *testing.T) {
-	m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{textOnly("first answer"), textOnly("second answer")}})
+	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("first answer"), textOnly("second answer")}})
 	var calls atomic.Int32
 	m.Summarizer = providerFunc(func(context.Context, provider.Request) (domain.ModelResponse, error) {
 		if calls.Add(1) == 1 {
@@ -187,7 +188,7 @@ func TestAutoCompactionUsesOnePersistentJobAtConfiguredThreshold(t *testing.T) {
 			ToolCall: &domain.ToolCall{ProviderCallID: "finish", Name: domain.ToolFinishTurn, Arguments: args},
 		}}}
 	}
-	m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{finish("one"), finish("two"), finish("three")}})
+	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{finish("one"), finish("two"), finish("three")}})
 	m.ModelRouting = &config.ModelRouting{}
 	m.AutoCompactTurns = 2
 	started := make(chan struct{})
@@ -238,7 +239,7 @@ func TestAutoCompactionUsesOnePersistentJobAtConfiguredThreshold(t *testing.T) {
 }
 
 func TestAutoCompactionSkipsMockWithoutSummarizer(t *testing.T) {
-	m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{textOnly("one"), textOnly("two")}})
+	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("one"), textOnly("two")}})
 	m.AutoCompactTurns = 1
 	session, err := m.CreateSession(t.Context())
 	if err != nil {
@@ -256,7 +257,7 @@ func TestAutoCompactionSkipsMockWithoutSummarizer(t *testing.T) {
 }
 
 func TestRunningTurnSummaryRecoversOnNextRun(t *testing.T) {
-	m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{textOnly("first"), textOnly("second")}})
+	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("first"), textOnly("second")}})
 	session, err := m.CreateSession(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +291,7 @@ func TestRunningTurnSummaryRecoversOnNextRun(t *testing.T) {
 }
 
 func TestRunningCompactionRecoversAfterNextRunFinishes(t *testing.T) {
-	m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{textOnly("first"), textOnly("second")}})
+	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("first"), textOnly("second")}})
 	m.ModelRouting = &config.ModelRouting{}
 	m.DisableAutoCompact = true
 	session, err := m.CreateSession(t.Context())
@@ -332,7 +333,7 @@ func TestRunningCompactionRecoversAfterNextRunFinishes(t *testing.T) {
 
 func TestCompactionRedactsSummaryBeforeSavingMemory(t *testing.T) {
 	const secret = "sk-1234567890abcdefghij123456"
-	m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{textOnly("answer")}})
+	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("answer")}})
 	session, err := m.CreateSession(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -340,7 +341,7 @@ func TestCompactionRedactsSummaryBeforeSavingMemory(t *testing.T) {
 	if _, err := m.RunMessage(t.Context(), session.ID, "question"); err != nil {
 		t.Fatal(err)
 	}
-	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{textOnly("compacted " + secret)}}
+	m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("compacted " + secret)}}
 	summary, err := m.CompactSession(t.Context(), session.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -366,7 +367,7 @@ func TestSummaryAndHistoryPersistenceRedactSeededSecrets(t *testing.T) {
 		Ordinal: 0, Kind: domain.ItemToolCall,
 		ToolCall: &domain.ToolCall{ProviderCallID: "finish", Name: domain.ToolFinishTurn, Arguments: args},
 	}}}
-	m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{response}})
+	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{response}})
 	session, err := m.CreateSession(t.Context())
 	if err != nil {
 		t.Fatal(err)

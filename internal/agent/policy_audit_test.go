@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
@@ -169,7 +169,7 @@ func TestPolicyAuditSensitiveInvocations(t *testing.T) {
 	isolatedPolicyConfig(t)
 	const content = "sensitive-file-body-for-audit"
 	const command = "printf sensitive-command-argument-for-audit"
-	m, db, workspace := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, workspace := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "write", Name: "write_file", Arguments: must(t, map[string]string{"path": "audit.txt", "content": content})}),
 		toolResp(domain.ToolCall{ProviderCallID: "command", Name: "run_command", Arguments: must(t, map[string]string{"command": command})}),
 		textOnly("done"),

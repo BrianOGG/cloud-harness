@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
@@ -25,7 +26,7 @@ var cp1SummaryPaths = []cp1SummaryPath{
 
 func cp1SummaryBudgetRun(testT *testing.T, maximum int) (*Manager, storage.Store, storage.Run) {
 	testT.Helper()
-	manager, store, _ := testManager(testT, &provider.Mock{Responses: []domain.ModelResponse{textOnly("answer")}})
+	manager, store, _ := testManager(testT, &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("answer")}})
 	manager.SkipPlanner = true
 	manager.ModelRouting = &config.ModelRouting{}
 	manager.ModelPrices = map[string]config.ModelPrice{}

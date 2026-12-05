@@ -3,13 +3,13 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/browser"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
@@ -41,7 +41,7 @@ func TestChildGateAndExecuteDenyBrowserTools(t *testing.T) {
 	ctx := context.Background()
 	for _, tool := range []string{tools.BrowserNavigateName, tools.BrowserScreenshotName} {
 		t.Run(tool, func(t *testing.T) {
-			m, db, _ := testManager(t, &provider.Mock{})
+			m, db, _ := testManager(t, &mockprovider.Mock{})
 			registerPlanFakeBrowser(t, m)
 			session, err := m.CreateSession(ctx)
 			if err != nil {
@@ -144,7 +144,7 @@ func TestDelegatedChildNestedToolsRejectBrowserTargets(t *testing.T) {
 }
 
 func TestChildNestedToolsRejectBrowserTargets(t *testing.T) {
-	m, _, _ := testManager(t, &provider.Mock{})
+	m, _, _ := testManager(t, &mockprovider.Mock{})
 	registerPlanFakeBrowser(t, m)
 	run := storage.Run{ID: "run_child", ParentRunID: "run_parent", SessionID: "ses_child"}
 	ctx := context.WithValue(context.Background(), runKey, run.ID)

@@ -16,6 +16,7 @@ import (
 )
 
 func TestDesktopHostStartup(t *testing.T) {
+	useTestProvider(t)
 	setDiagnosticEnv(t, "", "")
 	root := t.TempDir()
 	parent, send := io.Pipe()
@@ -24,7 +25,7 @@ func TestDesktopHostStartup(t *testing.T) {
 	var stderr bytes.Buffer
 	done := make(chan int, 1)
 	go func() {
-		code := MainWithIO([]string{"serve", "--desktop", "--workspace", root, "--db", filepath.Join(root, "test.db"), "--provider", "mock"}, parent, stdout, &stderr)
+		code := MainWithIO([]string{"serve", "--desktop", "--workspace", root, "--db", filepath.Join(root, "test.db")}, parent, stdout, &stderr)
 		_ = stdout.Close()
 		done <- code
 	}()

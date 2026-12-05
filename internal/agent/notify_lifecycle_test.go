@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/notify"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -27,7 +27,7 @@ func TestAskUserNotificationAndNoConfigZeroRequests(t *testing.T) {
 	counter := &countingRoundTripper{next: oldTransport}
 	http.DefaultTransport = counter
 	t.Cleanup(func() { http.DefaultTransport = oldTransport })
-	plain := &provider.Mock{Responses: []domain.ModelResponse{{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemText, Text: "done"}}}}}
+	plain := &mockprovider.Mock{Responses: []domain.ModelResponse{{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemText, Text: "done"}}}}}
 	m, _, _ := testManager(t, plain)
 	session, err := m.CreateSession(context.Background())
 	if err != nil {
@@ -51,7 +51,7 @@ func TestAskUserNotificationAndNoConfigZeroRequests(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
-	ask := &provider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "ask-1", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"Deploy to staging?"}`)})}}
+	ask := &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "ask-1", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"Deploy to staging?"}`)})}}
 	askManager, _, _ := testManager(t, ask)
 	n, err := notify.New(notify.Config{Channels: []notify.ChannelConfig{{Type: "webhook", URL: server.URL}}})
 	if err != nil {
@@ -92,7 +92,7 @@ func TestFailureAndCancellationShareFailureNotifications(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	failedManager, _, _ := testManager(t, &provider.Mock{Err: errors.New("provider broke")})
+	failedManager, _, _ := testManager(t, &mockprovider.Mock{Err: errors.New("provider broke")})
 	failedManager.Notifier = n
 	session, err := failedManager.CreateSession(context.Background())
 	if err != nil {
@@ -107,7 +107,7 @@ func TestFailureAndCancellationShareFailureNotifications(t *testing.T) {
 		t.Fatalf("failure notification=%+v", failedEvent)
 	}
 
-	waitingManager, _, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "ask-cancel", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"Continue?"}`)})}})
+	waitingManager, _, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "ask-cancel", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"Continue?"}`)})}})
 	waitingManager.Notifier = n
 	session, err = waitingManager.CreateSession(context.Background())
 	if err != nil {
@@ -145,7 +145,7 @@ func TestNotificationFailureAndTimeoutDoNotChangeRun(t *testing.T) {
 	t.Run("server failure is recorded without secret leakage", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
 		defer server.Close()
-		mock := &provider.Mock{Responses: []domain.ModelResponse{{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemText, Text: "finished"}}}}}
+		mock := &mockprovider.Mock{Responses: []domain.ModelResponse{{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemText, Text: "finished"}}}}}
 		m, db, _ := testManager(t, mock)
 		n, err := notify.New(notify.Config{Channels: []notify.ChannelConfig{{Type: "webhook", URL: server.URL, Credential: "hook-super-secret"}}})
 		if err != nil {
@@ -176,7 +176,7 @@ func TestNotificationFailureAndTimeoutDoNotChangeRun(t *testing.T) {
 			time.Sleep(700 * time.Millisecond)
 		}))
 		defer server.Close()
-		mock := &provider.Mock{Responses: []domain.ModelResponse{{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemText, Text: "finished"}}}}}
+		mock := &mockprovider.Mock{Responses: []domain.ModelResponse{{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemText, Text: "finished"}}}}}
 		m, db, _ := testManager(t, mock)
 		m.DisableSnapshots = true
 		n, err := notify.New(notify.Config{Channels: []notify.ChannelConfig{{Type: "webhook", URL: server.URL, TimeoutMS: 40}}})

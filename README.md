@@ -2,7 +2,7 @@
 
 Cloud Harness is a standalone Go agent runtime. One run manager, one tool broker, and one permission check sit in front of one SQLite record of what happened.
 
-This tree runs the tool loop, resumes a waiting run, retrieves history, polls, runs a pre-authorized Starlark worker, and delegates child runs. The default model is a mock and needs no API key.
+This tree runs the tool loop, resumes a waiting run, retrieves history, polls, runs a pre-authorized Starlark worker, and delegates child runs. No provider is configured by default. Open `/ui` → **设置 → 模型服务** to add a real API.
 
 Set `agent` in a `delegate_task` call to select `explorer`, `reviewer`, or a definition from `.agents/agents/*.md`. The definition can narrow the child's tools, cap its budget, and set its model and system instructions. A child that needs approval, user input, budget, or reconciliation keeps its run id and checkpoint; resume it through the existing run endpoints and the parent resumes automatically with the child result. Independent auto-authorized delegates in one response can run concurrently up to `max_child_concurrency` (default 4), with atomic parent/child budgets; mixed or approval-gated batches stay serial. [Child agent reference](docs/cli.md#select-an-agent-with-delegate_task)
 
@@ -17,9 +17,9 @@ Set `agent` in a `delegate_task` call to select `explorer`, `reviewer`, or a def
 ```bash
 go build -o cloud-harness ./cmd/cloud-harness
 
-./cloud-harness run --message "检索历史"
-./cloud-harness run --worktree --message "Review this Git project in isolation"
-./cloud-harness chat --worktree --message "Inspect this Git project"
+./cloud-harness run --provider openai --message "检索历史"
+./cloud-harness run --worktree --provider openai --message "Review this Git project in isolation"
+./cloud-harness chat --worktree --provider openai --message "Inspect this Git project"
 ./cloud-harness serve --worktree
 ./cloud-harness worktrees list --json
 ./cloud-harness worktrees diff RUN_ID

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,7 @@ import (
 )
 
 type followUpProvider struct {
-	mock             provider.Mock
+	mock             mockprovider.Mock
 	once             sync.Once
 	entered, release chan struct{}
 }
@@ -37,7 +38,7 @@ func (p *followUpProvider) Complete(ctx context.Context, req provider.Request) (
 
 func TestFollowUpSteeringSupersedesUndispatchedCallAndRespectsBudget(t *testing.T) {
 	ctx := t.Context()
-	p := &followUpProvider{entered: make(chan struct{}), release: make(chan struct{}), mock: provider.Mock{Responses: []domain.ModelResponse{
+	p := &followUpProvider{entered: make(chan struct{}), release: make(chan struct{}), mock: mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "old", Name: "write_file", Arguments: json.RawMessage(`{"path":"stale","content":"stale"}`)}),
 	}}}
 	m, session := backgroundManager(t, p)

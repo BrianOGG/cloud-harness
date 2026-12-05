@@ -18,6 +18,7 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/config"
+	"github.com/BrianOGG/cloud-harness/internal/modelconfig"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/rules"
 	"github.com/BrianOGG/cloud-harness/internal/snapshot"
@@ -51,7 +52,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dbPath := fs.String("db", "", "sqlite database path")
 	workspace := fs.String("workspace", "", "workspace directory")
-	providerFlag := fs.String("provider", "", "mock, openai, openai-responses, or anthropic")
+	providerFlag := fs.String("provider", "", "openai, openai-responses, or anthropic")
 	jsonOutput := fs.Bool("json", false, "write JSON checks")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -64,7 +65,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	common := &commonFlags{db: *dbPath, provider: *providerFlag}
 	cfg, configErr := load(common)
 	if configErr != nil {
-		cfg = config.Config{DBPath: config.DefaultDB, Provider: "mock", OpenAIBaseURL: config.DefaultOpenAI, OpenAIModel: config.DefaultModel}
+		cfg = config.Config{DBPath: config.DefaultDB, OpenAIBaseURL: config.DefaultOpenAI, OpenAIModel: config.DefaultModel}
 		if *dbPath != "" {
 			cfg.DBPath = *dbPath
 		} else if envPath := os.Getenv("CLOUD_HARNESS_DB"); envPath != "" {
@@ -111,8 +112,8 @@ func collectDoctorChecksMCP(ctx context.Context, cfg config.Config, ws string, c
 	items := make([]doctorItem, 0, 10)
 	if configErr != nil {
 		items = append(items, doctorItem{Name: "config", Status: "fail", Detail: configErrorDetail(configErr)})
-	} else if cfg.Provider != "mock" && cfg.Provider != "openai" && cfg.Provider != "openai-responses" && cfg.Provider != "anthropic" {
-		items = append(items, doctorItem{Name: "config", Status: "fail", Detail: "field provider: must be mock, openai, openai-responses, or anthropic"})
+	} else if cfg.Provider != "" && cfg.Provider != "openai" && cfg.Provider != "openai-responses" && cfg.Provider != "anthropic" {
+		items = append(items, doctorItem{Name: "config", Status: "fail", Detail: "field provider: must be openai, openai-responses, or anthropic"})
 		configOK = false
 	} else if err := config.ValidateModelPrices(cfg.ModelPrices); err != nil {
 		items = append(items, doctorItem{Name: "config", Status: "fail", Detail: configErrorDetail(err)})
@@ -393,10 +394,38 @@ func inspectShadowRepository(workspace string) []doctorItem {
 	return []doctorItem{{Name: "shadow_repository", Status: "ok", Detail: "HEAD is readable"}}
 }
 
+func firstEnabledCustomProvider() (config.CustomProviderInfo, bool) {
+	store, err := config.NewCustomProviderStore()
+	if err != nil {
+		return config.CustomProviderInfo{}, false
+	}
+	providers, err := store.List()
+	if err != nil {
+		return config.CustomProviderInfo{}, false
+	}
+	for _, p := range providers {
+		if strings.TrimSpace(p.ID) == "" || len(p.Models) == 0 || !modelconfig.ValidProtocol(p.Protocol) {
+			continue
+		}
+		if _, err := modelconfig.NormalizeBaseURL(p.BaseURL); err != nil {
+			continue
+		}
+		return p, true
+	}
+	return config.CustomProviderInfo{}, false
+}
+
 func checkProvider(ctx context.Context, cfg config.Config) doctorItem {
 	switch cfg.Provider {
-	case "mock":
-		return doctorItem{Name: "provider", Status: "ok", Detail: "mock provider is available"}
+	case "":
+		if p, ok := firstEnabledCustomProvider(); ok {
+			name := strings.TrimSpace(p.Name)
+			if name == "" {
+				name = p.ID
+			}
+			return doctorItem{Name: "provider", Status: "ok", Detail: fmt.Sprintf("custom provider %s is configured with model %s", name, p.Models[0])}
+		}
+		return doctorItem{Name: "provider", Status: "warn", Detail: "no provider configured; add a real API in Settings > Model Services"}
 	case "openai", "openai-responses":
 		if strings.TrimSpace(cfg.OpenAIAPIKey) == "" {
 			return doctorItem{Name: "provider", Status: "warn", Detail: "OPENAI_API_KEY is not set; OpenAI connectivity probe skipped"}
@@ -512,8 +541,8 @@ func cmdStats(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, scrubDoctor(configErrorDetail(err)))
 		return 1
 	}
-	if cfg.Provider != "mock" && cfg.Provider != "openai" && cfg.Provider != "openai-responses" && cfg.Provider != "anthropic" {
-		_, _ = fmt.Fprintln(stderr, "field provider: must be mock, openai, openai-responses, or anthropic")
+	if cfg.Provider != "" && cfg.Provider != "openai" && cfg.Provider != "openai-responses" && cfg.Provider != "anthropic" {
+		_, _ = fmt.Fprintln(stderr, "field provider: must be openai, openai-responses, or anthropic")
 		return 1
 	}
 	since := time.Now().UTC().AddDate(0, 0, -*days)

@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,7 +14,6 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 )
@@ -48,7 +48,7 @@ func workspaceSessionHandler(t *testing.T, perRun bool) (*Server, http.Handler, 
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	initWorkspaceGit(t, f.workspace)
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, Workspace: f.workspace, Worktree: perRun, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, Workspace: f.workspace, Worktree: perRun, OwnerID: "api"}
 	s := &Server{Manager: m, WorkspaceRoots: f.roots}
 	return s, s.Handler(), f.workspace, db
 }
@@ -179,7 +179,7 @@ func TestCreateSessionNilRootsAcceptsOnlyDefault(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	root := t.TempDir()
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, Workspace: root, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, Workspace: root, OwnerID: "api"}
 	h := (&Server{Manager: m}).Handler()
 	status, _ := postSession(t, h, "", "")
 	if status != http.StatusCreated {

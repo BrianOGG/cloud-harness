@@ -594,7 +594,7 @@ func TestDoctorProbesMCPServers(t *testing.T) {
 func TestDoctorCLIFailsWhenMCPServerCannotStart(t *testing.T) {
 	root := t.TempDir()
 	configPath := filepath.Join(root, "config.json")
-	if err := os.WriteFile(configPath, []byte(`{"provider":"mock","servers":[{"name":"gone","command":"`+filepath.Join(root, "no-such-binary")+`"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte(`{"provider":"","servers":[{"name":"gone","command":"`+filepath.Join(root, "no-such-binary")+`"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	setDiagnosticEnv(t, configPath, "")
@@ -616,7 +616,7 @@ func TestDoctorCLIFailsWhenMCPServerCannotStart(t *testing.T) {
 func TestServeDoctorReportsLiveMCPState(t *testing.T) {
 	root := t.TempDir()
 	state := filepath.Join(root, "state")
-	cfg := config.Config{Provider: "mock", ListenAddr: "127.0.0.1:0", DBPath: filepath.Join(root, "h.db"), Servers: []config.MCPServerConfig{mcpTestServerConfig("files", "ok", state, false)}}
+	cfg := config.Config{Provider: "", ListenAddr: "127.0.0.1:0", DBPath: filepath.Join(root, "h.db"), Servers: []config.MCPServerConfig{mcpTestServerConfig("files", "ok", state, false)}}
 	mgr, db, err := openManager(context.Background(), cfg, root)
 	if err != nil {
 		t.Fatal(err)

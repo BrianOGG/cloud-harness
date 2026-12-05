@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
@@ -10,8 +11,8 @@ import (
 )
 
 func TestProfiledModelUsesSavedCustomProvider(t *testing.T) {
-	m, _, _ := testManager(t, &provider.Mock{})
-	custom := &provider.Mock{}
+	m, _, _ := testManager(t, &mockprovider.Mock{})
+	custom := &mockprovider.Mock{}
 	m.ProviderResolver = func(id string) (provider.Provider, error) {
 		if id != "saved" {
 			t.Fatalf("provider id = %q", id)
@@ -36,7 +37,7 @@ func TestProfiledModelUsesSavedCustomProvider(t *testing.T) {
 }
 
 func TestProfiledModelRejectsMissingCustomProviderResolver(t *testing.T) {
-	m, _, _ := testManager(t, &provider.Mock{})
+	m, _, _ := testManager(t, &mockprovider.Mock{})
 	routing := config.ModelRouting{
 		ModelProfiles: map[string]config.ModelProfile{"web-fast": {Model: "fast-model", ProviderID: "missing"}},
 		ModelRoles:    config.ModelRoles{Fast: "web-fast"},

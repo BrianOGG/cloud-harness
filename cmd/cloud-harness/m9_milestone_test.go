@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	workspacesnapshot "github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
@@ -35,7 +35,7 @@ func TestM9MilestoneRewindAndRetain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		m9ToolResponse("write-first", "first.txt", "run one bytes\x00\n"),
 		m9TextResponse("first run done"),
 		m9ToolResponse("write-second-a", "first.txt", "run two first write\x00\r\n"),

@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 )
 
 func TestRunContextIncludesBoundedRepoMapAfterRules(t *testing.T) {
@@ -32,7 +32,7 @@ func TestRunContextIncludesBoundedRepoMapAfterRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{{
 		Provider: "mock", Complete: true,
 		Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemText, Text: "done"}},
 	}}}
@@ -74,6 +74,7 @@ func TestRunContextIncludesBoundedRepoMapAfterRules(t *testing.T) {
 }
 
 func TestRunNoRepoMapFlag(t *testing.T) {
+	useTestProvider(t)
 	setDiagnosticEnv(t, "", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	workspace := t.TempDir()
@@ -81,7 +82,7 @@ func TestRunNoRepoMapFlag(t *testing.T) {
 	var out, stderr bytes.Buffer
 	code := Main([]string{
 		"run", "--no-repomap", "--message", "hello", "--workspace", workspace,
-		"--db", filepath.Join(t.TempDir(), "disabled.db"), "--provider", "mock",
+		"--db", filepath.Join(t.TempDir(), "disabled.db"),
 	}, &out, &stderr)
 	if code != 0 || !strings.Contains(out.String(), "COMPLETED") {
 		t.Fatalf("run --no-repomap exited %d: stdout=%s stderr=%s", code, out.String(), stderr.String())
@@ -98,7 +99,7 @@ func TestEmptyProjectDoesNotAddRepoMapThroughRunManager(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	manager.Provider = mock
 	manager.SkipPlanner = true
 	manager.DisableSnapshots = true

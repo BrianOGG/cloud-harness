@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +16,6 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	workspacesnapshot "github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
@@ -92,7 +92,7 @@ func assertSnapshotLabels(t *testing.T, records []storage.WorkspaceSnapshot, run
 }
 
 func TestWorkspaceSnapshotsWriteAndRestore(t *testing.T) {
-	m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(snapshotWrite("write", "note.txt", "after")), textOnly("done"),
 	}})
 	allowSnapshotWrite(m, root)
@@ -159,7 +159,7 @@ func assertNoWorkspaceSnapshots(t *testing.T, m *Manager, db *sqlite.DB, root, r
 }
 
 func TestWorkspaceSnapshotsReadonlyDoesNotOpen(t *testing.T) {
-	m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(
 			domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: json.RawMessage(`{"path":"note.txt"}`)},
 			domain.ToolCall{ProviderCallID: "grep", Name: "grep", Arguments: json.RawMessage(`{"pattern":"hello"}`)},
@@ -186,7 +186,7 @@ func TestWorkspaceSnapshotsReadonlyDoesNotOpen(t *testing.T) {
 }
 
 func TestWorkspaceSnapshotsUnavailableOnceAcrossApprovalResume(t *testing.T) {
-	m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(snapshotWrite("a", "a.txt", "a")),
 		toolResp(snapshotWrite("b", "b.txt", "b")), textOnly("done"),
 	}})
@@ -223,7 +223,7 @@ func TestWorkspaceSnapshotsUnavailableOnceAcrossApprovalResume(t *testing.T) {
 }
 
 func TestWorkspaceSnapshotsDisabled(t *testing.T) {
-	m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(snapshotWrite("write", "out.txt", "written")), textOnly("done"),
 	}})
 	m.DisableSnapshots = true
@@ -240,7 +240,7 @@ func TestWorkspaceSnapshotsDisabled(t *testing.T) {
 }
 
 func TestWorkspaceSnapshotsApprovalSegmentsReusePre(t *testing.T) {
-	m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(snapshotWrite("a", "a.txt", "a"), snapshotWrite("b", "b.txt", "b"), snapshotWrite("c", "c.txt", "c")),
 		textOnly("done"),
 	}})
@@ -283,7 +283,7 @@ func TestWorkspaceSnapshotsApprovalSegmentsReusePre(t *testing.T) {
 func TestWorkspaceSnapshotsResumeNewManagerAndDeny(t *testing.T) {
 	for _, decision := range []string{"approve", "deny"} {
 		t.Run(decision, func(t *testing.T) {
-			m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+			m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(snapshotWrite("write", "out.txt", "written")), textOnly("done"),
 			}})
 			run := runSnapshotMessage(t, m)
@@ -327,7 +327,7 @@ func TestWorkspaceSnapshotsPostOnlyForActualDispatch(t *testing.T) {
 				second.ProviderCallID = "cached"
 				responses = []domain.ModelResponse{toolResp(call), toolResp(second), textOnly("done")}
 			}
-			m, db, root := testManager(t, &provider.Mock{Responses: responses})
+			m, db, root := testManager(t, &mockprovider.Mock{Responses: responses})
 			allowSnapshotWrite(m, root)
 			if mode == "failed" {
 				// Writing a directory passes authorization but fails in Execute.
@@ -358,7 +358,7 @@ func TestWorkspaceSnapshotsPostOnlyForActualDispatch(t *testing.T) {
 }
 
 func TestWorkspaceSnapshotsShadowErrorDoesNotFailRun(t *testing.T) {
-	m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(snapshotWrite("a", "a.txt", "a")), toolResp(snapshotWrite("b", "b.txt", "b")), textOnly("done"),
 	}})
 	allowSnapshotWrite(m, root)
@@ -405,7 +405,7 @@ func (s *snapshotTestStore) CreateWorkspaceSnapshot(ctx context.Context, rec sto
 }
 
 func TestWorkspaceSnapshotsSequenceUnavailableStaysNull(t *testing.T) {
-	m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(snapshotWrite("write", "out.txt", "written")), textOnly("done"),
 	}})
 	allowSnapshotWrite(m, root)
@@ -424,7 +424,7 @@ func TestWorkspaceSnapshotsSequenceUnavailableStaysNull(t *testing.T) {
 }
 
 func TestWorkspaceSnapshotsTransientFailureRetriesNextCapture(t *testing.T) {
-	m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(snapshotWrite("write", "out.txt", "written")), textOnly("done"),
 	}})
 	allowSnapshotWrite(m, root)
@@ -442,7 +442,7 @@ func TestWorkspaceSnapshotsTransientFailureRetriesNextCapture(t *testing.T) {
 }
 
 func TestWorkspaceSnapshotsUseBrokerSideEffectFacts(t *testing.T) {
-	m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "test", Name: "go_test", Arguments: json.RawMessage(`{}`)}), textOnly("done"),
 	}})
 	// A readonly annotation alone cannot suppress a non-none side effect class.
@@ -462,7 +462,7 @@ func TestWorkspaceSnapshotsUseBrokerSideEffectFacts(t *testing.T) {
 }
 
 func TestWorkspaceSnapshotsScriptWrites(t *testing.T) {
-	m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "script", Name: domain.ToolExecuteProgram, Arguments: json.RawMessage(`{"script":"def main():\n  return broker.invoke(\"write_file\", {\"path\": \"script.txt\", \"content\": \"written\"})\n","allow":["write_file"],"confirm_side_effects":["write_file"]}`)}),
 		textOnly("done"),
 	}})
@@ -481,7 +481,7 @@ func TestWorkspaceSnapshotsScriptWrites(t *testing.T) {
 func TestWorkspaceSnapshotsConcurrentRuns(t *testing.T) {
 	for _, sharedManager := range []bool{false, true} {
 		t.Run(fmt.Sprintf("shared-manager-%t", sharedManager), func(t *testing.T) {
-			m, db, root := testManager(t, &provider.Mock{})
+			m, db, root := testManager(t, &mockprovider.Mock{})
 			const rounds = 3
 			var calls atomic.Int64
 			m.Broker.Register(tools.Spec{
@@ -503,13 +503,13 @@ func TestWorkspaceSnapshotsConcurrentRuns(t *testing.T) {
 			}
 			// With a shared manager either run may consume the next response;
 			// both only answer after all scripted write batches were consumed.
-			m.Provider = &provider.Mock{Responses: responses}
+			m.Provider = &mockprovider.Mock{Responses: responses}
 			other := m
 			if !sharedManager {
-				m.Provider = &provider.Mock{Responses: append(append([]domain.ModelResponse{}, responses[:rounds]...), textOnly("done"))}
+				m.Provider = &mockprovider.Mock{Responses: append(append([]domain.ModelResponse{}, responses[:rounds]...), textOnly("done"))}
 				other = &Manager{
 					Store: db, Broker: m.Broker, Workspace: root, OwnerID: "other",
-					Provider: &provider.Mock{Responses: append(append([]domain.ModelResponse{}, responses[rounds:]...), textOnly("done"))},
+					Provider: &mockprovider.Mock{Responses: append(append([]domain.ModelResponse{}, responses[rounds:]...), textOnly("done"))},
 				}
 				allowSnapshotWrite(other, root)
 			}
@@ -558,7 +558,7 @@ func TestWorkspaceSnapshotsConcurrentRuns(t *testing.T) {
 }
 
 func TestWorkspaceSnapshotsPostAfterCancellation(t *testing.T) {
-	m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "write", Name: "write_file", Arguments: json.RawMessage(`{"path":"out.txt","content":"written"}`)}),
 	}})
 	started := make(chan struct{})
@@ -609,7 +609,7 @@ func TestWorkspaceSnapshotsPostAfterCancellation(t *testing.T) {
 }
 
 func TestRunCommandApprovalWaitsThenSnapshotsActualExecution(t *testing.T) {
-	m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "cmd", Name: "run_command", Arguments: json.RawMessage(`{"command":"echo snapshot-command"}`)}),
 		textOnly("done"),
 	}})

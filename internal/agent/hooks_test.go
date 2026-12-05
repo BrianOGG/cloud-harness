@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/hooks"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
@@ -51,7 +51,7 @@ func hookEvents(t *testing.T, store storage.Store, runID string) []hooks.Event {
 	return out
 }
 
-func modelSawTool(mock *provider.Mock, text string) bool {
+func modelSawTool(mock *mockprovider.Mock, text string) bool {
 	for _, req := range mock.Requests {
 		for _, msg := range req.Messages {
 			if msg.Role == "tool" && strings.Contains(msg.Content, text) {
@@ -64,7 +64,7 @@ func modelSawTool(mock *provider.Mock, text string) bool {
 
 func TestHooksFiveLifecyclePointsInRuntimeOrder(t *testing.T) {
 	isolatedPolicyConfig(t)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: json.RawMessage(`{"path":"notes.txt"}`)}), textOnly("done"),
 	}}
 	m, db, workspace := testManager(t, mock)
@@ -127,7 +127,7 @@ func TestPreToolHookBlocksWarnsAndTimesOut(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolatedPolicyConfig(t)
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "write", Name: "write_file", Arguments: json.RawMessage(`{"path":"out.txt","content":"written"}`)}), textOnly("handled"),
 			}}
 			m, db, workspace := testManager(t, mock)
@@ -162,7 +162,7 @@ func TestLifecycleHookCanBlock(t *testing.T) {
 	for _, point := range []hooks.Point{hooks.SessionStart, hooks.UserPromptSubmit, hooks.PostToolUse, hooks.Stop} {
 		t.Run(string(point), func(t *testing.T) {
 			isolatedPolicyConfig(t)
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: json.RawMessage(`{"path":"notes.txt"}`)}), textOnly("done"),
 			}}
 			m, db, workspace := testManager(t, mock)
@@ -193,7 +193,7 @@ func TestLifecycleHookCanBlock(t *testing.T) {
 
 func TestPolicyDenyDoesNotRunPreHook(t *testing.T) {
 	isolatedPolicyConfig(t)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: json.RawMessage(`{"path":".env"}`)}), textOnly("denied"),
 	}}
 	m, db, workspace := testManager(t, mock)
@@ -210,7 +210,7 @@ func TestPolicyDenyDoesNotRunPreHook(t *testing.T) {
 
 func TestHooksSnapshotAndApprovalResume(t *testing.T) {
 	global := isolatedPolicyConfig(t)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "write", Name: "write_file", Arguments: json.RawMessage(`{"path":"out.txt","content":"written"}`)}), textOnly("handled"),
 	}}
 	m, db, workspace := testManager(t, mock)
@@ -245,7 +245,7 @@ func TestHooksSnapshotAndApprovalResume(t *testing.T) {
 
 func TestUserReplyHookRejectsBeforeResuming(t *testing.T) {
 	isolatedPolicyConfig(t)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "ask", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"answer?"}`)}), textOnly("done"),
 	}}
 	m, db, workspace := testManager(t, mock)
@@ -276,7 +276,7 @@ func TestUserReplyHookRejectsBeforeResuming(t *testing.T) {
 
 func TestInvalidHooksFailRunBeforeModel(t *testing.T) {
 	isolatedPolicyConfig(t)
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m, _, workspace := testManager(t, mock)
 	file := filepath.Join(workspace, ".cloud-harness", "hooks.json")
 	putAgentPolicy(t, file, `{"hooks":{"PreToolUse":[{"type":"command"}]}}`)
@@ -298,7 +298,7 @@ func TestDefaultGoSelfCheckAppearsInToolResultAndCanBeDisabled(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolatedPolicyConfig(t)
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "write", Name: "write_file", Arguments: must(t, map[string]string{"path": "pkg/demo.go", "content": tc.content})}), textOnly("repair next"),
 			}}
 			m, db, workspace := testManager(t, mock)
@@ -345,7 +345,7 @@ func TestGoSelfCheckDetectsCommandAndFailedToolChanges(t *testing.T) {
 			if failed {
 				name, args = "failing_writer", json.RawMessage(`{}`)
 			}
-			mock := &provider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "change", Name: name, Arguments: args}), textOnly("handled")}}
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "change", Name: name, Arguments: args}), textOnly("handled")}}
 			m, _, workspace := testManager(t, mock)
 			m.DisableSnapshots = true
 			putAgentPolicy(t, filepath.Join(workspace, "go.mod"), "module demo\n\ngo 1.20\n")
@@ -370,7 +370,7 @@ func TestGoSelfCheckDetectsCommandAndFailedToolChanges(t *testing.T) {
 
 func TestHooksDoNotBypassBudget(t *testing.T) {
 	isolatedPolicyConfig(t)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "write", Name: "write_file", Arguments: json.RawMessage(`{"path":"out.txt","content":"blocked"}`)}), textOnly("handled"),
 	}}
 	m, db, workspace := testManager(t, mock)
@@ -399,7 +399,7 @@ func TestNestedProgramAndPollCannotBypassHooksOrPolicy(t *testing.T) {
 		for _, policyDeny := range []bool{false, true} {
 			t.Run(tc.name+map[bool]string{false: "/hook deny", true: "/policy deny"}[policyDeny], func(t *testing.T) {
 				isolatedPolicyConfig(t)
-				mock := &provider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "outer", Name: tc.tool, Arguments: json.RawMessage(tc.args)}), textOnly("handled")}}
+				mock := &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "outer", Name: tc.tool, Arguments: json.RawMessage(tc.args)}), textOnly("handled")}}
 				m, db, workspace := testManager(t, mock)
 				m.DisableSnapshots = true
 				putAgentPolicy(t, filepath.Join(workspace, "notes.txt"), "nested-private-bytes")
@@ -427,7 +427,7 @@ func TestNestedProgramAndPollCannotBypassHooksOrPolicy(t *testing.T) {
 
 func TestPostHookRunsForEveryPollAttempt(t *testing.T) {
 	isolatedPolicyConfig(t)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "poll", Name: domain.ToolPoll, Arguments: json.RawMessage(`{"target_tool":"read_file","target_args":{"path":"notes.txt"},"until":{},"max_attempts":2}`)}), textOnly("done"),
 	}}
 	m, db, workspace := testManager(t, mock)
@@ -446,7 +446,7 @@ func TestPostHookRunsForEveryPollAttempt(t *testing.T) {
 
 func TestStopHookOnWaitingCancellationUsesFrozenConfig(t *testing.T) {
 	isolatedPolicyConfig(t)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "ask", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"continue?"}`)}),
 	}}
 	m, db, workspace := testManager(t, mock)
@@ -472,7 +472,7 @@ func TestStopHookOnWaitingCancellationUsesFrozenConfig(t *testing.T) {
 
 func TestMissingHooksConfigPreservesExistingToolResult(t *testing.T) {
 	isolatedPolicyConfig(t)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: json.RawMessage(`{"path":"notes.txt"}`)}), textOnly("done"),
 	}}
 	m, db, workspace := testManager(t, mock)

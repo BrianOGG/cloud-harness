@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -87,7 +88,7 @@ func TestComposerContextAndApprovedPlan(t *testing.T) {
 	post(base+"/images", duplicate, 409)
 	post(base+"/images", rest, 200)
 	post(otherBase+"/runs", use, 400)
-	mock := m.Provider.(*provider.Mock)
+	mock := m.Provider.(*mockprovider.Mock)
 	mock.Responses = []domain.ModelResponse{{Complete: true, Items: []domain.ResponseItem{{Kind: domain.ItemText, Text: "已核对，先补测试"}}}}
 	plan := readComposerResponse[view](t, post(base+"/runs?wait=1", map[string]any{"plan": true, "files": []string{"note file.txt"}, "image_ids": []string{id}, "skill": "review", "message": "检查"}, 201))
 	if !plan.PlanMode || plan.Status != domain.RunCompleted || plan.Budget.UsedToolCalls != 1 {

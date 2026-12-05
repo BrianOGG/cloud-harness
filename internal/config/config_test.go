@@ -44,6 +44,20 @@ func TestLoadKeyFromEnvOnly(t *testing.T) {
 	}
 }
 
+func TestLoadLeavesProviderUnconfiguredByDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path, func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Provider != "" {
+		t.Fatalf("default provider = %q, want empty", cfg.Provider)
+	}
+}
+
 func TestConfigFileCannotCarryAPIKey(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "harness.json")

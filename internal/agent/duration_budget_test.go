@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"sync"
@@ -16,7 +17,7 @@ import (
 )
 
 type durationTestProvider struct {
-	*provider.Mock
+	*mockprovider.Mock
 	after func(call int)
 }
 
@@ -49,7 +50,7 @@ func TestRunDurationDefaultUnlimitedAndModelBoundary(t *testing.T) {
 		{name: "finite blocks next model", maxSeconds: 10, advance: 11 * time.Second, wantStatus: domain.RunWaiting, wantCalls: 1, wantUsed: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "tick-1", Name: "tick", Arguments: json.RawMessage(`{}`)}),
 				textOnly("done"),
 			}}
@@ -103,7 +104,7 @@ func TestRunDurationBlocksToolAndChildBeforeDispatch(t *testing.T) {
 		{name: "child", tool: domain.ToolDelegateTask, args: json.RawMessage(`{"goal":"must not start"}`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "blocked-1", Name: tc.tool, Arguments: tc.args}),
 				textOnly("should not be requested"),
 			}}
@@ -145,7 +146,7 @@ func TestRunDurationBlocksToolAndChildBeforeDispatch(t *testing.T) {
 }
 
 func TestRunDurationExtensionOnlyResumesWithoutResettingUsage(t *testing.T) {
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "write-1", Name: "write_file", Arguments: json.RawMessage(`{"path":"out.txt","content":"later"}`)}),
 		textOnly("resumed"),
 	}}
@@ -213,7 +214,7 @@ func (s *cancelOnDurationCheckpointStore) CommitCheckpointAndTransition(ctx cont
 }
 
 func TestRunDurationWaitRacesCancelWithoutOverwritingTerminalState(t *testing.T) {
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "write-race", Name: "write_file", Arguments: json.RawMessage(`{"path":"out.txt","content":"no"}`)}),
 		textOnly("unused"),
 	}}

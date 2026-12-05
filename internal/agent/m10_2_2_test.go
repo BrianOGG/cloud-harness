@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"maps"
 	"os"
 	"path/filepath"
@@ -330,10 +331,10 @@ func TestDelegateEmptyAgentUsesExistingBehavior(t *testing.T) {
 	}
 }
 
-func mockAgentDelegate(args string, childReplies ...domain.ModelResponse) *provider.Mock {
+func mockAgentDelegate(args string, childReplies ...domain.ModelResponse) *mockprovider.Mock {
 	delegate := toolResp(domain.ToolCall{ProviderCallID: "delegate", Name: domain.ToolDelegateTask, Arguments: json.RawMessage(args)})
 	responses := append([]domain.ModelResponse{delegate}, childReplies...)
-	return &provider.Mock{Responses: append(responses, textOnly("parent done"))}
+	return &mockprovider.Mock{Responses: append(responses, textOnly("parent done"))}
 }
 
 func writeDelegateDefinition(t *testing.T, workspace, name, fields, system string) {

@@ -210,6 +210,36 @@ func (s *Server) browserFrames(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	flushSSE(w)
+	writeFrame := func(frame browser.Frame) error {
+		payload, err := json.Marshal(map[string]any{
+			"data": base64.StdEncoding.EncodeToString(frame.Data), "media_type": frame.MediaType,
+			"viewport_width": frame.ViewportWidth, "viewport_height": frame.ViewportHeight,
+			"image_width": frame.ImageWidth, "image_height": frame.ImageHeight,
+			"at": frame.At.UTC().Format(time.RFC3339Nano),
+		})
+		if err != nil {
+			return err
+		}
+		// Browser pixels are live-only. There is deliberately no SSE id and
+		// no store write; a fresh screenshot seeds reconnecting clients.
+		if _, err := io.WriteString(w, "event: browser.frame\ndata: "+string(payload)+"\n\n"); err != nil {
+			return err
+		}
+		flushSSE(w)
+		return nil
+	}
+	if shot, err := s.Manager.Browser.Screenshot(r.Context(), sessionID, false); err == nil && shot.OK && len(shot.Data) > 0 {
+		mediaType := shot.MediaType
+		if mediaType == "" {
+			mediaType = "image/jpeg"
+		}
+		_ = writeFrame(browser.Frame{
+			Data: shot.Data, MediaType: mediaType,
+			ViewportWidth: shot.Width, ViewportHeight: shot.Height,
+			ImageWidth: shot.Width, ImageHeight: shot.Height,
+			At: time.Now().UTC(),
+		})
+	}
 	heartbeat := time.NewTicker(s.heartbeatInterval())
 	defer heartbeat.Stop()
 	for {
@@ -225,21 +255,7 @@ func (s *Server) browserFrames(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			payload, err := json.Marshal(map[string]any{
-				"data": base64.StdEncoding.EncodeToString(frame.Data), "media_type": frame.MediaType,
-				"viewport_width": frame.ViewportWidth, "viewport_height": frame.ViewportHeight,
-				"image_width": frame.ImageWidth, "image_height": frame.ImageHeight,
-				"at": frame.At.UTC().Format(time.RFC3339Nano),
-			})
-			if err != nil {
-				continue
-			}
-			// Browser pixels are live-only. There is deliberately no SSE id and
-			// no store write; reconnecting clients wait for the next frame.
-			if _, err := io.WriteString(w, "event: browser.frame\ndata: "+string(payload)+"\n\n"); err != nil {
-				return
-			}
-			flushSSE(w)
+			_ = writeFrame(frame)
 		}
 	}
 }

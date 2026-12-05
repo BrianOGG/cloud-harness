@@ -2,6 +2,7 @@ package transport
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -16,6 +17,22 @@ func decodeGoal(t *testing.T, rec *httptest.ResponseRecorder) storage.Goal {
 		t.Fatalf("decode goal %s: %v", rec.Body.String(), err)
 	}
 	return goal
+}
+
+func TestGoalHTTPGetWithoutGoalReturnsNull(t *testing.T) {
+	m, _ := newServer(t)
+	h := (&Server{Manager: m, Token: approvalTestToken}).Handler()
+	session, err := m.CreateSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := modelConfigRequest(t, h, "GET", "/v1/sessions/"+session.ID+"/goal", nil, http.StatusOK, "")
+	if got := strings.TrimSpace(rec.Body.String()); got != "null" {
+		t.Fatalf("empty goal response = %q, want null", got)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("empty goal content type = %q, want application/json", got)
+	}
 }
 
 func TestGoalHTTPCreateDefaultsValidationConflictAndSession(t *testing.T) {
@@ -72,7 +89,6 @@ func TestGoalHTTPGetPatchAndTerminalConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "/v1/sessions/" + session.ID + "/goal"
-	modelConfigRequest(t, h, "GET", path, nil, 404, "")
 	modelConfigRequest(t, h, "GET", "/v1/sessions/missing/goal", nil, 404, "")
 
 	rec := modelConfigRequest(t, h, "POST", path, map[string]any{"objective": "initial"}, 201, "")

@@ -2,6 +2,7 @@ package transport
 
 import (
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"strings"
 	"testing"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -18,7 +18,7 @@ func TestProjectMemoryIsolationEditsAndSources(t *testing.T) {
 	m, h := newServer(t)
 	m.Workspace = t.TempDir()
 	m.SkipPlanner, m.DisableRepoMap, m.DisableSnapshots = true, true, true
-	other := &agent.Manager{Workspace: t.TempDir(), Store: m.Store, Provider: &provider.Mock{}, SkipPlanner: true, DisableRepoMap: true, DisableSnapshots: true}
+	other := &agent.Manager{Workspace: t.TempDir(), Store: m.Store, Provider: &mockprovider.Mock{}, SkipPlanner: true, DisableRepoMap: true, DisableSnapshots: true}
 	hOther := (&Server{Manager: other}).Handler()
 	const collection = "/v1/project-memories"
 	sourceRun := func(manager *agent.Manager, text string) storage.Run {
@@ -72,7 +72,7 @@ func TestProjectMemoryIsolationEditsAndSources(t *testing.T) {
 			message += ": recall " + want
 		}
 		sourceRun(manager, message)
-		requests := manager.Provider.(*provider.Mock).Requests
+		requests := manager.Provider.(*mockprovider.Mock).Requests
 		msgs := requests[len(requests)-1].Messages
 		found := false
 		for _, msg := range msgs {
@@ -124,7 +124,7 @@ func TestGlobalAndScopedMemoryCenterAPI(t *testing.T) {
 	m, h := newServer(t)
 	m.Workspace = t.TempDir()
 	m.SkipPlanner, m.DisableRepoMap, m.DisableSnapshots = true, true, true
-	other := &agent.Manager{Workspace: t.TempDir(), Store: m.Store, Provider: &provider.Mock{}, SkipPlanner: true, DisableRepoMap: true, DisableSnapshots: true}
+	other := &agent.Manager{Workspace: t.TempDir(), Store: m.Store, Provider: &mockprovider.Mock{}, SkipPlanner: true, DisableRepoMap: true, DisableSnapshots: true}
 	hOther := (&Server{Manager: other}).Handler()
 	const collection = "/v1/project-memories"
 
@@ -200,7 +200,7 @@ func TestGlobalAndScopedMemoryCenterAPI(t *testing.T) {
 	if _, err := other.RunMessage(ctx, sesOther.ID, "check habits"); err != nil {
 		t.Fatal(err)
 	}
-	reqs := other.Provider.(*provider.Mock).Requests
+	reqs := other.Provider.(*mockprovider.Mock).Requests
 	var joined strings.Builder
 	for _, msg := range reqs[len(reqs)-1].Messages {
 		joined.WriteString(msg.Content)

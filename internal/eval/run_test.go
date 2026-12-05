@@ -24,7 +24,7 @@ func TestApprovalSkipAndCrashRecovery(t *testing.T) {
 		root := t.TempDir()
 		result, err := Run(ctx, Options{
 			Task:      task,
-			Config:    config.Config{DBPath: filepath.Join(root, "eval.db"), Provider: "mock"},
+			Config:    config.Config{DBPath: filepath.Join(root, "eval.db"), Provider: ""},
 			Workspace: root,
 		})
 		if err != nil {
@@ -45,7 +45,7 @@ func TestRetrievalPlannerAndCacheEvals(t *testing.T) {
 		root := t.TempDir()
 		result, err := Run(ctx, Options{
 			Task:      task,
-			Config:    config.Config{DBPath: filepath.Join(root, "eval.db"), Provider: "mock"},
+			Config:    config.Config{DBPath: filepath.Join(root, "eval.db"), Provider: ""},
 			Workspace: root,
 		})
 		if err != nil {
@@ -136,7 +136,7 @@ func TestEvalFiveNewScenariosScripted(t *testing.T) {
 		root := t.TempDir()
 		result, err := Run(ctx, Options{
 			Task:      task,
-			Config:    config.Config{DBPath: filepath.Join(root, "eval.db"), Provider: "mock"},
+			Config:    config.Config{DBPath: filepath.Join(root, "eval.db"), Provider: ""},
 			Workspace: root,
 		})
 		if err != nil {
@@ -205,7 +205,7 @@ func TestEvalFiveNewScenariosScripted(t *testing.T) {
 
 	t.Run("full-suite", func(t *testing.T) {
 		ws := t.TempDir()
-		report, err := Suite(ctx, config.Config{DBPath: filepath.Join(ws, "suite.db"), Provider: "mock"}, ws)
+		report, err := Suite(ctx, config.Config{DBPath: filepath.Join(ws, "suite.db"), Provider: ""}, ws)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -339,7 +339,7 @@ func TestEvalOpenAIProviderNeverScripted(t *testing.T) {
 func TestSuiteComparisonCallTotals(t *testing.T) {
 	ctx := context.Background()
 	ws := t.TempDir()
-	report, err := suite(ctx, config.Config{DBPath: filepath.Join(ws, "suite.db"), Provider: "mock"}, ws, []string{"planner-compare", "cache-baseline"})
+	report, err := suite(ctx, config.Config{DBPath: filepath.Join(ws, "suite.db"), Provider: ""}, ws, []string{"planner-compare", "cache-baseline"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestEvalSuiteRerunnable(t *testing.T) {
 	ws := t.TempDir()
 	suiteCfg := config.Config{
 		DBPath:   filepath.Join(ws, "suite.db"),
-		Provider: "mock",
+		Provider: "",
 	}
 	for i := 1; i <= 2; i++ {
 		report, err := Suite(ctx, suiteCfg, ws)
@@ -376,7 +376,7 @@ func TestEvalSuiteRerunnable(t *testing.T) {
 	runDir := t.TempDir()
 	runCfg := config.Config{
 		DBPath:   filepath.Join(runDir, "eval.db"),
-		Provider: "mock",
+		Provider: "",
 	}
 	var prevSession string
 	for i := 1; i <= 3; i++ {
@@ -582,7 +582,7 @@ func TestEvalScriptedGrantsUnchanged(t *testing.T) {
 	scriptedRoot := t.TempDir()
 	scriptedRes, err := Run(ctx, Options{
 		Task:      "file-safe-edit",
-		Config:    config.Config{DBPath: filepath.Join(scriptedRoot, "eval.db"), Provider: "mock"},
+		Config:    config.Config{DBPath: filepath.Join(scriptedRoot, "eval.db"), Provider: ""},
 		Workspace: scriptedRoot,
 	})
 	if err != nil || !scriptedRes.Pass {
@@ -593,7 +593,7 @@ func TestEvalScriptedGrantsUnchanged(t *testing.T) {
 func TestEvalSuiteOutAndCompare(t *testing.T) {
 	ctx := context.Background()
 	ws := t.TempDir()
-	report, err := Suite(ctx, config.Config{DBPath: filepath.Join(ws, "suite.db"), Provider: "mock"}, ws)
+	report, err := Suite(ctx, config.Config{DBPath: filepath.Join(ws, "suite.db"), Provider: ""}, ws)
 	if err != nil {
 		t.Fatalf("Suite returned error: %v", err)
 	}

@@ -124,7 +124,7 @@ func TestServeHTTPBindBaseline(t *testing.T) {
 			}
 			addr := net.JoinHostPort(tc.host, port)
 			token := ""
-			args := []string{"-test.run=^TestServeHTTPBindBaseline$", "--", "serve", "--addr", addr, "--provider", "mock", "--workspace", root, "--db", filepath.Join(root, "h.db")}
+			args := []string{"-test.run=^TestServeHTTPBindBaseline$", "--", "serve", "--addr", addr, "--workspace", root, "--db", filepath.Join(root, "h.db")}
 			if tc.tokenSource != "" {
 				token = "serve-baseline-token-0123456789"
 				switch tc.tokenSource {

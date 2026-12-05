@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	workspacesnapshot "github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
@@ -18,7 +18,7 @@ import (
 )
 
 func TestSnapshotReviewExcludesEditsAcrossApprovalWaits(t *testing.T) {
-	m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(snapshotWrite("a", "a.txt", "run-a"), snapshotWrite("b", "b.txt", "run-b")),
 		textOnly("done"),
 	}})
@@ -78,7 +78,7 @@ func (s *missingDispatchPost) CreateWorkspaceSnapshot(ctx context.Context, rec s
 }
 
 func TestSnapshotReviewRetryAfterPartialWrite(t *testing.T) {
-	m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(snapshotWrite("first", "target", "done"), snapshotWrite("retry", "target", "done")), textOnly("done"),
 	}})
 	m.Store = &missingDispatchPost{DB: db}

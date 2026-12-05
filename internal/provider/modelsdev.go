@@ -17,19 +17,23 @@ import (
 
 const modelsDevURL = "https://models.dev/api.json"
 const modelsDevTTL = 24 * time.Hour
+const modelsDevTimeout = 60 * time.Second
+const modelsDevRetryBackoff = time.Minute
 const maxModelsDevBytes = 32 << 20
 const modelsDevCacheVersion = 2
 
+type modelsDevReasoningOption struct {
+	Type   string   `json:"type"`
+	Values []string `json:"values"`
+}
+
 type modelsDevModel struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	Reasoning        bool   `json:"reasoning"`
-	ReasoningOptions []struct {
-		Type   string   `json:"type"`
-		Values []string `json:"values"`
-	} `json:"reasoning_options"`
-	Modalities struct{ Input, Output []string } `json:"modalities"`
-	Limit      struct {
+	ID               string                           `json:"id"`
+	Name             string                           `json:"name"`
+	Reasoning        bool                             `json:"reasoning"`
+	ReasoningOptions []modelsDevReasoningOption       `json:"reasoning_options"`
+	Modalities       struct{ Input, Output []string } `json:"modalities"`
+	Limit            struct {
 		Context int `json:"context"`
 		Input   int `json:"input"`
 		Output  int `json:"output"`
@@ -56,19 +60,23 @@ type modelsDevEntry struct {
 // endpoint from provider configuration. The base URL is used locally for matching.
 // A nil catalog still applies offline classification heuristics.
 type ModelsDev struct {
-	mu         sync.Mutex
-	directory  string
-	client     *http.Client
-	now        func() time.Time
-	loaded     bool
-	cache      modelsDevCache
-	index      map[string][]modelsDevEntry
-	retryAfter time.Time
+	mu          sync.Mutex
+	directory   string
+	client      *http.Client
+	now         func() time.Time
+	loaded      bool
+	cache       modelsDevCache
+	index       map[string][]modelsDevEntry
+	retryAfter  time.Time
+	refreshing  bool
+	refreshDone chan struct{}
+	// Fixtures opt into synchronous refreshes; production callers stay non-blocking.
+	refreshSync bool
 }
 
 func NewModelsDev(directory string) *ModelsDev {
 	return &ModelsDev{directory: directory, client: &http.Client{
-		Timeout:       5 * time.Second,
+		Timeout:       modelsDevTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}, now: time.Now}
 }
@@ -129,22 +137,48 @@ func (c *ModelsDev) reindex() {
 	}
 }
 
-// Refresh is best effort. Failed refreshes retain stale data, and a short retry
-// backoff avoids making every settings/list request wait on an unavailable site.
+// Refresh starts a best-effort background refresh and returns immediately. The
+// request is detached from the settings request context so a slow ~6.7 MB catalog
+// can finish after the UI responds. Failed refreshes retain stale data, and a
+// short retry backoff plus single-flight state avoids duplicate requests.
 func (c *ModelsDev) Refresh(ctx context.Context) {
 	if c == nil {
 		return
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	c.mu.Lock()
 	c.load()
 	now := c.now()
-	if c.cache.Providers != nil && c.cache.SchemaVersion >= modelsDevCacheVersion && now.Sub(c.cache.FetchedAt) < modelsDevTTL || now.Before(c.retryAfter) {
+	fresh := c.cache.Providers != nil && c.cache.SchemaVersion >= modelsDevCacheVersion && now.Sub(c.cache.FetchedAt) < modelsDevTTL
+	if c.refreshing || fresh || now.Before(c.retryAfter) {
 		c.mu.Unlock()
 		return
 	}
-	c.retryAfter = now.Add(time.Minute)
+	c.retryAfter = now.Add(modelsDevRetryBackoff)
+	c.refreshing = true
+	done := make(chan struct{})
+	c.refreshDone = done
+	wait := c.refreshSync
 	c.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+
+	if wait {
+		c.refresh(ctx, done)
+		return
+	}
+	go c.refresh(context.WithoutCancel(ctx), done)
+}
+
+func (c *ModelsDev) refresh(ctx context.Context, done chan struct{}) {
+	defer func() {
+		c.mu.Lock()
+		c.refreshing = false
+		close(done)
+		c.mu.Unlock()
+	}()
+
+	ctx, cancel := context.WithTimeout(ctx, modelsDevTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsDevURL, nil)
 	if err != nil {
@@ -168,10 +202,18 @@ func (c *ModelsDev) Refresh(ctx context.Context) {
 	if json.Unmarshal(raw, &doc) != nil || !validModelsDevDocument(doc) {
 		return
 	}
+
+	next := modelsDevCache{SchemaVersion: modelsDevCacheVersion, Providers: doc}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.cache = modelsDevCache{SchemaVersion: modelsDevCacheVersion, FetchedAt: now, Providers: doc}
+	next.FetchedAt = c.now()
+	c.cache = next
 	c.reindex()
+	c.mu.Unlock()
+	// Persist outside the lock so settings reads never wait on disk I/O.
+	c.persist(next)
+}
+
+func (c *ModelsDev) persist(cache modelsDevCache) {
 	if c.directory == "" {
 		return
 	}
@@ -184,7 +226,7 @@ func (c *ModelsDev) Refresh(ctx context.Context) {
 		return
 	}
 	defer func() { _ = os.Remove(f.Name()) }()
-	err = json.NewEncoder(f).Encode(c.cache)
+	err = json.NewEncoder(f).Encode(cache)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -224,9 +266,10 @@ func apiMatch(base, api string) int {
 	return 0
 }
 func (c *ModelsDev) match(base, id string) (modelsDevModel, bool) {
-	entries := c.index[modelID(id)]
+	key := modelID(id)
+	entries := c.index[key]
 	if len(entries) == 0 {
-		return modelsDevModel{}, false
+		return builtinModelsDevModel(key)
 	}
 	best, score := entries[0], -1
 	for _, e := range entries {
@@ -235,6 +278,31 @@ func (c *ModelsDev) match(base, id string) (modelsDevModel, bool) {
 		}
 	}
 	return best.model, true
+}
+
+// builtinModelsDevModel is a minimal cold-cache snapshot for the StepFun
+// models used by the app. Cached or freshly fetched catalog data always wins.
+func builtinModelsDevModel(id string) (modelsDevModel, bool) {
+	var name string
+	var values []string
+	switch id {
+	case "step-5":
+		name, values = "Step 5", []string{"low", "medium", "high", "xhigh", "max"}
+	case "step-5-preview":
+		name, values = "Step 5 Preview", []string{"low", "medium", "high"}
+	default:
+		return modelsDevModel{}, false
+	}
+	model := modelsDevModel{
+		ID:               id,
+		Name:             name,
+		Reasoning:        true,
+		ReasoningOptions: []modelsDevReasoningOption{{Type: "effort", Values: values}},
+		ToolCall:         true,
+	}
+	model.Modalities.Input = []string{"text", "image", "video"}
+	model.Modalities.Output = []string{"text"}
+	return model, true
 }
 
 func has(items []string, value string) bool {
@@ -278,8 +346,9 @@ func pickModelsDevReasoning(found modelsDevModel) (string, []string) {
 	return fallbackType, nil
 }
 
-// Enrich reads the current/stale cache without network I/O. Call Refresh at the
-// settings boundary, never during inference. Supplied IDs are always preserved.
+// Enrich reads the current/stale cache and minimal built-in fallback without
+// network I/O. Call Refresh at the settings boundary, never during inference.
+// Supplied IDs are always preserved.
 // Upstream provider-declared specs win over models.dev fallback, and explicit
 // manual overrides are never overwritten.
 func (c *ModelsDev) Enrich(base, protocol string, models []modelconfig.Model) []modelconfig.Model {

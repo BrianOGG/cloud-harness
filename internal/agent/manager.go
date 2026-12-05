@@ -324,6 +324,9 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 		selectedProvider = resolved
 		ctx = context.WithValue(ctx, runProviderKey{}, selectedProvider)
 	}
+	if selectedProvider == nil {
+		return storage.Run{}, domain.E(domain.CodeProviderConfig, "no model provider is configured; configure a real API in Settings > Model Services or pass --provider explicitly")
+	}
 	ctx = context.WithValue(ctx, runModelKey{}, opts.Model)
 	ctx = context.WithValue(ctx, runFallbackModelKey{}, opts.FallbackModel)
 	if len(images) > 0 {

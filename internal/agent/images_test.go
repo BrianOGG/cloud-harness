@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/base64"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,7 @@ import (
 
 func TestImagesSurviveToolCallsCompactionAndCheckpointResume(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: []byte(`{"path":"large.txt"}`)}),
 		toolResp(domain.ToolCall{ProviderCallID: "ask", Name: "ask_user", Arguments: []byte(`{"question":"Which part?"}`)}),
 	}}
@@ -47,7 +48,7 @@ func TestImagesSurviveToolCallsCompactionAndCheckpointResume(t *testing.T) {
 	}
 	// A fresh provider must receive reloaded bytes, otherwise Mock's own input
 	// validation rejects the reference-only image loaded from the checkpoint.
-	restarted := &provider.Mock{}
+	restarted := &mockprovider.Mock{}
 	m.Provider = restarted
 	run, err = m.Resume(ctx, run.ID, ResumeInput{Answer: "top left"})
 	if err != nil || run.Status != domain.RunCompleted {
@@ -61,7 +62,7 @@ func TestImagesSurviveToolCallsCompactionAndCheckpointResume(t *testing.T) {
 
 func TestChangedImageReferenceFailsResumeBeforeModelRequest(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "ask", Name: "ask_user", Arguments: []byte(`{"question":"Which part?"}`)}),
 	}}
 	m, _, root := testManager(t, mock)
@@ -112,7 +113,7 @@ func assertAgentImage(t *testing.T, request provider.Request, want provider.Imag
 
 func TestUploadedImageRestoredFromRunAfterUserWait(t *testing.T) {
 	ctx := t.Context()
-	p := &provider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "ask", Name: "ask_user", Arguments: []byte(`{"question":"哪一处？"}`)})}}
+	p := &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "ask", Name: "ask_user", Arguments: []byte(`{"question":"哪一处？"}`)})}}
 	m, db, root := testManager(t, p)
 	image, err := imageinput.Upload(writeAgentImage(t, root)[0].Data)
 	if err != nil {
@@ -129,7 +130,7 @@ func TestUploadedImageRestoredFromRunAfterUserWait(t *testing.T) {
 	if err != nil || run.WaitReason != domain.WaitUser {
 		t.Fatalf("run=%+v, err=%v", run, err)
 	}
-	restarted := &provider.Mock{}
+	restarted := &mockprovider.Mock{}
 	manager := &Manager{Store: db, Provider: restarted, Broker: m.Broker, Workspace: root, OwnerID: m.OwnerID, SkipPlanner: true}
 	run, err = manager.Resume(ctx, run.ID, ResumeInput{Answer: "左上角"})
 	if err != nil || run.Status != domain.RunCompleted || len(restarted.Requests) != 1 {

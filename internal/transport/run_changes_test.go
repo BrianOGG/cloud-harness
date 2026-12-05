@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
@@ -603,7 +603,7 @@ func TestRunChangesFromToolDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.Grants = []domain.Grant{{Tool: "write_file", Op: "call", ResourceScope: m.Workspace, State: "active", Subject: "test"}}
-	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{
+	m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{
 		{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{ProviderCallID: "first-write", Name: "write_file", Arguments: json.RawMessage(`{"path":"earlier.txt","content":"earlier"}`)}}}},
 		{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Kind: domain.ItemText, Text: "done"}}},
 		{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{ProviderCallID: "write", Name: "write_file", Arguments: json.RawMessage(`{"path":"edit.txt","content":"captured"}`)}}}},

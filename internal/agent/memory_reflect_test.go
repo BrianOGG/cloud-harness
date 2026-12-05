@@ -3,12 +3,12 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
@@ -25,7 +25,7 @@ func TestSaveMemoryToolCrossProjectAndSecretFilter(t *testing.T) {
 	wsA := t.TempDir()
 	wsB := t.TempDir()
 
-	mockA := &provider.Mock{
+	mockA := &mockprovider.Mock{
 		Responses: []domain.ModelResponse{
 			toolResp(
 				domain.ToolCall{
@@ -68,7 +68,7 @@ func TestSaveMemoryToolCrossProjectAndSecretFilter(t *testing.T) {
 	}
 
 	// Start a brand-new session in Project B (completely different workspace/project!).
-	mockB := &provider.Mock{
+	mockB := &mockprovider.Mock{
 		Responses: []domain.ModelResponse{textOnly("Project B ready.")},
 	}
 	mgrB := &Manager{
@@ -103,7 +103,7 @@ func TestSaveMemoryToolCrossProjectAndSecretFilter(t *testing.T) {
 
 func TestAsyncMemoryReflectionAddUpdateDeleteAndSecretBlock(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{
+	mock := &mockprovider.Mock{
 		Responses: []domain.ModelResponse{
 			textOnly("好的，以后我都用 pnpm，并且避免提交代码。"),
 			textOnly("明白，改为使用 bun 并删除旧限制。"),
@@ -126,7 +126,7 @@ func TestAsyncMemoryReflectionAddUpdateDeleteAndSecretBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reflector := &provider.Mock{
+	reflector := &mockprovider.Mock{
 		Responses: []domain.ModelResponse{
 			// Turn 1 reflection: ADD global constraint + blocked secret ADD
 			textOnly(`{"operations":[
@@ -180,7 +180,7 @@ func TestAsyncMemoryReflectionAddUpdateDeleteAndSecretBlock(t *testing.T) {
 
 func TestRetrieveHistoryCrossSessionProjectAndAllScope(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{
+	mock := &mockprovider.Mock{
 		Responses: []domain.ModelResponse{
 			textOnly("noted architecture marker ARCH_TOKEN_9876"),
 			toolResp(domain.ToolCall{

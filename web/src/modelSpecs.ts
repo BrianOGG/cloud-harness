@@ -90,3 +90,8 @@ export function hasAnySpec(item: CatalogModel): boolean {
     item.thinking === 'unsupported',
   );
 }
+
+export function isOtherModel(item: Pick<CatalogModel, 'id' | 'display_name' | 'category'>): boolean {
+  if (item.category) return item.category === 'other';
+  return /tts|asr|realtime|real-time|whisper|embedding|embed-|image|video|router|rerank|transcrib|speech/i.test(item.id + ' ' + (item.display_name || ''));
+}

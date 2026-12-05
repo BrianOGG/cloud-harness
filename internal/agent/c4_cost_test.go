@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"testing"
 	"testing/synctest"
@@ -69,7 +70,7 @@ func TestC4UsageCostKnownDistinguishesUnknownAndZero(t *testing.T) {
 }
 
 func TestC4FailedCallUsageIsPersistedWithoutPartialContent(t *testing.T) {
-	manager, db, _ := testManager(t, &provider.Mock{})
+	manager, db, _ := testManager(t, &mockprovider.Mock{})
 	manager.SkipPlanner = true
 	manager.Model = "call-model"
 	manager.ModelPrices = map[string]config.ModelPrice{"call-model": {Input: 2, Output: 4}}

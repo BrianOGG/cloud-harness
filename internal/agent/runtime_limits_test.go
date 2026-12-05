@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/runtime"
 )
 
@@ -119,7 +119,7 @@ func TestNestedBudgetCarriesChildConcurrency(t *testing.T) {
 
 func TestManagerRepeatWarningUsesRuntimeThreshold(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "r1", Name: "read_file", Arguments: json.RawMessage(`{"path":"alpha.txt"}`)}),
 		toolResp(domain.ToolCall{ProviderCallID: "r2", Name: "read_file", Arguments: json.RawMessage(`{"path":"alpha.txt"}`)}),
 		{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemText, Text: "done"}}},
@@ -156,7 +156,7 @@ func TestManagerRepeatWarningUsesRuntimeThreshold(t *testing.T) {
 
 func TestManagerNoProgressUsesRuntimeThreshold(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "r1", Name: "read_file", Arguments: json.RawMessage(`{"path":"alpha.txt"}`)}),
 		toolResp(domain.ToolCall{ProviderCallID: "r2", Name: "read_file", Arguments: json.RawMessage(`{"path":"alpha.txt"}`)}),
 		toolResp(domain.ToolCall{ProviderCallID: "r3", Name: "read_file", Arguments: json.RawMessage(`{"path":"alpha.txt"}`)}),

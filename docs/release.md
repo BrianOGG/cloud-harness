@@ -44,6 +44,6 @@ docker run --rm -p 19421:19421 \
   cloud-harness
 ```
 
-The image defaults to `mock` provider, listens on `0.0.0.0:19421`, stores SQLite in `/data/harness.db`, and serves the embedded Web UI. Override command arguments after the image name when needed, for example `docker run cloud-harness version`.
+The image starts without a configured provider and an empty model list, listens on `0.0.0.0:19421`, stores SQLite in `/data/harness.db`, and serves the embedded Web UI. Set `CLOUD_HARNESS_PROVIDER` and the matching API key environment variables, or configure a compatible API in the Web UI. Override command arguments after the image name when needed, for example `docker run cloud-harness version`.
 
 The same `release` workflow builds and pushes `ghcr.io/brianogg/cloud-harness` for `linux/amd64` and `linux/arm64` on `v*` tags, with semver, major.minor, sha, and latest tags.

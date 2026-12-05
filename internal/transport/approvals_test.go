@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -14,7 +15,6 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/notify"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
@@ -63,7 +63,7 @@ func TestApprovalsQueueContextAndOrder(t *testing.T) {
 			ToolCall: &domain.ToolCall{ProviderCallID: id, Name: name, Arguments: args},
 		}}}
 	}
-	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{
+	m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResponse("old-command", "run_command", "command", "rm -rf -- first-request"),
 		toolResponse("question", domain.ToolAskUser, "question", question),
 		{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemText, Text: "done"}}},

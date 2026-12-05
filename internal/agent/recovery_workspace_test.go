@@ -2,13 +2,13 @@ package agent
 
 import (
 	"context"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	workspacesnapshot "github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
@@ -26,8 +26,8 @@ func (db *recoveryLeaseRecorder) AcquireLease(ctx context.Context, id, owner str
 }
 
 func TestRecoverExpiredOnlyUsesOwnedWorkspaces(t *testing.T) {
-	local, db, _ := isolationManager(t, &provider.Mock{})
-	other, _, _ := isolationManager(t, &provider.Mock{})
+	local, db, _ := isolationManager(t, &mockprovider.Mock{})
+	other, _, _ := isolationManager(t, &mockprovider.Mock{})
 	recorder := &recoveryLeaseRecorder{DB: db}
 	local.Store, other.Store = recorder, recorder
 	ctx := t.Context()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -91,7 +92,7 @@ func isolationRead(t *testing.T, root, name string) string {
 }
 
 func TestWorktreeApprovalResumeAndSnapshotsStayIsolated(t *testing.T) {
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(snapshotWrite("write", "note.txt", "after\n")), textOnly("done"),
 	}}
 	m, db, root := isolationManager(t, mock)
@@ -152,7 +153,7 @@ func TestWorktreeApprovalResumeAndSnapshotsStayIsolated(t *testing.T) {
 }
 
 func TestWorktreeDelegateAndCommandShareParentExecutionRoot(t *testing.T) {
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "delegate", Name: domain.ToolDelegateTask, Arguments: json.RawMessage(`{"goal":"read note.txt","agent":"explorer"}`)}),
 		toolResp(domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: json.RawMessage(`{"path":"note.txt"}`)}),
 		textOnly("before"),
@@ -200,14 +201,14 @@ func TestWorktreeDelegateAndCommandShareParentExecutionRoot(t *testing.T) {
 
 func TestWorktreeSummaryOnFailureAndWaitingCancellation(t *testing.T) {
 	t.Run("provider failure", func(t *testing.T) {
-		m, db, _ := isolationManager(t, &provider.Mock{Err: errors.New("fixture provider failure")})
+		m, db, _ := isolationManager(t, &mockprovider.Mock{Err: errors.New("fixture provider failure")})
 		run := runSnapshotMessage(t, m)
 		if run.Status != domain.RunFailed || len(isolationSummaries(t, db, run.ID)) != 1 {
 			t.Fatalf("failure did not emit summary: %+v", run)
 		}
 	})
 	t.Run("cancel waiting", func(t *testing.T) {
-		m, db, _ := isolationManager(t, &provider.Mock{Responses: []domain.ModelResponse{toolResp(snapshotWrite("write", "note.txt", "never"))}})
+		m, db, _ := isolationManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(snapshotWrite("write", "note.txt", "never"))}})
 		run := runSnapshotMessage(t, m)
 		if run.Status != domain.RunWaiting {
 			t.Fatalf("expected wait: %+v", run)
@@ -226,7 +227,7 @@ func TestWorktreeSummaryOnFailureAndWaitingCancellation(t *testing.T) {
 }
 
 func TestWorktreeCancellationSummaryIncludesLastToolWrite(t *testing.T) {
-	m, db, root := isolationManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, root := isolationManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "block", Name: "block_write", Arguments: json.RawMessage(`{}`)}),
 	}})
 	started := make(chan string, 1)

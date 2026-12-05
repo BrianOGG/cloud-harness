@@ -20,8 +20,8 @@ type Benchmark struct {
 func benchmark(cfg config.Config) *Benchmark {
 	b := &Benchmark{Version: benchmarkVersion, Mode: "live", Provider: cfg.Provider}
 	switch cfg.Provider {
-	case "", "mock":
-		b.Mode, b.Provider = "scripted", "mock"
+	case "":
+		b.Mode, b.Provider = "scripted", "test"
 	case "openai", "openai-responses":
 		b.Model = cfg.OpenAIModel
 	case "anthropic":

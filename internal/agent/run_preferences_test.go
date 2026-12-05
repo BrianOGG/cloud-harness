@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
@@ -12,11 +14,12 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
+	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 )
 
 func TestRunSelectionAndModeSurviveResume(t *testing.T) {
 	isolatedPolicyConfig(t)
-	m, db, root := testManager(t, &provider.Mock{})
+	m, db, root := testManager(t, &mockprovider.Mock{})
 	m.SkipPlanner = true
 	m.DisableSnapshots = true
 	m.ModelRouting = &config.ModelRouting{}
@@ -77,6 +80,41 @@ func TestRunSelectionAndModeSurviveResume(t *testing.T) {
 	}
 }
 
+func TestCompactionUsesRunCheckpointCustomProvider(t *testing.T) {
+	ctx := t.Context()
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "h.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	wrong := &mockprovider.Mock{}
+	selected := &mockprovider.Mock{Responses: []domain.ModelResponse{
+		textOnly("done"),
+		{Complete: true, Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemText, Text: `{"turn_summary":"summary","memory_delta":[]}`}}},
+	}}
+	m := &Manager{Store: db, Provider: wrong, ProviderResolver: func(id string) (provider.Provider, error) {
+		if id != "saved" {
+			t.Fatalf("provider id = %q", id)
+		}
+		return selected, nil
+	}, Workspace: t.TempDir(), DisableSnapshots: true, ModelRouting: &config.ModelRouting{}}
+	session, err := m.CreateSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := m.RunMessageWithOptions(ctx, session.ID, "work", RunOptions{ModelID: "custom:saved/selected", Model: "selected", ProviderID: "saved", ApprovalMode: "safe"})
+	if err != nil || run.Status != domain.RunCompleted {
+		t.Fatalf("run = %+v, err = %v", run, err)
+	}
+	summary, err := m.CompactSessionWithJob(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(summary, "summary") || len(selected.Requests) < 2 || len(wrong.Requests) != 0 {
+		t.Fatalf("summary = %q, selected requests = %d, wrong requests = %d", summary, len(selected.Requests), len(wrong.Requests))
+	}
+}
+
 func TestApprovalModeIntegrationWriteAndCommandBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		mode, tool, args string
@@ -98,7 +136,7 @@ func TestApprovalModeIntegrationWriteAndCommandBoundaries(t *testing.T) {
 	} {
 		t.Run(tc.mode+"/"+tc.tool, func(t *testing.T) {
 			isolatedPolicyConfig(t)
-			m, db, root := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "tool", Name: tc.tool, Arguments: json.RawMessage(tc.args)}), textOnly("done")}})
+			m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "tool", Name: tc.tool, Arguments: json.RawMessage(tc.args)}), textOnly("done")}})
 			m.SkipPlanner = true
 			m.DisableSnapshots = true
 			if err := os.WriteFile(filepath.Join(root, "out.txt"), []byte("before"), 0o600); err != nil {
@@ -152,7 +190,7 @@ func TestFullAutoModeIsFrozenAcrossResume(t *testing.T) {
 	for _, mode := range []string{"ask", "full-auto"} {
 		t.Run(mode, func(t *testing.T) {
 			isolatedPolicyConfig(t)
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "question", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"continue?"}`)}),
 				toolResp(domain.ToolCall{ProviderCallID: "command", Name: "run_command", Arguments: json.RawMessage(`{"command":"echo snapshot-mode"}`)}),
 				textOnly("done"),
@@ -193,7 +231,7 @@ func TestFullAutoModeIsFrozenAcrossResume(t *testing.T) {
 
 func TestRunSelectionFailsClosedWithoutResolver(t *testing.T) {
 	isolatedPolicyConfig(t)
-	m, _, _ := testManager(t, &provider.Mock{})
+	m, _, _ := testManager(t, &mockprovider.Mock{})
 	session, err := m.CreateSession(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -208,7 +246,7 @@ func TestRunSelectionFailsClosedWithoutResolver(t *testing.T) {
 
 func TestSelectedProfileRestoresItsFrozenFallback(t *testing.T) {
 	isolatedPolicyConfig(t)
-	m, _, _ := testManager(t, &provider.Mock{})
+	m, _, _ := testManager(t, &mockprovider.Mock{})
 	m.SkipPlanner = true
 	m.DisableSnapshots = true
 	m.ModelRouting = &config.ModelRouting{}
@@ -250,7 +288,7 @@ func TestSelectedProfileRestoresItsFrozenFallback(t *testing.T) {
 
 func TestRunSelectionSuppliesDefaultPlanningAndCompactionModel(t *testing.T) {
 	isolatedPolicyConfig(t)
-	m, _, _ := testManager(t, &provider.Mock{})
+	m, _, _ := testManager(t, &mockprovider.Mock{})
 	m.ForcePlanner = true
 	m.DisableSnapshots = true
 	m.ModelRouting = &config.ModelRouting{}

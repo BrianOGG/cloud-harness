@@ -17,7 +17,7 @@ func (summarizerFixtureProvider) Complete(context.Context, provider.Request) (do
 	return domain.ModelResponse{}, nil
 }
 
-func TestConfiguredSummarizerRoutingAndMockFallback(t *testing.T) {
+func TestConfiguredSummarizerRoutingAndEmptyFallback(t *testing.T) {
 	primary := summarizerFixtureProvider("primary")
 	custom := summarizerFixtureProvider("custom")
 	routing := config.ModelRouting{
@@ -40,9 +40,9 @@ func TestConfiguredSummarizerRoutingAndMockFallback(t *testing.T) {
 	if err != nil || got != primary {
 		t.Fatalf("fallback summarizer = %v, error = %v", got, err)
 	}
-	got, err = configuredSummarizer(&provider.Mock{}, nil, routing)
+	got, err = configuredSummarizer(nil, nil, routing)
 	if err != nil || got != nil {
-		t.Fatalf("mock summarizer = %v, error = %v", got, err)
+		t.Fatalf("empty summarizer = %v, error = %v", got, err)
 	}
 }
 

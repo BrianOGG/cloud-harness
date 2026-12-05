@@ -3,6 +3,7 @@ package transport
 import (
 	"encoding/json"
 	"fmt"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -85,7 +85,7 @@ func TestScheduledSkillUsesSessionSettingsAndShutdown(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"approval_mode":"safe"`) {
 		t.Fatal(rec.Body.String())
 	}
-	requests := m.Provider.(*provider.Mock).Requests
+	requests := m.Provider.(*mockprovider.Mock).Requests
 	input := requests[len(requests)-1].Messages
 	if !strings.Contains(input[len(input)-1].Content, "review instructions") || !strings.Contains(input[len(input)-1].Content, "检查文档并校对") {
 		t.Fatal("skill was not invoked")
@@ -176,7 +176,7 @@ func TestGitHubWorkReviewedRunAndApprovedPublication(t *testing.T) {
 		t.Fatal("issue must run in its own checkout", err)
 	}
 	modelConfigRequest(t, h, "POST", entry+"/run", run, 409, key)
-	requests := m.Provider.(*provider.Mock).Requests
+	requests := m.Provider.(*mockprovider.Mock).Requests
 	raw, _ := json.Marshal(requests)
 	if len(requests) == 0 || strings.Contains(string(raw), external) || !strings.Contains(string(raw), "Only update docs") {
 		t.Fatal("external content or missing reviewed instructions in run")

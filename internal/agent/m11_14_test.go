@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,7 +19,7 @@ import (
 )
 
 func TestM11ReferencesAreExpandedAndAudited(t *testing.T) {
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m, db, root := testManager(t, mock)
 	if err := os.WriteFile(filepath.Join(root, "note.txt"), []byte("one\ntwo\nthree\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -58,7 +59,7 @@ func TestM11ReferencesAreExpandedAndAudited(t *testing.T) {
 }
 
 func TestM11DiffReferenceUsesWorkspaceGitAndReportsUnavailable(t *testing.T) {
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m, db, root := testManager(t, mock)
 	git := func(args ...string) {
 		t.Helper()
@@ -93,20 +94,20 @@ func TestM11DiffReferenceUsesWorkspaceGitAndReportsUnavailable(t *testing.T) {
 		t.Fatalf("missing diff reference event: %+v", events)
 	}
 
-	plain, _, _ := testManager(t, &provider.Mock{})
+	plain, _, _ := testManager(t, &mockprovider.Mock{})
 	plainSession, _ := plain.CreateSession(t.Context())
 	noGitRun, err := plain.RunMessage(t.Context(), plainSession.ID, "show @diff")
 	if err != nil || noGitRun.Status != domain.RunCompleted {
 		t.Fatalf("non-git diff reference stopped run: %+v err=%v", noGitRun, err)
 	}
-	plainMock := plain.Provider.(*provider.Mock)
+	plainMock := plain.Provider.(*mockprovider.Mock)
 	if !strings.Contains(messageText(plainMock.Requests[0].Messages), "diff unavailable") {
 		t.Fatalf("missing non-git diagnostic: %+v", plainMock.Requests[0].Messages)
 	}
 }
 
 func TestM11CompactKeepsRecentHistoryAndAuditsReplacement(t *testing.T) {
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	session, err := m.CreateSession(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +156,7 @@ func TestM11CompactKeepsRecentHistoryAndAuditsReplacement(t *testing.T) {
 		t.Fatal("missing context.compacted event")
 	}
 
-	after := &provider.Mock{}
+	after := &mockprovider.Mock{}
 	m.Provider = after
 	m.SkipPlanner = true
 	if _, err := m.RunMessage(t.Context(), session.ID, "new question"); err != nil {
@@ -187,7 +188,7 @@ func hasReferenceEvent(events []storage.Event, typ, rangeName string) bool {
 }
 
 func TestM11CompactionFailureLeavesMemoryAndHistoryUnchanged(t *testing.T) {
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	session, err := m.CreateSession(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +213,7 @@ func TestM11CompactionFailureLeavesMemoryAndHistoryUnchanged(t *testing.T) {
 }
 
 func TestM11CompactionUsesFastProfileWhenConfigured(t *testing.T) {
-	m, _, _ := testManager(t, &provider.Mock{})
+	m, _, _ := testManager(t, &mockprovider.Mock{})
 	session, err := m.CreateSession(t.Context())
 	if err != nil {
 		t.Fatal(err)

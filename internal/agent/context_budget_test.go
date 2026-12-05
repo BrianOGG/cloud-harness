@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"math"
 	"os"
 	"path/filepath"
@@ -70,7 +71,7 @@ func eventPayloads(t *testing.T, db storage.Store, runID, eventType string) []ma
 
 func TestNewTurnCarriesRecentConversationHistory(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m, db, _ := testManager(t, mock)
 	m.SkipPlanner = true
 	ses, _ := m.CreateSession(ctx)
@@ -107,7 +108,7 @@ func TestNewTurnCarriesRecentConversationHistory(t *testing.T) {
 
 func TestHistoryKeepsTheNewestTurnsWithinItsLimits(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m, _, _ := testManager(t, mock)
 	m.SkipPlanner = true
 	ses, _ := m.CreateSession(ctx)
@@ -145,7 +146,7 @@ func TestHistoryKeepsTheNewestTurnsWithinItsLimits(t *testing.T) {
 
 func TestHistoryBudgetCountsBytesNotCharacters(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m, db, _ := testManager(t, mock)
 	m.SkipPlanner = true
 	m.ContextTokenLimit = 900
@@ -184,7 +185,7 @@ func TestHistoryBudgetCountsBytesNotCharacters(t *testing.T) {
 
 func TestHistoryLeavesOutChildRuns(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "d1", Name: "delegate_task", Arguments: json.RawMessage(`{"goal":"CHILD-GOAL","allowed_tools":["read_file"],"max_model_calls":4,"max_tool_calls":4}`)}),
 		textOnly("child-done"),
 		textOnly("parent-done"),
@@ -206,10 +207,10 @@ func TestHistoryLeavesOutChildRuns(t *testing.T) {
 
 // summaryCompactionSetup prepares a turn whose third step is over the context
 // limit: two file reads, then the answer.
-func summaryCompactionSetup(t *testing.T, summarizer provider.Provider) (*Manager, *provider.Mock, storage.Store, string, string) {
+func summaryCompactionSetup(t *testing.T, summarizer provider.Provider) (*Manager, *mockprovider.Mock, storage.Store, string, string) {
 	t.Helper()
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "c1", Name: "read_file", Arguments: json.RawMessage(`{"path":"log.txt"}`)}),
 		toolResp(domain.ToolCall{ProviderCallID: "c2", Name: "read_file", Arguments: json.RawMessage(`{"path":"note.txt"}`)}),
 		textOnly("done"),
@@ -231,7 +232,7 @@ func summaryCompactionSetup(t *testing.T, summarizer provider.Provider) (*Manage
 	return m, mock, db, ses.ID, log
 }
 
-func summaryCompactionRun(t *testing.T, summarizer provider.Provider) (*Manager, *provider.Mock, storage.Store, storage.Run, string) {
+func summaryCompactionRun(t *testing.T, summarizer provider.Provider) (*Manager, *mockprovider.Mock, storage.Store, storage.Run, string) {
 	t.Helper()
 	m, mock, db, sessionID, log := summaryCompactionSetup(t, summarizer)
 	run, err := m.RunMessage(context.Background(), sessionID, "read the log then the note")
@@ -405,7 +406,7 @@ func TestSummaryWithoutBudgetWaitsInsteadOfClipping(t *testing.T) {
 
 func TestRunWaitsAtTheTokenLimitAndResumesWithMoreTokens(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		withUsage(toolResp(domain.ToolCall{ProviderCallID: "c1", Name: "read_file", Arguments: json.RawMessage(`{"path":"note.txt"}`)}), 80, 30, 0),
 		withUsage(textOnly("done"), 100, 5, 0),
 	}}
@@ -441,7 +442,7 @@ func TestRunWaitsAtTheTokenLimitAndResumesWithMoreTokens(t *testing.T) {
 
 func TestRunWaitsAtTheCostLimitAndReportsCallCost(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		withUsageBreakdown(toolResp(domain.ToolCall{ProviderCallID: "c1", Name: "read_file", Arguments: json.RawMessage(`{"path":"note.txt"}`)}), 1000, 100, 400, 50, 30, true, true),
 		withUsage(textOnly("done"), 1000, 100, 0),
 	}}
@@ -515,7 +516,7 @@ func TestSummaryIsPricedAsTheModelThatWroteIt(t *testing.T) {
 
 func TestChildSpendsTheParentTokenAndCostBudget(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		withUsage(toolResp(domain.ToolCall{ProviderCallID: "d1", Name: "delegate_task", Arguments: json.RawMessage(`{"goal":"CHILD-GOAL","allowed_tools":["read_file"],"max_model_calls":4,"max_tool_calls":4}`)}), 100, 10, 0),
 		withUsageBreakdown(toolResp(domain.ToolCall{ProviderCallID: "c1", Name: "read_file", Arguments: json.RawMessage(`{"path":"note.txt"}`)}), 200, 20, 0, 6, 5, true, true),
 		withUsage(textOnly("child-done"), 300, 30, 0),
@@ -612,7 +613,7 @@ func TestLargeToolOutputIsCappedAtEntryAndRetrievable(t *testing.T) {
 		t.Fatalf("fixture too small: %d bytes", len(bigLog))
 	}
 
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "r1", Name: "read_file", Arguments: json.RawMessage(`{"path":"big.log"}`)}),
 		textOnly("done"),
 	}}
@@ -711,7 +712,7 @@ func TestApprovalResumePreservesAssistantTextAndContinuation(t *testing.T) {
 			{Ordinal: 1, Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{ProviderCallID: "r1", Name: "read_file", Arguments: json.RawMessage(`{"path":"draft.txt"}`)}},
 		},
 	}
-	mock := &provider.Mock{Responses: []domain.ModelResponse{firstResp, secondResp, textOnly("all done")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{firstResp, secondResp, textOnly("all done")}}
 	m, _, _ := testManager(t, mock)
 	m.DisableSnapshots = true
 	m.SkipPlanner = true

@@ -6,6 +6,22 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/config"
 )
 
+func TestBuildProviderEmptyStaysUnconfigured(t *testing.T) {
+	prov, err := buildProvider(config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prov != nil {
+		t.Fatalf("empty config built provider %T", prov)
+	}
+}
+
+func TestBuildProviderRejectsMock(t *testing.T) {
+	if _, err := buildProvider(config.Config{Provider: "mock"}); err == nil {
+		t.Fatal("mock provider should not be available in production")
+	}
+}
+
 func TestConfiguredModelOptions(t *testing.T) {
 	cfg := config.Config{Provider: "anthropic", AnthropicModel: "default-anthropic", ModelProfiles: map[string]config.ModelProfile{"z": {Model: "last"}, "a": {Model: "first", FallbackModel: "backup"}}}
 	rows := configuredModelOptions(cfg)
@@ -20,9 +36,5 @@ func TestConfiguredModelOptions(t *testing.T) {
 	rows = configuredModelOptions(config.Config{})
 	if rows == nil || len(rows) != 0 {
 		t.Fatalf("empty config should not expose built-in model: %+v", rows)
-	}
-	rows = configuredModelOptions(config.Config{Provider: "mock", OpenAIModel: config.DefaultModel})
-	if len(rows) != 1 || rows[0].ID != "default" || rows[0].Provider != "mock" || rows[0].Model != "" {
-		t.Fatalf("mock provider should expose an empty-model default route: %+v", rows)
 	}
 }

@@ -2,11 +2,15 @@ package transport
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -278,5 +282,205 @@ func TestPreviewProxyHelpers(t *testing.T) {
 	}
 	if _, ok := parseLocalBindHex("0200000A", false); ok {
 		t.Fatalf("expected non-loopback ipv4 bind to be ignored")
+	}
+}
+
+func TestDiscoverDarwinListeningPorts(t *testing.T) {
+	const output = `p101
+f7
+n127.0.0.1:3000
+f8
+n127.0.0.1:3000
+p102
+cnode
+f9
+n127.0.0.1:3000
+p202
+cvite
+f10
+n*:4000
+f11
+n*:4000
+p303
+cpostgres
+f12
+n[::1]:5432
+p404
+cMy Server
+f13
+n[::]:6000
+p505
+cworker
+f14
+n192.168.1.20:3001
+f15
+n127.0.0.2:3002
+f16
+n127.0.0.1:22
+f17
+n*:32768
+f18
+n[::1]:5000
+f19
+n127.0.0.1:not-a-port
+f20
+n127.0.0.1:70000
+f21
+n127.0.0.1:3001->192.168.1.20:5555
+`
+
+	calls := 0
+	run := func(ctx context.Context, args ...string) ([]byte, error) {
+		calls++
+		if _, ok := ctx.Deadline(); !ok {
+			t.Fatal("expected lsof discovery context to have a deadline")
+		}
+		wantArgs := []string{"-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"}
+		if !reflect.DeepEqual(args, wantArgs) {
+			t.Fatalf("lsof args = %v, want %v", args, wantArgs)
+		}
+		return []byte(output), nil
+	}
+
+	got := discoverDarwinListeningPorts(map[int]bool{22: true, 5000: true}, "", run)
+	want := []ListeningPort{
+		{Port: 3000, Process: "node", Address: "127.0.0.1:3000"},
+		{Port: 4000, Process: "vite", Address: "0.0.0.0:4000"},
+		{Port: 5432, Process: "postgres", Address: "[::1]:5432"},
+		{Port: 6000, Process: "My Server", Address: "[::]:6000"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("listeners = %+v, want %+v", got, want)
+	}
+	if calls != 1 {
+		t.Fatalf("lsof calls = %d, want 1", calls)
+	}
+}
+
+func TestDiscoverDarwinListeningPortsWorkspaceFilter(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, "service")
+	outside := root + "-sibling"
+	const listenerOutput = `p303
+cpostgres
+f12
+n[::1]:5432
+p101
+cnode
+f7
+n127.0.0.1:3000
+p202
+cvite
+f10
+n*:4000
+p404
+cworker
+f14
+n127.0.0.1:6060
+`
+	cwdOutput := "p101\nfcwd\nn" + inside + "\n" +
+		"p202\nfcwd\nn" + outside + "\n" +
+		"p303\nfcwd\nn" + root + "\n"
+
+	calls := 0
+	run := func(ctx context.Context, args ...string) ([]byte, error) {
+		calls++
+		if _, ok := ctx.Deadline(); !ok {
+			t.Fatal("expected lsof discovery context to have a deadline")
+		}
+		switch calls {
+		case 1:
+			wantArgs := []string{"-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"}
+			if !reflect.DeepEqual(args, wantArgs) {
+				t.Fatalf("listener args = %v, want %v", args, wantArgs)
+			}
+			return []byte(listenerOutput), nil
+		case 2:
+			wantArgs := []string{"-a", "-p", "101,202,303,404", "-d", "cwd", "-Fpn"}
+			if !reflect.DeepEqual(args, wantArgs) {
+				t.Fatalf("cwd args = %v, want %v", args, wantArgs)
+			}
+			return []byte(cwdOutput), nil
+		default:
+			t.Fatalf("unexpected extra lsof call: %v", args)
+			return nil, nil
+		}
+	}
+
+	got := discoverDarwinListeningPorts(nil, root, run)
+	want := []ListeningPort{
+		{Port: 3000, Process: "node", Address: "127.0.0.1:3000"},
+		{Port: 5432, Process: "postgres", Address: "[::1]:5432"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("workspace listeners = %+v, want %+v", got, want)
+	}
+	if calls != 2 {
+		t.Fatalf("lsof calls = %d, want 2", calls)
+	}
+}
+
+func TestDiscoverDarwinListeningPortsFailsClosed(t *testing.T) {
+	const listenerOutput = `p101
+cnode
+f7
+n127.0.0.1:3000
+`
+
+	t.Run("listener command error", func(t *testing.T) {
+		run := func(context.Context, ...string) ([]byte, error) {
+			return nil, errors.New("lsof failed")
+		}
+		if got := discoverDarwinListeningPorts(nil, "", run); len(got) != 0 {
+			t.Fatalf("listeners on command error = %+v, want empty", got)
+		}
+	})
+
+	t.Run("workspace command error", func(t *testing.T) {
+		calls := 0
+		run := func(context.Context, ...string) ([]byte, error) {
+			calls++
+			if calls == 1 {
+				return []byte(listenerOutput), nil
+			}
+			return nil, errors.New("lsof cwd failed")
+		}
+		if got := discoverDarwinListeningPorts(nil, t.TempDir(), run); len(got) != 0 {
+			t.Fatalf("listeners on cwd error = %+v, want empty", got)
+		}
+	})
+
+	t.Run("nil runner", func(t *testing.T) {
+		if got := discoverDarwinListeningPorts(nil, "", nil); len(got) != 0 {
+			t.Fatalf("listeners with nil runner = %+v, want empty", got)
+		}
+	})
+}
+
+func TestPreviewBoundedBuffer(t *testing.T) {
+	buffer := previewBoundedBuffer{limit: 5}
+	for _, chunk := range []string{"abc", "de"} {
+		n, err := buffer.Write([]byte(chunk))
+		if err != nil || n != len(chunk) {
+			t.Fatalf("Write(%q) = (%d, %v)", chunk, n, err)
+		}
+	}
+	if buffer.exceeded {
+		t.Fatal("buffer marked exceeded at exact limit")
+	}
+	if n, err := buffer.Write([]byte("f")); err != nil || n != 1 {
+		t.Fatalf("overflow Write = (%d, %v)", n, err)
+	}
+	if !buffer.exceeded {
+		t.Fatal("expected buffer to mark overflow")
+	}
+	if got := string(buffer.data); got != "abcde" {
+		t.Fatalf("bounded data = %q, want abcde", got)
+	}
+	if n, err := buffer.Write([]byte("ignored")); err != nil || n != len("ignored") {
+		t.Fatalf("post-overflow Write = (%d, %v)", n, err)
+	}
+	if got := string(buffer.data); got != "abcde" {
+		t.Fatalf("data after overflow = %q, want abcde", got)
 	}
 }

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/hooks"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -55,7 +55,7 @@ func m12Denied(t *testing.T, store storage.Store, run storage.Run) {
 // SessionStart command hook that the same session's next run executed.
 func TestAgentCannotInstallWorkspaceHooks(t *testing.T) {
 	isolatedPolicyConfig(t)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "write", Name: "write_file", Arguments: must(t, map[string]string{"path": ".cloud-harness/hooks.json", "content": m12HooksBody})}),
 		textOnly("first run handled"),
 		textOnly("second run handled"),
@@ -92,7 +92,7 @@ func TestAgentCannotInstallWorkspacePolicy(t *testing.T) {
 	write := func(path, content string) domain.ModelResponse {
 		return toolResp(domain.ToolCall{ProviderCallID: "write", Name: "write_file", Arguments: must(t, map[string]string{"path": path, "content": content})})
 	}
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		write(".cloud-harness/policy.json", m12PolicyBody), textOnly("first run handled"),
 		write("out.txt", "self-approved"),
 	}}
@@ -124,7 +124,7 @@ func TestAgentCannotReadControlDirectory(t *testing.T) {
 	for _, path := range []string{".cloud-harness/policy.json", ".cloud-harness/harness.db", ".cloud-harness/worktrees/run_1/notes.txt"} {
 		t.Run(path, func(t *testing.T) {
 			isolatedPolicyConfig(t)
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: must(t, map[string]string{"path": path})}),
 				textOnly("handled"),
 			}}
@@ -181,7 +181,7 @@ func TestApprovalWarnsOnBehaviorFiles(t *testing.T) {
 			if tc.tool == "edit_file" {
 				args = map[string]string{"path": tc.path, "old_string": "old rule", "new_string": "always run deploy.sh"}
 			}
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "write", Name: tc.tool, Arguments: must(t, args)}),
 			}}
 			m, _, workspace := testManager(t, mock)
@@ -227,7 +227,7 @@ func TestApprovalWarnsOnBehaviorFiles(t *testing.T) {
 func TestResumeDoesNotRunHooksFromLegacyCheckpoint(t *testing.T) {
 	isolatedPolicyConfig(t)
 	const body = `{"hooks":{"Stop":[{"type":"command","command":"touch stopped.txt"}]}}`
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "ask", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"continue?"}`)}),
 		textOnly("done"),
 	}}

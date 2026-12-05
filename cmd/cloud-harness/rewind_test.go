@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	workspacesnapshot "github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
@@ -383,7 +383,7 @@ func TestRewindAutomaticSnapshotHasCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	mgr.Provider = &provider.Mock{Responses: []domain.ModelResponse{
+	mgr.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{
 		{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{
 			ProviderCallID: "write", Name: "write_file", Arguments: []byte(`{"path":"A","content":"new"}`),
 		}}}},

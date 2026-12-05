@@ -17,7 +17,7 @@ import { SettingsEmpty } from './SettingsEmpty';
 import { Select } from './components/ui/select';
 import { Skeleton } from './components/ui/skeleton';
 import { useToast } from './components/ui/toastContext';
-import { EFFORT_VALUE_OPTIONS, MODALITY_OPTIONS, formatModalities, formatReasoningSpec, formatTokenLimit, hasAnySpec, specSourceLabel } from './modelSpecs';
+import { EFFORT_VALUE_OPTIONS, MODALITY_OPTIONS, formatModalities, formatReasoningSpec, formatTokenLimit, hasAnySpec, isOtherModel, specSourceLabel } from './modelSpecs';
 
 export type SettingsSection = '模型服务' | '模型用量' | '项目记忆' | '服务连接' | 'Skills' | 'MCP 服务' | '观测' | '任务中心';
 
@@ -134,7 +134,7 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
     return () => { cancelled = true; };
   }, [revision]);
   const reload = () => {
-    setLoading(true); setError(''); setListError('');
+    setLoading(true); setError(''); setListError(''); setChecks({});
     setRevision(value => value + 1);
   };
   const changed = async () => {
@@ -328,46 +328,57 @@ function ProviderForm({ provider, saving, onSave, onCancel }: { provider?: Custo
   };
   const choices: CatalogModel[] = [...new Map<string, CatalogModel>([...enabled.map((id) => ({ id })), ...(model ? [{ id: model }] : []), ...catalog].map((item) => [item.id, item] as [string, CatalogModel])).values()];
   const filteredChoices = choices.filter((item) => (item.id + ' ' + (item.display_name || '')).toLowerCase().includes(modelQuery.trim().toLowerCase()));
-  const visibleChoices = filteredChoices.filter((item) => !isOtherModel(item) || enabled.includes(item.id) || item.id === model);
-  const otherChoices = filteredChoices.filter((item) => isOtherModel(item) && !enabled.includes(item.id) && item.id !== model);
+  const visibleChoices = filteredChoices.filter((item) => !isOtherModel(item));
+  const otherChoices = filteredChoices.filter((item) => isOtherModel(item));
   const addModel = () => {
     const id = modelQuery.trim();
     if (!id || id.length > 200) return;
+    const existing = catalog.find((item) => item.id === id);
+    if (existing && isOtherModel(existing)) { setError('该模型不是对话模型，无法启用。'); return; }
     generation.current.version++; setDetecting(false); setError('');
     setEnabled((previous) => [...new Set([...previous, id])]);
     if (!model) setModel(id);
     setModelQuery('');
-    const existing = catalog.find((item) => item.id === id);
     if (!existing || !hasAnySpec(existing)) {
       enrichModelID(id);
     }
   };
   const renderModel = (item: CatalogModel) => {
+    const nonChat = isOtherModel(item);
     const isEnabled = enabled.includes(item.id) || item.id === model;
     const specOpen = editingSpec === item.id;
     return <div className="provider-model-entry" key={item.id}>
       <div className="provider-model-row" data-model-id={item.id}>
-        <label title={item.id}><input className="model-choice" type="checkbox" aria-label={`启用 ${item.id}`} checked={isEnabled} disabled={item.id === model} onChange={(event) => {
+        <label title={item.id}><input className="model-choice" type="checkbox" aria-label={`启用 ${item.id}`} checked={isEnabled} disabled={nonChat || item.id === model} onChange={(event) => {
+          if (nonChat) return;
           generation.current.version++; setDetecting(false);
           setEnabled((previous) => event.target.checked ? [...new Set([...previous, item.id])] : previous.filter((id) => id !== item.id));
           if (!event.target.checked && editingSpec === item.id) setEditingSpec(null);
           if (event.target.checked && !model) setModel(item.id);
-        }} /><span className="provider-model-main"><span className="provider-model-title">{item.display_name || item.id}{item.display_name && item.display_name !== item.id && <small>{item.id}</small>}{isOtherModel(item) && <small>其他</small>}</span><ModelSpecTags item={item} compact /></span></label>
+        }} /><span className="provider-model-main"><span className="provider-model-title">{item.display_name || item.id}{item.display_name && item.display_name !== item.id && <small>{item.id}</small>}{nonChat && <small>非对话模型，不可启用</small>}</span><ModelSpecTags item={item} compact /></span></label>
         <div className="provider-model-controls">
-          {isEnabled && <button type="button" className="ghost-button model-spec-toggle" aria-expanded={specOpen} aria-label={`配置 ${item.id} 规格`} onClick={() => setEditingSpec(specOpen ? null : item.id)}>规格</button>}
-          <label className="provider-model-default"><input className="model-choice" type="radio" name="default-model" aria-label={`默认模型 ${item.id}`} checked={item.id === model} disabled={!isEnabled} onChange={() => { generation.current.version++; setDetecting(false); setModel(item.id); }} />默认</label>
+          {isEnabled && !nonChat && <button type="button" className="ghost-button model-spec-toggle" aria-expanded={specOpen} aria-label={`配置 ${item.id} 规格`} onClick={() => setEditingSpec(specOpen ? null : item.id)}>规格</button>}
+          <label className="provider-model-default"><input className="model-choice" type="radio" name="default-model" aria-label={`默认模型 ${item.id}`} checked={item.id === model} disabled={!isEnabled || nonChat} onChange={() => { if (nonChat) return; generation.current.version++; setDetecting(false); setModel(item.id); }} />默认</label>
         </div>
       </div>
-      {isEnabled && specOpen && <ModelSpecEditor item={item} onChange={upsertCatalogItem} onReset={() => enrichModelID(item.id, true)} />}
+      {isEnabled && !nonChat && specOpen && <ModelSpecEditor item={item} onChange={upsertCatalogItem} onReset={() => enrichModelID(item.id, true)} />}
     </div>;
   };
   return <form ref={form} className="provider-form" aria-label={provider ? '编辑模型服务' : '添加模型服务'} onSubmit={async (event) => {
     event.preventDefault();
     if (saving || (!key && keyRequired)) return;
-    if (!model || !enabled.includes(model)) { setError('请先勾选模型并设为默认。'); return; }
+    const chatEnabled = enabled.filter((id) => {
+      const item = catalog.find((entry) => entry.id === id);
+      return !item || !isOtherModel(item);
+    });
+    if (!model || !chatEnabled.includes(model)) {
+      const defaultItem = catalog.find((item) => item.id === model);
+      setError(defaultItem && isOtherModel(defaultItem) ? '默认模型不是对话模型，请选择对话模型。' : '请先勾选模型并设为默认。');
+      return;
+    }
     generation.current.version++; setDetecting(false); setError('');
     try {
-      await onSave({ id: provider?.id || crypto.randomUUID(), name, base_url: baseURL, model, protocol, protocol_source: source, models: [...new Set([model, ...enabled])], catalog, ...(fetchedAt ? { catalog_fetched_at: fetchedAt } : {}), ...(key ? { api_key: key } : {}) });
+      await onSave({ id: provider?.id || crypto.randomUUID(), name, base_url: baseURL, model, protocol, protocol_source: source, models: [...new Set([model, ...chatEnabled])], catalog, ...(fetchedAt ? { catalog_fetched_at: fetchedAt } : {}), ...(key ? { api_key: key } : {}) });
       setKey('');
     } catch (reason) { setError(errorText(reason)); }
   }}>
@@ -503,9 +514,4 @@ function ModelSpecEditor({ item, onChange, onReset }: {
       </div>
     </div>}
   </div>;
-}
-
-function isOtherModel(item: CatalogModel): boolean {
-  if (item.category) return item.category === 'other';
-  return /tts|asr|realtime|real-time|whisper|embedding|embed-|image|video|router|rerank|transcrib|speech/i.test(item.id + ' ' + (item.display_name || ''));
 }

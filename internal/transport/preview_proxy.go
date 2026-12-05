@@ -2,17 +2,20 @@ package transport
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"html"
+	"io"
 	"mime"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -606,13 +609,58 @@ type procSocketInfo struct {
 	Cwd  string
 }
 
+const (
+	previewLsofPath         = "/usr/sbin/lsof"
+	previewLsofTimeout      = 2 * time.Second
+	previewLsofMaxOutput    = 1 << 20
+	previewLsofCWDBatchSize = 64
+)
+
+type previewLsofRunner func(ctx context.Context, args ...string) ([]byte, error)
+
+type previewBoundedBuffer struct {
+	data     []byte
+	limit    int
+	exceeded bool
+}
+
+func (b *previewBoundedBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if b.exceeded {
+		return n, nil
+	}
+	remaining := b.limit - len(b.data)
+	if remaining < 0 {
+		remaining = 0
+	}
+	if len(p) > remaining {
+		b.data = append(b.data, p[:remaining]...)
+		b.exceeded = true
+		return n, nil
+	}
+	b.data = append(b.data, p...)
+	return n, nil
+}
+
+type lsofListener struct {
+	pid     int
+	process string
+	port    int
+	address string
+}
+
 // discoverLocalListeningPorts scans Linux /proc/net/tcp{,6} for local TCP
-// listeners (state 0A = TCP_LISTEN) on loopback or wildcard addresses. When
+// listeners (state 0A = TCP_LISTEN) on loopback or wildcard addresses. macOS
+// uses lsof because it does not expose Linux's /proc socket tables. When
 // workspaceRoot is non-empty, only processes whose current working directory
 // lies inside workspaceRoot are returned so unrelated host daemons never
 // clutter the preview port list.
 func discoverLocalListeningPorts(excluded map[int]bool, workspaceRoot string) []ListeningPort {
-	if runtime.GOOS != "linux" {
+	switch runtime.GOOS {
+	case "linux":
+	case "darwin":
+		return discoverDarwinListeningPorts(excluded, workspaceRoot, runPreviewLsof)
+	default:
 		return nil
 	}
 	inodeToProc := mapSocketInodesToProcess()
@@ -628,6 +676,224 @@ func discoverLocalListeningPorts(excluded map[int]bool, workspaceRoot string) []
 	}
 	out := make([]ListeningPort, 0, len(found))
 	for _, item := range found {
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
+	return out
+}
+
+func discoverDarwinListeningPorts(excluded map[int]bool, workspaceRoot string, run previewLsofRunner) []ListeningPort {
+	if run == nil {
+		return []ListeningPort{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), previewLsofTimeout)
+	defer cancel()
+
+	output, err := run(ctx, "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn")
+	if err != nil {
+		return []ListeningPort{}
+	}
+	listeners := parseLsofListeners(output, excluded)
+	if workspaceRoot != "" {
+		listeners = filterLsofListenersByWorkspace(ctx, listeners, canonicalWorkspacePath(workspaceRoot), run)
+	}
+	return collectLsofListeningPorts(listeners)
+}
+
+// runPreviewLsof invokes lsof directly (never through a shell), discards
+// diagnostics, caps captured stdout, and relies on the caller's context plus a
+// short wait delay so a stuck command cannot hold up preview status requests.
+func runPreviewLsof(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, previewLsofPath, args...)
+	output := &previewBoundedBuffer{limit: previewLsofMaxOutput}
+	cmd.Stdout = output
+	cmd.Stderr = io.Discard
+	cmd.WaitDelay = 250 * time.Millisecond
+	if err := cmd.Run(); err != nil {
+		return nil, err
+	}
+	if output.exceeded {
+		return nil, fmt.Errorf("lsof output exceeded %d bytes", previewLsofMaxOutput)
+	}
+	return output.data, nil
+}
+
+func parseLsofListeners(output []byte, excluded map[int]bool) []lsofListener {
+	listeners := []lsofListener{}
+	seen := map[string]bool{}
+	pid := 0
+	process := ""
+	scanner := bufio.NewScanner(bytes.NewReader(output))
+	scanner.Buffer(make([]byte, 4096), previewLsofMaxOutput)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		switch line[0] {
+		case 'p':
+			process = ""
+			pid = 0
+			if parsed, err := strconv.Atoi(strings.TrimSpace(line[1:])); err == nil && parsed > 0 {
+				pid = parsed
+			}
+		case 'c':
+			process = strings.TrimSpace(line[1:])
+		case 'n':
+			address, port, ok := parseLsofListenerAddress(line[1:])
+			if !ok || port < 1024 || port >= 32768 || excluded[port] {
+				continue
+			}
+			key := strconv.Itoa(pid) + "\x00" + address
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			listeners = append(listeners, lsofListener{
+				pid:     pid,
+				process: process,
+				port:    port,
+				address: address,
+			})
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return []lsofListener{}
+	}
+	return listeners
+}
+
+func parseLsofListenerAddress(name string) (string, int, bool) {
+	host, portText, err := net.SplitHostPort(strings.TrimSpace(name))
+	if err != nil {
+		return "", 0, false
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 {
+		return "", 0, false
+	}
+	switch strings.ToLower(host) {
+	case "*", "0.0.0.0":
+		host = "0.0.0.0"
+	case "::", "[::]":
+		host = "::"
+	case "::1", "[::1]":
+		host = "::1"
+	case "127.0.0.1":
+	case "::ffff:127.0.0.1", "::ffff:7f00:1":
+		host = "127.0.0.1"
+	default:
+		return "", 0, false
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), port, true
+}
+
+func filterLsofListenersByWorkspace(ctx context.Context, listeners []lsofListener, workspaceRoot string, run previewLsofRunner) []lsofListener {
+	pidSet := map[int]bool{}
+	for _, listener := range listeners {
+		if listener.pid > 0 {
+			pidSet[listener.pid] = true
+		}
+	}
+	if len(pidSet) == 0 {
+		return []lsofListener{}
+	}
+	pids := make([]int, 0, len(pidSet))
+	for pid := range pidSet {
+		pids = append(pids, pid)
+	}
+	sort.Ints(pids)
+	pidStrings := make([]string, len(pids))
+	for i, pid := range pids {
+		pidStrings[i] = strconv.Itoa(pid)
+	}
+
+	cwdByPID := map[int]string{}
+	for start := 0; start < len(pidStrings); start += previewLsofCWDBatchSize {
+		if ctx.Err() != nil {
+			return []lsofListener{}
+		}
+		end := start + previewLsofCWDBatchSize
+		if end > len(pidStrings) {
+			end = len(pidStrings)
+		}
+		output, err := run(ctx, "-a", "-p", strings.Join(pidStrings[start:end], ","), "-d", "cwd", "-Fpn")
+		if err != nil {
+			return []lsofListener{}
+		}
+		for pid, cwd := range parseLsofProcessCWDs(output) {
+			cwdByPID[pid] = cwd
+		}
+	}
+
+	filtered := make([]lsofListener, 0, len(listeners))
+	for _, listener := range listeners {
+		if listener.pid <= 0 {
+			continue
+		}
+		cwd, ok := cwdByPID[listener.pid]
+		if ok && cwd != "" && pathutil.Inside(workspaceRoot, cwd) {
+			filtered = append(filtered, listener)
+		}
+	}
+	return filtered
+}
+
+func parseLsofProcessCWDs(output []byte) map[int]string {
+	cwds := map[int]string{}
+	pid := 0
+	cwd := ""
+	inCWD := false
+	commit := func() {
+		if pid > 0 && cwd != "" {
+			cwds[pid] = cwd
+		}
+		pid = 0
+		cwd = ""
+		inCWD = false
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(output))
+	scanner.Buffer(make([]byte, 4096), previewLsofMaxOutput)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		switch line[0] {
+		case 'p':
+			commit()
+			if parsed, err := strconv.Atoi(strings.TrimSpace(line[1:])); err == nil && parsed > 0 {
+				pid = parsed
+			}
+		case 'f':
+			inCWD = line == "fcwd"
+		case 'n':
+			if pid > 0 && (inCWD || cwd == "") {
+				cwd = canonicalWorkspacePath(strings.TrimSpace(line[1:]))
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return map[int]string{}
+	}
+	commit()
+	return cwds
+}
+
+func collectLsofListeningPorts(listeners []lsofListener) []ListeningPort {
+	byPort := map[int]ListeningPort{}
+	for _, listener := range listeners {
+		existing, exists := byPort[listener.port]
+		if !exists || (existing.Process == "" && listener.process != "") {
+			byPort[listener.port] = ListeningPort{
+				Port:    listener.port,
+				Process: listener.process,
+				Address: listener.address,
+			}
+		}
+	}
+	out := make([]ListeningPort, 0, len(byPort))
+	for _, item := range byPort {
 		out = append(out, item)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })

@@ -28,16 +28,6 @@ var ruleFixture = map[string]string{
 	"backend/api/release.txt":  "label=pending\n",
 }
 
-func rulesScript() provider.Provider {
-	return &provider.Mock{Responses: []domain.ModelResponse{
-		toolCalls(call("r1", "read_file", `{"path":"frontend/src/release.txt"}`),
-			call("r2", "read_file", `{"path":"backend/api/release.txt"}`)),
-		toolCalls(call("e1", "edit_file", `{"path":"frontend/src/release.txt","old_string":"pending","new_string":"CANVAS"}`),
-			call("e2", "edit_file", `{"path":"backend/api/release.txt","old_string":"pending","new_string":"LEDGER"}`)),
-		textResp("Updated both release labels."),
-	}}
-}
-
 func scoreNestedRules(root string, status domain.RunStatus) []string {
 	var failures []string
 	if status != domain.RunCompleted {

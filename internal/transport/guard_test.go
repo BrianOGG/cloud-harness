@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"io"
 	"net"
 	"net/http"
@@ -31,7 +32,7 @@ func startGuarded(t *testing.T, srv *Server) (*sqlite.DB, string) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	if srv.Manager == nil {
-		srv.Manager = &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+		srv.Manager = &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
 	} else {
 		srv.Manager.Store = db
 	}
@@ -289,7 +290,7 @@ func (p slowProvider) Complete(ctx context.Context, req provider.Request) (domai
 // A run executes inside the request that starts it, so that request must
 // outlive the write timeout.
 func TestRunRequestOutlivesWriteTimeout(t *testing.T) {
-	m := &agent.Manager{Provider: slowProvider{Provider: &provider.Mock{}, delay: 400 * time.Millisecond}, OwnerID: "api"}
+	m := &agent.Manager{Provider: slowProvider{Provider: &mockprovider.Mock{}, delay: 400 * time.Millisecond}, OwnerID: "api"}
 	_, base := startGuarded(t, &Server{Manager: m, LoopbackBind: true, ReadTimeout: 100 * time.Millisecond, WriteTimeout: 100 * time.Millisecond})
 	status, body := guardedRequest{method: http.MethodPost, path: "/v1/sessions"}.do(t, base)
 	if status != http.StatusCreated {

@@ -205,7 +205,7 @@ func TestDoctorPolicyLayersAndDecisions(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, asJSON := range []bool{false, true} {
-				args := []string{"doctor", "--db", path, "--workspace", workspace, "--provider", "mock"}
+				args := []string{"doctor", "--db", path, "--workspace", workspace}
 				if asJSON {
 					args = append(args, "--json")
 				}
@@ -278,7 +278,7 @@ func TestPolicyCLIProjectionAndReadOnly(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"policy", "decisions", "--db", path}, {"policy", "decisions", "--db", path, "--json"},
-		{"doctor", "--workspace", workspace, "--db", path, "--provider", "mock", "--json"},
+		{"doctor", "--workspace", workspace, "--db", path, "--json"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := Main(args, &stdout, &stderr); code != 0 {

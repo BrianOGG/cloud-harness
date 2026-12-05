@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
@@ -67,7 +67,7 @@ func TestSessionRewindPreviewChatAndCodeRestoreAPI(t *testing.T) {
 	}
 
 	const token = "rewind-api-test-token-123456"
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, Workspace: ws, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, Workspace: ws, OwnerID: "api"}
 	h := (&Server{Manager: m, Token: token}).Handler()
 	do := func(method, path, body, auth string) *httptest.ResponseRecorder {
 		var r io.Reader
@@ -164,7 +164,7 @@ func TestSessionRewindRejectsActiveRunAndActiveGoal(t *testing.T) {
 	}
 
 	const token = "rewind-conflict-token-123456"
-	h := (&Server{Manager: &agent.Manager{Store: db, Provider: &provider.Mock{}, Workspace: ws, OwnerID: "api"}, Token: token}).Handler()
+	h := (&Server{Manager: &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, Workspace: ws, OwnerID: "api"}, Token: token}).Handler()
 	postRewind := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/sessions/ses_c/rewind", strings.NewReader(`{"run_id":"run_1","mode":"chat"}`))
 		req.Header.Set("Content-Type", "application/json")

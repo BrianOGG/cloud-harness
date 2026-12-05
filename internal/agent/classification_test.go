@@ -3,12 +3,12 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 	"github.com/BrianOGG/cloud-harness/internal/trace"
@@ -44,7 +44,7 @@ func TestLoopStateClassificationAccumulatesAndCheckpoints(t *testing.T) {
 
 func TestRunObservedSensitiveClassificationRequiresLaterEgressApproval(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(
 			domain.ToolCall{ProviderCallID: "observe", Name: "observe_sensitive", Arguments: json.RawMessage(`{}`)},
 			domain.ToolCall{ProviderCallID: "command", Name: "run_command", Arguments: json.RawMessage(`{"command":"pwd"}`)},
@@ -103,7 +103,7 @@ func TestRunObservedSecretClassificationDeniesLaterEgressAndRedactsReadViews(t *
 	ctx := context.Background()
 	seed := "sk-1234567890abcdefghij123456"
 	egressCalls := 0
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(
 			domain.ToolCall{ProviderCallID: "observe", Name: "observe_secret", Arguments: json.RawMessage(`{}`)},
 			domain.ToolCall{ProviderCallID: "fetch", Name: "http_fetch", Arguments: json.RawMessage(`{"url":"https://example.test"}`)},

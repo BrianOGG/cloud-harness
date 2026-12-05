@@ -1,4 +1,6 @@
-package provider
+// Package mock provides a scripted provider for tests only. It is not used by
+// the production CLI, HTTP server, or evaluation runtime.
+package mock
 
 import (
 	"context"
@@ -6,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/provider"
 )
 
 // Mock is a scripted provider. With no scripted response it returns a text answer.
@@ -13,7 +16,7 @@ import (
 type Mock struct {
 	mu        sync.Mutex
 	Responses []domain.ModelResponse
-	Requests  []Request
+	Requests  []provider.Request
 	Err       error
 }
 
@@ -21,14 +24,14 @@ func (m *Mock) Name() string { return "mock" }
 
 func (m *Mock) SupportsImages() bool { return true }
 
-func (m *Mock) Complete(_ context.Context, req Request) (domain.ModelResponse, error) {
+func (m *Mock) Complete(_ context.Context, req provider.Request) (domain.ModelResponse, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var images []Image
+	var images []provider.Image
 	for _, msg := range req.Messages {
 		images = append(images, msg.Images...)
 	}
-	if err := ValidateImages(images); err != nil {
+	if err := provider.ValidateImages(images); err != nil {
 		return domain.ModelResponse{}, err
 	}
 	m.Requests = append(m.Requests, cloneReq(req))
@@ -66,8 +69,13 @@ func (m *Mock) Complete(_ context.Context, req Request) (domain.ModelResponse, e
 	return resp, nil
 }
 
-// emitTextDeltas replays a response's text one word at a time, the way a
-// streaming provider reports it before the response is complete.
+// RecordedRequests returns a snapshot of recorded requests for test assertions.
+func (m *Mock) RecordedRequests() []provider.Request {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]provider.Request(nil), m.Requests...)
+}
+
 func emitTextDeltas(resp domain.ModelResponse, onDelta func(string)) {
 	if onDelta == nil {
 		return
@@ -84,7 +92,7 @@ func emitTextDeltas(resp domain.ModelResponse, onDelta func(string)) {
 	}
 }
 
-func cloneReq(req Request) Request {
+func cloneReq(req provider.Request) provider.Request {
 	out := req
 	out.Messages = cloneMessages(req.Messages)
 	out.Prefix = cloneMessages(req.Prefix)
@@ -92,10 +100,10 @@ func cloneReq(req Request) Request {
 	return out
 }
 
-func cloneMessages(messages []Message) []Message {
-	out := append([]Message(nil), messages...)
+func cloneMessages(messages []provider.Message) []provider.Message {
+	out := append([]provider.Message(nil), messages...)
 	for i := range out {
-		out[i].Images = append([]Image(nil), messages[i].Images...)
+		out[i].Images = append([]provider.Image(nil), messages[i].Images...)
 		for j := range out[i].Images {
 			out[i].Images[j].SizeBytes = len(messages[i].Images[j].Data)
 			out[i].Images[j].Data = nil

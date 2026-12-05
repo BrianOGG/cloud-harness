@@ -160,7 +160,7 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request) (_ domain.
 		return domain.ModelResponse{}, err
 	}
 	if strings.TrimSpace(p.APIKey) == "" {
-		return domain.ModelResponse{}, domain.E(domain.CodeProviderConfig, "OPENAI_API_KEY is not set; the mock provider needs no key")
+		return domain.ModelResponse{}, domain.E(domain.CodeProviderConfig, "OPENAI_API_KEY is not set; configure an API key or select a custom provider")
 	}
 	model := p.Model
 	if req.Model != "" {

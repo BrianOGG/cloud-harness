@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +22,59 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
+	"github.com/BrianOGG/cloud-harness/internal/transport"
 )
+
+func init() {
+	providerBuilder = func(cfg config.Config) (provider.Provider, error) {
+		if cfg.Provider == "mock" {
+			return &mockprovider.Mock{}, nil
+		}
+		return buildProvider(cfg)
+	}
+	modelOptionsBuilder = func(cfg config.Config) []transport.ModelOption {
+		if cfg.Provider == "mock" {
+			return []transport.ModelOption{{ID: "default", Name: "Test Mock", Provider: "mock"}}
+		}
+		return configuredModelOptions(cfg)
+	}
+}
+
+func TestEnsureDefaultCustomProvider(t *testing.T) {
+	store := config.CustomProviderStore{Directory: t.TempDir()}
+	if _, err := store.Save(config.CustomProvider{ID: "saved", Name: "Saved", BaseURL: "https://example.invalid/v1", Model: "model-a", APIKey: "test-key", Models: []string{"model-a"}}); err != nil {
+		t.Fatal(err)
+	}
+	selected := &mockprovider.Mock{}
+	mgr := &agent.Manager{ProviderResolver: func(id string) (provider.Provider, error) {
+		if id != "saved" {
+			t.Fatalf("resolver id = %q", id)
+		}
+		return selected, nil
+	}}
+	if err := ensureDefaultCustomProvider(mgr, store); err != nil {
+		t.Fatal(err)
+	}
+	if mgr.Provider != selected || mgr.Summarizer != selected {
+		t.Fatalf("default custom provider was not attached: provider=%T summarizer=%T", mgr.Provider, mgr.Summarizer)
+	}
+}
+
+func useTestProvider(t *testing.T) {
+	t.Helper()
+	previousProvider := providerBuilder
+	previousModels := modelOptionsBuilder
+	providerBuilder = func(config.Config) (provider.Provider, error) {
+		return &mockprovider.Mock{}, nil
+	}
+	modelOptionsBuilder = func(config.Config) []transport.ModelOption {
+		return []transport.ModelOption{{ID: "default", Name: "Test Mock", Provider: "mock"}}
+	}
+	t.Cleanup(func() {
+		providerBuilder = previousProvider
+		modelOptionsBuilder = previousModels
+	})
+}
 
 func TestOpenManagerSnapshotConfig(t *testing.T) {
 	for _, disabled := range []bool{false, true} {
@@ -40,13 +93,14 @@ func TestOpenManagerSnapshotConfig(t *testing.T) {
 }
 
 func TestVersionAndMockRun(t *testing.T) {
+	useTestProvider(t)
 	var out, err bytes.Buffer
 	if code := Main([]string{"version"}, &out, &err); code != 0 || !strings.Contains(out.String(), "0.5.0-m5") {
 		t.Fatalf("version %d %s %s", code, out.String(), err.String())
 	}
 	out.Reset()
 	db := t.TempDir() + "/h.db"
-	code := Main([]string{"run", "--db", db, "--provider", "mock", "--message", "status"}, &out, &err)
+	code := Main([]string{"run", "--db", db, "--message", "status"}, &out, &err)
 	if code != 0 {
 		t.Fatalf("run %d %s %s", code, out.String(), err.String())
 	}
@@ -56,6 +110,7 @@ func TestVersionAndMockRun(t *testing.T) {
 }
 
 func TestCompactCommandUsesExistingSession(t *testing.T) {
+	useTestProvider(t)
 	setDiagnosticEnv(t, "", "")
 	root := t.TempDir()
 	dbPath := filepath.Join(t.TempDir(), "compact.db")
@@ -75,7 +130,7 @@ func TestCompactCommandUsesExistingSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, stderr bytes.Buffer
-	code := Main([]string{"compact", "--session", session.ID, "--db", dbPath, "--provider", "mock", "--workspace", root}, &out, &stderr)
+	code := Main([]string{"compact", "--session", session.ID, "--db", dbPath, "--workspace", root}, &out, &stderr)
 	if code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), session.ID) || !strings.Contains(out.String(), "summary") {
 		t.Fatalf("compact code=%d out=%q stderr=%q", code, out.String(), stderr.String())
 	}
@@ -103,10 +158,11 @@ func TestSkillCLIUsesWorkspaceLoader(t *testing.T) {
 }
 
 func TestRunPlanFlag(t *testing.T) {
+	useTestProvider(t)
 	setDiagnosticEnv(t, "", "")
 	var out, errBuf bytes.Buffer
 	db := filepath.Join(t.TempDir(), "h.db")
-	code := Main([]string{"run", "--plan", "--workspace", t.TempDir(), "--db", db, "--provider", "mock", "--message", "outline the change"}, &out, &errBuf)
+	code := Main([]string{"run", "--plan", "--workspace", t.TempDir(), "--db", db, "--message", "outline the change"}, &out, &errBuf)
 	var view struct {
 		Plan   bool             `json:"plan"`
 		Status domain.RunStatus `json:"status"`
@@ -285,7 +341,7 @@ func TestChatMultiTurnAskUser(t *testing.T) {
 	}
 
 	// Verify stdin EOF while waiting exits gracefully without cancelling the run.
-	eofProv := &provider.Mock{Responses: []domain.ModelResponse{{
+	eofProv := &mockprovider.Mock{Responses: []domain.ModelResponse{{
 		Provider: "mock", Complete: true,
 		Items: []domain.ResponseItem{{
 			Ordinal: 0, Kind: domain.ItemToolCall,
@@ -316,7 +372,7 @@ func TestChatApprovalPromptApproveAndDeny(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("approve", func(t *testing.T) {
-		mock := &provider.Mock{Responses: []domain.ModelResponse{
+		mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 			{
 				Provider: "mock", Complete: true,
 				Items: []domain.ResponseItem{{
@@ -357,7 +413,7 @@ func TestChatApprovalPromptApproveAndDeny(t *testing.T) {
 	})
 
 	t.Run("deny", func(t *testing.T) {
-		mock := &provider.Mock{Responses: []domain.ModelResponse{
+		mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 			{
 				Provider: "mock", Complete: true,
 				Items: []domain.ResponseItem{{
@@ -403,6 +459,7 @@ func TestChatApprovalPromptApproveAndDeny(t *testing.T) {
 }
 
 func TestEvalSuiteOutAndCompare(t *testing.T) {
+	t.Skip("scripted evaluation is covered by internal/eval tests; production CLI requires a real provider")
 	tmp := t.TempDir()
 	baselinePath := filepath.Join(tmp, "baseline.json")
 	ws1 := filepath.Join(tmp, "ws1")

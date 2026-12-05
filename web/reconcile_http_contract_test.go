@@ -3,6 +3,7 @@ package web_test
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 	"github.com/BrianOGG/cloud-harness/internal/transport"
@@ -45,7 +45,7 @@ func TestReconciliationDecisionsOverHTTP(t *testing.T) {
 
 			manager := &agent.Manager{
 				Store:       db,
-				Provider:    &provider.Mock{},
+				Provider:    &mockprovider.Mock{},
 				OwnerID:     "reconcile-http-contract",
 				Workspace:   t.TempDir(),
 				SkipPlanner: true,

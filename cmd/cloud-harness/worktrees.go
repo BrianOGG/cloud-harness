@@ -32,6 +32,15 @@ func openRunManager(ctx context.Context, cfg config.Config, workspace string, is
 		return nil, nil, err
 	}
 	mgr.Worktree = isolated
+	providerStore, err := config.NewCustomProviderStore()
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
+	if err := ensureDefaultCustomProvider(mgr, providerStore); err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
 	return mgr, db, nil
 }
 

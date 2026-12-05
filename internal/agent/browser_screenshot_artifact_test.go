@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"image"
 	"image/jpeg"
 	"strings"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/browser"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
 
@@ -68,7 +68,7 @@ func (r screenshotArtifactRuntime) Screenshot(context.Context, bool) (browser.Sc
 
 func TestBrowserScreenshotPersistsArtifactAndSurvivesCheckpointResume(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(
 			domain.ToolCall{ProviderCallID: "nav", Name: tools.BrowserNavigateName, Arguments: json.RawMessage(`{"url":"https://example.com/start"}`)},
 			domain.ToolCall{ProviderCallID: "shot", Name: tools.BrowserScreenshotName, Arguments: json.RawMessage(`{}`)},
@@ -143,7 +143,7 @@ func TestBrowserScreenshotPersistsArtifactAndSurvivesCheckpointResume(t *testing
 	if err != nil || len(bytes) == 0 || meta.ID != artifact.ID {
 		t.Fatalf("artifact read meta=%+v bytes=%d err=%v", meta, len(bytes), err)
 	}
-	restartedProvider := &provider.Mock{}
+	restartedProvider := &mockprovider.Mock{}
 	restarted := &Manager{Store: db, Provider: restartedProvider, Broker: m.Broker, Workspace: m.Workspace, OwnerID: m.OwnerID, SkipPlanner: true}
 	run, err = restarted.Resume(ctx, run.ID, ResumeInput{Answer: "yes"})
 	if err != nil || run.Status != domain.RunCompleted || len(restartedProvider.Requests) != 1 {
@@ -162,19 +162,19 @@ func TestBrowserScreenshotPersistsArtifactAndSurvivesCheckpointResume(t *testing
 	}
 }
 
-type textOnlyMock struct{ provider.Mock }
+type textOnlyMock struct{ mockprovider.Mock }
 
 func (m *textOnlyMock) SupportsImages() bool { return false }
 
 func TestBrowserScreenshotTextOnlyModelGetsMetadataNotImageInput(t *testing.T) {
 	ctx := context.Background()
-	mock := &textOnlyMock{Mock: provider.Mock{Responses: []domain.ModelResponse{
+	mock := &textOnlyMock{Mock: mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(
 			domain.ToolCall{ProviderCallID: "nav", Name: tools.BrowserNavigateName, Arguments: json.RawMessage(`{"url":"https://example.com/start"}`)},
 			domain.ToolCall{ProviderCallID: "shot", Name: tools.BrowserScreenshotName, Arguments: json.RawMessage(`{}`)},
 		),
 	}}}
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	db.SetToolImageRoot(t.TempDir())
 	m.Provider = mock
 	registerScreenshotArtifactBrowser(t, m)

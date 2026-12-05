@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,7 +35,7 @@ func TestCompactionAPIStatusReuseGuardAndConflict(t *testing.T) {
 	m, _ := newServer(t)
 	m.SkipPlanner = true
 	m.DisableAutoCompact = true
-	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{compactionText("first answer")}}
+	m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{compactionText("first answer")}}
 	session, err := m.CreateSession(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +142,7 @@ func TestCompactionAPIStatusReuseGuardAndConflict(t *testing.T) {
 
 	// A waiting user response is still an active run for compaction purposes.
 	m.Summarizer = nil
-	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{{
+	m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{{
 		Provider: "mock", Complete: true, Items: []domain.ResponseItem{{
 			Ordinal: 0, Kind: domain.ItemToolCall,
 			ToolCall: &domain.ToolCall{ProviderCallID: "ask", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"continue?"}`)},
@@ -184,7 +185,7 @@ func TestCompactionRetryAPIReschedulesFailedJob(t *testing.T) {
 	m, _ := newServer(t)
 	m.SkipPlanner = true
 	m.DisableAutoCompact = true
-	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{compactionText("answer")}}
+	m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{compactionText("answer")}}
 	session, err := m.CreateSession(t.Context())
 	if err != nil {
 		t.Fatal(err)

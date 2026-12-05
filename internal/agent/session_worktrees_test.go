@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,6 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -25,7 +25,7 @@ func testIsolatedSession(t *testing.T, m *Manager) storage.Session {
 
 func TestSessionWorktreeSecondTurnAndSnapshotRetention(t *testing.T) {
 	ctx := t.Context()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(snapshotWrite("first-write", "note.txt", "from first turn\n")), textOnly("done"),
 		toolResp(domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: json.RawMessage(`{"path":"note.txt"}`)}), textOnly("read"),
 	}}
@@ -95,7 +95,7 @@ func TestSessionWorktreeSecondTurnAndSnapshotRetention(t *testing.T) {
 }
 
 func TestSessionTurnsWithSeparateGitDir(t *testing.T) {
-	m, _, root := isolationManager(t, &provider.Mock{Responses: []domain.ModelResponse{textOnly("first"), textOnly("second")}})
+	m, _, root := isolationManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("first"), textOnly("second")}})
 	isolationGit(t, root, "init", "-q", "--separate-git-dir", filepath.Join(t.TempDir(), "git metadata"))
 	s := testIsolatedSession(t, m)
 	for _, prompt := range []string{"first", "second"} {
@@ -138,7 +138,7 @@ func TestSessionWorktreeConcurrentDistinctSessions(t *testing.T) {
 }
 
 func TestSessionWorktreeTerminalCommandEvidence(t *testing.T) {
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "test", Name: "run_command", Arguments: json.RawMessage(`{"command":"go test ./..."}`)}), textOnly("done"),
 	}}
 	m, db, root := isolationManager(t, mock)
@@ -164,7 +164,7 @@ func TestSessionWorktreeTerminalCommandEvidence(t *testing.T) {
 
 func TestSessionTurnUsesWorkspacePolicy(t *testing.T) {
 	// Untracked project policy must continue restricting tools inside the session.
-	mock := &provider.Mock{Responses: []domain.ModelResponse{toolResp(snapshotWrite("denied", "note.txt", "denied\n")), textOnly("done")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(snapshotWrite("denied", "note.txt", "denied\n")), textOnly("done")}}
 	m, _, root := isolationManager(t, mock)
 	path := filepath.Join(root, ".cloud-harness", "policy.json")
 	if err := os.WriteFile(path, []byte(`{"rules":[{"effect":"deny","tool":"write_file","path_glob":"note.txt"}]}`), 0600); err != nil {

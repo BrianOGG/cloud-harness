@@ -21,6 +21,11 @@ const integers = new Intl.NumberFormat('en-US');
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 4 });
 const weekdayLabels = ['日', '一', '二', '三', '四', '五', '六'];
 
+function usageProviderLabel(row: UsageAnalyticsResponse['by_model'][number]): string {
+  const providerName = 'provider_name' in row && typeof row.provider_name === 'string' ? row.provider_name.trim() : '';
+  return providerName || row.provider || '';
+}
+
 export function ModelUsage() {
   const [windowDays, setWindowDays] = useState<UsageWindow>('365');
   const [metric, setMetric] = useState<HeatmapMetric>('tokens');
@@ -114,6 +119,18 @@ export function ModelUsage() {
 
   const summary = data?.summary;
   const hasAnyData = Boolean(data && (data.summary.model_calls > 0 || data.by_model.length > 0));
+  const modelFilterChip = selectedModel ? (
+    <button
+      type="button"
+      className="usage-filter-chip"
+      onClick={clearModel}
+      title="清除模型筛选"
+      aria-label={`清除模型筛选：${selectedModel}`}
+    >
+      <code>{selectedModel}</code>
+      <Icon name="close" size={12} />
+    </button>
+  ) : null;
 
   return (
     <section className="usage-page" aria-label="模型用量统计">
@@ -164,15 +181,16 @@ export function ModelUsage() {
       {data && !error && !hasAnyData && (
         <SettingsEmpty
           icon="chart"
-          title={`近 ${data.days} 天暂无模型用量记录`}
-          description="发起对话并完成模型调用后，这里会自动生成活动热力图与各模型消耗分布。"
+          title={selectedModel ? `模型 ${selectedModel} 在近 ${data.days} 天内暂无用量记录` : `近 ${data.days} 天暂无模型用量记录`}
+          description={selectedModel ? '当前模型筛选没有匹配记录。清除筛选可查看全部模型的用量。' : '发起对话并完成模型调用后，这里会自动生成活动热力图与各模型消耗分布。'}
         >
-          <div className="settings-actions">
-            {windowDays !== '365' && (
-              <Button type="button" variant="primary" onClick={() => changeWindow('365')}>查看近 1 年</Button>
-            )}
-            <Button type="button" variant="ghost" onClick={refresh}>刷新数据</Button>
-          </div>
+          {modelFilterChip}
+          {selectedModel ? (
+            <Button type="button" variant="primary" onClick={clearModel}>查看全部模型</Button>
+          ) : windowDays !== '365' && (
+            <Button type="button" variant="primary" onClick={() => changeWindow('365')}>查看近 1 年</Button>
+          )}
+          <Button type="button" variant="ghost" onClick={refresh}>刷新数据</Button>
         </SettingsEmpty>
       )}
 
@@ -214,17 +232,7 @@ export function ModelUsage() {
                 <Icon name="flame" size={15} />
                 <h3>活动热力图</h3>
                 <span className="usage-range-label tabular-nums">{data.start_date} ~ {data.end_date}</span>
-                {selectedModel && (
-                  <button
-                    type="button"
-                    className="usage-filter-chip"
-                    onClick={clearModel}
-                    title="清除模型筛选"
-                  >
-                    <code>{selectedModel}</code>
-                    <Icon name="close" size={12} />
-                  </button>
-                )}
+                {modelFilterChip}
               </div>
               <SegmentedControl<HeatmapMetric>
                 label="热力图指标"
@@ -321,6 +329,7 @@ export function ModelUsage() {
                 const active = selectedModel === row.model;
                 const sharePct = Math.round(row.share * 1000) / 10;
                 const cachedShare = row.total_tokens > 0 ? Math.min(100, (row.cached_tokens / row.total_tokens) * 100) : 0;
+                const provider = usageProviderLabel(row);
                 return (
                   <button
                     key={row.model}
@@ -332,7 +341,7 @@ export function ModelUsage() {
                     <div className="usage-model-top">
                       <div className="usage-model-id">
                         <code title={row.model}>{row.model}</code>
-                        {row.provider && <span className="usage-provider-pill">{row.provider}</span>}
+                        {provider && <span className="usage-provider-pill">{provider}</span>}
                       </div>
                       <div className="usage-model-total tabular-nums">
                         <strong>{formatCompactNumber(row.total_tokens)}</strong>

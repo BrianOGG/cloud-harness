@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"reflect"
 	"strings"
 	"sync"
@@ -11,13 +12,12 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
 func TestDynamicLongTermMemoryRecallPinnedTopKAndCaps(t *testing.T) {
 	ctx := t.Context()
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	projectID, err := m.MemoryProjectID(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestDynamicLongTermMemoryRecallPinnedTopKAndCaps(t *testing.T) {
 
 func TestDynamicMemoryByteCaps(t *testing.T) {
 	ctx := t.Context()
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	projectID, err := m.MemoryProjectID(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestDynamicMemoryByteCaps(t *testing.T) {
 
 func TestRunPersistsMemoryRecallAuditAndHitCounts(t *testing.T) {
 	ctx := t.Context()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{textOnly(" recalled ")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly(" recalled ")}}
 	m, db, _ := testManager(t, mock)
 	m.SkipPlanner, m.DisableRepoMap, m.DisableSnapshots = true, true, true
 	projectID, err := m.MemoryProjectID(ctx)
@@ -155,7 +155,7 @@ func TestRunPersistsMemoryRecallAuditAndHitCounts(t *testing.T) {
 
 func TestConsolidatorPreviewSuggestionsDoNotMutateAndApplyIsAudited(t *testing.T) {
 	ctx := t.Context()
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	commonA, _ := db.SaveScopedMemory(ctx, storage.SaveMemoryInput{Scope: storage.MemoryScopeProject, ProjectID: "proj_a", Kind: storage.MemoryKindPreference, Content: "默认使用中文简洁回复"})
 	commonB, _ := db.SaveScopedMemory(ctx, storage.SaveMemoryInput{Scope: storage.MemoryScopeProject, ProjectID: "proj_b", Kind: storage.MemoryKindPreference, Content: "默认使用中文简洁回复"})
 	mergeTarget, _ := db.SaveScopedMemory(ctx, storage.SaveMemoryInput{Scope: storage.MemoryScopeProject, ProjectID: "proj_a", Kind: storage.MemoryKindLesson, Content: "部署使用 SQLite WAL 模式", Pinned: true, SourceSessionID: "ses_merge", SourceRunID: "run_merge"})
@@ -249,7 +249,7 @@ func TestConsolidatorSuggestsSoftArchiveForStaleZeroHitMemory(t *testing.T) {
 
 func TestMemoryJobCrashRecoveryAndFailedRetry(t *testing.T) {
 	ctx := t.Context()
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	if _, err := db.SaveScopedMemory(ctx, storage.SaveMemoryInput{Scope: storage.MemoryScopeGlobal, Kind: storage.MemoryKindFact, Content: "recoverable memory"}); err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func (s *blockingConsolidationStore) ListAllMemoriesForConsolidation(ctx context
 
 func TestConcurrentMemoryPreviewCreationReusesOneJob(t *testing.T) {
 	ctx := t.Context()
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	if _, err := db.SaveScopedMemory(ctx, storage.SaveMemoryInput{Scope: storage.MemoryScopeGlobal, Kind: storage.MemoryKindFact, Content: "concurrent preview memory"}); err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +365,7 @@ func TestConcurrentMemoryPreviewCreationReusesOneJob(t *testing.T) {
 
 func TestMemoryJobShutdownCancelsAndPersistsBeforeStoreCloses(t *testing.T) {
 	ctx := t.Context()
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	blocked := &blockingConsolidationStore{Store: db, started: make(chan struct{}), release: make(chan struct{})}
 	m.Store = blocked
 	job, err := m.StartMemoryConsolidation(ctx, storage.MemoryScopeGlobal, "")
@@ -398,7 +398,7 @@ func TestMemoryJobShutdownCancelsAndPersistsBeforeStoreCloses(t *testing.T) {
 
 func TestAutomaticMemoryConsolidationOnlyCreatesPreview(t *testing.T) {
 	ctx := t.Context()
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	m.MemoryConsolidationThreshold = 1
 	projectID, err := m.MemoryProjectID(ctx)
 	if err != nil {

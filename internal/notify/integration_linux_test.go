@@ -3,6 +3,7 @@ package notify_test
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,7 +16,6 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/notify"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 )
 
@@ -73,7 +73,7 @@ func TestManagerMissingDesktopCommandIsIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, Notifier: n, DisableSnapshots: true}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, Notifier: n, DisableSnapshots: true}
 	session, err := m.CreateSession(ctx)
 	if err != nil {
 		t.Fatal(err)

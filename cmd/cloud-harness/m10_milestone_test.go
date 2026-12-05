@@ -23,7 +23,7 @@ func TestDoctorReadOnlyAndMissingDatabase(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	configPath := filepath.Join(root, "config.json")
-	if err := os.WriteFile(configPath, []byte(`{"provider":"mock"}`), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte(`{"provider":""}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	setDiagnosticEnv(t, configPath, "")
@@ -51,7 +51,7 @@ func TestDoctorReadOnlyAndMissingDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, stderr bytes.Buffer
-	code := Main([]string{"doctor", "--db", dbPath, "--workspace", root, "--provider", "mock", "--json"}, &out, &stderr)
+	code := Main([]string{"doctor", "--db", dbPath, "--workspace", root, "--json"}, &out, &stderr)
 	if code != 0 {
 		t.Fatalf("doctor code=%d stderr=%s stdout=%s", code, stderr.String(), out.String())
 	}
@@ -69,7 +69,7 @@ func TestDoctorReadOnlyAndMissingDatabase(t *testing.T) {
 	if got := findDoctor(checks, "database"); got == nil || got.Status != "ok" || !strings.Contains(got.Detail, "schema version") {
 		t.Fatalf("database check: %+v", got)
 	}
-	if got := findDoctor(checks, "overall"); got == nil || got.Status != "ok" {
+	if got := findDoctor(checks, "overall"); got == nil || got.Status != "warn" || !strings.Contains(got.Detail, "0 fail(s)") {
 		t.Fatalf("overall check: %+v", got)
 	}
 	if got := findDoctor(checks, "shadow_repository"); got == nil || got.Status != "ok" || got.Detail != "HEAD is readable" {
@@ -82,7 +82,7 @@ func TestDoctorReadOnlyAndMissingDatabase(t *testing.T) {
 	missing := filepath.Join(root, "missing.db")
 	out.Reset()
 	stderr.Reset()
-	code = Main([]string{"doctor", "--db", missing, "--workspace", root, "--provider", "mock", "--json"}, &out, &stderr)
+	code = Main([]string{"doctor", "--db", missing, "--workspace", root, "--json"}, &out, &stderr)
 	if code != 0 {
 		t.Fatalf("missing-db doctor code=%d stderr=%s", code, stderr.String())
 	}
@@ -100,7 +100,7 @@ func TestDoctorReadOnlyAndMissingDatabase(t *testing.T) {
 
 func TestDoctorBadConfigFailsWithField(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"provider":"mock","unknown_setting":true}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"provider":"","unknown_setting":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	setDiagnosticEnv(t, path, "")
@@ -159,7 +159,7 @@ func TestDoctorReportsSchemaAndForeignKeyFailuresReadOnly(t *testing.T) {
 			}
 			workspace := t.TempDir()
 			var out, stderr bytes.Buffer
-			code := Main([]string{"doctor", "--db", dbPath, "--workspace", workspace, "--provider", "mock", "--json"}, &out, &stderr)
+			code := Main([]string{"doctor", "--db", dbPath, "--workspace", workspace, "--json"}, &out, &stderr)
 			if code != 1 {
 				t.Fatalf("doctor code=%d stderr=%s stdout=%s", code, stderr.String(), out.String())
 			}

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,7 +16,7 @@ import (
 )
 
 type repoMapMutatingProvider struct {
-	inner *provider.Mock
+	inner *mockprovider.Mock
 	path  string
 	calls int
 }
@@ -37,7 +38,7 @@ func (p *repoMapMutatingProvider) Complete(ctx context.Context, req provider.Req
 
 func TestRepoMapStaysStableWithinRunAndRefreshesNextTurn(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: []byte(`{"path":"main.go"}`)}),
 		textOnly("done-turn-1"),
 		textOnly("done-turn-2"),
@@ -100,7 +101,7 @@ func TestRepoMapStaysStableWithinRunAndRefreshesNextTurn(t *testing.T) {
 
 func TestRepoMapPreservesImagesInDynamicMessages(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m, _, root := testManager(t, mock)
 	m.DisableSnapshots = true
 	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\nfunc Main() {}\n"), 0o644); err != nil {
@@ -135,7 +136,7 @@ func TestRepoMapDisabledAndEmptyWorkspace(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			mock := &provider.Mock{}
+			mock := &mockprovider.Mock{}
 			m, db, root := testManager(t, mock)
 			m.DisableSnapshots = true
 			m.DisableRepoMap = tc.disable
@@ -183,7 +184,7 @@ func TestRepoMapDisabledAndEmptyWorkspace(t *testing.T) {
 
 func TestRepoMapScanFailureIsDiagnosticAndDoesNotFailRun(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m, db, root := testManager(t, mock)
 	m.DisableSnapshots = true
 	m.Workspace = filepath.Join(root, "missing")

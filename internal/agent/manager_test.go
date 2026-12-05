@@ -3,12 +3,12 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 )
 
@@ -19,7 +19,7 @@ func TestMockRunCompletesWithoutAKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m := &Manager{Store: db, Provider: mock, OwnerID: "owner-a"}
 	ses, err := m.CreateSession(ctx)
 	if err != nil {
@@ -45,6 +45,30 @@ func TestMockRunCompletesWithoutAKey(t *testing.T) {
 	}
 }
 
+func TestRunWithoutConfiguredProviderFailsBeforeCreation(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "h.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	m := &Manager{Store: db}
+	session, err := m.CreateSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.RunMessage(ctx, session.ID, "ping"); !domain.IsCode(err, domain.CodeProviderConfig) {
+		t.Fatalf("run error = %v, want provider_not_configured", err)
+	}
+	runs, err := db.ListRuns(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 0 {
+		t.Fatalf("unconfigured provider created %d run(s)", len(runs))
+	}
+}
+
 func TestBudgetExhaustionDoesNotCallProvider(t *testing.T) {
 	ctx := context.Background()
 	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "h.db"))
@@ -52,7 +76,7 @@ func TestBudgetExhaustionDoesNotCallProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m := &Manager{Store: db, Provider: mock, UseBudget: true, InitialBudget: domain.Budget{MaxModelCalls: 0}}
 	ses, err := m.CreateSession(ctx)
 	if err != nil {
@@ -89,7 +113,7 @@ func TestToolBatchIsStoredAndOpaqueStaysOutOfTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	mock := &provider.Mock{Responses: []domain.ModelResponse{{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{{
 		Provider: "mock", Complete: true,
 		Items: []domain.ResponseItem{
 			{Ordinal: 0, Kind: domain.ItemText, Text: "reading"},

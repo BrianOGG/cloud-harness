@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"io"
 	"maps"
 	"net/http"
@@ -35,7 +36,7 @@ func TestRunRoutesPlannerExecutorAndDelegatesFromConfig(t *testing.T) {
 	t.Setenv("CLOUD_HARNESS_CONFIG", path)
 	t.Setenv("CLOUD_HARNESS_MODEL_PROFILES", "")
 	t.Setenv("CLOUD_HARNESS_MODEL_ROLES", "")
-	m, db, workspace := testManager(t, &provider.Mock{})
+	m, db, workspace := testManager(t, &mockprovider.Mock{})
 	m.ForcePlanner = true
 	m.Model = "legacy-executor"
 	writeDelegateDefinition(t, workspace, "custom", "model: child-override\n", "")
@@ -78,7 +79,7 @@ func TestRunWithoutModelProfilesPreservesCallsAndEvents(t *testing.T) {
 	t.Setenv("CLOUD_HARNESS_CONFIG", "")
 	t.Setenv("CLOUD_HARNESS_MODEL_PROFILES", "")
 	t.Setenv("CLOUD_HARNESS_MODEL_ROLES", "")
-	mock := &provider.Mock{Responses: []domain.ModelResponse{textOnly(`{"resources":[]}`), textOnly("done")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly(`{"resources":[]}`), textOnly("done")}}
 	m, db, _ := testManager(t, mock)
 	m.ForcePlanner = true
 	m.Model = "legacy-override"
@@ -109,7 +110,7 @@ func TestRunWithoutModelProfilesPreservesCallsAndEvents(t *testing.T) {
 
 func TestExecutorProfileFallbackCompletesAndSurvivesResume(t *testing.T) {
 	t.Parallel()
-	m, db, workspace := testManager(t, &provider.Mock{})
+	m, db, workspace := testManager(t, &mockprovider.Mock{})
 	m.ModelRouting = executorRouting()
 	m.SkipPlanner = true
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -157,7 +158,7 @@ func TestExecutorProfileFallbackCompletesAndSurvivesResume(t *testing.T) {
 
 func TestPlannerFallbackAlsoSwitchesTheExecutorOnASharedProfile(t *testing.T) {
 	t.Parallel()
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	m.ModelRouting = executorRouting()
 	m.ModelRouting.ModelRoles.Planner = "work"
 	m.ForcePlanner = true
@@ -186,7 +187,7 @@ func TestPlannerFallbackAlsoSwitchesTheExecutorOnASharedProfile(t *testing.T) {
 
 func TestFallbackCannotSpendPastModelBudget(t *testing.T) {
 	t.Parallel()
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	m.ModelRouting = executorRouting()
 	m.UseBudget = true
 	m.InitialBudget = domain.Budget{MaxModelCalls: 4}
@@ -215,7 +216,7 @@ func TestFallbackCannotSpendPastModelBudget(t *testing.T) {
 }
 
 func TestExecutorProfileDoesNotRetryHTTP400(t *testing.T) {
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	m.ModelRouting = executorRouting()
 	var models []string
 	m.Provider = modelHTTPProvider(t, func(model string) (int, string) {
@@ -230,7 +231,7 @@ func TestExecutorProfileDoesNotRetryHTTP400(t *testing.T) {
 }
 
 func TestCancelRunDuringProfileBackoff(t *testing.T) {
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	m.ModelRouting = executorRouting()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -282,7 +283,7 @@ func TestFastProfileRoutesExistingSummaryWithinBudget(t *testing.T) {
 		wantCall bool
 	}{{"available", 2, true}, {"exhausted", 1, false}} {
 		t.Run(tc.name, func(t *testing.T) {
-			m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{textOnly("answer")}})
+			m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("answer")}})
 			m.ModelRouting = &config.ModelRouting{
 				ModelProfiles: map[string]config.ModelProfile{"summary": {Model: "fast-model"}},
 				ModelRoles:    config.ModelRoles{Fast: "summary"},

@@ -3,13 +3,13 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
 
@@ -22,7 +22,7 @@ func TestM5ApprovalQueueLinksChildAndResponseResumesParent(t *testing.T) {
 	if err := tools.RegisterLocal(m.Broker, m.Workspace); err != nil {
 		t.Fatal(err)
 	}
-	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{
+	m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{
 		{
 			Provider: "mock", Complete: true,
 			Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{

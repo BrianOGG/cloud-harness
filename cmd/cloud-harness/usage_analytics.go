@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 )
 
@@ -67,6 +68,7 @@ type usageDailyPoint struct {
 type usageModelBreakdown struct {
 	Model              string   `json:"model"`
 	Provider           string   `json:"provider,omitempty"`
+	ProviderName       string   `json:"provider_name,omitempty"`
 	TotalTokens        int64    `json:"total_tokens"`
 	InputTokens        int64    `json:"input_tokens"`
 	OutputTokens       int64    `json:"output_tokens"`
@@ -115,7 +117,41 @@ func (d serveDiagnostics) usage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report := buildUsageAnalytics(records, now, days, tzOffsetMinutes, modelFilter)
+	providerNames := customProviderNamesByModel()
+	for i := range report.ByModel {
+		report.ByModel[i].ProviderName = providerNames[report.ByModel[i].Model]
+	}
 	writeHTTPJSON(w, http.StatusOK, report)
+}
+
+func customProviderNamesByModel() map[string]string {
+	store, err := config.NewCustomProviderStore()
+	if err != nil {
+		return nil
+	}
+	return providerNamesByModel(store)
+}
+
+func providerNamesByModel(store config.CustomProviderStore) map[string]string {
+	providers, err := store.List()
+	if err != nil {
+		return nil
+	}
+	names := make(map[string]string)
+	ambiguous := make(map[string]bool)
+	for _, p := range providers {
+		for _, model := range p.Models {
+			if previous, ok := names[model]; ok && previous != p.Name {
+				ambiguous[model] = true
+				continue
+			}
+			names[model] = p.Name
+		}
+	}
+	for model := range ambiguous {
+		delete(names, model)
+	}
+	return names
 }
 
 type usageBucket struct {

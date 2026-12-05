@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,7 +19,7 @@ import (
 func TestSkillCatalogIsProgressivelyDisclosed(t *testing.T) {
 	isolateRuleConfig(t)
 	ctx := t.Context()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{textOnly("baseline")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("baseline")}}
 	m, db, root := testManager(t, mock)
 	m.SkipPlanner = true
 	writeAgentRule(t, filepath.Join(root, "AGENTS.md"), "Project rule before the skill list.")
@@ -103,7 +104,7 @@ func TestPlanRunKeepsReadOnlyToolsAcrossResume(t *testing.T) {
 	isolateRuleConfig(t)
 	ctx := t.Context()
 	write := snapshotWrite("write", "planned.txt", "written")
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(write),
 		toolResp(domain.ToolCall{ProviderCallID: "ask", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"Continue planning?"}`)}),
 	}}
@@ -120,7 +121,7 @@ func TestPlanRunKeepsReadOnlyToolsAcrossResume(t *testing.T) {
 	if err != nil || run.Status != domain.RunWaiting || run.WaitReason != domain.WaitUser {
 		t.Fatalf("run=%+v err=%v", run, err)
 	}
-	resumedProvider := &provider.Mock{Responses: []domain.ModelResponse{
+	resumedProvider := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "poll", Name: domain.ToolPoll, Arguments: json.RawMessage(`{"target_tool":"run_command","target_args":{"command":"pwd"},"until":{},"max_attempts":1}`)}),
 		toolResp(write), textOnly("planned"),
 		toolResp(write), textOnly("written normally"),

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
@@ -9,7 +10,7 @@ import (
 )
 
 func TestReportedZeroUsageSurvivesFailureAndBudgetCharge(t *testing.T) {
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	m.SkipPlanner = true
 	m.Provider = providerFunc(func(context.Context, provider.Request) (domain.ModelResponse, error) {
 		return withUsageBreakdown(textOnly("partial content"), 0, 0, 0, 0, 0, true, true), domain.E(domain.CodeProviderHTTP, "failed after usage")
@@ -25,7 +26,7 @@ func TestReportedZeroUsageSurvivesFailureAndBudgetCharge(t *testing.T) {
 }
 
 func TestCompletedEventIncludesReportedZeroBreakdown(t *testing.T) {
-	m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{
+	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		withUsageBreakdown(textOnly("done"), 0, 0, 0, 0, 0, true, true),
 	}})
 	m.SkipPlanner = true
@@ -42,7 +43,7 @@ func TestCompletedEventIncludesReportedZeroBreakdown(t *testing.T) {
 func TestOracleEventUsageBreakdownPresence(t *testing.T) {
 	for _, reported := range []bool{false, true} {
 		t.Run(map[bool]string{false: "missing", true: "reported zero"}[reported], func(t *testing.T) {
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(oracleCall(t, "consult", "what next?")),
 				withUsageBreakdown(textOnly("advice"), 12, 5, 0, 0, 0, reported, reported),
 				textOnly("done"),

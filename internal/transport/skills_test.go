@@ -2,14 +2,13 @@ package transport
 
 import (
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 )
 
 func installSkill(t *testing.T, root, name, description, body string) string {
@@ -66,7 +65,7 @@ func TestWebExplicitSkillRun(t *testing.T) {
 	m.Workspace, m.SkipPlanner = t.TempDir(), true
 	installSkill(t, global, "review", "global", "unused global skill body")
 	selected := installSkill(t, m.Workspace, "review", "local", "workspace instructions @file:skill-example.txt")
-	mock := m.Provider.(*provider.Mock)
+	mock := m.Provider.(*mockprovider.Mock)
 	session, err := m.CreateSession(t.Context())
 	if err != nil {
 		t.Fatal(err)

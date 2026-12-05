@@ -19,6 +19,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/modelconfig"
 
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
@@ -55,6 +56,7 @@ type Server struct {
 	Manager           *agent.Manager
 	Models            []ModelOption
 	ProviderSettings  config.CustomProviderStore
+	ProviderName      string
 	ModelsDev         *provider.ModelsDev
 	Now               func() time.Time
 	Token             string
@@ -336,9 +338,26 @@ func serveApprovalPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	name := ""
-	if s.Manager != nil && s.Manager.Provider != nil {
+	name := strings.TrimSpace(s.ProviderName)
+	if name == "" && s.Manager != nil && s.Manager.Provider != nil {
 		name = s.Manager.Provider.Name()
+	}
+	if name == "" && s.ProviderSettings.Directory != "" {
+		if providers, err := s.ProviderSettings.List(); err == nil {
+			for _, p := range providers {
+				if strings.TrimSpace(p.ID) == "" || len(p.Models) == 0 || !modelconfig.ValidProtocol(p.Protocol) {
+					continue
+				}
+				if _, err := modelconfig.NormalizeBaseURL(p.BaseURL); err != nil {
+					continue
+				}
+				name = strings.TrimSpace(p.Name)
+				if name == "" {
+					name = p.ID
+				}
+				break
+			}
+		}
 	}
 	out := map[string]string{"status": "ok", "provider": name}
 	if s.Manager != nil && s.Manager.Worktree {
@@ -577,6 +596,9 @@ func (s *Server) prepareRunRequest(ctx context.Context, sessionID string, body r
 	}
 	selected, ok := s.modelOption(body.ModelID)
 	if !ok {
+		if s.defaultModelID() == "" {
+			return "", agent.RunOptions{}, domain.E(domain.CodeProviderConfig, "no model provider is configured; configure a real API in Settings > Model Services")
+		}
 		return "", agent.RunOptions{}, domain.E(domain.CodeInvalidArgument, "selected model is not configured")
 	}
 	opts := agent.RunOptions{

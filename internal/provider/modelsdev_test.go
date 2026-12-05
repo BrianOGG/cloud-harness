@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"github.com/BrianOGG/cloud-harness/internal/modelconfig"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,6 +34,7 @@ func fixtureModelsDev(t *testing.T, handler http.HandlerFunc) *ModelsDev {
 	t.Cleanup(upstream.Close)
 	target, _ := url.Parse(upstream.URL)
 	c := NewModelsDev(t.TempDir())
+	c.refreshSync = true
 	c.client.Transport = catalogRoundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.Method != http.MethodGet || r.URL.String() != modelsDevURL || r.Host != "models.dev" || r.Body != nil {
 			t.Error("catalog request must be a bare GET of the fixed public URL")
@@ -53,6 +56,129 @@ func fixtureModelsDev(t *testing.T, handler http.HandlerFunc) *ModelsDev {
 		return http.DefaultTransport.RoundTrip(req)
 	})
 	return c
+}
+
+func refreshModelsDevWithoutWaiting(t *testing.T, c *ModelsDev, ctx context.Context) {
+	t.Helper()
+	returned := make(chan struct{})
+	go func() {
+		c.Refresh(ctx)
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("Refresh blocked the caller")
+	}
+}
+
+func waitForModelsDevRefresh(t *testing.T, c *ModelsDev) {
+	t.Helper()
+	c.mu.Lock()
+	done, refreshing := c.refreshDone, c.refreshing
+	c.mu.Unlock()
+	if !refreshing {
+		return
+	}
+	if done == nil {
+		t.Fatal("refresh has no completion signal")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for background catalog refresh")
+	}
+}
+
+func TestModelsDevDefaultTimeoutAllowsLargeCatalog(t *testing.T) {
+	if got := NewModelsDev("").client.Timeout; got < 30*time.Second {
+		t.Fatalf("catalog timeout %s is too short for the multi-megabyte response", got)
+	}
+}
+
+func TestModelsDevRefreshIsNonBlockingAndSingleFlight(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/modelsdev.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseRefresh := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseRefresh()
+
+	var calls atomic.Int32
+	c := NewModelsDev(t.TempDir())
+	c.client.Transport = catalogRoundTrip(func(r *http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		if deadline, ok := r.Context().Deadline(); !ok || time.Until(deadline) < 30*time.Second {
+			t.Error("background catalog request lacks a resilient timeout")
+		}
+		<-release
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(string(fixture))),
+			Request:    r,
+		}, nil
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	refreshModelsDevWithoutWaiting(t, c, ctx)
+	cancel()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("background catalog request did not start")
+	}
+
+	// A second settings request must not start another download.
+	refreshModelsDevWithoutWaiting(t, c, context.Background())
+	if calls.Load() != 1 {
+		t.Fatalf("concurrent refresh calls = %d, want 1", calls.Load())
+	}
+	if got := c.Enrich("https://api.stepfun.com/v1", "openai", []modelconfig.Model{{ID: "step-5-preview"}})[0]; got.Thinking != "supported" {
+		t.Fatalf("cold-cache fallback was not immediately available: %+v", got)
+	}
+
+	releaseRefresh()
+	waitForModelsDevRefresh(t, c)
+	if got := c.Enrich("https://api.stepfun.com/v1", "openai", []modelconfig.Model{{ID: "step-3.5-flash"}})[0]; got.DisplayName != "Step 3.5 Flash" {
+		t.Fatalf("detached background refresh did not populate the cache: %+v", got)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("refresh calls after completion = %d, want 1", calls.Load())
+	}
+
+	// The completed background refresh is durable for the next process.
+	disk := NewModelsDev(c.directory)
+	if got := disk.Enrich("https://api.stepfun.com/v1", "openai", []modelconfig.Model{{ID: "step-3.5-flash"}})[0]; got.DisplayName != "Step 3.5 Flash" {
+		t.Fatalf("background refresh was not persisted: %+v", got)
+	}
+}
+
+func TestModelsDevBuiltinStepFunFallback(t *testing.T) {
+	c := NewModelsDev("")
+	for _, tc := range []struct {
+		id, name string
+		values   []string
+	}{
+		{"step-5", "Step 5", []string{"low", "medium", "high", "xhigh", "max"}},
+		{"step-5-preview", "Step 5 Preview", []string{"low", "medium", "high"}},
+		{"stepfun/step-5-preview", "Step 5 Preview", []string{"low", "medium", "high"}},
+	} {
+		got := c.Enrich("https://api.stepfun.com/v1", "openai", []modelconfig.Model{{ID: tc.id}})[0]
+		if got.ID != tc.id || got.DisplayName != tc.name || got.Thinking != "supported" || got.ReasoningType != "effort" ||
+			!reflect.DeepEqual(got.ReasoningValues, tc.values) || got.Category != "chat" || !reflect.DeepEqual(got.InputModalities, []string{"text", "image", "video"}) {
+			t.Errorf("built-in fallback for %s = %+v", tc.id, got)
+		}
+	}
+	if got := c.Enrich("https://api.stepfun.com/v1", "openai", []modelconfig.Model{{ID: "step-3.5-flash"}})[0]; got.Thinking != "unknown" {
+		t.Fatalf("fallback leaked to an unrelated model: %+v", got)
+	}
 }
 
 func TestModelsDevIDHostPathAndOfficialPriority(t *testing.T) {
@@ -173,6 +299,62 @@ func TestModelsDevCacheTTLFailuresAndNoPrivateData(t *testing.T) {
 		})
 	}
 }
+
+func TestModelsDevStaleCacheServedDuringBackgroundRefresh(t *testing.T) {
+	c := fixtureModelsDev(t, nil)
+	now := time.Now()
+	c.now = func() time.Time { return now }
+	c.Refresh(t.Context())
+	fetchedAt := c.cache.FetchedAt
+	now = now.Add(25 * time.Hour)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseRefresh := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseRefresh()
+	var calls atomic.Int32
+	c.refreshSync = false
+	c.client.Transport = catalogRoundTrip(func(r *http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+		return &http.Response{
+			StatusCode: http.StatusServiceUnavailable,
+			Status:     "503 Service Unavailable",
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("")),
+			Request:    r,
+		}, nil
+	})
+
+	refreshModelsDevWithoutWaiting(t, c, t.Context())
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("stale-cache refresh did not start")
+	}
+	if got := c.Enrich("https://api.stepfun.com/v1", "openai", []modelconfig.Model{{ID: "step-3.5-flash"}})[0]; got.DisplayName != "Step 3.5 Flash" {
+		t.Fatalf("stale cache was unavailable while refreshing: %+v", got)
+	}
+
+	releaseRefresh()
+	waitForModelsDevRefresh(t, c)
+	if got := c.Enrich("https://api.stepfun.com/v1", "openai", []modelconfig.Model{{ID: "step-3.5-flash"}})[0]; got.DisplayName != "Step 3.5 Flash" || len(got.ReasoningValues) != 2 {
+		t.Fatalf("failed refresh discarded stale cache: %+v", got)
+	}
+	c.mu.Lock()
+	retainedFetchedAt := c.cache.FetchedAt
+	c.mu.Unlock()
+	if !retainedFetchedAt.Equal(fetchedAt) {
+		t.Fatalf("failed refresh changed cache timestamp: %s -> %s", fetchedAt, retainedFetchedAt)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("stale refresh calls = %d, want 1", calls.Load())
+	}
+}
+
 func TestModelsDevMetadataJSONIsBackwardCompatible(t *testing.T) {
 	var model modelconfig.Model
 	if err := json.Unmarshal([]byte(`{"id":"old"}`), &model); err != nil {

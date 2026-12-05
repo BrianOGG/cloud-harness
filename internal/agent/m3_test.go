@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +18,7 @@ import (
 
 func TestCrossTurnFactAndHistoryByID(t *testing.T) {
 	ctx := context.Background()
-	first := &provider.Mock{Responses: []domain.ModelResponse{{
+	first := &mockprovider.Mock{Responses: []domain.ModelResponse{{
 		Provider: "mock", Complete: true,
 		Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{
 			ProviderCallID: "f1", Name: "finish_turn",
@@ -41,7 +42,7 @@ func TestCrossTurnFactAndHistoryByID(t *testing.T) {
 	if err != nil || !strings.Contains(mem, "port is 8080") {
 		t.Fatalf("memory %s %v", mem, err)
 	}
-	second := &provider.Mock{Responses: []domain.ModelResponse{textOnly("8080")}}
+	second := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("8080")}}
 	m.Provider = second
 	again, err := m.RunMessage(ctx, ses.ID, "what port did we choose?")
 	if err != nil || again.FinalAnswer != "8080" || again.ID == run.ID {
@@ -58,7 +59,7 @@ func TestCrossTurnFactAndHistoryByID(t *testing.T) {
 
 func TestPosthocSummaryFailureDoesNotChangeAnswer(t *testing.T) {
 	ctx := context.Background()
-	m, db, _ := testManager(t, &provider.Mock{Responses: []domain.ModelResponse{textOnly("the port is 8080")}})
+	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("the port is 8080")}})
 	m.Summarizer = failingProvider{}
 	ses, _ := m.CreateSession(ctx)
 	run, err := m.RunMessage(ctx, ses.ID, "remember the port")
@@ -82,7 +83,7 @@ func TestPosthocSummaryFailureDoesNotChangeAnswer(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	m.Summarizer = summaryProvider{text: `{"turn_summary":"port 8080","memory_delta":[{"op":"ADD","fact":"port is 8080"}]}`}
-	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{textOnly("ok")}}
+	m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("ok")}}
 	if _, err := m.RunMessage(ctx, ses.ID, "next"); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +112,7 @@ func TestCompactionKeepsPairingAndOpaque(t *testing.T) {
 	sig := []byte("SIG-OPAQUE-XYZ")
 	payload := []byte("SECRET-PAYLOAD")
 	long := strings.Repeat("line of log ", 40)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		{
 			Provider: "mock", Complete: true,
 			Items: []domain.ResponseItem{
@@ -166,7 +167,7 @@ func TestCompactionKeepsPairingAndOpaque(t *testing.T) {
 
 func TestSessionHistoryExactChineseAndPath(t *testing.T) {
 	ctx := context.Background()
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	ses, _ := m.CreateSession(ctx)
 	if _, err := m.RunMessage(ctx, ses.ID, "会议记录讨论了检索的索引策略"); err != nil {
 		t.Fatal(err)
@@ -256,7 +257,7 @@ func bytesEqual(a, b []byte) bool {
 
 func TestPlannerReceivesHistoryCatalog(t *testing.T) {
 	ctx := context.Background()
-	seedMock := &provider.Mock{Responses: []domain.ModelResponse{
+	seedMock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
 			ProviderCallID: "f1",
 			Name:           domain.ToolFinishTurn,
@@ -333,7 +334,7 @@ func TestCompactedRefResolvesViaRetrieve(t *testing.T) {
 	var capturedRef string
 	step := 0
 
-	m, db, root := testManager(t, &provider.Mock{})
+	m, db, root := testManager(t, &mockprovider.Mock{})
 	m.ContextTokenLimit = 80
 	m.SkipPlanner = true
 	structuralCompactionOnly(m)
@@ -441,7 +442,7 @@ func TestEstimateCountsToolCallArgs(t *testing.T) {
 
 func TestMemoryDeltaIDsUniqueAcrossTurns(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
 			ProviderCallID: "f1",
 			Name:           domain.ToolFinishTurn,
@@ -481,7 +482,7 @@ func TestMemoryDeltaIDsUniqueAcrossTurns(t *testing.T) {
 		t.Fatalf("expected distinct IDs across turns, got %q and %q", id1, id2)
 	}
 
-	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{
+	m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
 			ProviderCallID: "f3",
 			Name:           domain.ToolFinishTurn,

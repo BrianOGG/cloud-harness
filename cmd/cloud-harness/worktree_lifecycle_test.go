@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"io"
 	"net"
 	"net/http"
@@ -360,7 +361,7 @@ func TestServeWorktreeHTTPApprovalAndSummary(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	mgr.SkipPlanner = true
-	mgr.Provider = &provider.Mock{Responses: []domain.ModelResponse{lifecycleTool("write", "write_file", map[string]string{"path": "note.txt", "content": "http\n"}), lifecycleFinish("http done")}}
+	mgr.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{lifecycleTool("write", "write_file", map[string]string{"path": "note.txt", "content": "http\n"}), lifecycleFinish("http done")}}
 	handler := (&transport.Server{Manager: mgr}).Handler()
 	request := func(path, body string, want int) map[string]any {
 		t.Helper()
@@ -600,7 +601,7 @@ func TestMergeRestrictedAgentCanRepairFiles(t *testing.T) {
 	writeReviewFile(t, root, "note.txt", "main\n")
 	writeReviewFile(t, root, "expected.txt", "main\n")
 	reviewTestGit(t, root, "commit", "-qam", "advance main")
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		lifecycleTool("repair-note", "write_file", map[string]string{"path": "note.txt", "content": "both\n"}),
 		lifecycleTool("repair-expected", "write_file", map[string]string{"path": "expected.txt", "content": "both\n"}), lifecycleFinish("resolved"),
 	}}
@@ -641,6 +642,7 @@ func TestServeWorktreeFlagValidatesBeforeStore(t *testing.T) {
 }
 
 func TestServeWorktreeCLIProcessWithHTTP(t *testing.T) {
+	useTestProvider(t)
 	if os.Getenv("CLOUD_HARNESS_M1024_SERVE_HELPER") == "1" {
 		for i, arg := range os.Args {
 			if arg == "--" {
@@ -667,7 +669,7 @@ func TestServeWorktreeCLIProcessWithHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestServeWorktreeCLIProcessWithHTTP$", "--", "serve", "--worktree", "--workspace", root, "--provider", "mock", "--addr", addr)
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestServeWorktreeCLIProcessWithHTTP$", "--", "serve", "--worktree", "--workspace", root, "--addr", addr)
 	cmd.Env = append(os.Environ(), "CLOUD_HARNESS_M1024_SERVE_HELPER=1")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

@@ -23,7 +23,7 @@
 | **§7 权限管理与隔离** | Broker 统一入口、分层策略、工作区信任、敏感数据+外发组合拦截 | **部分完成** | `internal/security/`, `internal/tools/broker.go`, `internal/agent/authorizer.go` | `Spec.DataClassification` 字段已声明但未接入策略执行 |
 | **§8 状态机、租约与一致性** | Run/Invocation 状态机、Lease/Heartbeat、`IdempotencyKey`、`StatusProbe`、`UNKNOWN` 核实 | **已完成（局部增强空间）** | `internal/domain/state.go`, `internal/storage/sqlite/`, `internal/tools/local.go` | `write_file`/`edit_file` 已实现 `StatusProbe`；外部 MCP 工具未透传幂等键 |
 | **§9 Trace 与可观测性** | 持久 Event 与 SSE `stream.delta` 分离、`Last-Event-ID`、Trace 树 | **部分完成** | `internal/trace/`, `internal/transport/events.go` | 缺**事件/历史采集层的统一敏感脱敏管道**与**按数据分类的分级保留周期** |
-| **§11 真实评测与配置化** | `eval suite`、参数可配置、MCP 接入 | **部分完成** | `internal/eval/`, `internal/config/`, `internal/tools/stdio_mcp.go` | MCP 已支持 stdio + Streamable HTTP + OAuth；评测与阈值校准仍以 Mock 为主 |
+| **§11 真实评测与配置化** | `eval suite`、参数可配置、MCP 接入 | **部分完成** | `internal/eval/`, `internal/config/`, `internal/tools/stdio_mcp.go` | MCP 已支持 stdio + Streamable HTTP + OAuth；评测与阈值校准仍以测试脚本为主 |
 
 ---
 
@@ -54,9 +54,9 @@
 #### P0-1（M2，已完成）：生产级异步 `Summarizer` 与多轮自动压缩 `/compact`
 - **对应架构**：§3.3、§3.4
 - **原缺口**：`cmd/cloud-harness/main.go` 未装配 `Summarizer`，导致 `summary_jobs` 默认走本地字符串截断；`CompactSession` 仅在 CLI 可手动运行。
-- **已实现**：非 Mock 生产 Summarizer（优先 `fast` 角色）、异步 turn summary、持久化 compact job、自动阈值、HTTP/Web 手动压缩、失败重试与重启恢复；基础脱敏同步接入摘要和历史写入。
+- **已实现**：生产 Summarizer（优先 `fast` 角色）、异步 turn summary、持久化 compact job、自动阈值、HTTP/Web 手动压缩、失败重试与重启恢复；基础脱敏同步接入摘要和历史写入。
 - **目标实现**：
-  1. 在 `serve` / `chat` 启动时按配置自动装配轻量模型 `Summarizer`（优先走 `RoleFast`，未配置则回退当前模型且跳过 Mock）。
+  1. 在 `serve` / `chat` 启动时按配置自动装配轻量模型 `Summarizer`（优先走 `RoleFast`，未配置则回退当前模型且跳过测试脚本）。
   2. 将 `runModelSummary` 改为后台非阻塞协程执行（受 `WaitGroup` 管理并在 `Shutdown` 时收口），失败保留 `summary_jobs` 重试语义。
   3. 暴露 `POST /v1/sessions/{id}/compact` HTTP 接口并在 Web 对话页提供手动压缩入口；支持当未压缩轮次或上下文估算超过阈值时自动触发 `CompactSession`。
   4. 将 `memory_reflect.go` 中的 `containsPotentialSecret` 抽取为公共基础脱敏函数，先覆盖摘要任务、`turn_summaries`、`history_docs` 与相关事件写入；完整 Trace 管道、DataClassification 外发策略与分级保留周期留到 M4 收口。

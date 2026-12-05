@@ -17,6 +17,26 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/transport"
 )
 
+func TestProviderNamesByModel(t *testing.T) {
+	store := config.CustomProviderStore{Directory: t.TempDir()}
+	for _, p := range []config.CustomProvider{
+		{ID: "stepfun", Name: "StepFun", BaseURL: "https://stepfun.example/v1", Model: "step-5", APIKey: "key-a", Models: []string{"step-5"}},
+		{ID: "other", Name: "Other", BaseURL: "https://other.example/v1", Model: "shared", APIKey: "key-b", Models: []string{"shared"}},
+		{ID: "third", Name: "Third", BaseURL: "https://third.example/v1", Model: "shared", APIKey: "key-c", Models: []string{"shared"}},
+	} {
+		if _, err := store.Save(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := providerNamesByModel(store)
+	if names["step-5"] != "StepFun" {
+		t.Fatalf("step-5 provider name = %q", names["step-5"])
+	}
+	if _, ok := names["shared"]; ok {
+		t.Fatal("ambiguous model provider name should be omitted")
+	}
+}
+
 func TestBuildUsageAnalyticsTimezoneStreaksAndModelFilter(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	records := []sqlite.UsageRecord{

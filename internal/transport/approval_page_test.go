@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/notify"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
 
@@ -100,7 +100,7 @@ func TestApprovalPageNotificationToResume(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			m.Provider = &provider.Mock{Responses: []domain.ModelResponse{
+			m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{
 				{Complete: true, Items: []domain.ResponseItem{{Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{
 					ProviderCallID: "waiting-tool", Name: tc.tool, Arguments: args,
 				}}}},

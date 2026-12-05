@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ func TestMultiTurnTimeTagsAreDeterministicAndPreservePrefixCache(t *testing.T) {
 	time.Local = time.UTC
 
 	ctx := context.Background()
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m, db, _ := testManager(t, mock)
 	m.SkipPlanner = true
 

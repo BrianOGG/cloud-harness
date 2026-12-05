@@ -2,6 +2,7 @@ package transport
 
 import (
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -19,7 +19,7 @@ func TestRunViewReportsFrozenModeAndTurnAcrossRestore(t *testing.T) {
 	m, _ := newServer(t)
 	m.SkipPlanner, m.DisableSnapshots = true, true
 	m.Workspace = t.TempDir()
-	m.Provider = &provider.Mock{Responses: []domain.ModelResponse{{
+	m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{{
 		Provider: "mock", Complete: true,
 		Items: []domain.ResponseItem{{Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{
 			ProviderCallID: "diagnostic", Name: "run_command",

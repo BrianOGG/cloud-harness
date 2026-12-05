@@ -32,7 +32,7 @@ func TestServeGuardsHostAndStopsOnSIGTERM(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(executable, "-test.run=^TestServeHTTPBindBaseline$", "--", "serve", "--addr", addr,
-		"--http-allowed-hosts", "harness.test", "--provider", "mock", "--workspace", root, "--db", filepath.Join(root, "h.db"))
+		"--http-allowed-hosts", "harness.test", "--workspace", root, "--db", filepath.Join(root, "h.db"))
 	cmd.Env = append(os.Environ(), "CLOUD_HARNESS_M1032_SERVE_HELPER=1")
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr

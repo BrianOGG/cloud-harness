@@ -212,14 +212,18 @@ func comparePlanner(ctx context.Context, base *agent.Manager, db *sqlite.DB, use
 		}); err != nil {
 			return out, err
 		}
-		var mock *provider.Mock
+		var recorder requestRecorder
 		if useScripted {
 			answers := append([]domain.ModelResponse(nil), arm.answers...)
 			if arm.force {
 				answers[0] = textUsage(`{"resources":[{"id":"`+noteID+`","precision":"verbatim"}]}`, 20, 10, 40)
 			}
-			mock = &provider.Mock{Responses: answers}
-			mgr.Provider = mock
+			scripted := newScriptedProvider(answers)
+			if scripted == nil {
+				return out, domain.E(domain.CodeProviderConfig, "scripted evaluation is test-only; configure a real provider or use --live")
+			}
+			mgr.Provider = scripted
+			recorder, _ = scripted.(requestRecorder)
 		} else {
 			mgr.Provider = base.Provider
 		}
@@ -261,14 +265,15 @@ func comparePlanner(ctx context.Context, base *agent.Manager, db *sqlite.DB, use
 		if usage.InputTokens <= 0 || usage.LatencyMS <= 0 {
 			failures = append(failures, arm.name+" missing cost or latency")
 		}
-		if mock != nil {
+		if recorder != nil {
+			requests := recorder.RecordedRequests()
 			if arm.name == "planner_on" {
-				if len(mock.Requests) < 2 || !strings.Contains(messageBlob(mock.Requests[1].Messages), "deployment token is harbor-42") {
+				if len(requests) < 2 || !strings.Contains(messageBlob(requests[1].Messages), "deployment token is harbor-42") {
 					failures = append(failures, "planner did not inject the history note")
 				}
 			}
 			if arm.name == "planner_off_fixed" {
-				if strings.Contains(messageBlob(mock.Requests[0].Messages), "deployment token is harbor-42") {
+				if strings.Contains(messageBlob(requests[0].Messages), "deployment token is harbor-42") {
 					failures = append(failures, "fixed context included the old fact")
 				}
 			}
@@ -327,10 +332,13 @@ func compareCache(ctx context.Context, db *sqlite.DB, workspace string, liveProv
 func cacheArm(ctx context.Context, db *sqlite.DB, workspace string, liveProv provider.Provider, useScripted, hits bool, out *Result) (armReport, error) {
 	var inner provider.Provider = liveProv
 	if useScripted || inner == nil {
-		inner = &provider.Mock{Responses: []domain.ModelResponse{
+		inner = newScriptedProvider([]domain.ModelResponse{
 			toolCalls(call("c1", "read_file", `{"path":"alpha.txt"}`)),
 			textResp("alpha-one"),
-		}}
+		})
+		if inner == nil {
+			return armReport{}, domain.E(domain.CodeProviderConfig, "scripted evaluation is test-only; configure a real provider or use --live")
+		}
 	}
 	name := "baseline"
 	if hits {
@@ -382,21 +390,6 @@ func cacheArm(ctx context.Context, db *sqlite.DB, workspace string, liveProv pro
 	}, nil
 }
 
-func textUsage(text string, in, out int, latency int64) domain.ModelResponse {
-	return domain.ModelResponse{Provider: "mock", Complete: true, Items: []domain.ResponseItem{
-		{Ordinal: 0, Kind: domain.ItemText, Text: text},
-		{Ordinal: 1, Kind: domain.ItemUsage, Usage: &domain.Usage{InputTokens: in, OutputTokens: out, LatencyMS: latency}},
-	}}
-}
-
-func toolUsage(c domain.ToolCall, in, out int, latency int64) domain.ModelResponse {
-	cp := c
-	return domain.ModelResponse{Provider: "mock", Complete: true, Items: []domain.ResponseItem{
-		{Ordinal: 0, Kind: domain.ItemToolCall, ToolCall: &cp},
-		{Ordinal: 1, Kind: domain.ItemUsage, Usage: &domain.Usage{InputTokens: in, OutputTokens: out, LatencyMS: latency}},
-	}}
-}
-
 func boolQuality(want string) int {
 	if want == "" {
 		return 0
@@ -411,4 +404,18 @@ func messageBlob(msgs []provider.Message) string {
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+func textUsage(text string, in, out int, latency int64) domain.ModelResponse {
+	return domain.ModelResponse{Provider: "", Complete: true, Items: []domain.ResponseItem{
+		{Ordinal: 0, Kind: domain.ItemText, Text: text},
+		{Ordinal: 1, Kind: domain.ItemUsage, Usage: &domain.Usage{InputTokens: in, OutputTokens: out, LatencyMS: latency}},
+	}}
+}
+func toolUsage(c domain.ToolCall, in, out int, latency int64) domain.ModelResponse {
+	cp := c
+	return domain.ModelResponse{Provider: "", Complete: true, Items: []domain.ResponseItem{
+		{Ordinal: 0, Kind: domain.ItemToolCall, ToolCall: &cp},
+		{Ordinal: 1, Kind: domain.ItemUsage, Usage: &domain.Usage{InputTokens: in, OutputTokens: out, LatencyMS: latency}},
+	}}
 }

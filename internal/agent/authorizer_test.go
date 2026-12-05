@@ -3,20 +3,20 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
 
 func TestSharedBrokerDispatchesBuiltInToolsToActiveManager(t *testing.T) {
 	ctx := context.Background()
-	parentMock := &provider.Mock{Responses: []domain.ModelResponse{textOnly("parent")}}
+	parentMock := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("parent")}}
 	parentMgr, db, parentRoot := testManager(t, parentMock)
 	parentMgr.DisableSnapshots = true
 	parentMgr.SkipPlanner = true
@@ -39,7 +39,7 @@ func TestSharedBrokerDispatchesBuiltInToolsToActiveManager(t *testing.T) {
 	childRoot := t.TempDir()
 	writeSkill(childRoot, "FROM-CHILD-WORKSPACE")
 
-	childMock := &provider.Mock{Responses: []domain.ModelResponse{
+	childMock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
 			ProviderCallID: "s1",
 			Name:           tools.LoadSkillName,
@@ -93,7 +93,7 @@ func TestSharedBrokerDispatchesBuiltInToolsToActiveManager(t *testing.T) {
 
 func TestAuthorizerDecisionsAndApprovalReasons(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
 			ProviderCallID: "w1",
 			Name:           "write_file",

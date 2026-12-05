@@ -1,6 +1,6 @@
 # Comparing evaluation runs
 
-The full suite contains 15 fixed tasks. The default CLI run uses the scripted mock. The live suite uses 10 of the same tasks and requires a configured model. [Task catalog](tasks.json) · [Live commands and historical data](live-suite.md)
+The full suite contains 15 fixed tasks. Scripted evaluation is test-only; the production CLI requires a configured real provider. The live suite uses 10 of the same tasks and requires a configured model. [Task catalog](tasks.json) · [Live commands and historical data](live-suite.md)
 
 ## Run a scripted pair
 
@@ -9,8 +9,8 @@ Use a fresh workspace and database for each run. Keep the runtime configuration,
 ```sh
 go build -o /tmp/cloud-harness ./cmd/cloud-harness
 d=$(mktemp -d)
-/tmp/cloud-harness eval suite --provider mock --workspace "$d/a/work" --db "$d/a/runs.db" --out "$d/a.json" > /dev/null
-/tmp/cloud-harness eval suite --provider mock --workspace "$d/b/work" --db "$d/b/runs.db" --out "$d/b.json" --compare "$d/a.json" > "$d/b-compared.json"
+/tmp/cloud-harness eval suite --provider openai --workspace "$d/a/work" --db "$d/a/runs.db" --out "$d/a.json" > /dev/null
+/tmp/cloud-harness eval suite --provider openai --workspace "$d/b/work" --db "$d/b/runs.db" --out "$d/b.json" --compare "$d/a.json" > "$d/b-compared.json"
 /tmp/cloud-harness eval compare "$d/a.json" "$d/b.json" | jq '.metrics'
 ```
 

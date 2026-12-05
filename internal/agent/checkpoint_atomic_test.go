@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -29,7 +29,7 @@ func (s *failingCheckpointStore) CommitCheckpointAndTransition(ctx context.Conte
 
 func TestCommitCheckpointAndTransitionAtomicity(t *testing.T) {
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{
 			ProviderCallID: "w1", Name: "write_file",
 			Arguments: json.RawMessage(`{"path":"notes.txt","content":"hello"}`),

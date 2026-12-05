@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,7 +15,6 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
@@ -42,7 +42,7 @@ func TestStatsAndDoctorReportOracleCosts(t *testing.T) {
 	}
 
 	configPath := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(configPath, []byte(`{"provider":"mock","model_prices":{"planner-a":{"input":1,"output":2,"cached":0}}}`), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte(`{"provider":"","model_prices":{"planner-a":{"input":1,"output":2,"cached":0}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	setDiagnosticEnv(t, configPath, "")
@@ -75,7 +75,7 @@ func TestStatsAndDoctorReportOracleCosts(t *testing.T) {
 
 	out.Reset()
 	stderr.Reset()
-	code = Main([]string{"doctor", "--db", dbPath, "--workspace", t.TempDir(), "--provider", "mock", "--json"}, &out, &stderr)
+	code = Main([]string{"doctor", "--db", dbPath, "--workspace", t.TempDir(), "--json"}, &out, &stderr)
 	if code != 0 {
 		t.Fatalf("doctor code=%d stderr=%s", code, stderr.String())
 	}
@@ -92,7 +92,7 @@ func TestStatsAndDoctorReportOracleCosts(t *testing.T) {
 	}
 	out.Reset()
 	stderr.Reset()
-	code = Main([]string{"doctor", "--db", dbPath, "--workspace", t.TempDir(), "--provider", "mock"}, &out, &stderr)
+	code = Main([]string{"doctor", "--db", dbPath, "--workspace", t.TempDir()}, &out, &stderr)
 	if code != 0 || !strings.Contains(out.String(), "oracle: ok - consultations=2 estimated_cost_usd=— budget_failures=1") {
 		t.Fatalf("text doctor code=%d stdout=%q stderr=%q", code, out.String(), stderr.String())
 	}
@@ -116,7 +116,7 @@ func TestStatsWithoutOracleUsesStableEmptyFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(configPath, []byte(`{"provider":"mock"}`), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte(`{"provider":""}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	setDiagnosticEnv(t, configPath, "")
@@ -146,7 +146,7 @@ func TestStatsWithoutOracleUsesStableEmptyFields(t *testing.T) {
 	}
 	out.Reset()
 	stderr.Reset()
-	if code := Main([]string{"doctor", "--db", dbPath, "--workspace", t.TempDir(), "--provider", "mock", "--json"}, &out, &stderr); code != 0 {
+	if code := Main([]string{"doctor", "--db", dbPath, "--workspace", t.TempDir(), "--json"}, &out, &stderr); code != 0 {
 		t.Fatalf("empty doctor code=%d stderr=%s", code, stderr.String())
 	}
 	var checks []doctorItem
@@ -187,7 +187,7 @@ func TestStatsIncludesAllRunModelUsageByModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(configPath, []byte(`{"provider":"mock","openai_model":"gpt-main","model_prices":{"gpt-main":{"input":1,"output":2,"cached":0.5}}}`), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte(`{"provider":"","openai_model":"gpt-main","model_prices":{"gpt-main":{"input":1,"output":2,"cached":0.5}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	setDiagnosticEnv(t, configPath, "")
@@ -224,14 +224,14 @@ func TestM1116ScriptedOracleRunMatchesStatsEventLedger(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "scripted-oracle.db")
 	configPath := filepath.Join(t.TempDir(), "config.json")
 	const inputPrice, outputPrice = 0.25, 0.5
-	if err := os.WriteFile(configPath, []byte(`{"provider":"mock","model_prices":{"planner-scripted":{"input":0.25,"output":0.5,"cached":0}}}`), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte(`{"provider":"","model_prices":{"planner-scripted":{"input":0.25,"output":0.5,"cached":0}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	setDiagnosticEnv(t, configPath, "")
 	t.Setenv("CLOUD_HARNESS_ORACLE_MAX_COST_USD", "")
 
 	const inputTokens, outputTokens = 1234, 234
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{
 			ProviderCallID: "consult", Name: tools.ToolAskOracle, Arguments: json.RawMessage(`{"question":"Why is this fixture failing?"}`),
 		}}}},

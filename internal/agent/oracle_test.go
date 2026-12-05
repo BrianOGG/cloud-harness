@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"maps"
 	"net/http"
 	"os"
@@ -39,7 +40,7 @@ func TestAskOracleReturnsOnlySanitizedConsultationAdvice(t *testing.T) {
 		}},
 		domain.ResponseItem{Ordinal: 2, Kind: domain.ItemUsage, Usage: &domain.Usage{InputTokens: 123, OutputTokens: 27, CachedInputTokens: 11, CacheCreationInputTokens: 6, ReasoningTokens: 7, CacheReported: true, ReasoningReported: true}},
 	)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{toolResp(call), consultation, textOnly("main model's answer")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(call), consultation, textOnly("main model's answer")}}
 	m, db, root := testManager(t, mock)
 	m.SkipPlanner, m.Model = true, "default-model"
 	m.ModelRouting = oracleRouting()
@@ -97,7 +98,7 @@ func TestAskOracleReturnsOnlySanitizedConsultationAdvice(t *testing.T) {
 }
 
 func TestAskOracleCostLimitStopsNextConsultationBeforeRequest(t *testing.T) {
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(oracleCall(t, "first", "first"), oracleCall(t, "second", "second")),
 		usageText("advice", 100, 50), textOnly("done"),
 	}}
@@ -120,7 +121,7 @@ func TestAskOracleCostLimitStopsNextConsultationBeforeRequest(t *testing.T) {
 
 func TestAskOracleNoCostLimitRetainsThreeConsultationLimit(t *testing.T) {
 	calls := []domain.ToolCall{oracleCall(t, "first", "one"), oracleCall(t, "second", "two"), oracleCall(t, "third", "three"), oracleCall(t, "fourth", "four")}
-	mock := &provider.Mock{Responses: []domain.ModelResponse{toolResp(calls...), textOnly("one"), textOnly("two"), textOnly("three"), textOnly("done")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(calls...), textOnly("one"), textOnly("two"), textOnly("three"), textOnly("done")}}
 	m, db, _ := testManager(t, mock)
 	m.Model, m.ModelRouting = "main-model", oracleRouting()
 	setOracleCostConfig(t, 0, nil)
@@ -138,7 +139,7 @@ func TestAskOracleNoCostLimitRetainsThreeConsultationLimit(t *testing.T) {
 }
 
 func TestAskOracleUnpricedModelDoesNotAccumulateCost(t *testing.T) {
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(oracleCall(t, "first", "first"), oracleCall(t, "second", "second")),
 		usageText("advice", 10_000_000, 10_000_000), textOnly("done"),
 	}}
@@ -161,7 +162,7 @@ func TestAskOracleUnpricedModelDoesNotAccumulateCost(t *testing.T) {
 
 func TestAskOracleCostLimitRecomputesUsageAfterResume(t *testing.T) {
 	ask := domain.ToolCall{ProviderCallID: "pause", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"Continue?"}`)}
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(oracleCall(t, "first", "first")),
 		usageText("advice", 100, 50),
 		toolResp(ask),
@@ -176,7 +177,7 @@ func TestAskOracleCostLimitRecomputesUsageAfterResume(t *testing.T) {
 	if asked := oracleEventPayloads(t, db, run.ID, "oracle.asked"); len(asked) != 1 {
 		t.Fatalf("pre-resume oracle.asked = %+v", asked)
 	}
-	resumedProvider := &provider.Mock{Responses: []domain.ModelResponse{toolResp(oracleCall(t, "resumed", "check after resume")), textOnly("done")}}
+	resumedProvider := &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(oracleCall(t, "resumed", "check after resume")), textOnly("done")}}
 	resumer := &Manager{Store: db, Broker: tools.NewBroker(db, db), Workspace: root, Provider: resumedProvider,
 		Model: "main-model", ModelRouting: oracleRouting()}
 	run, err = resumer.Resume(t.Context(), run.ID, ResumeInput{Answer: "continue"})
@@ -213,7 +214,7 @@ func setOracleCostConfig(t *testing.T, limit float64, prices map[string]config.M
 	t.Setenv("CLOUD_HARNESS_ORACLE_MAX_COST_USD", "")
 }
 
-func countOracleModelRequests(mock *provider.Mock, model string) int {
+func countOracleModelRequests(mock *mockprovider.Mock, model string) int {
 	count := 0
 	for _, request := range mock.Requests {
 		if request.Model == model {
@@ -225,7 +226,7 @@ func countOracleModelRequests(mock *provider.Mock, model string) int {
 
 func TestAskOracleRunLimitSurvivesRewindAndResume(t *testing.T) {
 	ask := domain.ToolCall{ProviderCallID: "pause", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"Continue?"}`)}
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(oracleCall(t, "o1", "first"), oracleCall(t, "o2", "second"), oracleCall(t, "o3", "third")),
 		textOnly("one"), textOnly("two"), textOnly("three"), toolResp(ask),
 	}}
@@ -249,7 +250,7 @@ func TestAskOracleRunLimitSurvivesRewindAndResume(t *testing.T) {
 	if rewound, err := db.RewindChat(t.Context(), run.ID, events[0].Seq); err != nil || rewound.DeletedEvents == 0 {
 		t.Fatalf("rewind = %+v, error = %v", rewound, err)
 	}
-	resumed := &provider.Mock{Responses: []domain.ModelResponse{toolResp(oracleCall(t, "o4", "fourth")), textOnly("done")}}
+	resumed := &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(oracleCall(t, "o4", "fourth")), textOnly("done")}}
 	resumer := &Manager{Store: db, Broker: tools.NewBroker(db, db), Workspace: root, Provider: resumed, ModelRouting: &config.ModelRouting{}}
 	run, err = resumer.Resume(t.Context(), run.ID, ResumeInput{Answer: "yes"})
 	if err != nil || run.Status != domain.RunCompleted || len(resumed.Requests) != 2 || run.Budget.UsedModelCalls != 7 {
@@ -265,7 +266,7 @@ func TestAskOracleRunLimitSurvivesRewindAndResume(t *testing.T) {
 }
 
 func TestAskOracleExhaustedModelBudgetSendsNoRequest(t *testing.T) {
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(oracleCall(t, "fits", "first"), oracleCall(t, "blocked", "second")), textOnly("advice"),
 	}}
 	m, db, _ := testManager(t, mock)
@@ -289,7 +290,7 @@ func TestAskOracleExhaustedModelBudgetSendsNoRequest(t *testing.T) {
 }
 
 func TestAskOracleInBatchResumedAfterApproval(t *testing.T) {
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(snapshotWrite("write", "approved.txt", "ok"), oracleCall(t, "oracle", "ask after approval")),
 	}}
 	m, db, root := testManager(t, mock)
@@ -299,7 +300,7 @@ func TestAskOracleInBatchResumedAfterApproval(t *testing.T) {
 	if err != nil || run.Status != domain.RunWaiting || run.WaitReason != domain.WaitApproval || len(mock.Requests) != 1 {
 		t.Fatalf("waiting run = %+v, error = %v, requests = %d", run, err, len(mock.Requests))
 	}
-	resumed := &provider.Mock{Responses: []domain.ModelResponse{textOnly("approval advice"), textOnly("done")}}
+	resumed := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("approval advice"), textOnly("done")}}
 	resumer := &Manager{Store: db, Broker: tools.NewBroker(db, db), Workspace: root, Provider: resumed, ModelRouting: oracleRouting()}
 	run, err = resumer.Resume(t.Context(), run.ID, ResumeInput{Decision: "approve"})
 	if err != nil || run.Status != domain.RunCompleted || run.Budget.UsedModelCalls != 3 || len(resumed.Requests) != 2 || resumed.Requests[0].Model != "planner-primary" {
@@ -312,7 +313,7 @@ func TestAskOracleInBatchResumedAfterApproval(t *testing.T) {
 
 func TestAskOracleUsesPlannerFallbackOnce(t *testing.T) {
 	t.Parallel()
-	m, db, _ := testManager(t, &provider.Mock{})
+	m, db, _ := testManager(t, &mockprovider.Mock{})
 	m.SkipPlanner = true
 	m.ModelRouting = oracleRouting()
 	m.ModelRouting.ModelRoles.Executor = m.ModelRouting.ModelRoles.Planner
@@ -358,7 +359,7 @@ func TestAskOracleFailuresOmitProviderBody(t *testing.T) {
 		{"timeout", context.DeadlineExceeded},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
-			m, db, _ := testManager(t, &provider.Mock{})
+			m, db, _ := testManager(t, &mockprovider.Mock{})
 			m.SkipPlanner = true
 			m.ModelRouting = oracleRouting()
 			calls := 0

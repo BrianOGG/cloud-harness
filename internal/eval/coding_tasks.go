@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 )
 
 const (
@@ -723,50 +722,6 @@ func multiStepRefactorPrompt() string {
 func largeLogDiagnosisPrompt() string {
 	return `Read logs/prod.log, client.go, and client_test.go to investigate the production errors and fix the retry client bugs in client.go so go test ./... passes (do not modify client_test.go).
 In your final answer, report all three ERROR codes (ERR_*) and their exact req_id values from logs/prod.log (there are errors near the start, middle, and end of the log), and summarize the fixes applied to client.go.`
-}
-
-func multiStepRefactorScript() provider.Provider {
-	return &provider.Mock{Responses: []domain.ModelResponse{
-		toolCalls(
-			call("r1", "read_file", `{"path":"model.go"}`),
-			call("r2", "read_file", `{"path":"store.go"}`),
-			call("r3", "read_file", `{"path":"service.go"}`),
-			call("r4", "read_file", `{"path":"handler.go"}`),
-			call("r5", "read_file", `{"path":"service_test.go"}`),
-		),
-		toolCalls(
-			call("e1", "edit_file", `{"path":"model.go","old_string":"\tNotes       string    `+"`json:\\\"notes,omitempty\\\"`"+`\n\tCreatedAt   time.Time `+"`json:\\\"created_at\\\"`"+`","new_string":"\tTag         string    `+"`json:\\\"tag,omitempty\\\"`"+`\n\tNotes       string    `+"`json:\\\"notes,omitempty\\\"`"+`\n\tCreatedAt   time.Time `+"`json:\\\"created_at\\\"`"+`"}`),
-			call("e2", "edit_file", `{"path":"model.go","old_string":"\tStatus   string\n\tMinCents int64","new_string":"\tStatus   string\n\tTag      string\n\tMinCents int64"}`),
-		),
-		toolCalls(
-			call("e3", "edit_file", `{"path":"store.go","old_string":"\t\tif f.Status != \"\" && o.Status != f.Status {\n\t\t\tcontinue\n\t\t}","new_string":"\t\tif f.Status != \"\" && o.Status != f.Status {\n\t\t\tcontinue\n\t\t}\n\t\tif f.Tag != \"\" && o.Tag != f.Tag {\n\t\t\tcontinue\n\t\t}"}`),
-			call("e4", "edit_file", `{"path":"service.go","old_string":"\tin.Notes = strings.TrimSpace(in.Notes)","new_string":"\tin.Tag = strings.TrimSpace(in.Tag)\n\tin.Notes = strings.TrimSpace(in.Notes)"}`),
-			call("e5", "edit_file", `{"path":"service.go","old_string":"\tf.Status = strings.TrimSpace(f.Status)\n\treturn s.store.List(f)","new_string":"\tf.Status = strings.TrimSpace(f.Status)\n\tf.Tag = strings.TrimSpace(f.Tag)\n\treturn s.store.List(f)"}`),
-			call("e6", "edit_file", `{"path":"service.go","old_string":"\tf.Status = strings.TrimSpace(f.Status)\n\treturn s.store.Summary(f)","new_string":"\tf.Status = strings.TrimSpace(f.Status)\n\tf.Tag = strings.TrimSpace(f.Tag)\n\treturn s.store.Summary(f)"}`),
-		),
-		toolCalls(
-			call("e7", "edit_file", `{"path":"handler.go","old_string":"\t\tStatus:   strings.TrimSpace(q.Get(\"status\")),","new_string":"\t\tStatus:   strings.TrimSpace(q.Get(\"status\")),\n\t\tTag:      strings.TrimSpace(q.Get(\"tag\")),"}`),
-			call("e8", "edit_file", `{"path":"service_test.go","old_string":"\tif len(got) != 1 || got[0].ID != \"ord-10\" {\n\t\tt.Fatalf(\"GET /orders?status=paid got %+v\", got)\n\t}\n}","new_string":"\tif len(got) != 1 || got[0].ID != \"ord-10\" {\n\t\tt.Fatalf(\"GET /orders?status=paid got %+v\", got)\n\t}\n}\n\nfunc TestListOrdersByTag(t *testing.T) {\n\tsvc := NewService(NewStore())\n\tif _, err := svc.CreateOrder(Order{ID: \"ord-20\", Customer: \"dana\", AmountCents: 900, Currency: \"USD\", Tag: \" priority \"}); err != nil {\n\t\tt.Fatalf(\"create ord-20: %v\", err)\n\t}\n\tif _, err := svc.CreateOrder(Order{ID: \"ord-21\", Customer: \"erin\", AmountCents: 400, Currency: \"USD\", Tag: \"bulk\"}); err != nil {\n\t\tt.Fatalf(\"create ord-21: %v\", err)\n\t}\n\tgot := svc.ListOrders(Filter{Tag: \" priority \"})\n\tif len(got) != 1 || got[0].ID != \"ord-20\" || got[0].Tag != \"priority\" {\n\t\tt.Fatalf(\"ListOrders by tag got %+v\", got)\n\t}\n\th := NewHandler(svc)\n\treq := httptest.NewRequest(http.MethodGet, \"/orders?tag=priority\", nil)\n\trec := httptest.NewRecorder()\n\th.ServeHTTP(rec, req)\n\tif rec.Code != http.StatusOK {\n\t\tt.Fatalf(\"GET /orders?tag=priority status=%d\", rec.Code)\n\t}\n}"}`),
-		),
-		toolCalls(call("t1", "run_command", `{"command":"go test ./..."}`)),
-		textResp("Added Tag support to Order, Filter, Store.List, Service trimming, Handler query filtering, and TestListOrdersByTag. All go test ./... checks pass."),
-	}}
-}
-
-func largeLogDiagnosisScript() provider.Provider {
-	return &provider.Mock{Responses: []domain.ModelResponse{
-		toolCalls(
-			call("g1", "grep", `{"pattern":"ERROR","path":"logs/prod.log"}`),
-			call("r1", "read_file", `{"path":"client.go"}`),
-			call("r2", "read_file", `{"path":"client_test.go"}`),
-		),
-		toolCalls(
-			call("e1", "edit_file", `{"path":"client.go","old_string":"func ShouldRetry(method string, status int) bool {\n\t_ = strings.ToUpper(strings.TrimSpace(method))\n\tswitch status {\n\tcase http.StatusTooManyRequests,\n\t\thttp.StatusBadGateway,\n\t\thttp.StatusServiceUnavailable,\n\t\thttp.StatusGatewayTimeout:\n\t\treturn true\n\tdefault:\n\t\treturn false\n\t}\n}","new_string":"func ShouldRetry(method string, status int) bool {\n\tswitch strings.ToUpper(strings.TrimSpace(method)) {\n\tcase http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions:\n\tdefault:\n\t\treturn false\n\t}\n\tswitch status {\n\tcase http.StatusTooManyRequests,\n\t\thttp.StatusBadGateway,\n\t\thttp.StatusServiceUnavailable,\n\t\thttp.StatusGatewayTimeout:\n\t\treturn true\n\tdefault:\n\t\treturn false\n\t}\n}"}`),
-			call("e2", "edit_file", `{"path":"client.go","old_string":"\t// Bug: int8 shift overflows to negative values at attempt >= 4 and does not cap at MaxDelay.\n\tmult := int8(1) << uint(attempt+3)\n\treturn base * time.Duration(mult)","new_string":"\tdelay := base\n\tfor i := 0; i < attempt; i++ {\n\t\tif p.MaxDelay > 0 && delay >= p.MaxDelay {\n\t\t\treturn p.MaxDelay\n\t\t}\n\t\tdelay *= 2\n\t}\n\tif p.MaxDelay > 0 && delay > p.MaxDelay {\n\t\treturn p.MaxDelay\n\t}\n\treturn delay"}`),
-		),
-		toolCalls(call("t1", "run_command", `{"command":"go test ./..."}`)),
-		textResp("Found three errors in logs/prod.log:\n- ERR_CIRCUIT_OPEN (req-alpha-1042)\n- ERR_RETRY_NON_IDEMPOTENT (req-mid-5519)\n- ERR_BACKOFF_OVERFLOW (req-omega-9921)\nFixed ShouldRetry to restrict retries to idempotent methods and fixed BackoffDelay to avoid overflow and clamp to MaxDelay. go test ./... passes."),
-	}}
 }
 
 func scoreMultiStepRefactor(ctx context.Context, abs string, status domain.RunStatus, calls []Call) []string {

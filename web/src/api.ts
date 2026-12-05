@@ -506,6 +506,7 @@ export interface UsageDailyPoint {
 export interface UsageModelBreakdown {
   model: string;
   provider?: string;
+  provider_name?: string;
   total_tokens: number;
   input_tokens: number;
   output_tokens: number;
@@ -670,7 +671,7 @@ export const api = {
     method: 'PUT',
     body: JSON.stringify({ session_id: sessionId || undefined, port, path: path || '/' }),
   }),
-  getGoal: (sessionId: string, signal?: AbortSignal) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { signal }),
+  getGoal: (sessionId: string, signal?: AbortSignal) => req<SessionGoal | null>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { signal }),
   createGoal: (sessionId: string, value: GoalInput) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { method: 'POST', body: JSON.stringify(value) }),
   patchGoal: (sessionId: string, value: Partial<GoalInput> & { version: number }) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { method: 'PATCH', body: JSON.stringify(value) }),
   pauseGoal: (sessionId: string, version?: number) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal/pause`, { method: 'POST', body: JSON.stringify(version ? { version } : {}) }),

@@ -123,9 +123,9 @@ export function useSessionGoal(sessionId: string | null, activityKey: string) {
     const identity = ++request.current;
     try {
       const goal = await api.getGoal(sessionId);
-      const runs = await api.listGoalRuns(sessionId).catch(() => [] as GoalRunLink[]);
+      const runs = goal ? await api.listGoalRuns(sessionId).catch(() => [] as GoalRunLink[]) : [];
       if (request.current !== identity) return;
-      setState({ session: sessionId, goal, runs, loading: false, error: '' });
+      setState({ session: sessionId, goal: goal ?? undefined, runs, loading: false, error: '' });
     } catch (reason) {
       if (request.current !== identity) return;
       if (isNotFound(reason)) setState({ session: sessionId, runs: [], loading: false, error: '' });

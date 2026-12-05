@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,7 +94,7 @@ func (p *m5RouteProvider) Complete(ctx context.Context, req provider.Request) (d
 
 func m5Manager(t *testing.T, p provider.Provider) (*Manager, *sqlite.DB, string) {
 	t.Helper()
-	m, db, root := testManager(t, &provider.Mock{})
+	m, db, root := testManager(t, &mockprovider.Mock{})
 	m.Provider = p
 	m.DisableSnapshots = true
 	return m, db, root

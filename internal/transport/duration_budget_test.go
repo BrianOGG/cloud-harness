@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,7 +17,7 @@ import (
 )
 
 type durationHTTPProvider struct {
-	*provider.Mock
+	*mockprovider.Mock
 	after func(int)
 }
 
@@ -28,7 +29,7 @@ func (p *durationHTTPProvider) Complete(ctx context.Context, req provider.Reques
 	return resp, err
 }
 
-func newDurationHTTPWait(t *testing.T) (*agent.Manager, http.Handler, *provider.Mock, *time.Time, storage.Run) {
+func newDurationHTTPWait(t *testing.T) (*agent.Manager, http.Handler, *mockprovider.Mock, *time.Time, storage.Run) {
 	t.Helper()
 	m, h := newServer(t)
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
@@ -38,7 +39,7 @@ func newDurationHTTPWait(t *testing.T) (*agent.Manager, http.Handler, *provider.
 	m.UseBudget = true
 	m.InitialBudget = domain.DefaultBudget()
 	m.InitialBudget.MaxDurationSec = 10
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{
 			Ordinal: 0, Kind: domain.ItemToolCall,
 			ToolCall: &domain.ToolCall{ProviderCallID: "blocked", Name: "retrieve_history", Arguments: json.RawMessage(`{"query":"anything"}`)},

@@ -9,7 +9,7 @@ import type { MCPForm } from '../src/mcpApi';
 
 const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://fixture.invalid/ui/' });
 installRadixTestGlobals(dom);
-for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event', 'MouseEvent', 'FocusEvent']) {
+for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'HTMLInputElement', 'Event', 'MouseEvent', 'FocusEvent']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key as keyof typeof dom.window] });
 }
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, CSS: { escape: (s: string) => s.replace(/[^\w-]/g, '\\$&') } });
@@ -18,6 +18,8 @@ dom.window.HTMLElement.prototype.scrollIntoView = function () {};
 const { createRoot } = await import('react-dom/client');
 const { default: App } = await import('../src/App');
 const { Settings } = await import('../src/Settings');
+const { ModelUsage } = await import('../src/ModelUsage');
+const { ModelRoleSettings } = await import('../src/ModelRoleSettings');
 const { MCPSettings } = await import('../src/MCPSettings');
 const { MCPConnectorForm } = await import('../src/MCPConnectorForm');
 const { api } = await import('../src/api');
@@ -258,7 +260,7 @@ try {
     await submit();
     assert.equal(providers[0].model, 'private-new-id'); assert.deepEqual(providers[0].models, ['private-new-id']);
   });
-  await test('other models start collapsed and selected or default other models stay visible', async () => {
+  await test('non-chat catalog models stay collapsed, disabled, and excluded from saves', async () => {
     await reset(); detectionOverride = { protocol: 'openai', fetched_at: fetchedAt, models: [
       { id: 'stepaudio-2.5-tts', category: 'other' },
       { id: 'step-5-preview', display_name: 'Step 5 Preview', category: 'chat' },
@@ -270,15 +272,143 @@ try {
     const details = container.querySelector<HTMLDetailsElement>('.provider-other-models')!;
     assert.equal(details.open, false); assert.equal(details.querySelectorAll('.provider-model-row').length, 5);
     assert.equal(container.querySelector('[data-model-id="step-5-preview"]')!.closest('details'), null);
-    await act(async () => { details.open = true; }); await toggleModel('stepaudio-2.5-tts');
     const tts = container.querySelector('[data-model-id="stepaudio-2.5-tts"]')!;
-    assert.equal(tts.closest('details'), null); await setDefault('stepaudio-2.5-tts');
-    await act(async () => { container.querySelector<HTMLDetailsElement>('details')!.open = false; });
-    assert.equal(container.querySelector('[data-model-id="stepaudio-2.5-tts"]')!.closest('details'), null);
-    await submit(); assert.equal(providers[0].model, 'stepaudio-2.5-tts'); assert.ok(providers[0].models?.includes('stepaudio-2.5-tts'));
+    assert.ok(tts.closest('details'));
+    const ttsCheckbox = container.querySelector<HTMLInputElement>('[aria-label="启用 stepaudio-2.5-tts"]')!;
+    const ttsDefault = container.querySelector<HTMLInputElement>('[aria-label="默认模型 stepaudio-2.5-tts"]')!;
+    assert.equal(ttsCheckbox.disabled, true); assert.equal(ttsCheckbox.checked, false);
+    assert.equal(ttsDefault.disabled, true);
+    await act(async () => { ttsCheckbox.click(); ttsDefault.click(); });
+    assert.equal(ttsCheckbox.checked, false);
+    assert.equal(container.querySelector<HTMLInputElement>('[aria-label="默认模型 step-5-preview"]')!.checked, true);
+    await type('#provider-model-search', 'stepaudio-2.5-tts'); await click('添加并勾选');
+    assert.match(container.querySelector('.provider-form [role="alert"]')!.textContent!, /无法启用/);
+    assert.equal(ttsCheckbox.checked, false);
+    await type('#provider-model-search', ''); await submit();
+    assert.equal(providers[0].model, 'step-5-preview'); assert.deepEqual(providers[0].models, ['step-5-preview']);
     await click('编辑');
-    assert.equal(container.querySelector('[data-model-id="stepaudio-2.5-tts"]')!.closest('details'), null);
+    assert.ok(container.querySelector('[data-model-id="stepaudio-2.5-tts"]')!.closest('details'));
     assert.equal(container.querySelector<HTMLInputElement>('[aria-label="启用 stepaudio-2.5-tts"]')!.disabled, true);
+  });
+  await test('saving removes legacy non-chat models and requires a chat default', async () => {
+    await reset();
+    providers = [{ id: 'saved', name: 'Saved', base_url: 'https://example.invalid/v1', model: 'tts', has_api_key: true, models: ['tts', 'chat'], catalog: [{ id: 'tts', category: 'other' }, { id: 'chat', category: 'chat' }] }];
+    await mount(<Settings onModelsChanged={async () => {}} onBack={() => {}} />); await click('编辑');
+    const tts = container.querySelector('[data-model-id="tts"]')!;
+    assert.ok(tts.closest('details'));
+    assert.equal(container.querySelector<HTMLInputElement>('[aria-label="启用 tts"]')!.checked, true);
+    assert.equal(container.querySelector<HTMLInputElement>('[aria-label="启用 tts"]')!.disabled, true);
+    await submit();
+    assert.match(container.querySelector('.provider-form [role="alert"]')!.textContent!, /默认模型不是对话模型/);
+    assert.equal(seen.some((request) => request.method === 'PUT'), false);
+    await setDefault('chat'); await submit();
+    assert.equal(providers[0].model, 'chat'); assert.deepEqual(providers[0].models, ['chat']);
+  });
+  await test('refreshing providers and model catalogs clears stale check status', async () => {
+    await reset(); providers = [{ id: 'saved', name: 'Saved', base_url: 'https://example.invalid/v1', model: 'sonnet', has_api_key: true, models: ['sonnet'], catalog: detection.models }];
+    await mount(<Settings onModelsChanged={async () => {}} onBack={() => {}} />);
+    await click('刷新模型列表'); assert.match(container.querySelector('.provider-card [role="status"]')!.textContent!, /已刷新模型列表/);
+    await click('刷新'); assert.equal(container.querySelector('.provider-card [role="status"]'), null);
+    failDetection = true; await click('刷新模型列表'); assert.ok(container.querySelector('.provider-card [role="alert"]'));
+    const baseFetch = globalThis.fetch;
+    let release!: (response: Response) => void;
+    globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith('/refresh-models')) return await new Promise<Response>((resolve) => { release = resolve; });
+      return baseFetch(input, init);
+    };
+    try {
+      failDetection = false; await click('刷新模型列表');
+      assert.ok(release); assert.equal(container.querySelector('.provider-card [role="alert"]'), null);
+      assert.ok([...container.querySelectorAll('button')].some((button) => button.textContent === '刷新中…'));
+      await act(async () => { release(Response.json({ ...providers[0], catalog: detection.models, catalog_fetched_at: fetchedAt })); });
+      assert.match(container.querySelector('.provider-card [role="status"]')!.textContent!, /已刷新模型列表/);
+    } finally { globalThis.fetch = baseFetch; }
+  });
+  await test('usage prefers custom provider display names and falls back to protocols', async () => {
+    await reset();
+    const baseFetch = globalThis.fetch;
+    const row = (model: string, provider: string, providerName?: string) => ({
+      model, provider, ...(providerName === undefined ? {} : { provider_name: providerName }),
+      total_tokens: 10, input_tokens: 6, output_tokens: 4, cached_tokens: 0, reasoning_tokens: 0,
+      cache_reported_input_tokens: 0, cache_hit_rate: null, model_calls: 1, latency_ms: 0,
+      avg_output_tok_per_sec: null, estimated_cost_usd: null, share: 1 / 3,
+    });
+    globalThis.fetch = async (input, init) => {
+      if (String(input).startsWith('/v1/usage')) return Response.json({
+        days: 365, start_date: '2026-11-01', end_date: '2026-11-01', tz_offset_minutes: 0,
+        available_models: ['custom', 'builtin', 'fallback'],
+        summary: { total_tokens: 30, input_tokens: 18, output_tokens: 12, cached_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, cache_reported_input_tokens: 0, cache_hit_rate: null, model_calls: 3, active_days: 1, current_streak: 1, longest_streak: 1, peak_day: '2026-11-01', peak_day_tokens: 30, avg_output_tok_per_sec: null, total_latency_ms: 0, estimated_cost_usd: null },
+        daily: [{ date: '2026-11-01', total_tokens: 30, input_tokens: 18, output_tokens: 12, cached_tokens: 0, reasoning_tokens: 0, cache_reported_input_tokens: 0, model_calls: 3, latency_ms: 0, estimated_cost_usd: null }],
+        by_model: [row('custom', 'anthropic', 'My Service'), row('builtin', 'openai'), row('fallback', 'gemini', '   ')],
+      });
+      return baseFetch(input, init);
+    };
+    try {
+      await mount(<ModelUsage />);
+      assert.deepEqual([...container.querySelectorAll('.usage-provider-pill')].map((pill) => pill.textContent), ['My Service', 'openai', 'gemini']);
+    } finally { globalThis.fetch = baseFetch; }
+  });
+  await test('model role options keep the complete API name without repeating the provider', async () => {
+    await reset();
+    modelOverrides = { name: 'StepFun · Step 5', model: 'step-5', provider: 'openai', provider_name: 'StepFun' };
+    await mount(<ModelRoleSettings />);
+    const trigger = container.querySelector<HTMLButtonElement>('#model-role-executor-model')!;
+    assert.ok(trigger);
+    await act(async () => { trigger.click(); });
+    assert.deepEqual([...document.querySelectorAll('.select-popover [role="option"]')].map((option) => option.textContent), ['未配置', 'StepFun · Step 5', '服务 · sonnet']);
+    const stepOption = [...document.querySelectorAll<HTMLButtonElement>('.select-popover [data-select-option]')].find((option) => option.dataset.value === 'default')!;
+    await act(async () => { stepOption.click(); });
+    assert.equal(trigger.textContent?.trim(), 'StepFun · Step 5');
+    assert.equal(container.textContent?.includes('StepFun · Step 5 · StepFun'), false);
+  });
+  await test('usage filtered-empty state keeps the model filter and can clear it', async () => {
+    await reset();
+    const baseFetch = globalThis.fetch;
+    const requestedModels: string[] = [];
+    const summary = {
+      total_tokens: 10, input_tokens: 6, output_tokens: 4, cached_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0,
+      cache_reported_input_tokens: 0, cache_hit_rate: null, model_calls: 1, active_days: 1, current_streak: 1, longest_streak: 1,
+      peak_day: '2026-11-01', peak_day_tokens: 10, avg_output_tok_per_sec: null, total_latency_ms: 0, estimated_cost_usd: null,
+    };
+    const populated = {
+      days: 365, start_date: '2026-11-01', end_date: '2026-11-01', tz_offset_minutes: 0,
+      available_models: ['empty-model'], summary, daily: [],
+      by_model: [{
+        model: 'empty-model', provider: 'openai', total_tokens: 10, input_tokens: 6, output_tokens: 4, cached_tokens: 0,
+        reasoning_tokens: 0, cache_reported_input_tokens: 0, cache_hit_rate: null, model_calls: 1, latency_ms: 0,
+        avg_output_tok_per_sec: null, estimated_cost_usd: null, share: 1,
+      }],
+    };
+    const filtered = {
+      ...populated, selected_model: 'empty-model', daily: [], by_model: [],
+      summary: { ...summary, total_tokens: 0, input_tokens: 0, output_tokens: 0, cached_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, cache_reported_input_tokens: 0, model_calls: 0, active_days: 0, current_streak: 0, longest_streak: 0, peak_day: undefined, peak_day_tokens: 0 },
+    };
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input), 'https://fixture.invalid');
+      if (url.pathname === '/v1/usage') {
+        requestedModels.push(url.searchParams.get('model') || '');
+        return Response.json(url.searchParams.has('model') ? filtered : populated);
+      }
+      return baseFetch(input, init);
+    };
+    try {
+      await mount(<ModelUsage />);
+      await act(async () => { container.querySelector<HTMLButtonElement>('.usage-model-row')!.click(); });
+      assert.equal(requestedModels.at(-1), 'empty-model');
+      assert.match(container.querySelector('.page-empty h3')!.textContent!, /empty-model.*暂无用量记录/);
+      const chip = container.querySelector<HTMLButtonElement>('.usage-filter-chip')!;
+      assert.ok(chip);
+      assert.equal(chip.getAttribute('aria-label'), '清除模型筛选：empty-model');
+      assert.ok([...container.querySelectorAll('button')].some((button) => button.textContent === '查看全部模型'));
+      await act(async () => { chip.click(); });
+      assert.equal(requestedModels.at(-1), '');
+      assert.equal(container.querySelector('.usage-filter-chip'), null);
+      assert.ok(container.querySelector('.usage-heatmap-matrix'));
+      await act(async () => { container.querySelector<HTMLButtonElement>('.usage-model-row')!.click(); });
+      await click('查看全部模型');
+      assert.equal(requestedModels.at(-1), '');
+      assert.ok(container.querySelector('.usage-heatmap-matrix'));
+    } finally { globalThis.fetch = baseFetch; }
   });
   await test('manual IDs enrich from models.dev and support inline manual spec overrides', async () => {
     await reset(); await add();
@@ -312,9 +442,9 @@ try {
   await test('manual IDs can be saved without a successful catalog or reasoning choice', async () => {
     await reset(); await add(); await submit(); assert.equal(providers.length, 0);
     assert.ok(container.querySelector('[role="alert"]')?.textContent?.includes('默认'));
-    await type('#provider-model-search', 'unlisted-router'); await click('添加并勾选');
-    assert.equal(container.querySelector('[data-model-id="unlisted-router"]')!.closest('details'), null);
-    await submit(); assert.equal(providers[0].model, 'unlisted-router');
+    await type('#provider-model-search', 'unlisted-chat-model'); await click('添加并勾选');
+    assert.ok(!container.querySelector('[data-model-id="unlisted-chat-model"]')!.closest('details'));
+    await submit(); assert.equal(providers[0].model, 'unlisted-chat-model');
   });
   await test('toggle reasoning has only off and on and displays stored effort as on', async () => {
     await reset(); modelOverrides = { reasoning_type: 'toggle', thinking: 'supported' }; prefs.reasoning_effort = 'high';

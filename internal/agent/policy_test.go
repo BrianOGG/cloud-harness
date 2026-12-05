@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,6 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
@@ -96,7 +96,7 @@ func TestPolicyToolEffects(t *testing.T) {
 			if tc.tool == "write_file" {
 				args["content"] = "private-write-content"
 			}
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "call", Name: tc.tool, Arguments: must(t, args)}),
 				textOnly("handled"),
 			}}
@@ -183,7 +183,7 @@ func TestPolicyToolEffects(t *testing.T) {
 func TestPolicyCommandAllowAndRedaction(t *testing.T) {
 	isolatedPolicyConfig(t)
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "command", Name: "run_command", Arguments: json.RawMessage(`{"command":"echo private-command-argument"}`)}),
 		textOnly("done"),
 	}}
@@ -228,7 +228,7 @@ func TestPolicyCommandAllowAndRedaction(t *testing.T) {
 
 func TestPolicyCommandDenyReasonIsVisibleAndRedacted(t *testing.T) {
 	isolatedPolicyConfig(t)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "command", Name: "run_command", Arguments: json.RawMessage(`{"command":"echo private-command-argument"}`)}), textOnly("denied"),
 	}}
 	m, db, workspace := testManager(t, mock)
@@ -263,7 +263,7 @@ func TestPolicyCommandDenyReasonIsVisibleAndRedacted(t *testing.T) {
 func TestPolicySnapshotSurvivesApprovalResume(t *testing.T) {
 	global := isolatedPolicyConfig(t)
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(
 			domain.ToolCall{ProviderCallID: "ask", Name: "write_file", Arguments: json.RawMessage(`{"path":"ask.txt","content":"approved"}`)},
 			domain.ToolCall{ProviderCallID: "allow", Name: "write_file", Arguments: json.RawMessage(`{"path":"allow.txt","content":"automatic"}`)},
@@ -308,7 +308,7 @@ func TestPolicyInvalidAtRunStartup(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			global := isolatedPolicyConfig(t)
-			mock := &provider.Mock{}
+			mock := &mockprovider.Mock{}
 			m, _, workspace := testManager(t, mock)
 			file := filepath.Join(workspace, ".cloud-harness", "policy.json")
 			if tc.layer == "global" {
@@ -332,7 +332,7 @@ func TestPolicyAllowRespectsBudgetAndWorkspaceConstraint(t *testing.T) {
 			if !budget {
 				args = `{"path":"../outside.txt","content":"blocked"}`
 			}
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "write", Name: "write_file", Arguments: json.RawMessage(args)}), textOnly("blocked"),
 			}}
 			m, db, workspace := testManager(t, mock)
@@ -370,7 +370,7 @@ func TestPolicyDenyAppliesToNestedPollAndProgram(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolatedPolicyConfig(t)
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "outer", Name: tc.tool, Arguments: json.RawMessage(tc.args)}), textOnly("denied"),
 			}}
 			m, db, workspace := testManager(t, mock)
@@ -418,7 +418,7 @@ func TestPolicyDefaultAskKeepsSensitiveCommandApprovalOrder(t *testing.T) {
 	for _, allow := range []bool{false, true} {
 		t.Run(map[bool]string{false: "default ask", true: "allow retains hard constraint"}[allow], func(t *testing.T) {
 			isolatedPolicyConfig(t)
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(
 					domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: json.RawMessage(`{"path":"secrets.txt"}`)},
 					domain.ToolCall{ProviderCallID: "command", Name: "run_command", Arguments: json.RawMessage(`{"command":"echo blocked-egress"}`)},
@@ -450,7 +450,7 @@ func TestPolicyDefaultAskKeepsSensitiveCommandApprovalOrder(t *testing.T) {
 
 func TestPolicyAllowPreservesUnknownToolRejection(t *testing.T) {
 	isolatedPolicyConfig(t)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "unknown", Name: "missing_tool", Arguments: json.RawMessage(`{}`)}), textOnly("replanned"),
 	}}
 	m, db, workspace := testManager(t, mock)

@@ -47,7 +47,7 @@ globalThis.fetch = async (input, init) => {
   if (path.endsWith('/messages')) return response({ messages: [], next_cursor: '' });
   if (path.endsWith('/runs')) return response([]);
   if (path.endsWith('/goal/runs')) return response(goalRuns);
-  if (path.endsWith('/goal') && method === 'GET') return goal ? response(goal) : response({ error: 'not found' }, 404);
+  if (path.endsWith('/goal') && method === 'GET') return response(goal);
   if (path.endsWith('/goal') && method === 'POST') return response(goal = { ...baseGoal, ...body, session_id: path.split('/')[3], id: 'goal_created', version: 1 }, 201);
   throw new Error('Unexpected request: ' + method + ' ' + path);
 };
@@ -97,6 +97,24 @@ try {
     assert.deepEqual(goalPost?.body, { objective: '交付目标界面', success_criteria: '测试通过\n截图齐全', max_turns: 5, max_seconds: 1800, max_tokens: 200000 });
     assert.equal(requests.some((item) => item.path.includes('/runs?wait=0')), false);
     assert.equal(container.querySelector('.goal-editor'), null);
+  });
+
+  await test('an existing session without a goal stays empty without requesting goal runs', async () => {
+    goal = null; goalRuns = []; requests = [];
+    function Probe() {
+      const state = useSessionGoal('ses_a', '');
+      useEffect(() => { (window as any).__goalProbeState = state; });
+      return null;
+    }
+    await mount(<Probe />);
+    await flush(20);
+    const state = (window as any).__goalProbeState;
+    assert.equal(state.goal, undefined);
+    assert.deepEqual(state.runs, []);
+    assert.equal(state.loading, false);
+    assert.equal(state.error, '');
+    assert.ok(requests.some((item) => item.method === 'GET' && item.path === '/v1/sessions/ses_a/goal'));
+    assert.equal(requests.some((item) => item.path === '/v1/sessions/ses_a/goal/runs'), false);
   });
 
   await test('goal card renders statuses, verdict details, controls, pause/resume and versioned edit', async () => {

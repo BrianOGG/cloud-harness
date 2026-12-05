@@ -15,6 +15,16 @@ func (s *Server) sessionGoal(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		goal, err := s.Manager.Store.CurrentGoal(r.Context(), r.PathValue("id"))
 		if err != nil {
+			if domain.IsCode(err, domain.CodeNotFound) {
+				_, sessionErr := s.Manager.Store.GetSession(r.Context(), r.PathValue("id"))
+				if sessionErr == nil {
+					writeJSON(w, http.StatusOK, nil)
+					return
+				}
+				if !domain.IsCode(sessionErr, domain.CodeNotFound) {
+					err = sessionErr
+				}
+			}
 			writeErr(w, err)
 			return
 		}

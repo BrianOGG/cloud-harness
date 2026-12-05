@@ -2211,3 +2211,18 @@ button.usage-model-row.selected {
   .stat-tile strong { font-size: 19px; }
   .wait-actions, .full-auto-actions { flex-wrap: wrap; }
 }
+
+/* Preserve compact desktop controls while meeting the 44px touch-target floor. */
+@media (hover: none), (pointer: coarse) {
+  .topbar .icon-btn,
+  .topbar .icon-button,
+  .sidebar .icon-btn,
+  .side-foot .icon-button,
+  .composer-bar .composer-icon-btn,
+  .composer-bar .send,
+  .browser-preview-body .icon-button,
+  .browser-preview-body .browser-port-scan-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

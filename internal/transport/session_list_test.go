@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 )
@@ -45,7 +45,7 @@ func TestListSessionsAggregatesAndSorts(t *testing.T) {
 	createTestRun(t, db, "run_mixed_waiting", "ses_mixed", domain.RunWaiting, base.Add(-4*time.Minute))
 	createTestRun(t, db, "run_mixed_completed", "ses_mixed", domain.RunCompleted, base.Add(-2*time.Minute))
 
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
 	h := (&Server{Manager: m}).Handler()
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions", nil))
@@ -109,7 +109,7 @@ func TestListSessionRunsUsesRunViewAndIsolatesSessions(t *testing.T) {
 	second := createTestRun(t, db, "run_target_2", "ses_target", domain.RunFailed, base.Add(2*time.Minute))
 	createTestRun(t, db, "run_foreign", "ses_other", domain.RunCompleted, base.Add(90*time.Second))
 
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
 	h := (&Server{Manager: m}).Handler()
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions/ses_target/runs", nil))
@@ -163,7 +163,7 @@ func TestRunViewNamesParentRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := (&Server{Manager: &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}}).Handler()
+	h := (&Server{Manager: &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}}).Handler()
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions/ses_parent/runs", nil))
 	var got []map[string]any
@@ -187,7 +187,7 @@ func TestListSessionRunsEmptyReturnsArray(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	createTestSession(t, db, "ses_empty_runs", now, now)
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
 	h := (&Server{Manager: m}).Handler()
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions/ses_empty_runs/runs", nil))
@@ -244,7 +244,7 @@ func TestListSessionRunsReturnsMoreThanInteractiveListLimit(t *testing.T) {
 	for i := 0; i < 205; i++ {
 		createTestRun(t, db, "run_"+strconv.Itoa(i), "ses_many", domain.RunCompleted, now.Add(time.Duration(i)*time.Second))
 	}
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
 	h := (&Server{Manager: m}).Handler()
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions/ses_many/runs", nil))
@@ -293,7 +293,7 @@ func TestSessionArchiveAndDeleteAPI(t *testing.T) {
 	createTestRun(t, db, "run_busy", "ses_busy", domain.RunRunning, now)
 
 	const token = "session-archive-delete-token-1234"
-	m := &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}
+	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
 	h := (&Server{Manager: m, Token: token}).Handler()
 	do := func(method, path, body, auth string) *httptest.ResponseRecorder {
 		var r io.Reader
@@ -383,7 +383,7 @@ func TestRunViewBackfillsHistoricalModelLatencyMS(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := (&Server{Manager: &agent.Manager{Store: db, Provider: &provider.Mock{}, OwnerID: "api"}}).Handler()
+	h := (&Server{Manager: &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}}).Handler()
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sessions/ses_lat/runs", nil))
 	if rec.Code != http.StatusOK {

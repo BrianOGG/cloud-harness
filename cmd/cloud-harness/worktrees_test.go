@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,6 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 	"github.com/BrianOGG/cloud-harness/internal/worktree"
 )
@@ -34,7 +34,7 @@ func TestChatWorktreeMultipleTurnsWithApprovedMockWrites(t *testing.T) {
 		args, _ := json.Marshal(map[string]string{"final_answer": answer})
 		return response(domain.ToolCall{ProviderCallID: "finish-" + answer, Name: domain.ToolFinishTurn, Arguments: args})
 	}
-	mgr.Provider = &provider.Mock{Responses: []domain.ModelResponse{
+	mgr.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{
 		response(domain.ToolCall{ProviderCallID: "first", Name: "write_file", Arguments: json.RawMessage(`{"path":"note.txt","content":"first\n"}`)}), finish("first done"),
 		response(domain.ToolCall{ProviderCallID: "second", Name: "write_file", Arguments: json.RawMessage(`{"path":"note.txt","content":"second\n"}`)}), finish("second done"),
 	}}
@@ -82,6 +82,7 @@ func TestChatWorktreeMultipleTurnsWithApprovedMockWrites(t *testing.T) {
 func TestRunAndChatWorktreeCLI(t *testing.T) {
 	for _, command := range []string{"run", "chat"} {
 		t.Run(command, func(t *testing.T) {
+			useTestProvider(t)
 			setDiagnosticEnv(t, "", "")
 			root := newReviewRepo(t)
 			writeReviewFile(t, root, "note.txt", "committed\n")
@@ -91,7 +92,7 @@ func TestRunAndChatWorktreeCLI(t *testing.T) {
 			base := strings.TrimSpace(reviewTestGit(t, root, "rev-parse", "HEAD"))
 			mainBranch := reviewTestGit(t, root, "branch", "--show-current")
 			var stdout, stderr bytes.Buffer
-			if code := MainWithIO([]string{command, "--worktree", "--workspace", root, "--provider", "mock", "--message", "hello"}, strings.NewReader(""), &stdout, &stderr); code != 0 {
+			if code := MainWithIO([]string{command, "--worktree", "--workspace", root, "--message", "hello"}, strings.NewReader(""), &stdout, &stderr); code != 0 {
 				t.Fatalf("%s code=%d stdout=%s stderr=%s", command, code, stdout.String(), stderr.String())
 			}
 			if !strings.Contains(stdout.String(), "Mock answer: hello") {
@@ -156,6 +157,7 @@ func TestRunAndChatWorktreeCLI(t *testing.T) {
 func TestWorktreeCLIRejectsNonGitBeforeOpeningStore(t *testing.T) {
 	for _, command := range []string{"run", "chat"} {
 		t.Run(command, func(t *testing.T) {
+			useTestProvider(t)
 			setDiagnosticEnv(t, "", "")
 			root := t.TempDir()
 			dbPath := filepath.Join(t.TempDir(), "must-not-exist.db")
@@ -218,11 +220,12 @@ func TestWorktreeCLIRejectsLinkedWorktreeAndUnbornHEAD(t *testing.T) {
 func TestNoWorktreeFlagPreservesRunAndChatWorkspace(t *testing.T) {
 	for _, command := range []string{"run", "chat"} {
 		t.Run(command, func(t *testing.T) {
+			useTestProvider(t)
 			setDiagnosticEnv(t, "", "")
 			root := t.TempDir() // Existing non-Git workspace behavior is supported.
 			dbPath := filepath.Join(t.TempDir(), "h.db")
 			var stdout, stderr bytes.Buffer
-			if code := MainWithIO([]string{command, "--workspace", root, "--db", dbPath, "--provider", "mock", "--message", "ordinary"}, strings.NewReader(""), &stdout, &stderr); code != 0 {
+			if code := MainWithIO([]string{command, "--workspace", root, "--db", dbPath, "--message", "ordinary"}, strings.NewReader(""), &stdout, &stderr); code != 0 {
 				t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 			}
 			db, err := sqlite.Open(context.Background(), dbPath)

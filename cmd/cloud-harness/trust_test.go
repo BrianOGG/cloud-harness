@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/security"
 )
 
@@ -185,7 +185,7 @@ func TestTrustCLIUsageAndErrors(t *testing.T) {
 	// A configuration directory inside the workspace cannot hold decisions.
 	workspace := t.TempDir()
 	t.Setenv("CLOUD_HARNESS_CONFIG", filepath.Join(workspace, "config.json"))
-	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(`{"provider":"mock"}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(`{"provider":""}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(workspace, ".cloud-harness"), 0o755); err != nil {
@@ -208,7 +208,7 @@ func TestChatApprovalShowsBehaviorFileWarning(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mock := &provider.Mock{Responses: []domain.ModelResponse{{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{{
 				Provider: "mock", Complete: true,
 				Items: []domain.ResponseItem{{Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{ProviderCallID: "write", Name: "write_file", Arguments: args}}},
 			}, {

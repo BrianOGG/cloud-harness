@@ -47,7 +47,7 @@ SUCCEEDED, FAILED, DENIED, SKIPPED, and CANCELLED are terminal. UNKNOWN is not. 
 
 `protocol_reject` is the extra edge required by the batch rule that a malformed response still produces one paired error per call id and must not enter RUNNING. `Dispatched` stays false. It is not an execution failure.
 
-## Batch rules covered by the mock contract tests
+## Batch rules covered by the scripted contract tests
 
 - Three ordinary calls run in provider order. Each call id gets one result.
 - `finish_turn` or `ask_user` mixed with any other call refuses the whole batch. Nothing is dispatched.

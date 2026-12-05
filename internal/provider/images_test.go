@@ -14,24 +14,6 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 )
 
-func TestMockRecordsImageMetadataWithoutPayload(t *testing.T) {
-	image := testProviderImage()
-	mock := &Mock{}
-	_, err := mock.Complete(context.Background(), Request{Messages: []Message{{
-		Role: "user", Content: "check this", Images: []Image{image},
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(mock.Requests) != 1 || len(mock.Requests[0].Messages[0].Images) != 1 {
-		t.Fatalf("mock request image count: %+v", mock.Requests)
-	}
-	got := mock.Requests[0].Messages[0].Images[0]
-	if got.Width != 1 || got.Height != 1 || got.MediaType != "image/png" || got.SizeBytes != len(image.Data) || len(got.Data) != 0 {
-		t.Fatalf("mock recorded payload or lost metadata: %+v", got)
-	}
-}
-
 func TestOpenAIEncodesImageAsContentBlock(t *testing.T) {
 	image := testProviderImage()
 	var gotContent json.RawMessage

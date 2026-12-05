@@ -195,6 +195,7 @@ func TestTerminalTextKeepsOrdinaryText(t *testing.T) {
 // chat streams unless it is told not to. Either way the answer is on stdout
 // once.
 func TestChatStreamsByDefault(t *testing.T) {
+	useTestProvider(t)
 	setDiagnosticEnv(t, "", "")
 	for _, tc := range []struct {
 		name   string
@@ -205,7 +206,7 @@ func TestChatStreamsByDefault(t *testing.T) {
 		{name: "stream=false", extra: []string{"--stream=false"}, writes: []string{"Mock answer: say hello\n"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			args := []string{"chat", "--workspace", t.TempDir(), "--db", filepath.Join(t.TempDir(), "h.db"), "--provider", "mock", "--message", "say hello"}
+			args := []string{"chat", "--workspace", t.TempDir(), "--db", filepath.Join(t.TempDir(), "h.db"), "--message", "say hello"}
 			out := &orderWriter{}
 			var errBuf bytes.Buffer
 			if code := Main(append(args, tc.extra...), out, &errBuf); code != 0 {
@@ -219,8 +220,9 @@ func TestChatStreamsByDefault(t *testing.T) {
 }
 
 func TestRunStreamWritesTextToStderrAndKeepsStdoutJSON(t *testing.T) {
+	useTestProvider(t)
 	setDiagnosticEnv(t, "", "")
-	args := []string{"run", "--workspace", t.TempDir(), "--db", filepath.Join(t.TempDir(), "h.db"), "--provider", "mock", "--message", "say hello"}
+	args := []string{"run", "--workspace", t.TempDir(), "--db", filepath.Join(t.TempDir(), "h.db"), "--message", "say hello"}
 	for _, tc := range []struct {
 		name   string
 		extra  []string

@@ -364,7 +364,7 @@ func runWorktreeTests(ctx context.Context, path, command string, output io.Write
 // A repair is a bounded, restricted run in the same worktree and main DB.
 // No shell/Git/delegation tools are exposed; staging and merge policy stay in Go.
 func worktreeResolver(cfg config.Config, db *sqlite.DB) (func(context.Context, worktree.Info, []string, string) error, error) {
-	prov, err := buildProvider(cfg)
+	prov, err := providerBuilder(cfg)
 	if err != nil {
 		return nil, err
 	}

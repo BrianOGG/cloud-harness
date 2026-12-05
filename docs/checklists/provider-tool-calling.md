@@ -1,6 +1,6 @@
 # Model API and tool-calling checklist
 
-Live provider calls are not part of CI. Rows marked "httptest" are covered by stdlib httptest servers; rows marked "mock contract" are tested in-process. Do not treat an unchecked row as supported against a live API.
+Live provider calls are not part of CI. Rows marked "httptest" are covered by stdlib httptest servers; rows marked "scripted contract" are tested in-process. Do not treat an unchecked row as supported against a live API.
 
 | Capability | OpenAI Responses | Anthropic Messages | OpenAI-compatible Chat Completions | httptest status |
 | --- | --- | --- | --- | --- |
@@ -8,8 +8,8 @@ Live provider calls are not part of CI. Rows marked "httptest" are covered by st
 | Multiple tool calls in one response | Required | Required | Required | Domain batch contract plus provider parsing tests. No live provider. |
 | Tool arguments split across stream chunks | Required | Required | Required | Stream tests for all three clients. Responses and Anthropic streams are hand-written fixtures in `internal/provider/testdata/stream`; they stream only when the caller takes text deltas and use non-streaming JSON otherwise. Live stream not run (no key). |
 | Text plus tool calls is non-terminal | Required | Required | Required | Provider parsing preserves ordered text and tool-call items. |
-| `finish_turn` exclusive | Harness protocol | Harness protocol | Harness protocol | Mock contract. Mixed with another call: zero dispatches. |
-| `ask_user` exclusive | Harness protocol | Harness protocol | Harness protocol | Mock contract. |
+| `finish_turn` exclusive | Harness protocol | Harness protocol | Harness protocol | Scripted contract. Mixed with another call: zero dispatches. |
+| `ask_user` exclusive | Harness protocol | Harness protocol | Harness protocol | Scripted contract. |
 | Opaque reasoning / thinking items kept in order | Reasoning items | Thinking and redacted thinking, with signature | Not available on this endpoint | Fixture order tests plus httptest continuation replay for Responses and Anthropic. Chat Completions returns `opaque_replay_unsupported` instead of stripping bytes. |
 | Signature bytes unchanged across a follow-up | Required | Required | n/a | Anthropic thinking payload and signature are replayed from continuation bytes in httptest. |
 | Prefix caching metrics | `cached_input_tokens` when reported | cache fields when reported | Not requested | Usage structs are populated from httptest responses for all three clients. |

@@ -292,7 +292,6 @@ func Load(path string, env func(string) string) (Config, error) {
 	cfg := Config{
 		ListenAddr:            DefaultListen,
 		DBPath:                DefaultDB,
-		Provider:              "mock",
 		OpenAIBaseURL:         DefaultOpenAI,
 		OpenAIModel:           DefaultModel,
 		OpenAIReasoningReplay: DefaultReasoningReplay,
@@ -504,9 +503,6 @@ func Load(path string, env func(string) string) (Config, error) {
 			return Config{}, domain.E(domain.CodeInvalidArgument, "CLOUD_HARNESS_MAX_RUN_COST_USD must be a non-negative finite number")
 		}
 		cfg.MaxRunCostUSD = limit
-	}
-	if cfg.Provider == "" {
-		cfg.Provider = "mock"
 	}
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = DefaultListen

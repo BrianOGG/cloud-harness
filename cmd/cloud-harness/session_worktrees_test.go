@@ -1,6 +1,7 @@
 package main
 
 import (
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"path/filepath"
 	"testing"
 	"time"
@@ -8,13 +9,12 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/agent"
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
 func TestSessionWorktreeExcludedFromLegacyReclamation(t *testing.T) {
 	root, db := lifecycleFixture(t)
-	m := agent.Manager{Store: db, Provider: &provider.Mock{}, Workspace: root, SkipPlanner: true}
+	m := agent.Manager{Store: db, Provider: &mockprovider.Mock{}, Workspace: root, SkipPlanner: true}
 	s, err := m.CreateIsolatedSession(t.Context())
 	if err != nil {
 		t.Fatal(err)

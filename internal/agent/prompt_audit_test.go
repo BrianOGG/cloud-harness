@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -33,7 +34,7 @@ func assertPromptAuditNeutral(t *testing.T, label, text string) {
 func promptAuditRequest(t *testing.T, mode string, plan bool) provider.Request {
 	t.Helper()
 	isolateRuleConfig(t)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{textOnly("done")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("done")}}
 	m, _, _ := testManager(t, mock)
 	m.SkipPlanner, m.DisableRepoMap, m.DisableSnapshots = true, true, true
 	m.ModelRouting = &config.ModelRouting{}
@@ -177,7 +178,7 @@ func TestPromptAuditResumeKeepsFrozenCommandRules(t *testing.T) {
 	for _, mode := range promptAuditModes {
 		t.Run(mode, func(t *testing.T) {
 			isolateRuleConfig(t)
-			mock := &provider.Mock{Responses: []domain.ModelResponse{
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "question", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"continue?"}`)}),
 				textOnly("done"),
 			}}
@@ -223,7 +224,7 @@ func TestPromptAuditResumeKeepsFrozenCommandRules(t *testing.T) {
 
 func TestPromptAuditToolRegistryNeutral(t *testing.T) {
 	isolateRuleConfig(t)
-	m, _, _ := testManager(t, &provider.Mock{})
+	m, _, _ := testManager(t, &mockprovider.Mock{})
 	definitions := m.toolDefs()
 	if len(definitions) == 0 {
 		t.Fatal("empty tool catalog")
@@ -348,7 +349,7 @@ func TestPromptAuditPlanUsesItsRegistry(t *testing.T) {
 
 func TestPromptAuditChildUsesItsRegistry(t *testing.T) {
 	isolateRuleConfig(t)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{textOnly("done")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("done")}}
 	m, _, _ := testManager(t, mock)
 	m.SkipPlanner, m.DisableRepoMap, m.DisableSnapshots = true, true, true
 	m.ModelRouting = &config.ModelRouting{}
@@ -376,7 +377,7 @@ func TestPromptAuditChildUsesItsRegistry(t *testing.T) {
 func TestPromptAuditAuxiliaryRequestsNeutral(t *testing.T) {
 	isolateRuleConfig(t)
 	ctx := t.Context()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{textOnly("done")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("done")}}
 	m, _, _ := testManager(t, mock)
 	m.SkipPlanner, m.DisableRepoMap, m.DisableSnapshots = true, true, true
 	m.ModelRouting = &config.ModelRouting{}
@@ -399,7 +400,7 @@ func TestPromptAuditAuxiliaryRequestsNeutral(t *testing.T) {
 	if _, err := m.CompactSession(ctx, session.ID); err != nil {
 		t.Fatal(err)
 	}
-	planner := &provider.Mock{Responses: []domain.ModelResponse{textOnly(`{"resources":[]}`)}}
+	planner := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly(`{"resources":[]}`)}}
 	m.Provider = planner
 	m.injectPlan(ctx, run, nil, "Find earlier decisions.")
 	if len(captured) != 2 || len(planner.Requests) != 1 {

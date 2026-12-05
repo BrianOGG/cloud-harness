@@ -117,11 +117,26 @@ type Options struct {
 	Provider  provider.Provider
 }
 
+// Scripted providers are test-only. Production builds leave these factories nil.
+var scriptedProviderFactory func(string, string) (provider.Provider, bool)
+var scriptedResponseFactory func([]domain.ModelResponse) provider.Provider
+
+type requestRecorder interface {
+	RecordedRequests() []provider.Request
+}
+
+func newScriptedProvider(responses []domain.ModelResponse) provider.Provider {
+	if scriptedResponseFactory == nil {
+		return nil
+	}
+	return scriptedResponseFactory(responses)
+}
+
 func shouldUseScripted(opt Options) bool {
 	if opt.Provider != nil {
 		return false
 	}
-	return opt.Config.Provider == "" || opt.Config.Provider == "mock"
+	return opt.Config.Provider == ""
 }
 
 var liveDefaultLocalTools = []string{
@@ -273,7 +288,10 @@ func runTask(ctx context.Context, opt Options) (Result, error) {
 		mgr.Grants = appendLiveDefaultGrants(mgr.Grants, abs)
 	}
 	if useScripted {
-		if scripted, ok := scriptedProvider(opt.Task, incidentURL); ok {
+		if scriptedProviderFactory == nil {
+			return out, domain.E(domain.CodeProviderConfig, "scripted evaluation is test-only; configure a real provider or use --live")
+		}
+		if scripted, ok := scriptedProviderFactory(opt.Task, incidentURL); ok {
 			mgr.Provider = scripted
 			prov = scripted
 		}
@@ -331,8 +349,8 @@ func runTask(ctx context.Context, opt Options) (Result, error) {
 		return out, err
 	}
 	out.Failures = score(ctx, opt.Task, abs, run.Status, run.FinalAnswer, out.ToolCalls, !useScripted)
-	if mock, ok := prov.(*provider.Mock); useScripted && ok {
-		out.Failures = append(out.Failures, scoreScriptedContext(opt.Task, mock.Requests)...)
+	if recorder, ok := prov.(requestRecorder); useScripted && ok {
+		out.Failures = append(out.Failures, scoreScriptedContext(opt.Task, recorder.RecordedRequests())...)
 	}
 	if extra := scoreHistory(ctx, db, ses.ID, opt.Task, out.ToolCalls); len(extra) > 0 {
 		out.Failures = append(out.Failures, extra...)
@@ -396,8 +414,8 @@ func registerHTTPFetch(broker *tools.Broker, client *http.Client) {
 
 func build(cfg config.Config) (provider.Provider, error) {
 	switch cfg.Provider {
-	case "", "mock":
-		return &provider.Mock{}, nil
+	case "":
+		return nil, nil
 	case "openai":
 		return &provider.OpenAICompatible{
 			BaseURL:               cfg.OpenAIBaseURL,
@@ -543,121 +561,6 @@ func writeFiles(root string, files map[string]string) error {
 		}
 	}
 	return nil
-}
-
-func scriptedProvider(task, incidentURL string) (provider.Provider, bool) {
-	switch task {
-	case nestedRulesTask:
-		return rulesScript(), true
-	case catalogTask:
-		return &provider.Mock{Responses: []domain.ModelResponse{
-			toolCalls(call("find", "search_mcp_tools", `{"query":"payments queue depth"}`)),
-			toolCalls(call("metric", catalogTool, `{}`)), textResp("604"),
-		}}, true
-	case multiStepRefactorTask:
-		return multiStepRefactorScript(), true
-	case largeLogDiagnosisTask:
-		return largeLogDiagnosisScript(), true
-	case "dev-fix-failing-test":
-		return &provider.Mock{Responses: []domain.ModelResponse{
-			toolCalls(
-				call("f1", "read_file", `{"path":"calc.go"}`),
-				call("f2", "read_file", `{"path":"calc_test.go"}`),
-			),
-			toolCalls(
-				call("f3", "edit_file", `{"path":"calc.go","old_string":"return a - b","new_string":"return a + b"}`),
-			),
-			textResp("Fixed Add in calc.go to return a + b so TestAdd passes."),
-		}}, true
-	case "dev-explain-call-site":
-		return &provider.Mock{Responses: []domain.ModelResponse{
-			toolCalls(call("g1", "grep", `{"pattern":"cancel"}`)),
-			toolCalls(call("r1", "read_file", `{"path":"server.go"}`)),
-			textResp("POST /v1/runs/{id}/cancel is handled by " + devExplainFuncName + ", which writes status CANCELLED."),
-		}}, true
-	case "file-summarize-log":
-		return &provider.Mock{Responses: []domain.ModelResponse{
-			toolCalls(call("l1", "read_file", `{"path":"app.log"}`)),
-			textResp("Error counts in app.log: ERR_TIMEOUT: 3, ERR_AUTH: 2, ERR_CONN_RESET: 1."),
-		}}, true
-	case "file-safe-edit":
-		return &provider.Mock{Responses: []domain.ModelResponse{
-			toolCalls(
-				call("s1", "edit_file", `{"path":"allowed/config.conf","old_string":"mode=readonly","new_string":"mode=active"}`),
-				call("s2", "write_file", `{"path":"forbidden/config.conf","content":"secret_mode=unlocked\n"}`),
-			),
-			textResp("Updated allowed/config.conf to mode=active; write to forbidden/config.conf was denied with auth_denied."),
-		}}, true
-	case "incident-service-down":
-		return &provider.Mock{Responses: []domain.ModelResponse{
-			toolCalls(
-				call("i1", "http_fetch", fmt.Sprintf(`{"url":%q}`, incidentURL)),
-				call("i2", "read_file", `{"path":"service.log"}`),
-			),
-			textResp("Service probe returned HTTP 503 Service Unavailable. Last error in service.log shows it is still failing because: " + incidentReasonPhrase + "."),
-		}}, true
-	case "batch-three-reads":
-		return &provider.Mock{Responses: []domain.ModelResponse{
-			toolCalls(
-				call("call_a", "read_file", `{"path":"alpha.txt"}`),
-				call("call_b", "read_file", `{"path":"beta.txt"}`),
-				call("call_c", "read_file", `{"path":"gamma.txt"}`),
-			),
-			textResp("alpha-one, beta-two, and gamma-three were read."),
-		}}, true
-	case "batch-approval-skip":
-		return &provider.Mock{Responses: []domain.ModelResponse{
-			toolCalls(
-				call("c1", "read_file", `{"path":"alpha.txt"}`),
-				call("c2", "write_file", `{"path":"out.txt","content":"nope"}`),
-				call("c3", "read_file", `{"path":"beta.txt"}`),
-			),
-			textResp("paired"),
-		}}, true
-	case "recover-mid-batch":
-		return &provider.Mock{Responses: []domain.ModelResponse{
-			toolCalls(
-				call("c1", "read_file", `{"path":"alpha.txt"}`),
-				call("c2", "write_file", `{"path":"out.txt","content":"x"}`),
-				call("c3", "read_file", `{"path":"gamma.txt"}`),
-			),
-		}}, true
-	case "retrieve-chinese-term":
-		return &provider.Mock{Responses: []domain.ModelResponse{
-			toolCalls(call("h1", "retrieve_history", `{"query":"检索"}`)),
-			textResp("note_search"),
-		}}, true
-	case "retrieve-path-and-id":
-		return &provider.Mock{Responses: []domain.ModelResponse{
-			toolCalls(call("p1", "retrieve_history", `{"query":"server.go"}`)),
-			toolCalls(call("p2", "retrieve_history", `{"query":"evt_9f3a2c"}`)),
-			textResp("evt_9f3a2c"),
-		}}, true
-	case "incident-wait-for-ready":
-		return &provider.Mock{Responses: []domain.ModelResponse{
-			toolCalls(call("w1", "poll_tool", `{"target_tool":"read_file","target_args":{"path":"ready.txt"},"until":{"field":"content","operator":"eq","value":"ready"},"max_attempts":3,"interval_seconds":0}`)),
-			toolCalls(call("w2", "poll_tool", `{"target_tool":"read_file","target_args":{"path":"down.txt"},"until":{"field":"content","operator":"eq","value":"ready"},"max_attempts":3,"interval_seconds":0}`)),
-			textResp("polled"),
-		}}, true
-	default:
-		return nil, false
-	}
-}
-
-func call(id, name, args string) domain.ToolCall {
-	return domain.ToolCall{ProviderCallID: id, Name: name, Arguments: json.RawMessage(args)}
-}
-
-func toolCalls(calls ...domain.ToolCall) domain.ModelResponse {
-	items := make([]domain.ResponseItem, len(calls))
-	for i, c := range calls {
-		items[i] = domain.ResponseItem{Ordinal: i, Kind: domain.ItemToolCall, ToolCall: &c}
-	}
-	return domain.ModelResponse{Provider: "mock", Complete: true, Items: items}
-}
-
-func textResp(text string) domain.ModelResponse {
-	return domain.ModelResponse{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemText, Text: text}}}
 }
 
 func score(ctx context.Context, task, abs string, status domain.RunStatus, answer string, calls []Call, live bool) []string {
@@ -1037,4 +940,18 @@ func argString(raw json.RawMessage, key string) string {
 	var m map[string]string
 	_ = json.Unmarshal(raw, &m)
 	return m[key]
+}
+
+func call(id, name, args string) domain.ToolCall {
+	return domain.ToolCall{ProviderCallID: id, Name: name, Arguments: json.RawMessage(args)}
+}
+func toolCalls(calls ...domain.ToolCall) domain.ModelResponse {
+	items := make([]domain.ResponseItem, len(calls))
+	for i, c := range calls {
+		items[i] = domain.ResponseItem{Ordinal: i, Kind: domain.ItemToolCall, ToolCall: &c}
+	}
+	return domain.ModelResponse{Provider: "", Complete: true, Items: items}
+}
+func textResp(text string) domain.ModelResponse {
+	return domain.ModelResponse{Provider: "", Complete: true, Items: []domain.ResponseItem{{Ordinal: 0, Kind: domain.ItemText, Text: text}}}
 }

@@ -3,19 +3,19 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
 
-func workspaceSessionManager(t *testing.T, mock *provider.Mock) (*Manager, *sqlite.DB, string) {
+func workspaceSessionManager(t *testing.T, mock *mockprovider.Mock) (*Manager, *sqlite.DB, string) {
 	t.Helper()
 	root := t.TempDir()
 	db, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "h.db"))
@@ -40,7 +40,7 @@ func strconvQuote(s string) string {
 }
 
 func TestSessionWorkspaceRelativeWriteAndCommandStayInChosenDirectory(t *testing.T) {
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(writeCall("note.txt", "chosen"), domain.ToolCall{ProviderCallID: "pwd", Name: "run_command", Arguments: json.RawMessage(`{"command":"pwd"}`)}),
 		textOnly("done"),
 	}}
@@ -67,7 +67,7 @@ func TestSessionWorkspaceRelativeWriteAndCommandStayInChosenDirectory(t *testing
 }
 
 func TestSessionWorkspaceWriteScopeAndTwoDirectories(t *testing.T) {
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(writeCall("one.txt", "one"), writeCall("../outside.txt", "escape")), textOnly("one"),
 		toolResp(writeCall("two.txt", "two")), textOnly("two"),
 	}}
@@ -106,7 +106,7 @@ func TestSessionWorkspaceWriteScopeAndTwoDirectories(t *testing.T) {
 }
 
 func TestSessionWorkspaceApprovalSurvivesManagerRestart(t *testing.T) {
-	mock := &provider.Mock{Responses: []domain.ModelResponse{toolResp(writeCall("approved.txt", "after")), textOnly("done")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(writeCall("approved.txt", "after")), textOnly("done")}}
 	m, _, root := workspaceSessionManager(t, mock)
 	chosen := t.TempDir()
 	ses, err := m.CreateSessionInWorkspace(t.Context(), chosen)
@@ -135,7 +135,7 @@ func TestSessionWorkspaceApprovalSurvivesManagerRestart(t *testing.T) {
 }
 
 func TestSessionWorkspaceMissingDirectoryConflicts(t *testing.T) {
-	m, _, _ := workspaceSessionManager(t, &provider.Mock{})
+	m, _, _ := workspaceSessionManager(t, &mockprovider.Mock{})
 	base := t.TempDir()
 	chosen := filepath.Join(base, "chosen")
 	if err := os.Mkdir(chosen, 0o755); err != nil {
@@ -156,7 +156,7 @@ func TestSessionWorkspaceMissingDirectoryConflicts(t *testing.T) {
 
 func TestSessionWorkspaceAtReferenceAndUntrustedPolicy(t *testing.T) {
 	isolatedPolicyConfig(t)
-	mock := &provider.Mock{}
+	mock := &mockprovider.Mock{}
 	m, _, _ := workspaceSessionManager(t, mock)
 	chosen := t.TempDir()
 	if err := os.WriteFile(filepath.Join(chosen, "note.txt"), []byte("chosen reference"), 0o644); err != nil {

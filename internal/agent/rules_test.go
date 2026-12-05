@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +39,7 @@ func writeAgentRule(t *testing.T, path, body string) {
 func TestProjectRulesFrozenAcrossCompactionAndRestartedResume(t *testing.T) {
 	global := isolateRuleConfig(t)
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: []byte(`{"path":"note.txt"}`)}),
 		toolResp(domain.ToolCall{ProviderCallID: "ask", Name: "ask_user", Arguments: []byte(`{"question":"Continue?"}`)}),
 	}}
@@ -119,7 +120,7 @@ func TestProjectRulesFrozenAcrossCompactionAndRestartedResume(t *testing.T) {
 		writeAgentRule(t, path, "changed after run startup")
 	}
 	writeAgentRule(t, filepath.Join(root, "new/AGENTS.md"), "newly discovered rule")
-	restartedProvider := &provider.Mock{Responses: []domain.ModelResponse{textOnly("resumed")}}
+	restartedProvider := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("resumed")}}
 	restarted := &Manager{
 		Store: db, Provider: restartedProvider, Broker: m.Broker, Workspace: root,
 		OwnerID: m.OwnerID, SkipPlanner: true, ContextTokenLimit: 1,
@@ -190,7 +191,7 @@ func assertRulesLoadedEvent(t *testing.T, events []storage.Event, wantFiles int)
 func TestNoProjectRulesRunByteForByteAndNoLateInjection(t *testing.T) {
 	isolateRuleConfig(t)
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "ask", Name: "ask_user", Arguments: []byte(`{"question":"Continue?"}`)}),
 		textOnly("done"),
 	}}
@@ -237,7 +238,7 @@ func TestNoProjectRulesRunByteForByteAndNoLateInjection(t *testing.T) {
 func TestUnreadableProjectRulesDoNotFailRun(t *testing.T) {
 	isolateRuleConfig(t)
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{textOnly("done")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("done")}}
 	m, db, root := testManager(t, mock)
 	unreadable := filepath.Join(root, "AGENTS.md")
 	writeAgentRule(t, unreadable, "unreadable rule body")
@@ -278,7 +279,7 @@ func TestUnreadableProjectRulesDoNotFailRun(t *testing.T) {
 func TestProjectRulesTruncationEventAndBudgetResume(t *testing.T) {
 	isolateRuleConfig(t)
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{textOnly("done")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("done")}}
 	m, db, root := testManager(t, mock)
 	m.UseBudget = true
 	m.InitialBudget = domain.Budget{MaxModelCalls: 0, MaxToolCalls: 1}
@@ -322,7 +323,7 @@ func TestProjectRulesTruncationEventAndBudgetResume(t *testing.T) {
 func TestNewDirectoryRulesReachModelBeforeWrite(t *testing.T) {
 	isolateRuleConfig(t)
 	ctx := context.Background()
-	mock := &provider.Mock{Responses: []domain.ModelResponse{
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "first", Name: "write_file", Arguments: []byte(`{"path":"web/app.txt","content":"wrong"}`)}),
 		toolResp(domain.ToolCall{ProviderCallID: "confirm", Name: "ask_user", Arguments: []byte(`{"question":"Continue?"}`)}),
 		textOnly("read the rule"),
@@ -354,7 +355,7 @@ func TestNewDirectoryRulesReachModelBeforeWrite(t *testing.T) {
 }
 
 func TestRuleTargetsExactCommandUsesWorkingDirectory(t *testing.T) {
-	m, _, root := testManager(t, &provider.Mock{})
+	m, _, root := testManager(t, &mockprovider.Mock{})
 	work := filepath.Join(root, "nested")
 	if err := os.Mkdir(work, 0755); err != nil {
 		t.Fatal(err)
@@ -367,7 +368,7 @@ func TestRuleTargetsExactCommandUsesWorkingDirectory(t *testing.T) {
 }
 
 func TestRuleTargetsPollHonorsOuterAndInnerToolAccess(t *testing.T) {
-	m, _, root := testManager(t, &provider.Mock{})
+	m, _, root := testManager(t, &mockprovider.Mock{})
 	m.Depth = 1
 	batch := domain.Batch{Invocations: []domain.Invocation{{Name: "poll_tool", Arguments: json.RawMessage(`{"target_tool":"read_file","target_args":{"path":"web/page.txt"},"max_attempts":1}`)}}}
 	for _, allowed := range [][]string{{"read_file"}, {"poll_tool"}, {"poll_tool", "read_file"}} {
@@ -389,7 +390,7 @@ func TestExplicitFileReferenceUsesTargetDirectoryRules(t *testing.T) {
 		{"tool":"read_file","path_glob":"version","effect":"allow"},
 		{"tool":"read_file","path_glob":"api/version.txt","effect":"deny"}
 	]}`)
-	mock := &provider.Mock{Responses: []domain.ModelResponse{textOnly("done")}}
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("done")}}
 	m, _, root := testManager(t, mock)
 	writeAgentRule(t, filepath.Join(root, "api/AGENTS.md"), "API formatting rule")
 	writeAgentRule(t, filepath.Join(root, "api/version.txt"), "release number 9")

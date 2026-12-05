@@ -2,13 +2,74 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/BrianOGG/cloud-harness/internal/config"
 )
+
+func TestDoctorAllowsUnconfiguredProvider(t *testing.T) {
+	setDiagnosticEnv(t, filepath.Join(t.TempDir(), "config.json"), "")
+	item := checkProvider(context.Background(), config.Config{})
+	if item.Status != "warn" || !strings.Contains(item.Detail, "no provider configured") {
+		t.Fatalf("provider check = %+v", item)
+	}
+}
+
+func TestDoctorRecognizesEnabledCustomProvider(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	setDiagnosticEnv(t, configPath, "")
+	if err := os.WriteFile(configPath, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := config.CustomProviderStore{Directory: filepath.Dir(configPath)}
+	const key = "doctor-custom-provider-key"
+	if _, err := store.Save(config.CustomProvider{
+		ID: "stepfun", Name: "StepFun", BaseURL: "https://api.stepfun.com/v1",
+		Model: "step-5", APIKey: key, Protocol: "openai",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	workspace := t.TempDir()
+	var out, stderr bytes.Buffer
+	code := Main([]string{"doctor", "--workspace", workspace, "--db", filepath.Join(workspace, "missing.db"), "--json"}, &out, &stderr)
+	if code != 0 {
+		t.Fatalf("doctor exit=%d stdout=%s stderr=%s", code, out.String(), stderr.String())
+	}
+	var items []doctorItem
+	if err := json.Unmarshal(out.Bytes(), &items); err != nil {
+		t.Fatal(err)
+	}
+	item := findDoctor(items, "provider")
+	if item == nil || item.Status != "ok" || !strings.Contains(item.Detail, "StepFun") || !strings.Contains(item.Detail, "step-5") {
+		t.Fatalf("provider check = %+v", item)
+	}
+	if strings.Contains(item.Detail, "no provider configured") {
+		t.Fatalf("custom provider reported as unconfigured: %+v", item)
+	}
+	if strings.Contains(out.String(), key) || strings.Contains(stderr.String(), key) {
+		t.Fatal("doctor leaked custom provider API key")
+	}
+}
+
+func TestDoctorIgnoresCustomProviderWithoutEnabledModels(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	setDiagnosticEnv(t, configPath, "")
+	raw := `{"providers":[{"id":"stepfun","name":"StepFun","base_url":"https://api.stepfun.com/v1","model":"","models":[],"protocol":"openai","catalog":[{"id":"step-5"}]}]}`
+	if err := os.WriteFile(filepath.Join(filepath.Dir(configPath), "compatible-providers.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	item := checkProvider(context.Background(), config.Config{})
+	if item.Status != "warn" || !strings.Contains(item.Detail, "no provider configured") {
+		t.Fatalf("provider check = %+v", item)
+	}
+}
 
 func TestDoctorProjectRules(t *testing.T) {
 	for _, populated := range []bool{false, true} {
@@ -34,7 +95,7 @@ func TestDoctorProjectRules(t *testing.T) {
 				}
 			}
 			for _, asJSON := range []bool{false, true} {
-				args := []string{"doctor", "--workspace", workspace, "--db", filepath.Join(workspace, "missing.db"), "--provider", "mock"}
+				args := []string{"doctor", "--workspace", workspace, "--db", filepath.Join(workspace, "missing.db")}
 				if asJSON {
 					args = append(args, "--json")
 				}

@@ -121,9 +121,9 @@ While the user lease is live, agent-initiated browser mutation is paused. In par
 ## Session compaction and background summaries
 
 Turn summaries run after the final answer has been stored and do not delay the
-answer. In `serve` and `chat`, a non-mock provider is also used as the default
+answer. In `serve` and `chat`, a configured provider is also used as the default
 summarizer; a configured `fast` role takes precedence, including a saved custom
-provider. Mock and embedded managers without a summarizer keep the deterministic
+provider. Embedded managers without a summarizer keep the deterministic
 local summary. Summary jobs use `kind: "turn"` and retry automatically on a later
 run while `attempts < 3`.
 

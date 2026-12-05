@@ -146,6 +146,44 @@ interface FrameBox {
   devicePixelRatio: number;
 }
 
+interface BrowserHistorySnapshot {
+  entries: string[];
+  index: number;
+}
+
+const BROWSER_HISTORY_PREFIX = 'cloud-harness:browser-history:';
+const COMPACT_FRAME_MAX_WIDTH = 480;
+const MIN_FRAME_ZOOM = 0.25;
+const MAX_FRAME_ZOOM = 4;
+const FRAME_ZOOM_STEP = 0.25;
+
+function readBrowserHistory(sessionId?: string): BrowserHistorySnapshot | undefined {
+  if (!sessionId) return;
+  try {
+    const raw = window.sessionStorage.getItem(`${BROWSER_HISTORY_PREFIX}${sessionId}`);
+    if (!raw) return;
+    const value = JSON.parse(raw) as Partial<BrowserHistorySnapshot>;
+    if (!Array.isArray(value.entries) || !Number.isInteger(value.index)) return;
+    const validEntry = (entry: unknown): entry is string => (
+      typeof entry === 'string' && parseBrowserAddress(entry)?.href === entry
+    );
+    const entries = value.entries.filter(validEntry);
+    const storedIndex = value.index as number;
+    const index = value.entries.slice(0, storedIndex + 1).filter(validEntry).length - 1;
+    if (!entries.length || index < 0 || index >= entries.length) return;
+    return { entries, index };
+  } catch {
+    return;
+  }
+}
+
+function writeBrowserHistory(sessionId: string | undefined, history: string[], index: number) {
+  if (!sessionId || index < 0 || !history[index]) return;
+  try {
+    window.sessionStorage.setItem(`${BROWSER_HISTORY_PREFIX}${sessionId}`, JSON.stringify({ entries: history, index }));
+  } catch { /* History persistence is best-effort in restricted browser contexts. */ }
+}
+
 function readFrameBox(element: HTMLDivElement | null): FrameBox {
   return {
     width: element?.clientWidth || 0,
@@ -160,6 +198,14 @@ function crispFrameSize(frame: LiveFrame, box: FrameBox) {
   if (box.width > 0) scale = Math.min(scale, box.width / frame.imageWidth);
   if (box.height > 0) scale = Math.min(scale, box.height / frame.imageHeight);
   return { width: frame.imageWidth * scale, height: frame.imageHeight * scale };
+}
+
+function frameViewSize(frame: LiveFrame, box: FrameBox, zoom?: number) {
+  const fitted = crispFrameSize(frame, box);
+  const compact = box.width > 0 && box.width <= COMPACT_FRAME_MAX_WIDTH;
+  const fitScale = frame.imageWidth > 0 ? fitted.width / frame.imageWidth : 1;
+  const scale = zoom ?? (compact ? 1 : fitScale);
+  return { width: frame.imageWidth * scale, height: frame.imageHeight * scale, scale, fitScale };
 }
 
 function realPageURL(status?: BrowserStatus): string {
@@ -262,6 +308,8 @@ export function BrowserPanel({
   const [history, setHistory] = useState<string[]>([]);
   const [index, setIndex] = useState(-1);
   const [frame, setFrame] = useState<LiveFrame>();
+  const [frameZoom, setFrameZoom] = useState<{ compact: boolean; scale: number }>();
+  const [compactPan, setCompactPan] = useState(true);
   const [status, setStatus] = useState<BrowserStatus>();
   const [box, setBox] = useState<FrameBox>(() => readFrameBox(null));
   const [error, setError] = useState('');
@@ -276,6 +324,7 @@ export function BrowserPanel({
   const lastMoveAt = useRef(0);
   const draggingPointer = useRef<number | undefined>(undefined);
   const canDriveRef = useRef(false);
+  const historySessionRef = useRef('');
   const wheelHandler = useRef<((event: WheelEvent) => void) | undefined>(undefined);
 
   const portPreviewEnabled = Boolean(previewStatus?.enabled);
@@ -285,12 +334,19 @@ export function BrowserPanel({
       ? (docked ? 'terminal' : 'agent')
       : (mode === 'port' ? (portPreviewEnabled ? 'port' : 'agent') : 'agent');
   const current = history[index];
+  const liveURL = realPageURL(status);
   const livePage = hasLivePage(status);
+  const compactFrame = box.width > 0 && box.width <= COMPACT_FRAME_MAX_WIDTH;
+  const selectedFrameZoom = frameZoom?.compact === compactFrame ? frameZoom.scale : undefined;
+  const frameSize = frame ? frameViewSize(frame, box, selectedFrameZoom) : undefined;
+  const pannableFrame = Boolean(compactFrame && frameSize && frameSize.scale > frameSize.fitScale + 0.01);
+  const panMode = pannableFrame && compactPan;
   const controlOwner = status?.control?.owner === 'user' ? 'user' : 'agent';
   const userControls = controlOwner === 'user';
-  const canDrive = activeMode === 'agent' && userControls && holdingControl;
+  const canDrive = activeMode === 'agent' && userControls && holdingControl && !panMode;
   const controlReady = Boolean(sessionId && livePage && status?.ready);
-  const shownURL = current || realPageURL(status);
+  const shownURL = current || liveURL;
+  const reloadURL = current || liveURL;
   const shownLocalTarget = extractLocalPortTarget(shownURL);
   const livePageRef = useRef(livePage);
 
@@ -301,6 +357,11 @@ export function BrowserPanel({
   useEffect(() => {
     livePageRef.current = livePage;
   }, [livePage]);
+
+  useEffect(() => {
+    if (!sessionId || historySessionRef.current !== sessionId) return;
+    writeBrowserHistory(sessionId, history, index);
+  }, [history, index, sessionId]);
 
   useEffect(() => {
     onActivityChange?.(Boolean(livePage || terminalRunning || (previewStatus?.enabled && previewStatus.active_port > 0)));
@@ -368,6 +429,7 @@ export function BrowserPanel({
 
   useEffect(() => {
     if (!sessionId) {
+      historySessionRef.current = '';
       setStatus(undefined);
       setNotice('选择一个会话后，才能使用会话浏览器。');
       return;
@@ -383,6 +445,17 @@ export function BrowserPanel({
         const url = realPageURL(next);
         if (url) {
           setAddress(previous => document.activeElement === field.current && previous ? previous : url);
+          if (historySessionRef.current !== id) {
+            historySessionRef.current = id;
+            const saved = readBrowserHistory(id);
+            if (saved?.entries.includes(url)) {
+              setHistory(saved.entries);
+              setIndex(saved.entries[saved.index] === url ? saved.index : saved.entries.lastIndexOf(url));
+            } else {
+              setHistory([url]);
+              setIndex(0);
+            }
+          }
         }
       } catch (reason) {
         if (!cancelled) setNotice(reason instanceof Error ? reason.message : '无法读取浏览器状态。');
@@ -997,8 +1070,8 @@ export function BrowserPanel({
           onClick={() => void navigate(index - 1, history[index - 1])}><Icon name="left" /></button>
         <button type="button" className="icon-button" disabled={!sessionId || index + 1 >= history.length} aria-label="下一个预览地址" title="下一个预览地址"
           onClick={() => void navigate(index + 1, history[index + 1])}><Icon name="right" /></button>
-        <button type="button" className="icon-button" disabled={!sessionId || !current} aria-label="重新加载预览" title="重新加载预览"
-          onClick={() => void navigate(index, current)}><Icon name="refresh" /></button>
+        <button type="button" className="icon-button" disabled={!sessionId || !livePage || !reloadURL} aria-label="重新加载预览" title="重新加载预览"
+          onClick={() => void navigate(index >= 0 ? index : 0, reloadURL)}><Icon name="refresh" /></button>
         <input ref={field} aria-label="网址" placeholder="输入网址，例如 https://example.com" inputMode="url" autoComplete="off"
           autoCapitalize="none" spellCheck={false} value={address} onChange={event => { setAddress(event.target.value); setError(''); }} />
         <button className="button" type="submit" disabled={!sessionId}>前往</button>
@@ -1022,18 +1095,40 @@ export function BrowserPanel({
       </div>}
       {controlReady && <div className="browser-control" data-owner={controlOwner} role="status">
         <span className="browser-control-owner">{userControls ? '你正在控制' : 'Agent 正在控制'}</span>
-        <span className="browser-control-help">{userControls ? '鼠标、键盘和滚动会直接作用于页面' : '预览为只读，接管后才能点击或输入'}</span>
+        <span className="browser-control-help">{userControls
+          ? (panMode ? '当前为平移模式，点击“交互浏览器页面”后可操作页面' : '鼠标、键盘和滚动会直接作用于页面')
+          : '预览为只读，接管后才能点击或输入'}</span>
         {userControls ?
           <button type="button" className="button small" disabled={controlBusy} onClick={() => void handBack()}>交还给 Agent</button> :
           <button type="button" className="button primary small" disabled={controlBusy} onClick={() => void takeControl()}>接管控制</button>}
       </div>}
+      {frame && compactFrame && frameSize && <div className="browser-frame-zoom" role="group" aria-label="浏览器画面缩放"
+        style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 14px', flex: 'none', borderTop: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--ink-2)', fontSize: 12 }}>
+        <span style={{ marginRight: 4 }}>缩放 · 平移</span>
+        <button type="button" className="icon-button" aria-label="缩小浏览器画面" title="缩小浏览器画面"
+          disabled={frameSize.scale <= MIN_FRAME_ZOOM}
+          onClick={() => setFrameZoom({ compact: true, scale: Math.max(MIN_FRAME_ZOOM, frameSize.scale - FRAME_ZOOM_STEP) })}>−</button>
+        <button type="button" className="button small" aria-label="重置浏览器缩放" title="重置为 100%"
+          onClick={() => setFrameZoom({ compact: true, scale: 1 })}>{Math.round(frameSize.scale * 100)}%</button>
+        <button type="button" className="icon-button" aria-label="放大浏览器画面" title="放大浏览器画面"
+          disabled={frameSize.scale >= MAX_FRAME_ZOOM}
+          onClick={() => setFrameZoom({ compact: true, scale: Math.min(MAX_FRAME_ZOOM, frameSize.scale + FRAME_ZOOM_STEP) })}>+</button>
+        <button type="button" className="button small" aria-label="适应浏览器画面" title="适应可用空间"
+          onClick={() => setFrameZoom({ compact: true, scale: frameSize.fitScale })}>适应</button>
+        {pannableFrame && <button type="button" className="button small" aria-label={panMode ? '交互浏览器页面' : '平移浏览器画面'}
+          title={panMode ? '关闭平移模式以操作页面' : '开启平移模式以滚动画面'}
+          onClick={() => setCompactPan(value => !value)}>{panMode ? '交互' : '平移'}</button>}
+      </div>}
       <div ref={frameBox} className="browser-frame" data-testid="browser-frame" data-controlling={canDrive ? 'true' : undefined}
+        data-zoom-mode={compactFrame ? 'compact' : 'fit'} data-pan-mode={panMode ? 'true' : undefined}
+        style={compactFrame ? { overflow: 'auto', alignItems: 'flex-start', justifyContent: 'flex-start', touchAction: panMode ? 'auto' : undefined } : undefined}
         onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerCancel}
         onContextMenu={event => { if (canDriveRef.current) event.preventDefault(); }}>
-        {frame && livePage ? <>
-          <img ref={frameImage} alt="会话浏览器画面" src={frame.src} style={crispFrameSize(frame, box)} draggable={false}
+        {frame && livePage && frameSize ? <>
+          <img ref={frameImage} alt="会话浏览器画面" src={frame.src} draggable={false}
+            style={{ width: frameSize.width, height: frameSize.height, maxWidth: compactFrame ? 'none' : undefined, maxHeight: compactFrame ? 'none' : undefined }}
             data-viewport-width={frame.viewportWidth} data-viewport-height={frame.viewportHeight}
-            data-image-width={frame.imageWidth} data-image-height={frame.imageHeight} />
+            data-image-width={frame.imageWidth} data-image-height={frame.imageHeight} data-frame-scale={frameSize.scale} />
           <textarea ref={inputCapture} className="browser-input-capture" aria-label="远程浏览器输入" tabIndex={canDrive ? 0 : -1}
             autoCapitalize="off" autoCorrect="off" spellCheck={false} defaultValue=""
             onKeyDown={keyDown} onKeyUp={keyUp} onInput={textInput} onCompositionEnd={compositionEnd} onPaste={paste} />

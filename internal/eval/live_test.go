@@ -13,7 +13,7 @@ import (
 )
 
 func TestLiveSuiteRequiresRealProvider(t *testing.T) {
-	for _, provider := range []string{"", "mock"} {
+	for _, provider := range []string{""} {
 		_, err := LiveSuite(context.Background(), config.Config{Provider: provider}, t.TempDir())
 		if err == nil || !strings.Contains(err.Error(), "real provider") {
 			t.Fatalf("provider %q: expected real-provider error, got %v", provider, err)

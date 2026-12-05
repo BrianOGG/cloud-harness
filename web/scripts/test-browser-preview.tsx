@@ -10,7 +10,7 @@ installRadixTestGlobals(dom);
 for (const key of ['window', 'document', 'HTMLElement', 'Event'] as const) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
 }
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, localStorage: dom.window.localStorage });
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, localStorage: dom.window.localStorage, sessionStorage: dom.window.sessionStorage });
 Object.assign(dom.window.HTMLDialogElement.prototype, {
   showModal(this: HTMLDialogElement) { this.open = true; },
   close(this: HTMLDialogElement) { this.open = false; },
@@ -146,6 +146,163 @@ try {
     assert.equal(link.target, '_blank');
     assert.equal(link.rel, 'noopener noreferrer');
     await click('关闭预览');
+  });
+
+  await test('reopening a live page restores persisted history controls from status', async () => {
+    window.sessionStorage.clear();
+    let currentURL = 'https://fixture.test/live';
+    const posts: string[] = [];
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/browser')) return json({ enabled: true, available: true, active: true, ready: true, url: currentURL, title: 'live', control: { owner: 'agent' } });
+        if (url.endsWith('/browser/frames')) return frames();
+        if (url.endsWith('/browser/navigate')) {
+          currentURL = JSON.parse(String(init?.body)).url;
+          posts.push(currentURL);
+          return json({ ok: true, url: currentURL, title: 'fixture' });
+        }
+        return json({ error: 'unexpected' }, 404);
+      },
+    });
+
+    await act(async () => root.render(<StrictMode><BrowserEntry sessionId="ses_reopen_fixture" /></StrictMode>));
+    await click('内置浏览器');
+    await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+
+    assert.equal((document.querySelector('input') as HTMLInputElement).value, 'https://fixture.test/live');
+    assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="上一个预览地址"]')!.disabled, true);
+    assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="下一个预览地址"]')!.disabled, true);
+    assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="重新加载预览"]')!.disabled, false, 'live status enables reload before local history exists');
+    await click('重新加载预览');
+    assert.equal(posts.at(-1), 'https://fixture.test/live');
+
+    await enter('localhost:4310/one');
+    await enter('https://fixture.invalid/two');
+    assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="上一个预览地址"]')!.disabled, false);
+    assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="下一个预览地址"]')!.disabled, true);
+
+    await click('关闭预览');
+    await click('内置浏览器');
+    await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+    assert.equal((document.querySelector('input') as HTMLInputElement).value, 'https://fixture.invalid/two');
+    assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="上一个预览地址"]')!.disabled, false, 'previous history survives panel reopen');
+    assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="下一个预览地址"]')!.disabled, true);
+    assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="重新加载预览"]')!.disabled, false);
+
+    await click('上一个预览地址');
+    assert.equal((document.querySelector('input') as HTMLInputElement).value, 'http://localhost:4310/one');
+    assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="下一个预览地址"]')!.disabled, false);
+    await click('重新加载预览');
+    assert.equal(posts.at(-1), 'http://localhost:4310/one');
+
+    await click('关闭预览');
+    await act(async () => root.render(null));
+    await act(async () => root.render(<StrictMode><BrowserEntry sessionId="ses_reopen_fixture" /></StrictMode>));
+    await click('内置浏览器');
+    await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+    assert.equal((document.querySelector('input') as HTMLInputElement).value, 'http://localhost:4310/one');
+    assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="上一个预览地址"]')!.disabled, false, 'history survives a full UI remount');
+    assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="下一个预览地址"]')!.disabled, false);
+    assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="重新加载预览"]')!.disabled, false);
+    await click('关闭预览');
+  });
+
+  await test('compact preview keeps a desktop capture readable with zoom and pan', async () => {
+    frameBoxWidth = 390;
+    frameBoxHeight = 600;
+    let owner = 'agent';
+    const inputBodies: any[] = [];
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/browser')) return json({ enabled: true, available: true, active: true, ready: true, url: 'https://fixture.test/live', title: 'live', control: { owner } });
+        if (url.endsWith('/browser/frames')) return frames();
+        if (url.endsWith('/browser/control/acquire')) {
+          owner = 'user';
+          return json({ owner, control_token: 'mobile-token', expires_at: new Date(Date.now() + 12000).toISOString() });
+        }
+        if (url.endsWith('/browser/control/release')) {
+          owner = 'agent';
+          return json({ owner });
+        }
+        if (url.endsWith('/browser/input')) {
+          inputBodies.push(JSON.parse(String(init?.body)));
+          return json({ accepted: JSON.parse(String(init?.body)).events.length });
+        }
+        return json({ error: 'unexpected' }, 404);
+      },
+    });
+
+    try {
+      await act(async () => root.render(<StrictMode><BrowserEntry sessionId="ses_mobile_fixture" /></StrictMode>));
+      await click('内置浏览器');
+      await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+
+      assert.equal(image()?.style.width, '1280px', '390px frame defaults to readable 1x instead of 30% fit');
+      assert.equal(image()?.style.height, '800px');
+      assert.equal(image()?.style.maxWidth, 'none');
+      assert.equal(image()?.style.maxHeight, 'none');
+      assert.equal(image()?.dataset.frameScale, '1');
+      const frameBox = document.querySelector<HTMLDivElement>('.browser-frame')!;
+      assert.equal(frameBox.style.overflow, 'auto');
+      assert.equal(frameBox.style.touchAction, 'auto');
+      assert.equal(frameBox.dataset.zoomMode, 'compact');
+      assert.equal(frameBox.dataset.panMode, 'true');
+      assert.ok(document.querySelector('[aria-label="交互浏览器页面"]'), 'pan mode can be exited for remote interaction');
+
+      await clickText('接管控制');
+      await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+      assert.equal(frameBox.dataset.controlling, undefined, 'pan mode suppresses remote pointer input even while holding control');
+      assert.match(document.querySelector('.browser-control-help')?.textContent || '', /平移模式/);
+      const tap = () => {
+        frameBox.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 420, clientY: 240, button: 0, buttons: 1, detail: 1 }));
+        frameBox.dispatchEvent(new window.MouseEvent('pointerup', { bubbles: true, cancelable: true, clientX: 420, clientY: 240, button: 0, buttons: 0, detail: 1 }));
+      };
+      await act(async () => tap());
+      await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
+      assert.equal(inputBodies.length, 0, 'pan gestures do not click the remote page');
+
+      await click('放大浏览器画面');
+      assert.equal(image()?.style.width, '1600px');
+      assert.equal(image()?.style.height, '1000px');
+      assert.equal(document.querySelector('[aria-label="重置浏览器缩放"]')?.textContent, '125%');
+      await click('缩小浏览器画面');
+      assert.equal(image()?.style.width, '1280px');
+
+      await click('适应浏览器画面');
+      assert.equal(image()?.style.width, '390px');
+      assert.equal(image()?.style.height, '243.75px');
+      assert.equal(document.querySelector('[aria-label="交互浏览器页面"]'), null, 'fit mode does not need panning');
+      await click('重置浏览器缩放');
+      assert.equal(image()?.style.width, '1280px');
+
+      await click('交互浏览器页面');
+      assert.equal(frameBox.dataset.panMode, undefined);
+      assert.equal(frameBox.dataset.controlling, 'true');
+      assert.ok(document.querySelector('[aria-label="平移浏览器画面"]'));
+      await act(async () => tap());
+      await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
+      assert.equal(inputBodies.length, 1, 'interaction mode restores remote pointer input');
+      await click('平移浏览器画面');
+      assert.equal(frameBox.dataset.panMode, 'true');
+
+      frameBoxWidth = 900;
+      frameBoxHeight = 560;
+      await act(async () => { window.dispatchEvent(new Event('resize')); });
+      assert.equal(image()?.style.width, '640px', 'desktop resize returns to crisp fit sizing');
+      assert.equal(image()?.style.height, '400px');
+      assert.equal(frameBox.dataset.zoomMode, 'fit');
+      assert.equal(document.querySelector('[aria-label="浏览器画面缩放"]'), null);
+    } finally {
+      frameBoxWidth = 900;
+      frameBoxHeight = 560;
+      await act(async () => { window.dispatchEvent(new Event('resize')); });
+      const close = document.querySelector<HTMLButtonElement>('[aria-label="关闭预览"]');
+      if (close) await act(async () => close.click());
+    }
   });
 
   await test('take control sends mapped mouse input and hand back restores agent state', async () => {

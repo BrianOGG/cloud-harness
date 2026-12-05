@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
@@ -16,11 +17,21 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
 
-const observabilityFailureLimit = 12
+const (
+	observabilityFailureLimit = 12
+	doctorCacheTTL            = 3 * time.Second
+)
+
+type doctorCache struct {
+	mu      sync.Mutex
+	updated time.Time
+	items   []doctorItem
+}
 
 type serveDiagnostics struct {
-	cfg       config.Config
-	workspace string
+	cfg         config.Config
+	workspace   string
+	doctorCache *doctorCache
 	// mcp is the server set owned by this serve process; doctor reports its live state.
 	mcp *tools.MCPSet
 }
@@ -73,6 +84,16 @@ func (d serveDiagnostics) stats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d serveDiagnostics) doctor(w http.ResponseWriter, r *http.Request) {
+	if d.doctorCache != nil {
+		d.doctorCache.mu.Lock()
+		if time.Since(d.doctorCache.updated) < doctorCacheTTL {
+			items := append([]doctorItem(nil), d.doctorCache.items...)
+			d.doctorCache.mu.Unlock()
+			writeHTTPJSON(w, http.StatusOK, items)
+			return
+		}
+		d.doctorCache.mu.Unlock()
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	var liveMCP func() []tools.MCPServerStatus
@@ -112,6 +133,12 @@ func (d serveDiagnostics) doctor(w http.ResponseWriter, r *http.Request) {
 	items = append(items, doctorItem{Name: "overall", Status: overall, Detail: countLabel(fails, "failure", "failures") + ", " + countLabel(warns, "warning", "warnings")})
 	for i := range items {
 		items[i].Detail = scrubDoctor(items[i].Detail)
+	}
+	if d.doctorCache != nil {
+		d.doctorCache.mu.Lock()
+		d.doctorCache.items = append([]doctorItem(nil), items...)
+		d.doctorCache.updated = time.Now()
+		d.doctorCache.mu.Unlock()
 	}
 	writeHTTPJSON(w, http.StatusOK, items)
 }
