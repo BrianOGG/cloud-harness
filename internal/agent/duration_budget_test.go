@@ -144,6 +144,39 @@ func TestRunDurationBlocksToolAndChildBeforeDispatch(t *testing.T) {
 	}
 }
 
+func TestTerminalRunDurationCheckSurvivesDetachedBackgroundContext(t *testing.T) {
+	mock := &provider.Mock{Responses: []domain.ModelResponse{textOnly("done")}}
+	m, _, _ := testManager(t, mock)
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	m.Now = func() time.Time { return now }
+	setDurationTestBudget(m, 10)
+	ctx := context.Background()
+	ses, err := m.CreateSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := m.RunMessage(ctx, ses.ID, "finish")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != domain.RunCompleted {
+		t.Fatalf("run = %+v", run)
+	}
+	executionCtx, cancel := context.WithCancel(context.Background())
+	guarded := m.withRunDurationGuard(executionCtx, run.ID)
+	if err := m.requireRunDuration(guarded, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	now = now.Add(11 * time.Second)
+	// Background summaries use context.WithoutCancel, which keeps the execution
+	// checker value after the execution context itself is cancelled.
+	jobCtx := context.WithoutCancel(guarded)
+	if err := m.requireRunDuration(jobCtx, run.ID); err != nil {
+		t.Fatalf("terminal run background preflight = %v", err)
+	}
+}
+
 func TestRunDurationExtensionOnlyResumesWithoutResettingUsage(t *testing.T) {
 	mock := &provider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "write-1", Name: "write_file", Arguments: json.RawMessage(`{"path":"out.txt","content":"later"}`)}),

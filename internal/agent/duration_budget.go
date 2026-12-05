@@ -61,6 +61,12 @@ func (m *Manager) withRunDurationGuard(ctx context.Context, runID string) contex
 	if m == nil || m.Store == nil || runID == "" {
 		return ctx
 	}
+	// The checker can outlive its execution when a terminal run schedules a
+	// background summary: context.WithoutCancel keeps values, including this
+	// checker, while the original execution context is cancelled. Duration
+	// preflight reads are not the cancellation mechanism, so use a detached
+	// read context and let the model/tool call itself observe cancellation.
+	readCtx := context.WithoutCancel(ctx)
 	var mu sync.Mutex
 	loaded := false
 	var createdAt = m.now()
@@ -68,7 +74,7 @@ func (m *Manager) withRunDurationGuard(ctx context.Context, runID string) contex
 	check := func() error {
 		mu.Lock()
 		if !loaded {
-			run, err := m.Store.GetRun(ctx, runID)
+			run, err := m.Store.GetRun(readCtx, runID)
 			if err != nil {
 				mu.Unlock()
 				if domain.IsCode(err, domain.CodeNotFound) {
@@ -85,7 +91,7 @@ func (m *Manager) withRunDurationGuard(ctx context.Context, runID string) contex
 		if err := (domain.Budget{MaxDurationSec: limit}).DurationErr(created, m.now()); err != nil {
 			// At the boundary, re-read the row so a concurrent terminal transition
 			// or a resume-time extension keeps the exact persisted semantics.
-			return m.requireRunDurationUncached(ctx, runID)
+			return m.requireRunDurationUncached(readCtx, runID)
 		}
 		return nil
 	}
