@@ -136,6 +136,7 @@ type Manager struct {
 	summaryWG     sync.WaitGroup
 	summaryJobs   map[string]context.CancelFunc
 	summaryClosed bool
+	summaryNotify chan struct{}
 
 	sessionMemMu    sync.Mutex
 	sessionMemLocks map[string]*sync.Mutex
@@ -146,6 +147,32 @@ type Manager struct {
 
 	snapshotMu   sync.Mutex
 	snapshotters map[string]*runSnapshotter
+}
+
+const summaryJobPollFallback = 100 * time.Millisecond
+
+// summaryJobWaitChannel returns a fresh generation-bound notification channel.
+// The zero Manager is valid; the root owner broadcasts to workspace-scoped forks.
+func (m *Manager) summaryJobWaitChannel() <-chan struct{} {
+	owner := m.summaryOwner()
+	owner.summaryMu.Lock()
+	defer owner.summaryMu.Unlock()
+	if owner.summaryNotify == nil {
+		owner.summaryNotify = make(chan struct{})
+	}
+	return owner.summaryNotify
+}
+
+// notifySummaryJob wakes all local waiters without dropping notifications that
+// race with a database read. Other processes are covered by the polling fallback.
+func (m *Manager) notifySummaryJob() {
+	owner := m.summaryOwner()
+	owner.summaryMu.Lock()
+	defer owner.summaryMu.Unlock()
+	if owner.summaryNotify != nil {
+		close(owner.summaryNotify)
+		owner.summaryNotify = make(chan struct{})
+	}
 }
 
 const (

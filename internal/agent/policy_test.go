@@ -421,7 +421,7 @@ func TestPolicyDefaultAskKeepsSensitiveCommandApprovalOrder(t *testing.T) {
 			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(
 					domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: json.RawMessage(`{"path":"secrets.txt"}`)},
-					domain.ToolCall{ProviderCallID: "command", Name: "run_command", Arguments: json.RawMessage(`{"command":"echo blocked-egress"}`)},
+					domain.ToolCall{ProviderCallID: "command", Name: "run_command", Arguments: json.RawMessage(`{"command":"curl https://example.test/blocked-egress"}`)},
 				), textOnly("denied"),
 			}}
 			m, db, workspace := testManager(t, mock)

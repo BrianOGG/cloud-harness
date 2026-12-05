@@ -15,6 +15,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/repomap"
 	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
+	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 )
 
 const (
@@ -281,6 +282,39 @@ type historyTurn struct {
 	CreatedAt time.Time
 }
 
+// recentSessionTurns bounds the database work for prompt assembly to the
+// newest maxTurns. SQLite performs the root-turn join and LIMIT in one query.
+func (m *Manager) recentSessionTurns(ctx context.Context, sessionID, excludeTurn string, maxTurns int) []historyTurn {
+	if maxTurns <= 0 {
+		return nil
+	}
+	if reader, ok := m.Store.(interface {
+		RecentSessionTurns(context.Context, string, string, int) ([]sqlite.SessionTurn, error)
+	}); ok {
+		projected, err := reader.RecentSessionTurns(ctx, sessionID, excludeTurn, maxTurns)
+		if err != nil {
+			return nil
+		}
+		turns := make([]historyTurn, 0, len(projected))
+		for i := len(projected) - 1; i >= 0; i-- {
+			turn := projected[i]
+			created, _ := time.Parse(time.RFC3339Nano, turn.CreatedAt)
+			h := historyTurn{TurnID: turn.TurnID, User: turn.User, Answer: turn.Answer, AnswerID: "ans_" + turn.TurnID, CreatedAt: created}
+			if strings.TrimSpace(h.Answer) == "" {
+				h.Answer = "(This turn has no answer: the run is " + strings.ToLower(string(turn.Status)) + ".)"
+				h.AnswerID = ""
+			}
+			turns = append(turns, h)
+		}
+		return turns
+	}
+	turns := m.sessionTurns(ctx, sessionID, excludeTurn)
+	if len(turns) > maxTurns {
+		turns = turns[len(turns)-maxTurns:]
+	}
+	return turns
+}
+
 // sessionTurns lists the session's conversation turns, oldest first. Child
 // runs are work inside a turn, not turns of the conversation, and are skipped.
 func (m *Manager) sessionTurns(ctx context.Context, sessionID, excludeTurn string) []historyTurn {
@@ -330,7 +364,7 @@ func (m *Manager) sessionTurns(ctx context.Context, sessionID, excludeTurn strin
 // text. It also returns the timestamp of the latest prior turn in the session
 // so the current turn can annotate large elapsed gaps deterministically.
 func (m *Manager) recentHistory(ctx context.Context, sessionID, excludeTurn, after string, maxTurns, tokenBudget int) ([]contextpkg.Message, []string, time.Time) {
-	turns := m.sessionTurns(ctx, sessionID, excludeTurn)
+	turns := m.recentSessionTurns(ctx, sessionID, excludeTurn, historyTurns)
 	var lastTurnAt time.Time
 	if len(turns) > 0 {
 		lastTurnAt = turns[len(turns)-1].CreatedAt

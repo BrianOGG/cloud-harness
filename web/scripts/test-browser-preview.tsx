@@ -89,7 +89,7 @@ try {
         return json({ error: 'unexpected' }, 404);
       },
     });
-    await act(async () => root.render(<StrictMode><BrowserEntry sessionId="ses_fixture" /></StrictMode>));
+    await act(async () => root.render(<StrictMode><BrowserEntry sessionId="ses_browser_empty_fixture" /></StrictMode>));
     await click('内置浏览器');
     await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
     assert.equal(document.activeElement, document.querySelector('input'));
@@ -208,6 +208,30 @@ try {
     assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="重新加载预览"]')!.disabled, false);
     await click('关闭预览');
   });
+
+  await test('persisted browser history prevents port auto-switch while status reconnects', async () => {
+    window.sessionStorage.clear()
+    window.sessionStorage.setItem('cloud-harness:browser-history:ses_reopen_port_fixture', JSON.stringify({ entries: ['https://fixture.test/live'], index: 0 }))
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/v1/preview/ports')) return json({ enabled: true, public_url: 'https://preview.example.ts.net:8448', active_port: 0, active_path: '/', listening_ports: [] })
+        if (url.endsWith('/browser')) {
+          await new Promise(resolve => setTimeout(resolve, 30))
+          return json({ enabled: true, available: true, active: true, ready: true, url: 'https://fixture.test/live', title: 'live', control: { owner: 'agent' } })
+        }
+        if (url.endsWith('/browser/frames')) return frames()
+        return json({ error: 'unexpected' }, 404)
+      },
+    })
+    await act(async () => root.render(<StrictMode><BrowserPanel docked sessionId="ses_reopen_port_fixture" onClose={() => undefined} /></StrictMode>))
+    await act(async () => new Promise(resolve => setTimeout(resolve, 60)))
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].map(node => ({ text: node.textContent, checked: node.getAttribute('aria-checked') }))
+    assert.equal(tabs.find(tab => tab.text === '浏览器')?.checked, 'true', JSON.stringify(tabs))
+    assert.equal((document.querySelector('input') as HTMLInputElement).value, 'https://fixture.test/live')
+    await click('关闭预览')
+  })
 
   await test('compact preview keeps a desktop capture readable with zoom and pan', async () => {
     frameBoxWidth = 390;
@@ -471,7 +495,7 @@ try {
     });
     let closed = false;
     await act(async () => root.render(<StrictMode>
-      <BrowserPanel docked sessionId="ses_fixture" width={540} onClose={() => { closed = true; }} />
+      <BrowserPanel docked sessionId="ses_port_fixture" width={540} onClose={() => { closed = true; }} />
     </StrictMode>));
     await act(async () => new Promise(resolve => setTimeout(resolve, 15)));
 
@@ -584,7 +608,7 @@ try {
     });
 
     await act(async () => root.render(<StrictMode>
-      <BrowserPanel docked sessionId="ses_fixture" intent={{ id: 1, tab: 'files' }} onClose={() => undefined} />
+      <BrowserPanel docked sessionId="ses_files_fixture" intent={{ id: 1, tab: 'files' }} onClose={() => undefined} />
     </StrictMode>));
     await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
 
@@ -613,7 +637,13 @@ try {
     await act(async () => sourceRadio!.click());
     await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
     assert.equal(frame(), null);
-    assert.match(document.querySelector('.ws-code-pre')?.textContent || '', /<h1>Pelican Preview<\/h1>/);
+    assert.match(document.querySelector('.ws-code-pre')?.textContent || '', /<h1>Pelican Preview<\/h1>/)
+    assert.equal(document.querySelectorAll('.ws-code-line').length, 1)
+    assert.equal(document.querySelector('.ws-code-line-number')?.textContent, '1')
+    await click('放大文件预览')
+    assert.equal(document.querySelector('[aria-label="重置文件缩放"]')?.textContent, '125%')
+    await click('重置文件缩放')
+    assert.equal(document.querySelector('[aria-label="重置文件缩放"]')?.textContent, '100%');
   });
 
   await test('TerminalEmulator parses ANSI colors, cursor ops, alt screen, and encodes control keys', () => {
@@ -670,7 +700,7 @@ try {
     });
 
     await act(async () => root.render(<StrictMode>
-      <BrowserPanel docked sessionId="ses_fixture" intent={{ id: 2, tab: 'terminal' }} onClose={() => undefined} />
+      <BrowserPanel docked sessionId="ses_terminal_fixture" intent={{ id: 2, tab: 'terminal' }} onClose={() => undefined} />
     </StrictMode>));
     await act(async () => new Promise(resolve => setTimeout(resolve, 30)));
 

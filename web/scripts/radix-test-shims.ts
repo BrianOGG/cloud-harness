@@ -2,6 +2,8 @@ import type { JSDOM } from 'jsdom';
 
 export function installRadixTestGlobals(dom: JSDOM) {
   const win = dom.window as unknown as Record<string, unknown>;
+  // Component tests model a foreground tab unless a test explicitly overrides it.
+  Object.defineProperty(dom.window.document, 'visibilityState', { configurable: true, value: 'visible' });
   const keys = [
     'window', 'document', 'localStorage', 'Node', 'NodeFilter', 'Element', 'HTMLElement', 'SVGElement', 'DocumentFragment',
     'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'FocusEvent', 'MutationObserver', 'FormData', 'getComputedStyle',

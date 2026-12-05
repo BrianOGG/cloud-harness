@@ -947,23 +947,45 @@ func (db *DB) AppendEvent(ctx context.Context, ev storage.Event) (int64, error) 
 	if !ev.Persistent {
 		return 0, domain.E(domain.CodeInvalidArgument, "ephemeral events are not stored")
 	}
-	tx, err := db.sql.BeginTx(ctx, nil)
+	conn, err := db.sql.Conn(ctx)
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = tx.Rollback() }()
-	seq, err := insertEvent(ctx, tx, ev)
+	defer func() { _ = conn.Close() }()
+	// MAX(seq)+1 is a read-modify-write. Acquire SQLite's write lock before
+	// reading so another process cannot allocate the same sequence or force a
+	// deferred transaction to fail with SQLITE_BUSY_SNAPSHOT. Read transactions
+	// elsewhere remain deferred and continue to work on query-only databases.
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return 0, err
+	}
+	committed := false
+	defer func() {
+		if committed {
+			return
+		}
+		rollbackCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, _ = conn.ExecContext(rollbackCtx, `ROLLBACK`)
+	}()
+	seq, err := insertEvent(ctx, conn, ev)
 	if err != nil {
 		return 0, err
 	}
-	if err := tx.Commit(); err != nil {
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return 0, err
 	}
+	committed = true
 	db.eventCommitted(ev.RunID, seq)
 	return seq, nil
 }
 
-func insertEvent(ctx context.Context, tx *sql.Tx, ev storage.Event) (int64, error) {
+type eventWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func insertEvent(ctx context.Context, tx eventWriter, ev storage.Event) (int64, error) {
 	var seq int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE run_id = ?`, ev.RunID).Scan(&seq); err != nil {
 		return 0, err

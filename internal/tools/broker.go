@@ -450,7 +450,7 @@ func (b *Broker) decide(ctx context.Context, req Request) (Spec, security.Decisi
 	if err != nil {
 		return Spec{}, security.Decision{}, err
 	}
-	egress := req.Egress || spec.EgressScope != "" || (!spec.Readonly && strings.HasPrefix(spec.Name, "mcp."))
+	egress := req.Egress || spec.EgressScope != "" || (!spec.Readonly && strings.HasPrefix(spec.Name, "mcp.")) || (req.Tool == "run_command" && CommandMayEgress(stringField(req.Args, "command")))
 	specClass, _ := security.NormalizeClassification(spec.DataClassification)
 	combinedClass := specClass
 	if req.DataClassification != "" {
@@ -474,6 +474,46 @@ func (b *Broker) decide(ctx context.Context, req Request) (Spec, security.Decisi
 		Now:                 now,
 	})
 	return spec, decision, nil
+}
+
+// CommandMayEgress reports whether a run_command may access the network. Only
+// direct invocations of a small local tool set are treated as safe-local;
+// shells, pipelines, unknown executables, and network-capable Go flags fail
+// closed to egress. This is a classification hint, not an execution sandbox.
+func CommandMayEgress(command string) bool {
+	if strings.TrimSpace(command) == "" || strings.ContainsAny(command, ";&|`$<>\n\r\\") {
+		return true
+	}
+	fields := strings.Fields(command)
+	if len(fields) == 0 || strings.ContainsAny(fields[0], `/\`) {
+		return true
+	}
+	switch fields[0] {
+	case "echo", "printf", "pwd", "ls", "cat", "wc", "head", "tail", "sort", "uniq", "cut", "tr", "grep", "stat", "file", "du", "df", "which", "basename", "dirname", "realpath", "readlink", "test", "[", "true", "false":
+		return false
+	case "go":
+		if len(fields) < 2 {
+			return true
+		}
+		switch fields[1] {
+		case "version", "env", "test", "build", "list", "vet":
+			for _, arg := range fields[2:] {
+				if arg == "-exec" || arg == "-toolexec" || strings.HasPrefix(arg, "-exec=") || strings.HasPrefix(arg, "-toolexec=") {
+					return true
+				}
+			}
+			return false
+		}
+	case "git":
+		if len(fields) < 2 {
+			return true
+		}
+		switch fields[1] {
+		case "status", "diff", "log", "show", "rev-parse", "ls-files":
+			return false
+		}
+	}
+	return true
 }
 
 // Invoke validates, authorizes, charges, and only then executes.

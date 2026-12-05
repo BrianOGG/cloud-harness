@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/hooks"
@@ -346,7 +347,7 @@ func TestGoSelfCheckDetectsCommandAndFailedToolChanges(t *testing.T) {
 				name, args = "failing_writer", json.RawMessage(`{}`)
 			}
 			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{toolResp(domain.ToolCall{ProviderCallID: "change", Name: name, Arguments: args}), textOnly("handled")}}
-			m, _, workspace := testManager(t, mock)
+			m, db, workspace := testManager(t, mock)
 			m.DisableSnapshots = true
 			putAgentPolicy(t, filepath.Join(workspace, "go.mod"), "module demo\n\ngo 1.20\n")
 			putAgentPolicy(t, filepath.Join(workspace, "demo.go"), "package demo\n")
@@ -364,7 +365,224 @@ func TestGoSelfCheckDetectsCommandAndFailedToolChanges(t *testing.T) {
 			if err != nil || run.Status != domain.RunCompleted || !modelSawTool(mock, "gofmt -l") || !modelSawTool(mock, "go vet") {
 				t.Fatalf("non-file-tool changes not checked: run=%+v err=%v requests=%+v", run, err, mock.Requests)
 			}
+			events := hookEvents(t, db, run.ID)
+			if len(events) != 1 || events[0].Type != "go_check" || !events[0].Warning {
+				t.Fatalf("mutation check event missing: %+v", events)
+			}
+			if failed {
+				batches, err := db.LoadBatches(t.Context(), run.ID)
+				if err != nil || len(batches) != 1 || len(batches[0].Invocations) != 1 {
+					t.Fatalf("failed tool batches=%+v err=%v", batches, err)
+				}
+				result := batches[0].Invocations[0].Result
+				if result == nil || result.Error == nil || !strings.Contains(result.Error.Message, "executor failed after writing") || !strings.Contains(result.Error.Message, "go vet") {
+					t.Fatalf("failed mutation lost error or diagnostics: %+v", result)
+				}
+			}
 		})
+	}
+}
+
+func newGoCheckTestRun(t *testing.T, m *Manager) storage.Run {
+	t.Helper()
+	session, err := m.CreateSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	run := storage.Run{
+		ID: domain.NewID("run_"), SessionID: session.ID, Status: domain.RunRunning,
+		Budget: domain.DefaultBudget(), Version: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := m.Store.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+func grantGoCheckTestTool(t *testing.T, m *Manager, run storage.Run, tool, scope string) {
+	t.Helper()
+	if err := m.Store.SaveGrant(t.Context(), domain.Grant{
+		ID: domain.NewID("grd_"), Subject: "test", RunID: run.ID, SessionID: run.SessionID,
+		Tool: tool, Op: "call", ResourceScope: scope, State: "active",
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGoCheckReadOnlyToolsDoNotScan(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool, args string
+	}{
+		{"read file", "read_file", `{"path":"notes.txt"}`},
+		{"safe command", "run_command", `{"command":"pwd"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolatedPolicyConfig(t)
+			m, db, workspace := testManager(t, &mockprovider.Mock{})
+			putAgentPolicy(t, filepath.Join(workspace, "notes.txt"), "read-only-bytes")
+			run := newGoCheckTestRun(t, m)
+			grantGoCheckTestTool(t, m, run, tc.tool, workspace)
+			enabled := true
+			// Any attempted SnapshotGo or CheckGo fails on this missing path.
+			// A clean result therefore proves both scan phases were skipped.
+			engine := hooks.New(&hooks.Config{Workspace: filepath.Join(workspace, "missing"), GoCheck: &enabled})
+			st := &loopState{hooks: engine}
+			inv := domain.Invocation{ID: domain.NewID("inv_"), Name: tc.tool, Arguments: json.RawMessage(tc.args)}
+			res, err := m.invokeHooked(t.Context(), run, st, inv, tools.Request{
+				RunID: run.ID, SessionID: run.SessionID, Tool: tc.tool, Args: inv.Arguments,
+			})
+			if err != nil || !res.OK || !res.Dispatched || strings.Contains(string(res.Data), "hook_diagnostics") {
+				t.Fatalf("read-only call scanned or failed: result=%+v err=%v", res, err)
+			}
+			if events := hookEvents(t, db, run.ID); len(events) != 0 {
+				t.Fatalf("read-only call recorded GoCheck events: %+v", events)
+			}
+		})
+	}
+}
+
+func TestGoCheckSkipPreservesConfiguredLifecycleHooks(t *testing.T) {
+	isolatedPolicyConfig(t)
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
+		toolResp(domain.ToolCall{ProviderCallID: "read", Name: "read_file", Arguments: json.RawMessage(`{"path":"notes.txt"}`)}), textOnly("done"),
+	}}
+	m, db, workspace := testManager(t, mock)
+	m.DisableSnapshots = true
+	putAgentPolicy(t, filepath.Join(workspace, "notes.txt"), "lifecycle-read")
+	putAgentHooks(t, workspace, map[hooks.Point][]hooks.Action{
+		hooks.SessionStart: {{Type: "command", Command: "echo session-start"}},
+		hooks.PostToolUse:  {{Type: "command", Command: "echo post-tool"}},
+	}, true)
+	run, err := runHookMessage(t, m)
+	if err != nil || run.Status != domain.RunCompleted || !modelSawTool(mock, "lifecycle-read") {
+		t.Fatalf("read-only run failed: run=%+v err=%v", run, err)
+	}
+	events := hookEvents(t, db, run.ID)
+	if len(events) != 2 || events[0].Point != hooks.SessionStart || events[1].Point != hooks.PostToolUse {
+		t.Fatalf("configured lifecycle hooks changed or GoCheck ran: %+v", events)
+	}
+}
+
+func TestGoCheckMutationCapableToolsStillScan(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool, args string
+		readonly         bool
+		sideEffect       string
+	}{
+		{"write file", "write_file", `{"path":"out.go","content":"package demo\n"}`, false, "reversible"},
+		{"readonly with side effect", "custom_writer", `{}`, true, "reversible"},
+		{"non-readonly without side effect class", "custom_writer", `{}`, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolatedPolicyConfig(t)
+			m, db, workspace := testManager(t, &mockprovider.Mock{})
+			run := newGoCheckTestRun(t, m)
+			if tc.tool == "custom_writer" {
+				if err := m.Broker.Register(tools.Spec{
+					Name: tc.tool, Readonly: tc.readonly, SideEffectClass: tc.sideEffect,
+					Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+						return json.RawMessage(`{"ok":true}`), nil
+					},
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			scope := workspace
+			if tc.tool == "custom_writer" {
+				scope = ""
+			}
+			grantGoCheckTestTool(t, m, run, tc.tool, scope)
+			enabled := true
+			engine := hooks.New(&hooks.Config{Workspace: filepath.Join(workspace, "missing"), GoCheck: &enabled})
+			st := &loopState{hooks: engine}
+			inv := domain.Invocation{ID: domain.NewID("inv_"), Name: tc.tool, Arguments: json.RawMessage(tc.args)}
+			res, err := m.invokeHooked(t.Context(), run, st, inv, tools.Request{
+				RunID: run.ID, SessionID: run.SessionID, Tool: tc.tool, Args: inv.Arguments,
+			})
+			if err != nil || !res.OK || !res.Dispatched || !strings.Contains(string(res.Data), "hook_diagnostics") {
+				t.Fatalf("mutation-capable call did not scan: result=%+v err=%v", res, err)
+			}
+			events := hookEvents(t, db, run.ID)
+			if len(events) != 1 || events[0].Type != "go_check" || !events[0].Warning || events[0].InvocationID != inv.ID {
+				t.Fatalf("missing mutation scan event: %+v", events)
+			}
+		})
+	}
+}
+
+func TestGoCheckSkipsObservationButNotReadonlySideEffect(t *testing.T) {
+	isolatedPolicyConfig(t)
+	m, db, workspace := testManager(t, &mockprovider.Mock{})
+	run := newGoCheckTestRun(t, m)
+	for _, tool := range []string{"observe", "readonly_writer"} {
+		sideEffect := "observation"
+		if tool == "readonly_writer" {
+			sideEffect = "irreversible"
+		}
+		if err := m.Broker.Register(tools.Spec{
+			Name: tool, Readonly: true, SideEffectClass: sideEffect,
+			Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+				return json.RawMessage(`{"ok":true}`), nil
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		grantGoCheckTestTool(t, m, run, tool, "")
+	}
+	enabled := true
+	st := &loopState{hooks: hooks.New(&hooks.Config{Workspace: filepath.Join(workspace, "missing"), GoCheck: &enabled})}
+	for _, tool := range []string{"observe", "readonly_writer"} {
+		inv := domain.Invocation{ID: domain.NewID("inv_"), Name: tool, Arguments: json.RawMessage(`{}`)}
+		res, err := m.invokeHooked(t.Context(), run, st, inv, tools.Request{RunID: run.ID, SessionID: run.SessionID, Tool: tool, Args: inv.Arguments})
+		if err != nil || !res.OK {
+			t.Fatalf("%s result=%+v err=%v", tool, res, err)
+		}
+		wantDiagnostic := tool == "readonly_writer"
+		if strings.Contains(string(res.Data), "hook_diagnostics") != wantDiagnostic {
+			t.Fatalf("%s scan mismatch: %s", tool, res.Data)
+		}
+	}
+	events := hookEvents(t, db, run.ID)
+	if len(events) != 1 || events[0].Type != "go_check" || events[0].InvocationID == "" {
+		t.Fatalf("observation scanned or readonly side effect skipped: %+v", events)
+	}
+}
+
+func TestGoCheckNestedMutationIsStillChecked(t *testing.T) {
+	isolatedPolicyConfig(t)
+	m, db, workspace := testManager(t, &mockprovider.Mock{})
+	putAgentPolicy(t, filepath.Join(workspace, "go.mod"), "module demo\n\ngo 1.20\n")
+	putAgentPolicy(t, filepath.Join(workspace, "demo.go"), "package demo\n")
+	if err := m.Broker.Register(tools.Spec{Name: domain.ToolExecuteProgram, Readonly: true, SideEffectClass: "none"}); err != nil {
+		t.Fatal(err)
+	}
+	if m.invocationNeedsGoCheck(domain.Invocation{Name: domain.ToolExecuteProgram, Arguments: json.RawMessage(`{}`)}) {
+		t.Fatal("side-effect-free program wrapper should not scan")
+	}
+	if err := m.Broker.Register(tools.Spec{
+		Name: "nested_writer", SideEffectClass: "reversible",
+		Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+			if err := os.WriteFile(filepath.Join(workspace, "demo.go"), []byte("package demo\nfunc Broken( {\n"), 0o600); err != nil {
+				return nil, err
+			}
+			return json.RawMessage(`{"ok":true}`), nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run := newGoCheckTestRun(t, m)
+	grantGoCheckTestTool(t, m, run, "nested_writer", "")
+	enabled := true
+	st := &loopState{hooks: hooks.New(&hooks.Config{Workspace: workspace, GoCheck: &enabled})}
+	ctx := context.WithValue(t.Context(), policyContextKey{}, policyContext{run: run, st: st})
+	res, err := m.invokeNestedHooked(ctx, tools.Request{RunID: run.ID, SessionID: run.SessionID, Tool: "nested_writer", Args: json.RawMessage(`{}`)})
+	if err != nil || !res.OK || !res.Dispatched || !strings.Contains(string(res.Data), "gofmt -l") || !strings.Contains(string(res.Data), "go vet") {
+		t.Fatalf("nested mutation was not checked: result=%+v err=%v", res, err)
+	}
+	events := hookEvents(t, db, run.ID)
+	if len(events) != 1 || events[0].Type != "go_check" || !events[0].Warning {
+		t.Fatalf("expected only the nested mutation check: %+v", events)
 	}
 }
 

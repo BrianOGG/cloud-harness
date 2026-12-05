@@ -134,6 +134,7 @@ func (m *Manager) openCompactionJob(ctx context.Context, sessionID string) (stor
 
 func (m *Manager) scheduleCompactionJob(ctx context.Context, job storage.SummaryJob) bool {
 	return m.scheduleBackgroundSummary(ctx, job.ID, func(jobCtx context.Context) error {
+		defer m.notifySummaryJob()
 		current, err := m.Store.GetSummaryJob(jobCtx, job.ID)
 		if err != nil {
 			return err
@@ -227,9 +228,10 @@ func (m *Manager) scheduleAutoCompaction(ctx context.Context, run storage.Run) {
 // WaitCompaction waits for a persisted compaction to leave the running state.
 // It is used by CLI callers that want to print the final summary.
 func (m *Manager) WaitCompaction(ctx context.Context, id string) (storage.SummaryJob, error) {
-	ticker := time.NewTicker(10 * time.Millisecond)
+	ticker := time.NewTicker(summaryJobPollFallback)
 	defer ticker.Stop()
 	for {
+		notify := m.summaryJobWaitChannel()
 		job, err := m.Store.GetSummaryJob(ctx, id)
 		if err != nil {
 			return storage.SummaryJob{}, err
@@ -241,6 +243,7 @@ func (m *Manager) WaitCompaction(ctx context.Context, id string) (storage.Summar
 		case <-ctx.Done():
 			return job, ctx.Err()
 		case <-ticker.C:
+		case <-notify:
 		}
 	}
 }

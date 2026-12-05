@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, isNotFound } from './api';
 import type { GoalRunLink, SessionGoal } from './api';
+import { startVisiblePolling } from './polling';
 
 export const GOAL_DEFAULTS = { max_turns: 20, max_seconds: 7200, max_tokens: 2_000_000 } as const;
 export const GOAL_BOUNDS = {
@@ -149,13 +150,7 @@ export function useSessionGoal(sessionId: string | null, activityKey: string) {
   const open = sessionId && state.session === sessionId && state.goal && openGoalStatus(state.goal.status);
   useEffect(() => {
     if (!sessionId || !open) return;
-    const tick = () => { if (document.visibilityState === 'visible') void refresh(); };
-    const timer = window.setInterval(tick, 4000);
-    document.addEventListener('visibilitychange', tick);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', tick);
-    };
+    return startVisiblePolling(() => void refresh(), 4000);
   }, [sessionId, open, refresh]);
 
   const matches = state.session === sessionId;

@@ -554,6 +554,35 @@ func buildProvider(cfg config.Config) (provider.Provider, error) {
 	}
 }
 
+func newServePreview(addr, publicURL string, excludedPorts []int) (*transport.PreviewProxy, net.Listener, *http.Server, error) {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	proxy := transport.NewPreviewProxy(transport.PreviewProxyOptions{
+		ListenAddr:    listener.Addr().String(),
+		PublicURL:     publicURL,
+		ExcludedPorts: excludedPorts,
+	})
+	proxy.SetListenAddr(listener.Addr().String())
+	return proxy, listener, proxy.NewHTTPServer(listener.Addr().String()), nil
+}
+
+func startServeQueues(ctx context.Context, apiServer *transport.Server) (context.CancelFunc, <-chan struct{}, <-chan struct{}) {
+	queueCtx, stopQueue := context.WithCancel(ctx)
+	queueStopped := make(chan struct{})
+	go func() {
+		defer close(queueStopped)
+		apiServer.RunFollowUpQueue(queueCtx)
+	}()
+	goalStopped := make(chan struct{})
+	go func() {
+		defer close(goalStopped)
+		apiServer.RunGoalQueue(queueCtx)
+	}()
+	return stopQueue, queueStopped, goalStopped
+}
+
 func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// Keep this optional credential out of child process environments,
 	// including worktree setup, hooks and connector startup.
@@ -673,19 +702,12 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if tcpAddr, ok := listener.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
 			excluded = append(excluded, tcpAddr.Port)
 		}
-		previewListener, err = net.Listen("tcp", addr)
+		previewProxy, previewListener, previewSrv, err = newServePreview(addr, strings.TrimSpace(*previewPublicURL), excluded)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "preview proxy listen:", err)
 			return 1
 		}
 		defer func() { _ = previewListener.Close() }()
-		previewProxy = transport.NewPreviewProxy(transport.PreviewProxyOptions{
-			ListenAddr:    previewListener.Addr().String(),
-			PublicURL:     strings.TrimSpace(*previewPublicURL),
-			ExcludedPorts: excluded,
-		})
-		previewProxy.SetListenAddr(previewListener.Addr().String())
-		previewSrv = previewProxy.NewHTTPServer(previewListener.Addr().String())
 	}
 	var desktopAddr string
 	if *desktop {
@@ -699,14 +721,13 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	mgr.EnableAutoMemory = true
 	defer func() { _ = db.Close() }()
+	// Browser runtimes are process children on non-Linux platforms, so normal
+	// serve shutdown must close them explicitly rather than relying on Pdeathsig.
+	defer mgr.Browser.Close()
 	warnUntrusted(stderr, mgr.Workspace)
 	mcpSet := startMCP(ctx, cfg, mgr, stderr)
 	defer func() { _ = mcpSet.Close() }()
 	if err := db.BackfillWorkspacePaths(ctx, workspaceRoots.Default); err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if _, err := mgr.RecoverExpired(ctx); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -754,18 +775,12 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		DesktopAddr:  desktopAddr,
 		LoopbackBind: loopback, AllowedHosts: cfg.HTTPAllowedHosts,
 	}
+	if err := apiServer.RecoverExpired(ctx); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
 	srv := apiServer.NewHTTPServer(cfg.ListenAddr)
-	queueCtx, stopQueue := context.WithCancel(ctx)
-	queueStopped := make(chan struct{})
-	go func() {
-		defer close(queueStopped)
-		apiServer.RunFollowUpQueue(queueCtx)
-	}()
-	goalStopped := make(chan struct{})
-	go func() {
-		defer close(goalStopped)
-		apiServer.RunGoalQueue(queueCtx)
-	}()
+	stopQueue, queueStopped, goalStopped := startServeQueues(ctx, apiServer)
 	defer func() { stopQueue(); <-queueStopped; <-goalStopped }()
 	errCh := make(chan error, 2)
 	if *desktop {
@@ -786,22 +801,16 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if previewSrv != nil && previewListener != nil {
 		go func() { errCh <- previewSrv.Serve(previewListener) }()
 	}
-	shutdownAll := func() {
-		shutdownServe(srv)
-		if previewSrv != nil {
-			shutdownServe(previewSrv)
-		}
-	}
 	select {
 	case <-ctx.Done():
 		stopScheduler()
 		stopRuns(mgr, stderr)
-		shutdownAll()
+		shutdownServeAll(srv, previewSrv)
 		return 0
 	case err := <-errCh:
 		stopScheduler()
 		stopRuns(mgr, stderr)
-		shutdownAll()
+		shutdownServeAll(srv, previewSrv)
 		if err != nil && err != http.ErrServerClosed {
 			_, _ = fmt.Fprintln(stderr, err)
 			return 1
@@ -818,6 +827,14 @@ func stopRuns(mgr *agent.Manager, stderr io.Writer) {
 	defer cancel()
 	if err := mgr.Shutdown(ctx); err != nil {
 		_, _ = fmt.Fprintln(stderr, "stopping runs:", err)
+	}
+}
+
+func shutdownServeAll(servers ...*http.Server) {
+	for _, srv := range servers {
+		if srv != nil {
+			shutdownServe(srv)
+		}
 	}
 }
 

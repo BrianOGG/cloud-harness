@@ -1,6 +1,6 @@
 import { MCPContextPicker } from './MCPContextPicker';
 import { useMCPDraft, mcpTrigger } from './mcpDraft';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { ApiError, api, isNotFound } from './api';
 import type { ModelOption, SessionPreferences, BudgetExtension, HarnessEvent, RunView, SessionMessage, SessionView, TraceView } from './api';
 import { emptyContext, hasReferences, withUploadedImages, type DraftContext } from './composerAttachments';
@@ -24,14 +24,14 @@ import { GoalCard } from './GoalCard';
 import { emptyGoalDraft, goalPayload, openGoalStatus, useSessionGoal, type GoalDraft, type WorkMode } from './goalUtils';
 import { SessionDirectory } from './SessionDirectory';
 import { preferredWorkspace } from './workspacePaths';
-import { RunChanges } from './RunChanges';
 import { RunBudget } from './RunBudget';
 import { RunEventStatus } from './RunEventStatus';
 import { EventReads, type EventRead } from './eventReads';
-import { RunInspector } from './RunInspector';
+import { RunInspector } from './RunInspector'
+import { SubagentBoard } from './SubagentBoard';
 import { syncSessionMessages, type TranscriptSnapshot } from './history';
 import { SessionHistory } from './SessionHistory';
-import { Settings, type SettingsSection } from './Settings';
+import type { SettingsSection } from './Settings';
 import { SegmentedControl } from './components/ui/segmented-control';
 import { CommandDialog, type CommandItem } from './components/ui/command';
 import {
@@ -46,9 +46,19 @@ import {
 } from './components/ui/alert-dialog';
 import { Skeleton } from './components/ui/skeleton';
 import { useToast } from './components/ui/toastContext';
-import { approvalModeLabel } from './approval';
+import { approvalModeLabel, findPendingApproval } from './approval';
 import { mergeEvents, prepareLiveReconnect, updateLiveReply } from './timeline';
+import { startVisiblePolling } from './polling';
+import { ShortcutReference } from './ShortcutReference';
+import { registerContextMenuProvider } from './contextMenu';
+import { SecretText } from './SecretText';
+import { maskUserText } from './secretFormats';
+import { DRAFTS_KEY, loadDraftContexts, saveDraftContexts } from './draftStore';
+import { SHORTCUT_REFERENCE_BINDING, detectShortcutPlatform, matchesShortcut } from './shortcuts';
 import type { LiveReply } from './timeline';
+
+const Settings = lazy(() => import('./Settings').then(module => ({ default: module.Settings })));
+const RunChanges = lazy(() => import('./RunChanges').then(module => ({ default: module.RunChanges })));
 
 type View = 'chat' | 'settings';
 const HASH_TO_SECTION: Record<string, SettingsSection> = {
@@ -77,6 +87,8 @@ function currentRoute(): { view: View; settingsSection: SettingsSection } {
   return section ? { view: 'settings', settingsSection: section } : { view: 'chat', settingsSection: '模型服务' };
 }
 const TITLES_KEY = 'cloud-harness.web-titles';
+const SESSION_META_KEY = 'cloud-harness.web-session-meta';
+interface SessionMeta { title?: string; pinned?: boolean; readAt?: string }
 const SESSION_KEY = 'cloud-harness.web-session';
 // ids chosen from server-backed UI during this page lifetime are already known
 // to exist. External URL targets still require the session-list preflight.
@@ -201,11 +213,12 @@ function useSessionMessages(sessionId: string | null, revision: string, onMissin
 export default function App() {
   const appearanceControl = useWorkspaceAppearance();
   const toast = useToast();
-  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false)
+  const [shortcutOpen, setShortcutOpen] = useState(false);
   const [view, setView] = useState<View>(() => currentRoute().view);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(() => currentRoute().settingsSection);
   const [inspected, setInspected] = useState<string | null>(() => window.history.state?.inspectorRun || null);
-  const [inspectorTab, setInspectorTab] = useState<'changes' | 'trace'>('trace');
+  const [inspectorTab, setInspectorTab] = useState<'changes' | 'trace' | 'subagents'>('trace');
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browserActive, setBrowserActive] = useState(false);
   const [dockIntent, setDockIntent] = useState<DockIntent>();
@@ -224,13 +237,19 @@ export default function App() {
   const [listError, setListError] = useState('');
   const listRequest = useRef(0);
   const [sessionQuery, setSessionQuery] = useState('');
+  const [workspaceFilter, setWorkspaceFilter] = useState('all');
   const [showArchived, setShowArchived] = useState(false);
   const [sessionBusy, setSessionBusy] = useState<Record<string, boolean>>({});
-  const [pendingDelete, setPendingDelete] = useState<SessionView | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<SessionView | null>(null)
+  const [pendingArchive, setPendingArchive] = useState<SessionView | null>(null)
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState('');
   const [rewindModal, setRewindModal] = useState<RewindModalState | null>(null);
   const [rewindPreviewing, setRewindPreviewing] = useState(false);
   const [runs, setRuns] = useState<Record<string, RunView[]>>({});
   const [titles, setTitles] = useStored<Record<string, string>>(TITLES_KEY, {});
+  const [sessionMeta, setSessionMeta] = useStored<Record<string, SessionMeta>>(SESSION_META_KEY, {});
+  const sessionLabel = useCallback((session: SessionView | undefined) => sessionMeta[session?.id || '']?.title || sessionTitle(session, session ? titles[session.id] : undefined), [sessionMeta, titles]);
   const [linkedRun, setLinkedRun] = useState(() => new URLSearchParams(window.location.search).get('run'));
   const [linkFailure, setLinkFailure] = useState<{ id: string; message: string } | null>(null);
   const [linkRetry, setLinkRetry] = useState(0);
@@ -296,8 +315,9 @@ export default function App() {
   const [perRunDefault, setPerRunDefault] = useState(false);
   const [online, setOnline] = useState<boolean | null>(null);
   const [error, setError] = useState('');
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [draftContexts, setDraftContexts] = useState<Record<string, DraftContext>>({});
+  const [drafts, setDrafts] = useStored<Record<string, string>>(DRAFTS_KEY, {});
+  const [draftContexts, setDraftContexts] = useState<Record<string, DraftContext>>(loadDraftContexts);
+  useEffect(() => saveDraftContexts(draftContexts), [draftContexts]);
   const draftContext = draftContexts[draftKey] ?? emptyContext;
   const setSessionContext = (key: string, context: DraftContext) =>
     setDraftContexts(previous => ({ ...previous, [key]: context }));
@@ -310,6 +330,8 @@ export default function App() {
     setDrafts(previous => onlyIfEmpty && previous[key] ? previous : { ...previous, [key]: text });
   };
   const setDraft = (text: string) => setSessionDraft(draftKey, text);
+  const clearDraftIfText = (key: string, text: string) => setDrafts(previous => previous[key]?.trim() === text.trim() ? { ...previous, [key]: '' } : previous);
+  const clearContextIf = (key: string, context: DraftContext) => setDraftContexts(previous => previous[key] === context ? { ...previous, [key]: emptyContext } : previous);
   const [answerRun, setAnswerRun] = useState<string | null>(null);
   const [workModes, setWorkModes] = useState<Record<string, WorkMode>>({});
   const workMode = workModes[draftKey] ?? 'normal';
@@ -418,6 +440,7 @@ export default function App() {
   // History is never filtered by a root run; children retain their own facts
   // and current waits. Prefer the newest root for the main stop/status control.
   const activeRuns = useMemo(() => loadedSession ? (runs[loadedSession] || []) : [], [loadedSession, runs]);
+  const pendingApproval = useMemo(() => findPendingApproval(activeRuns), [activeRuns]);
   const sessionSummary = sessions.find((session) => session.id === loadedSession);
   const sessionRevision = sessionSummary ? `${sessionSummary.updated_at}:${sessionSummary.run_count}:${sessionSummary.latest_run_at}:${sessionSummary.latest_run_status}` : '';
   const latestRun = [...activeRuns].reverse().find((run) => !run.parent_id) || activeRuns[activeRuns.length - 1] || null;
@@ -673,7 +696,8 @@ export default function App() {
     }
   }, [narrow, sidebarOpen]);
 
-  // Connection state and the session list.
+  // Connection state and the session list. Hidden tabs do no network work;
+  // returning to the page catches up once before the normal eight-second cadence.
   useEffect(() => {
     let stopped = false;
     const check = () => {
@@ -685,15 +709,13 @@ export default function App() {
         if (!stopped) setOnline(false);
       });
     };
-    check();
-    void refreshSessions();
-    const slow = window.setInterval(() => {
+    const stopPolling = startVisiblePolling(() => {
       check();
       void refreshSessions();
-    }, 8000);
+    }, 8000, { immediate: true });
     return () => {
       stopped = true;
-      window.clearInterval(slow);
+      stopPolling();
     };
   }, [refreshSessions]);
 
@@ -736,7 +758,7 @@ export default function App() {
       }
     };
     for (const runId of ids) void follow(runId);
-    const timer = window.setInterval(() => {
+    const stopPolling = startVisiblePolling(() => {
       for (const runId of ids) {
         refreshRun(runId).then((run) => {
           const changed = seenVersion.current[runId] !== run.version;
@@ -748,7 +770,7 @@ export default function App() {
     }, 1000);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      stopPolling();
       void refreshSessions();
     };
   }, [followKey, onEvent, pullEvents, refreshRun, refreshSessions, setLiveReply, setEventRead]);
@@ -794,7 +816,8 @@ export default function App() {
     setInspected(null);
     setAnswerRun(null);
     selectSession(sessionId);
-  }, [selectSession]);
+    if (sessionId) setSessionMeta(previous => ({ ...previous, [sessionId]: { ...previous[sessionId], readAt: new Date().toISOString() } }));
+  }, [selectSession, setSessionMeta]);
 
   const showPage = useCallback((page: View, section?: SettingsSection) => {
     navRevision.current++;
@@ -823,6 +846,12 @@ export default function App() {
         if (document.querySelector('dialog:modal:not(.sidebar)')) return;
         event.preventDefault();
         setCommandOpen((open) => !open);
+        return;
+      }
+      if (matchesShortcut(event, SHORTCUT_REFERENCE_BINDING, detectShortcutPlatform())) {
+        if (document.querySelector('dialog:modal:not(.sidebar)')) return;
+        event.preventDefault();
+        setShortcutOpen((open) => !open);
       }
     };
     window.addEventListener('workspace-command', onCommand);
@@ -920,7 +949,6 @@ export default function App() {
     const context = preserveDraft
       ? { ...emptyContext, plan: Boolean(retryOptions?.planMode) }
       : draftContext;
-    if (!preserveDraft) { setDraft(''); setSessionContext(draftKey, emptyContext); }
     const mcpInputs = preserveDraft ? [] : mcpDraft.take();
     const selectedPreferences = { ...effectivePreferences };
     const originVersion = selectionVersion.current;
@@ -942,6 +970,7 @@ export default function App() {
         setRuns((previous) => ({ ...previous, [created.id]: [] }));
         if (selectionVersion.current === originVersion) {
           setDrafts(previous => ({ ...previous, [created.id]: previous[''] ?? '', '': '' }));
+          setDraftContexts(previous => ({ ...previous, [created.id]: previous[''] ?? emptyContext, '': emptyContext }));
           selectSession(sessionId);
           setLoadedPreferences({ sessionId, value: saved });
         }
@@ -951,7 +980,6 @@ export default function App() {
     } catch (reason) {
       clearPending(draftKey);
       mcpDraft.restore(draftKey, mcpInputs);
-      if (!preserveDraft) { setSessionDraft(draftKey, text, true); setSessionContext(draftKey, context); }
       setSubmitError(draftKey, `新建对话失败：${createSessionError(reason)}`);
       return;
     }
@@ -970,7 +998,7 @@ export default function App() {
     await api.listRuns(target).then((rows) => rows.forEach((run) => known.add(run.id))).catch(() => undefined);
     // serve may answer the POST only when the run stops. Until then the new
     // run is found in the session's run list so its events can be followed.
-    const finder = window.setInterval(() => {
+    const stopFinder = startVisiblePolling(() => {
       if (adopted) return;
       api.listRuns(target).then((rows) => {
         const fresh = rows.find((run) => !known.has(run.id) && !run.parent_id);
@@ -983,6 +1011,10 @@ export default function App() {
         ...selectedPreferences, mcp_context: mcpInputs.length ? mcpInputs : undefined, skill: skill?.name, plan: context.plan || undefined, plan_run_id: planRunId,
         files: context.files.length ? context.files : undefined, image_ids: ids.length ? ids : undefined,
       })));
+      if (!preserveDraft) {
+        clearDraftIfText(target, text);
+        clearContextIf(target, context);
+      }
       setLastSubmitted(previous => ({ ...previous, [target]: text }));
     } catch (reason) {
       if (adopted) {
@@ -994,7 +1026,7 @@ export default function App() {
       }
     } finally {
       finished = true;
-      window.clearInterval(finder);
+      stopFinder();
       clearPending(target);
       history.refresh();
       void refreshSessions();
@@ -1267,37 +1299,60 @@ export default function App() {
   }, [linkedRun, connectionRevision, linkRetry, selectSession, upsertRun, writeLocation]);
 
   const canRewindSession = Boolean(loadedSession && !busy && !activeRuns.some(isActive) && !goalBlocksPlan && !rewindPreviewing && !rewindModal?.busy);
-  const actions: TurnActions = {
-    implementPlan: busy || modelBlocked || answering ? undefined : run => {
-      if (run.session_id === activeSession && run.plan_mode && run.status === 'COMPLETED') void send('开始实施', run.id);
-    },
-    rewind: canRewindSession ? (run) => { void openRewind(run, 'rewind'); } : undefined,
-    retry: canRewindSession && !modelBlocked ? (run) => { void openRewind(run, 'retry'); } : undefined,
-    respond: (runId, body) => void respond(runId, body),
-    addBudget: (runId, extension) => void addBudget(runId, extension),
-    cancel: (runId) => void cancel(runId),
-    inspect: (runId, tab = 'trace') => {
-      const run = activeRuns.find((item) => item.id === runId);
-      if (run) {
-        openInspector(runId, false, tab);
-      } else {
-        void openRun(runId, tab);
-      }
-    },
-    focusAnswer: (runId) => {
-      setAnswerRun(runId);
-      composerInput.current?.focus();
-    },
-    loadEvents,
-  };
+  // Keep the action object stable across stream frames. The proxy always reads
+  // the latest handlers, while primitive capability props tell memoized turns
+  // when their available actions actually change.
+  const turnActionHandlers = useRef<TurnActions | null>(null);
+  useLayoutEffect(() => {
+    turnActionHandlers.current = {
+      implementPlan: busy || modelBlocked || answering ? undefined : run => {
+        if (run.session_id === activeSession && run.plan_mode && run.status === 'COMPLETED') void send('开始实施', run.id);
+      },
+      revisePlan: busy || modelBlocked || answering ? undefined : (run, feedback) => {
+        if (run.session_id === activeSession && run.plan_mode && run.status === 'COMPLETED') void send(feedback, run.id, { keepDraft: true, planMode: true });
+      },
+      rewind: canRewindSession ? (run) => { void openRewind(run, 'rewind'); } : undefined,
+      retry: canRewindSession && !modelBlocked ? (run) => { void openRewind(run, 'retry'); } : undefined,
+      respond: (runId, body) => void respond(runId, body),
+      addBudget: (runId, extension) => void addBudget(runId, extension),
+      cancel: (runId) => void cancel(runId),
+      inspect: (runId, tab = 'trace') => {
+        const run = activeRuns.find((item) => item.id === runId);
+        if (run) {
+          openInspector(runId, false, tab);
+        } else {
+          void openRun(runId, tab);
+        }
+      },
+      focusAnswer: (runId) => {
+        setAnswerRun(runId);
+        composerInput.current?.focus();
+      },
+      loadEvents,
+    };
+  });
+  const actions = useMemo<TurnActions>(() => ({
+    implementPlan: run => turnActionHandlers.current?.implementPlan?.(run),
+    rewind: run => turnActionHandlers.current?.rewind?.(run),
+    retry: run => turnActionHandlers.current?.retry?.(run),
+    respond: (runId, body) => turnActionHandlers.current?.respond(runId, body),
+    addBudget: (runId, extension) => turnActionHandlers.current?.addBudget(runId, extension),
+    cancel: runId => turnActionHandlers.current?.cancel(runId),
+    inspect: (runId, tab) => turnActionHandlers.current?.inspect(runId, tab),
+    focusAnswer: runId => turnActionHandlers.current?.focusAnswer(runId),
+    loadEvents: run => turnActionHandlers.current?.loadEvents(run),
+  }), []);
 
+  const workspaceOptions = useMemo(() => [...new Set(sessions.filter(session => !session.archived_at).map(session => session.workspace).filter((workspace): workspace is string => Boolean(workspace)))].sort(), [sessions]);
   const { groups, archivedSessions } = useMemo(() => {
     const query = sessionQuery.trim().toLowerCase();
-    const sorted = [...sessions].sort((a, b) => (b.latest_run_at || b.updated_at).localeCompare(a.latest_run_at || a.updated_at));
+    const sorted = [...sessions].sort((a, b) => Number(Boolean(sessionMeta[b.id]?.pinned)) - Number(Boolean(sessionMeta[a.id]?.pinned))
+      || (b.latest_run_at || b.updated_at).localeCompare(a.latest_run_at || a.updated_at));
     const activeGroups: { label: string; items: SessionView[] }[] = [];
     const archived: SessionView[] = [];
     for (const session of sorted) {
-      if (query && ![sessionTitle(session, titles[session.id]), session.id].some(value => value.toLowerCase().includes(query))) continue;
+      if (workspaceFilter !== 'all' && session.workspace !== workspaceFilter) continue;
+      if (query && ![sessionLabel(session), session.id].some(value => value.toLowerCase().includes(query))) continue;
       if (session.archived_at) {
         archived.push(session);
         continue;
@@ -1308,11 +1363,16 @@ export default function App() {
       else activeGroups.push({ label, items: [session] });
     }
     return { groups: activeGroups, archivedSessions: archived };
-  }, [sessions, titles, sessionQuery]);
+  }, [sessions, sessionLabel, sessionMeta, sessionQuery, workspaceFilter]);
   const archivedExpanded = showArchived || Boolean(sessionQuery.trim() && archivedSessions.length > 0);
 
-  const archiveSession = async (session: SessionView, archived: boolean) => {
+  const archiveSessionRef = useRef<(session: SessionView, archived: boolean, force?: boolean) => Promise<void>>(async () => {})
+  const archiveSession = useCallback(async (session: SessionView, archived: boolean, force = false) => {
     if (sessionBusy[session.id]) return;
+    if (archived && !force && (runs[session.id] || []).some(isActive)) {
+      setPendingArchive(session);
+      return;
+    }
     setError('');
     setSessionBusy(previous => ({ ...previous, [session.id]: true }));
     try {
@@ -1323,7 +1383,9 @@ export default function App() {
       if (archived && activeSessionRef.current === session.id && !showArchived) {
         openSession(null);
       }
-      toast.show(archived ? '已归档对话' : '已取消归档');
+      toast.show(archived ? '已归档对话' : '已取消归档', archived
+        ? { tone: 'success', durationMs: 0, anchor: 'archive:' + session.id, action: { label: '撤销', onPress: () => archiveSessionRef.current(session, false) } }
+        : { tone: 'success' });
     } catch (reason) {
       setError(`${archived ? '归档' : '取消归档'}对话失败：${errorText(reason)}`);
     } finally {
@@ -1333,6 +1395,46 @@ export default function App() {
         return next;
       });
     }
+  }, [sessionBusy, runs, openSession, showArchived, toast]);
+
+  useEffect(() => { archiveSessionRef.current = archiveSession }, [archiveSession])
+
+  useEffect(() => registerContextMenuProvider('session', target => {
+    const session = sessions.find(item => item.id === target.data.sessionId)
+    if (!session) return []
+    return [
+      { id: 'open', label: '打开对话', icon: 'compose', onSelect: () => openSession(session.id) },
+      { id: 'rename', label: '重命名…', icon: 'compose', onSelect: () => { setRenamingSessionId(session.id); setRenameValue(sessionLabel(session)); } },
+      { id: 'pin', label: sessionMeta[session.id]?.pinned ? '取消置顶' : '置顶对话', icon: 'bookmark', onSelect: () => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], pinned: !previous[session.id]?.pinned } })) },
+      { id: 'unread', label: '标记为未读', icon: 'eye', onSelect: () => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], readAt: '' } })) },
+      { id: 'archive', label: session.archived_at ? '取消归档' : '归档对话', icon: session.archived_at ? 'archive-restore' : 'archive', onSelect: () => archiveSessionRef.current(session, !session.archived_at) },
+      { id: 'copy-id', label: '复制会话 ID', icon: 'copy', onSelect: () => navigator.clipboard?.writeText(session.id) },
+      { type: 'separator', id: 'danger' },
+      { id: 'delete', label: '永久删除…', icon: 'trash', danger: true, onSelect: () => setPendingDelete(session) },
+    ]
+  }), [sessions, openSession, sessionMeta, setSessionMeta, sessionLabel])
+
+  useEffect(() => registerContextMenuProvider('file', target => {
+    const path = typeof target.data.fileId === 'string' ? target.data.fileId : ''
+    if (!path) return []
+    return [
+      { id: 'open', label: '在右侧预览', icon: 'folder', onSelect: () => openDockIntent({ tab: 'files', filePath: path }) },
+      { id: 'download', label: '下载文件', icon: 'down', onSelect: () => workspaceFileApi.downloadFile({ sessionId: loadedSession || undefined, path }) },
+      { id: 'copy-path', label: '复制路径', icon: 'copy', onSelect: () => navigator.clipboard?.writeText(path) },
+    ]
+  }), [loadedSession, openDockIntent])
+
+  const stopAndArchiveSession = async () => {
+    const target = pendingArchive;
+    if (!target) return;
+    const active = (runs[target.id] || []).filter(isActive);
+    setPendingArchive(null);
+    await Promise.all(active.map(async run => {
+      setActing(previous => ({ ...previous, [run.id]: true }));
+      try { await api.cancel(run.id); } catch { /* Archive still proceeds; the run may have ended concurrently. */ }
+      finally { setActing(previous => ({ ...previous, [run.id]: false })); }
+    }));
+    await archiveSession(target, true, true);
   };
 
   const confirmDeleteSession = async () => {
@@ -1396,15 +1498,31 @@ export default function App() {
     }
   };
 
+  const beginSessionRename = (session: SessionView) => { setRenamingSessionId(session.id); setRenameValue(sessionLabel(session)); };
+  const commitSessionRename = () => {
+    if (!renamingSessionId) return;
+    const title = renameValue.trim();
+    if (title) setSessionMeta(previous => ({ ...previous, [renamingSessionId]: { ...previous[renamingSessionId], title } }));
+    setRenamingSessionId(null);
+    setRenameValue('');
+  };
+  const toggleSessionPin = (session: SessionView) => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], pinned: !previous[session.id]?.pinned } }));
+
   const renderSessionRow = (session: SessionView) => {
-    const title = sessionTitle(session, titles[session.id]);
+    const title = sessionLabel(session);
     const isCurrent = view === 'chat' && session.id === activeSession;
     const isSessionActive = session.latest_run_status === 'RUNNING' || session.latest_run_status === 'WAITING';
     const rowBusy = Boolean(sessionBusy[session.id]);
     const archived = Boolean(session.archived_at);
+    const meta = sessionMeta[session.id];
+    const unread = !isCurrent && Boolean(session.latest_run_at && (!meta?.readAt || session.latest_run_at > meta.readAt));
+    const renaming = renamingSessionId === session.id;
     return (
-      <div key={session.id} className="session-row" data-archived={archived}>
-        <button
+      <div key={session.id} className="session-row" data-archived={archived} data-context-menu-target="session" data-context-session-id={session.id} data-context-menu-label={maskUserText(sessionLabel(session))}>
+        {renaming ? <form className="session-rename" onSubmit={event => { event.preventDefault(); commitSessionRename(); }}>
+          <input autoFocus aria-label="对话名称" value={renameValue} onChange={event => setRenameValue(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { setRenamingSessionId(null); setRenameValue(''); } }} />
+          <button type="submit" className="session-action" aria-label="保存对话名称" disabled={!renameValue.trim()}><Icon name="check" size={14} /></button>
+        </form> : <button
           type="button"
           data-session-id={session.id}
           aria-current={isCurrent ? 'page' : undefined}
@@ -1415,9 +1533,12 @@ export default function App() {
           {session.latest_run_status === 'RUNNING' && <Icon name="loading" size={14} label="运行中" />}
           {session.latest_run_status === 'WAITING' && <span className="dot tone-wait" aria-label="等待处理" />}
           {session.latest_run_status === 'FAILED' && <span className="dot tone-fail" aria-label="失败" />}
-          <span className="label session-title">{title}</span>
-        </button>
+          {unread && <span className="dot tone-run session-unread" aria-label="未读" />}
+          <span className="label session-title"><SecretText text={title} /></span>
+        </button>}
         <div className="session-row-actions">
+          <button type="button" className="session-action" data-active={meta?.pinned || undefined} aria-label={meta?.pinned ? `取消置顶对话 ${title}` : `置顶对话 ${title}`} title={meta?.pinned ? '取消置顶' : '置顶'} onClick={() => toggleSessionPin(session)}><Icon name="bookmark" size={14} /></button>
+          <button type="button" className="session-action" aria-label={`重命名对话 ${title}`} title="重命名" onClick={() => beginSessionRename(session)}><Icon name="compose" size={14} /></button>
           <button
             type="button"
             className="session-action"
@@ -1510,6 +1631,8 @@ export default function App() {
       approvalMode={effectivePreferences.approval_mode}
       onApprovalModeChange={(approval_mode) => { void changePreferences({ ...effectivePreferences, approval_mode }).catch(() => undefined); }}
       preferencesBusy={preferencesBusy || modelBlocked}
+      approval={pendingApproval}
+      onApprovalDecision={(runId, decision) => respond(runId, { decision })}
     />}
     </>
   );
@@ -1591,6 +1714,7 @@ export default function App() {
       keywords: 'delete remove session 删除',
       onSelect: () => setPendingDelete(sessionSummary),
     }] : []),
+    { id: 'shortcut-reference', group: '设置', label: '键盘快捷键', hint: 'Mod+/', icon: 'command', keywords: 'shortcuts keybindings keyboard 快捷键', onSelect: () => setShortcutOpen(true) },
     { id: 'nav-settings', group: '设置', label: '模型服务', hint: '#settings', icon: 'provider', keywords: 'settings providers models api', onSelect: () => showPage('settings', '模型服务') },
     { id: 'nav-usage', group: '设置', label: '模型用量统计与热力图', hint: '#usage', icon: 'chart', keywords: 'usage tokens heatmap cache speed 用量 热力图', onSelect: () => showPage('settings', '模型用量') },
     { id: 'nav-memory', group: '设置', label: '记忆中心', hint: '#memory', icon: 'bookmark', keywords: 'memory center global project preference habit auto 记忆 偏好', onSelect: () => showPage('settings', '项目记忆') },
@@ -1601,7 +1725,7 @@ export default function App() {
     ...sessions.filter((session) => !session.archived_at).slice(0, 8).map((session) => ({
       id: `session-${session.id}`,
       group: '最近会话',
-      label: sessionTitle(session, titles[session.id]),
+      label: maskUserText(sessionLabel(session)),
       hint: session.latest_run_status ? statusName(session.latest_run_status) : undefined,
       icon: 'terminal' as IconName,
       keywords: session.id,
@@ -1656,6 +1780,10 @@ export default function App() {
             <input type="search" aria-label="搜索对话" placeholder="筛选对话…" value={sessionQuery} onChange={event => setSessionQuery(event.target.value)} />
           </label>
         </div>
+        {workspaceOptions.length > 1 && <div className="workspace-filters" aria-label="按工作区筛选对话">
+          <button type="button" data-active={workspaceFilter === 'all' || undefined} onClick={() => setWorkspaceFilter('all')}>全部工作区</button>
+          {workspaceOptions.map(workspace => <button key={workspace} type="button" data-active={workspaceFilter === workspace || undefined} title={workspace} onClick={() => setWorkspaceFilter(workspace)}>{workspace.split('/').filter(Boolean).at(-1) || workspace}</button>)}
+        </div>}
         <div className="side-scroll">
         <div className="session-list">
           {listState === 'error' && <div className="sidebar-empty" role="alert">会话加载失败：{listError}
@@ -1717,7 +1845,7 @@ export default function App() {
             <button type="button" ref={openSidebarButton} className="icon-btn" aria-controls="workspace-sidebar" aria-expanded={false} aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar" size={16} /></button>
             <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" size={16} /></button>
           </>}
-          <h1>{view === 'settings' ? '设置' : activeSession && missingSession === activeSession ? '对话不存在' : activeSession ? sessionTitle(sessionSummary, titles[activeSession]) : '新对话'}</h1>
+          <h1>{view === 'settings' ? '设置' : activeSession && missingSession === activeSession ? '对话不存在' : activeSession ? <SecretText text={sessionLabel(sessionSummary)} /> : '新对话'}</h1>
           {view === 'chat' && loadedSession && <CompactionControl key={loadedSession} sessionId={loadedSession} onCompleted={refreshHistory} />}
           {view === 'chat' && (!activeSession || loadedSession) && <BrowserEntry
             sessionId={loadedSession || undefined}
@@ -1789,7 +1917,7 @@ export default function App() {
             setAwayFromBottom(!stickToBottom.current);
           }}>
             <div className="thread-inner">
-              <SessionHistory messages={history.messages} runs={activeRuns} goalRuns={sessionGoal.runs} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} loading={history.loading} error={history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />
+              <SessionHistory messages={history.messages} runs={activeRuns} goalRuns={sessionGoal.runs} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} canRewind={canRewindSession} canRetry={canRewindSession && !modelBlocked} canImplementPlan={!busy && !modelBlocked && !answering} loading={history.loading} error={history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />
               {optimistic && <PendingTurn text={optimistic.text} />}
             </div>
           </div>
@@ -1809,20 +1937,26 @@ export default function App() {
 
         {(view === 'settings' || (inspected && window.history.state?.fromObservability)) && (
           <div className="page-scroll settings-scroll" hidden={view !== 'settings'}>
-            <Settings
-              section={settingsSection}
-              onSectionChange={(next) => showPage('settings', next)}
-              onModelsChanged={refreshModels}
-              onOpenRun={(runId) => void openRun(runId)}
-              onBack={() => showPage('chat')}
-              onConnected={() => {
-                setError('');
-                setDraftContexts({});
-                setConnectionRevision(value => value + 1);
-                void refreshModels();
-                void refreshSessions();
-              }}
-            />
+            <Suspense fallback={<div className="settings-shell settings-page" role="status" aria-label="正在加载设置">
+              <span className="sr-only">正在加载设置…</span>
+              <Skeleton className="h-8 w-40" />
+              <Skeleton className="h-64 w-full rounded-xl" />
+            </div>}>
+              <Settings
+                section={settingsSection}
+                onSectionChange={(next) => showPage('settings', next)}
+                onModelsChanged={refreshModels}
+                onOpenRun={(runId) => void openRun(runId)}
+                onBack={() => showPage('chat')}
+                onConnected={() => {
+                  setError('');
+                  setDraftContexts({});
+                  setConnectionRevision(value => value + 1);
+                  void refreshModels();
+                  void refreshSessions();
+                }}
+              />
+            </Suspense>
           </div>
         )}
       </main>
@@ -1830,6 +1964,7 @@ export default function App() {
       {showBrowserDock && <>
         <div className="browser-dock-backdrop" aria-hidden="true" onClick={() => toggleBrowser(false)} />
         <BrowserPanel
+          key={loadedSession || 'new-session'}
           docked
           sessionId={loadedSession || undefined}
           width={browserWidth}
@@ -1865,31 +2000,50 @@ export default function App() {
               >
                 <Icon name="activity" size={14} /><span>运行轨迹</span>
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === 'subagents'}
+                className={`inspector-tab${inspectorTab === 'subagents' ? ' active' : ''}`}
+                onClick={() => setInspectorTab('subagents')}
+              >
+                <Icon name="branch" size={14} /><span>子代理</span>
+              </button>
             </div>
             <button type="button" className="icon-button" aria-label="关闭运行详情" onClick={closeInspector}><Icon name="close" size={16} /></button>
           </div>
           <div className="inspector-body">
             {inspectorTab === 'changes' ? (
-              <RunChanges key={`${inspectedRun.id}:${inspectedRun.status}`} runId={inspectedRun.id}
-                reviewBlocked={activeRuns.some(isActive) ? '当前运行结束后即可发起返修。'
-                  : busy || modelBlocked ? '请先确认模型和会话已就绪。' : undefined}
-                onReview={async message => {
-                  const target = inspectedRun.session_id;
-                  if (target !== activeSessionRef.current || busy || modelBlocked || activeRuns.some(isActive)) {
-                    throw new Error('当前会话尚未就绪，请稍后重试。');
-                  }
-                  setPendingBySession(previous => ({ ...previous, [target]: { text: message } }));
-                  try {
-                    const next = await api.createRun(target, message, effectivePreferences);
-                    upsertRun(next);
-                    if (activeSessionRef.current === target && window.history.state?.inspectorRun === inspectedRun.id) {
-                      openInspector(next.id, true, 'changes');
+              <Suspense fallback={<div className="space-y-2 py-2" role="status">
+                <span className="sr-only">正在加载代码变更…</span>
+                <Skeleton className="h-7 w-full rounded-lg" />
+                <Skeleton className="h-7 w-3/4 rounded-lg" />
+              </div>}>
+                <RunChanges key={`${inspectedRun.id}:${inspectedRun.status}`} runId={inspectedRun.id}
+                  reviewBlocked={activeRuns.some(isActive) ? '当前运行结束后即可发起返修。'
+                    : busy || modelBlocked ? '请先确认模型和会话已就绪。' : undefined}
+                  onReview={async message => {
+                    const target = inspectedRun.session_id;
+                    if (target !== activeSessionRef.current || busy || modelBlocked || activeRuns.some(isActive)) {
+                      throw new Error('当前会话尚未就绪，请稍后重试。');
                     }
-                    void refreshSessions();
-                  } finally {
-                    clearPending(target);
-                  }
-                }} />
+                    setPendingBySession(previous => ({ ...previous, [target]: { text: message } }));
+                    try {
+                      const next = await api.createRun(target, message, effectivePreferences);
+                      upsertRun(next);
+                      if (activeSessionRef.current === target && window.history.state?.inspectorRun === inspectedRun.id) {
+                        openInspector(next.id, true, 'changes');
+                      }
+                      void refreshSessions();
+                    } finally {
+                      clearPending(target);
+                    }
+                  }} />
+              </Suspense>
+            ) : inspectorTab === 'subagents' ? (
+              <SubagentBoard key={inspectedRun.id} runId={inspectedRun.id} onInspect={id => openInspector(id, false, 'trace')}
+                onAnswer={id => { setAnswerRun(id); closeInspector(); window.setTimeout(() => composerInput.current?.focus(), 0); }}
+                onChanged={() => void refreshRun(inspectedRun.id)} />
             ) : (
               <>
                 <div className="inspector-meta-bar">
@@ -1917,18 +2071,33 @@ export default function App() {
         </RunInspector>
       )}
       <CommandDialog open={commandOpen} onOpenChange={setCommandOpen} items={commandItems} />
+      <ShortcutReference open={shortcutOpen} onOpenChange={setShortcutOpen} />
       <RewindDialog
         state={rewindModal}
         onModeChange={(mode) => setRewindModal((current) => current ? { ...current, mode } : null)}
         onClose={() => setRewindModal(null)}
         onConfirm={() => void confirmRewind()}
       />
+      <AlertDialog open={Boolean(pendingArchive)} onOpenChange={(open) => { if (!open) setPendingArchive(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>停止运行并归档？</AlertDialogTitle>
+            <AlertDialogDescription>
+              该对话仍有 {pendingArchive ? (runs[pendingArchive.id] || []).filter(isActive).length : 0} 个运行中的任务。归档前会请求停止这些任务；已经完成的历史记录会保留。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void stopAndArchiveSession()}>停止并归档</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={Boolean(pendingDelete)} onOpenChange={(open) => { if (!open && !(pendingDelete && sessionBusy[pendingDelete.id])) setPendingDelete(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>删除对话？</AlertDialogTitle>
             <AlertDialogDescription>
-              将永久删除「{pendingDelete ? sessionTitle(pendingDelete, titles[pendingDelete.id]) : ''}」及其全部消息、运行记录和上下文，此操作无法撤销。如果只是想整理列表，建议先归档。
+              将永久删除「{pendingDelete ? maskUserText(sessionLabel(pendingDelete)) : ''}」及其全部消息、运行记录和上下文，此操作无法撤销。如果只是想整理列表，建议先归档。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

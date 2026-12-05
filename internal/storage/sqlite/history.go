@@ -65,10 +65,32 @@ func replaceIndex(ctx context.Context, tx *sql.Tx, sourceID, sessionID, raw stri
 	return writeIndex(ctx, tx, sourceID, sessionID, raw)
 }
 
+const (
+	maxHistorySearchLimit = 200
+	maxHistoryIndexBytes  = 1 << 20
+	historyInsertBatch    = 256
+)
+
+// boundHistoryIndexText keeps a pathological tool result from producing an
+// unbounded number of exact rows. The authoritative document remains intact.
+func boundHistoryIndexText(raw string) string {
+	if len(raw) <= maxHistoryIndexBytes {
+		return raw
+	}
+	return strings.ToValidUTF8(raw[:maxHistoryIndexBytes], "")
+}
+
 func writeIndex(ctx context.Context, tx *sql.Tx, sourceID, sessionID, raw string) error {
-	analysis := history.Analyze(raw)
-	for _, ex := range analysis.Exact {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO history_exact(term, source_id, kind) VALUES(?, ?, ?)`, ex.Term, sourceID, string(ex.Kind)); err != nil {
+	analysis := history.Analyze(boundHistoryIndexText(raw))
+	for start := 0; start < len(analysis.Exact); start += historyInsertBatch {
+		end := min(start+historyInsertBatch, len(analysis.Exact))
+		values := make([]string, 0, end-start)
+		args := make([]any, 0, 3*(end-start))
+		for _, ex := range analysis.Exact[start:end] {
+			values = append(values, "(?, ?, ?)")
+			args = append(args, ex.Term, sourceID, string(ex.Kind))
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO history_exact(term, source_id, kind) VALUES `+strings.Join(values, ","), args...); err != nil {
 			return err
 		}
 	}
@@ -78,84 +100,7 @@ func writeIndex(ctx context.Context, tx *sql.Tx, sourceID, sessionID, raw string
 }
 
 func (db *DB) SearchHistory(ctx context.Context, sessionID, query string, limit int) ([]storage.Hit, error) {
-	plan := history.PlanQuery(query)
-	if plan.FTSMatch == "" && len(plan.Exact) == 0 {
-		return nil, nil
-	}
-	if limit <= 0 {
-		limit = 20
-	}
-	seen := map[string]struct{}{}
-	var hits []storage.Hit
-	add := func(id, raw, kind string) {
-		if _, ok := seen[id]; ok {
-			return
-		}
-		seen[id] = struct{}{}
-		hits = append(hits, storage.Hit{SourceID: id, SessionID: sessionID, RawText: snippet(redactHistoryText(raw)), MatchKind: kind})
-	}
-	for _, term := range plan.Exact {
-		rows, err := db.sql.QueryContext(ctx, `
-			SELECT d.source_id, d.raw_text
-			FROM history_exact e
-			JOIN history_docs d ON d.source_id = e.source_id
-			WHERE e.term = ? AND d.session_id = ?`, term, sessionID)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id, raw string
-			if err := rows.Scan(&id, &raw); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			add(id, raw, "exact")
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		_ = rows.Close()
-	}
-	if !plan.ExactOnly && plan.FTSMatch != "" {
-		rows, err := db.sql.QueryContext(ctx, `
-			SELECT source_id FROM history_fts
-			WHERE history_fts MATCH ? AND session_id = ?`, plan.FTSMatch, sessionID)
-		if err != nil {
-			return nil, err
-		}
-		var ids []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			ids = append(ids, id)
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		_ = rows.Close()
-		for _, id := range ids {
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			var raw, sid string
-			if err := db.sql.QueryRowContext(ctx, `SELECT session_id, raw_text FROM history_docs WHERE source_id = ?`, id).Scan(&sid, &raw); err != nil {
-				return nil, err
-			}
-			if sid != sessionID {
-				continue
-			}
-			add(id, raw, "fts")
-		}
-	}
-	if len(hits) > limit {
-		hits = hits[:limit]
-	}
-	return hits, nil
+	return db.SearchHistoryByScopeFiltered(ctx, "session", sessionID, "", query, limit, storage.HistorySearchFilter{})
 }
 
 // SearchHistoryByScope searches session, project (all sessions in projectID),
@@ -200,6 +145,31 @@ func (db *DB) SearchHistoryByScopeFiltered(ctx context.Context, scope, sessionID
 	if limit <= 0 {
 		limit = 20
 	}
+	if limit > maxHistorySearchLimit {
+		limit = maxHistorySearchLimit
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	projectID = strings.TrimSpace(projectID)
+
+	// Scope and metadata predicates are part of each indexed query. In
+	// particular, project searches never load globally matching documents only
+	// to discard them in Go.
+	where, args := "", []any{}
+	switch {
+	case scope == "session" || (scope == "project" && projectID == ""):
+		if sessionID == "" {
+			return nil, nil
+		}
+		where = " AND d.session_id = ?"
+		args = append(args, sessionID)
+	case scope == "project":
+		where = " AND (d.session_id = ? OR EXISTS (SELECT 1 FROM runs r WHERE r.session_id = d.session_id AND r.project_id = ? AND r.project_id <> ''))"
+		args = append(args, sessionID, projectID)
+	}
+	filterWhere, filterArgs := historyMetadataFilter(filter)
+	where += filterWhere
+	args = append(args, filterArgs...)
+
 	seen := map[string]struct{}{}
 	var hits []storage.Hit
 	add := func(id, sid, raw, kind string) {
@@ -209,49 +179,21 @@ func (db *DB) SearchHistoryByScopeFiltered(ctx context.Context, scope, sessionID
 		seen[id] = struct{}{}
 		hits = append(hits, storage.Hit{SourceID: id, SessionID: sid, RawText: snippet(redactHistoryText(raw)), MatchKind: kind})
 	}
-
-	var allowedSessions map[string]struct{}
-	if scope == "session" || (scope == "project" && strings.TrimSpace(projectID) == "") {
-		if strings.TrimSpace(sessionID) == "" {
-			return nil, nil
+	if len(plan.Exact) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(plan.Exact)), ",")
+		queryArgs := make([]any, 0, len(plan.Exact)+len(args)+1)
+		for _, term := range plan.Exact {
+			queryArgs = append(queryArgs, term)
 		}
-		allowedSessions = map[string]struct{}{strings.TrimSpace(sessionID): {}}
-	} else if scope == "project" {
-		allowedSessions = map[string]struct{}{}
-		if strings.TrimSpace(sessionID) != "" {
-			allowedSessions[strings.TrimSpace(sessionID)] = struct{}{}
-		}
-		rows, err := db.sql.QueryContext(ctx, `SELECT DISTINCT session_id FROM runs WHERE project_id = ? AND project_id <> ''`, projectID)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var sid string
-			if err := rows.Scan(&sid); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			allowedSessions[sid] = struct{}{}
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		_ = rows.Close()
-		if len(allowedSessions) == 0 {
-			return nil, nil
-		}
-	}
-
-	filterWhere, filterArgs := historyMetadataFilter(filter)
-	for _, term := range plan.Exact {
-		args := append([]any{term}, filterArgs...)
+		queryArgs = append(queryArgs, args...)
+		queryArgs = append(queryArgs, limit)
 		rows, err := db.sql.QueryContext(ctx, `
-			SELECT d.source_id, d.session_id, d.raw_text
+			SELECT DISTINCT d.source_id, d.session_id, d.raw_text
 			FROM history_exact e
 			JOIN history_docs d ON d.source_id = e.source_id
-			WHERE e.term = ?`+filterWhere+`
-			ORDER BY d.created_at DESC`, args...)
+			WHERE e.term IN (`+placeholders+`)`+where+`
+			ORDER BY d.created_at DESC, d.source_id DESC
+			LIMIT ?`, queryArgs...)
 		if err != nil {
 			return nil, err
 		}
@@ -260,11 +202,6 @@ func (db *DB) SearchHistoryByScopeFiltered(ctx context.Context, scope, sessionID
 			if err := rows.Scan(&id, &sid, &raw); err != nil {
 				_ = rows.Close()
 				return nil, err
-			}
-			if allowedSessions != nil {
-				if _, ok := allowedSessions[sid]; !ok {
-					continue
-				}
 			}
 			add(id, sid, raw, "exact")
 		}
@@ -273,41 +210,42 @@ func (db *DB) SearchHistoryByScopeFiltered(ctx context.Context, scope, sessionID
 			return nil, err
 		}
 		_ = rows.Close()
+		if len(hits) >= limit {
+			return hits, nil
+		}
 	}
 
 	if !plan.ExactOnly && plan.FTSMatch != "" {
-		args := append([]any{plan.FTSMatch}, filterArgs...)
+		queryArgs := append([]any{plan.FTSMatch}, args...)
+		excludeExact := ""
+		if len(plan.Exact) > 0 {
+			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(plan.Exact)), ",")
+			excludeExact = " AND d.source_id NOT IN (SELECT source_id FROM history_exact WHERE term IN (" + placeholders + "))"
+			for _, term := range plan.Exact {
+				queryArgs = append(queryArgs, term)
+			}
+		}
 		rows, err := db.sql.QueryContext(ctx, `
 			SELECT f.source_id, d.session_id, d.raw_text
 			FROM history_fts f
 			JOIN history_docs d ON d.source_id = f.source_id
-			WHERE history_fts MATCH ?`+filterWhere+`
-			ORDER BY d.created_at DESC`, args...)
+			WHERE history_fts MATCH ?`+where+excludeExact+`
+			ORDER BY bm25(history_fts), d.created_at DESC, d.source_id DESC
+			LIMIT ?`, append(queryArgs, limit-len(hits))...)
 		if err != nil {
 			return nil, err
 		}
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var id, sid, raw string
 			if err := rows.Scan(&id, &sid, &raw); err != nil {
-				_ = rows.Close()
 				return nil, err
-			}
-			if allowedSessions != nil {
-				if _, ok := allowedSessions[sid]; !ok {
-					continue
-				}
 			}
 			add(id, sid, raw, "fts")
 		}
 		if err := rows.Err(); err != nil {
-			_ = rows.Close()
 			return nil, err
 		}
-		_ = rows.Close()
-	}
-
-	if len(hits) > limit {
-		hits = hits[:limit]
 	}
 	return hits, nil
 }

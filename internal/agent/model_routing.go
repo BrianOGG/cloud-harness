@@ -116,7 +116,15 @@ func (m *Manager) profiledModel(ctx context.Context, runID string, leaseVersion 
 	if profile.FallbackModel != "" {
 		// The durable switch event also restores the selected model after a wait
 		// or restart. Roles sharing a named profile share its switch in this run.
-		events, err := m.Store.ListEvents(ctx, runID, 0)
+		var events []storage.Event
+		var err error
+		if reader, ok := m.Store.(interface {
+			EventsByType(context.Context, string, string) ([]storage.Event, error)
+		}); ok {
+			events, err = reader.EventsByType(ctx, runID, provider.FallbackEventType)
+		} else {
+			events, err = m.Store.ListEvents(ctx, runID, 0)
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -18,7 +18,7 @@ func TestOutsideCommandResourcesUseExactCommandScope(t *testing.T) {
 		if err != nil || !dangerous || len(argv) == 0 {
 			t.Fatalf("parse %q: argv=%v dangerous=%v err=%v", command, argv, dangerous, err)
 		}
-		resources, err := commandResources(root, command)
+		resources, err := commandResourcesForMode(root, "", command, "")
 		if err != nil || len(resources) != 1 || resources[0] != command {
 			t.Fatalf("resources %q: %v err=%v", command, resources, err)
 		}
@@ -32,7 +32,7 @@ func TestOutsideCommandResourcesUseExactCommandScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, command := range []string{"ls / .cloud-harness", "ls " + alias, "wc " + filepath.Join(alias, "harness.db")} {
-		if _, err := commandResources(root, command); !domain.IsCode(err, domain.CodeAuthDenied) {
+		if _, err := commandResourcesForMode(root, "", command, ""); !domain.IsCode(err, domain.CodeAuthDenied) {
 			t.Fatalf("control argument %q: %v", command, err)
 		}
 	}

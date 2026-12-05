@@ -60,6 +60,7 @@ type Manager struct {
 	stop     chan struct{}
 	once     sync.Once
 	wg       sync.WaitGroup
+	starts   sync.WaitGroup
 }
 
 // NewManager builds a Chromium-backed supervisor.
@@ -191,13 +192,19 @@ func (e *sessionEntry) waitReady(ctx context.Context) error {
 	}
 }
 
-func (e *sessionEntry) finishStart(rt Runtime, err error) {
+func (e *sessionEntry) finishStart(rt Runtime, err error) bool {
 	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		close(e.ready)
+		return false
+	}
 	e.rt = rt
 	e.startErr = err
 	e.lastActive = time.Now()
 	close(e.ready)
 	e.mu.Unlock()
+	return true
 }
 
 func (e *sessionEntry) use(ctx context.Context, fn func(Runtime) error) error {
@@ -302,6 +309,7 @@ func (m *Manager) session(ctx context.Context, id string, start bool) (*sessionE
 		}
 		e := newSessionEntry()
 		m.sessions[id] = e
+		m.starts.Add(1)
 		m.mu.Unlock()
 
 		baseDir := m.opts.BaseDir
@@ -311,15 +319,35 @@ func (m *Manager) session(ctx context.Context, id string, start bool) (*sessionE
 			if err != nil {
 				e.finishStart(nil, fmt.Errorf("browser runtime directory: %w", err))
 				m.removeSession(id, e)
+				m.starts.Done()
 				return nil, e.startErr
 			}
 		}
 		rt, err := m.factory(ctx, id, SessionOptions{BinaryPath: m.opts.BinaryPath, BaseDir: baseDir})
-		e.finishStart(rt, err)
+		started := e.finishStart(rt, err)
+		if !started {
+			if rt != nil {
+				_ = rt.Close(context.WithoutCancel(ctx))
+			}
+			m.removeSession(id, e)
+			m.starts.Done()
+			return nil, fmt.Errorf("browser supervisor closed during startup")
+		}
 		if err != nil {
 			m.removeSession(id, e)
+			m.starts.Done()
 			return nil, err
 		}
+		m.mu.Lock()
+		closed := m.closed
+		m.mu.Unlock()
+		if closed {
+			e.close(context.WithoutCancel(ctx))
+			m.removeSession(id, e)
+			m.starts.Done()
+			return nil, fmt.Errorf("browser supervisor closed during startup")
+		}
+		m.starts.Done()
 		return e, nil
 	}
 }
@@ -707,11 +735,20 @@ func (m *Manager) Close() {
 		}
 		close(m.stop)
 		m.mu.Unlock()
+
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		for _, e := range entries {
+			// Mark starting entries closed before waiting for their factories.
+			// finishStart then closes any late runtime instead of admitting it.
 			e.close(ctx)
 		}
+
+		// A factory that was already starting when Close began must finish its
+		// cleanup before the supervisor returns. finishStart closes a runtime
+		// that lost the race with Close, so non-Linux children and profiles are
+		// not left behind by a serve shutdown during browser startup.
+		m.starts.Wait()
 	})
 	m.wg.Wait()
 }

@@ -600,6 +600,59 @@ export async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+const PREVIEW_PORT_CACHE_TTL_MS = 10_000;
+const previewPortCache = new Map<string, { value: PreviewStatus; expiresAt: number }>();
+const previewPortRequests = new Map<string, Promise<PreviewStatus>>();
+
+export interface PreviewPortOptions {
+  /** Bypass the short-lived discovery cache for an explicit rescan. */
+  fresh?: boolean;
+}
+
+function previewPortKey(sessionId?: string): string {
+  return sessionId || '';
+}
+
+function previewAbortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+}
+
+function abortablePreviewRequest(request: Promise<PreviewStatus>, signal?: AbortSignal): Promise<PreviewStatus> {
+  if (!signal) return request;
+  return new Promise<PreviewStatus>((resolve, reject) => {
+    const cleanup = () => signal.removeEventListener('abort', onAbort);
+    const onAbort = () => {
+      cleanup();
+      reject(previewAbortReason(signal));
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+    request.then(value => { cleanup(); resolve(value); }, reason => { cleanup(); reject(reason); });
+  });
+}
+
+function requestPreviewPorts(sessionId?: string): Promise<PreviewStatus> {
+  const key = previewPortKey(sessionId);
+  const pending = previewPortRequests.get(key);
+  if (pending) return pending;
+  const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+  let request: Promise<PreviewStatus>;
+  request = req<PreviewStatus>(`/v1/preview/ports${query}`).then(value => {
+    // A newer manual scan may have replaced this request while it was in flight.
+    if (previewPortRequests.get(key) === request) {
+      previewPortCache.set(key, { value, expiresAt: Date.now() + PREVIEW_PORT_CACHE_TTL_MS });
+    }
+    return value;
+  }).finally(() => {
+    if (previewPortRequests.get(key) === request) previewPortRequests.delete(key);
+  });
+  previewPortRequests.set(key, request);
+  return request;
+}
+
 export const api = {
   health: () => req<{ status: string; provider: string; workspace_mode?: 'per_run' }>('/healthz'),
   listSessions: () => req<SessionView[]>('/v1/sessions'),
@@ -663,14 +716,29 @@ export const api = {
   browserControlHeartbeat: (sessionId: string, controlToken: string) => req<BrowserControlState>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/control/heartbeat`, { method: 'POST', body: JSON.stringify({ control_token: controlToken }) }),
   browserControlRelease: (sessionId: string, controlToken: string) => req<BrowserControlState>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/control/release`, { method: 'POST', body: JSON.stringify({ control_token: controlToken }) }),
   browserInput: (sessionId: string, controlToken: string, events: BrowserInputEvent[]) => req<{ accepted: number }>(`/v1/sessions/${encodeURIComponent(sessionId)}/browser/input`, { method: 'POST', body: JSON.stringify({ control_token: controlToken, events }) }),
-  previewPorts: (sessionId?: string, signal?: AbortSignal) => {
-    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
-    return req<PreviewStatus>(`/v1/preview/ports${query}`, { signal });
+  previewPorts: (sessionId?: string, signal?: AbortSignal, options?: PreviewPortOptions) => {
+    if (signal?.aborted) return Promise.reject(previewAbortReason(signal));
+    const key = previewPortKey(sessionId);
+    if (options?.fresh) {
+      previewPortCache.delete(key);
+      previewPortRequests.delete(key);
+    } else {
+      const cached = previewPortCache.get(key);
+      if (cached && cached.expiresAt > Date.now()) return abortablePreviewRequest(Promise.resolve(cached.value), signal);
+      previewPortCache.delete(key);
+    }
+    return abortablePreviewRequest(requestPreviewPorts(sessionId), signal);
   },
-  previewSetTarget: (port: number, path?: string, sessionId?: string) => req<PreviewStatus>('/v1/preview/target', {
-    method: 'PUT',
-    body: JSON.stringify({ session_id: sessionId || undefined, port, path: path || '/' }),
-  }),
+  previewSetTarget: async (port: number, path?: string, sessionId?: string) => {
+    const value = await req<PreviewStatus>('/v1/preview/target', {
+      method: 'PUT',
+      body: JSON.stringify({ session_id: sessionId || undefined, port, path: path || '/' }),
+    });
+    const key = previewPortKey(sessionId);
+    previewPortRequests.delete(key);
+    previewPortCache.set(key, { value, expiresAt: Date.now() + PREVIEW_PORT_CACHE_TTL_MS });
+    return value;
+  },
   getGoal: (sessionId: string, signal?: AbortSignal) => req<SessionGoal | null>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { signal }),
   createGoal: (sessionId: string, value: GoalInput) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { method: 'POST', body: JSON.stringify(value) }),
   patchGoal: (sessionId: string, value: Partial<GoalInput> & { version: number }) => req<SessionGoal>(`/v1/sessions/${encodeURIComponent(sessionId)}/goal`, { method: 'PATCH', body: JSON.stringify(value) }),

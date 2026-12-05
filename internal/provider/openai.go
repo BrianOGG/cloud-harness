@@ -8,17 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math/rand/v2"
 	"net/http"
 	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/modelconfig"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 )
 
 const (
@@ -299,24 +298,8 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request) (_ domain.
 	}
 	url := strings.TrimRight(p.BaseURL, "/") + "/chat/completions"
 
-	headerTimeout := p.ResponseHeaderTimeout
-	if headerTimeout <= 0 {
-		headerTimeout = DefaultResponseHeaderTimeout
-	}
-	idleTimeout := p.IdleTimeout
-	if idleTimeout <= 0 {
-		idleTimeout = DefaultIdleTimeout
-	}
-	baseDelay := p.RetryBaseDelay
-	if baseDelay <= 0 {
-		baseDelay = DefaultRetryBaseDelay
-	}
-	maxRetries := p.MaxRetries
-	if req.singleAttempt {
-		maxRetries = 0
-	} else if maxRetries <= 0 {
-		maxRetries = DefaultMaxRetries
-	}
+	headerTimeout := streamTimeout(p.ResponseHeaderTimeout, DefaultResponseHeaderTimeout)
+	idleTimeout := streamTimeout(p.IdleTimeout, DefaultIdleTimeout)
 
 	var onDelta func(string)
 	switch {
@@ -337,114 +320,126 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request) (_ domain.
 		client = &http.Client{}
 	}
 
-	var lastErr error
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		if attempt > 0 {
-			if err := sleepWithJitter(ctx, baseDelay, attempt-1); err != nil {
-				return domain.ModelResponse{}, domain.E(domain.CodeProviderHTTP, scrub(err.Error(), p.APIKey))
+	var response domain.ModelResponse
+	attempt := func() (resultErr error) {
+		for {
+			attemptCtx, cancelAttempt := context.WithCancel(ctx)
+			httpReq, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, url, bytes.NewReader(raw))
+			if err != nil {
+				cancelAttempt()
+				return err
 			}
-		}
+			httpReq.Header.Set("Authorization", "Bearer "+p.APIKey)
+			httpReq.Header.Set("Content-Type", "application/json")
 
-		attemptCtx, cancelAttempt := context.WithCancel(ctx)
-		httpReq, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, url, bytes.NewReader(raw))
-		if err != nil {
-			cancelAttempt()
-			return domain.ModelResponse{}, err
-		}
-		httpReq.Header.Set("Authorization", "Bearer "+p.APIKey)
-		httpReq.Header.Set("Content-Type", "application/json")
+			var headerTimedOut atomic.Bool
+			headerTimer := time.AfterFunc(headerTimeout, func() {
+				headerTimedOut.Store(true)
+				cancelAttempt()
+			})
+			res, err := client.Do(httpReq)
+			headerTimer.Stop()
+			if err != nil {
+				cancelAttempt()
+				if req.oracle && (headerTimedOut.Load() || IsTimeout(err)) {
+					return context.DeadlineExceeded
+				}
+				if headerTimedOut.Load() && ctx.Err() == nil {
+					return domain.E(domain.CodeProviderHTTP, "response header timeout exceeded")
+				}
+				return &transportError{err: err}
+			}
 
-		var headerTimedOut atomic.Bool
-		headerTimer := time.AfterFunc(headerTimeout, func() {
-			headerTimedOut.Store(true)
-			cancelAttempt()
-		})
-		res, err := client.Do(httpReq)
-		headerTimer.Stop()
-		if err != nil {
-			cancelAttempt()
-			if req.oracle && (headerTimedOut.Load() || IsTimeout(err)) {
-				return domain.ModelResponse{}, context.DeadlineExceeded
+			if res.StatusCode < 200 || res.StatusCode >= 300 {
+				bodyReader := &idleTimeoutReader{r: res.Body, timeout: idleTimeout, cancel: cancelAttempt}
+				respBody, _ := io.ReadAll(io.LimitReader(bodyReader, 4<<20))
+				_ = res.Body.Close()
+				cancelAttempt()
+				if reasoningSent && reasoningRejected(res.StatusCode, string(respBody)) && ctx.Err() == nil {
+					rememberReasoningUnsupported(protocol, identity, model, req)
+					body.ReasoningEffort, body.ExtraBody, body.ChatTemplateKwargs = "", nil, nil
+					raw, err = json.Marshal(body)
+					if err != nil {
+						return err
+					}
+					reasoningSent = false
+					continue // Parameter negotiation does not consume transient retries.
+				}
+				message := string(respBody)
+				if len(images) > 0 {
+					message = imageDataURLRE.ReplaceAllString(message, "[image data omitted]")
+				}
+				message = scrub(truncate(message, 400), p.APIKey)
+				if len(images) > 0 {
+					message = "provider/model rejected image input: " + message
+				}
+				statusErr := NewHTTPStatusError(res.StatusCode, message)
+				statusErr.RetryAfter = parseRetryAfter(res.Header.Get("Retry-After"), time.Now())
+				return statusErr
 			}
-			if headerTimedOut.Load() && ctx.Err() == nil {
-				return domain.ModelResponse{}, domain.E(domain.CodeProviderHTTP, "response header timeout exceeded")
-			}
-			lastErr = domain.E(domain.CodeProviderHTTP, scrub(err.Error(), p.APIKey))
-			if ctx.Err() == nil && attempt < maxRetries && isRetryableTransportErr(err) {
-				continue
-			}
-			return domain.ModelResponse{}, lastErr
-		}
 
-		if res.StatusCode < 200 || res.StatusCode >= 300 {
+			defer cancelAttempt()
+			defer func() { _ = res.Body.Close() }()
 			bodyReader := &idleTimeoutReader{r: res.Body, timeout: idleTimeout, cancel: cancelAttempt}
-			respBody, _ := io.ReadAll(io.LimitReader(bodyReader, 4<<20))
-			_ = res.Body.Close()
-			cancelAttempt()
-			if reasoningSent && reasoningRejected(res.StatusCode, string(respBody)) && ctx.Err() == nil {
-				rememberReasoningUnsupported(protocol, identity, model, req)
-				body.ReasoningEffort, body.ExtraBody, body.ChatTemplateKwargs = "", nil, nil
-				raw, err = json.Marshal(body)
-				if err != nil {
-					return domain.ModelResponse{}, err
+			if req.oracle {
+				defer func() {
+					if resultErr != nil && bodyReader.didTimeout() {
+						resultErr = context.DeadlineExceeded
+					}
+				}()
+			}
+			scrubber := func(s string) string {
+				if len(images) > 0 {
+					s = imageDataURLRE.ReplaceAllString(s, "[image data omitted]")
 				}
-				reasoningSent = false
-				attempt-- // A single parameter negotiation does not consume transient retries.
-				continue
+				return scrub(s, p.APIKey)
 			}
-			message := string(respBody)
-			if len(images) > 0 {
-				message = imageDataURLRE.ReplaceAllString(message, "[image data omitted]")
+			ctype := res.Header.Get("Content-Type")
+			if strings.Contains(ctype, "text/event-stream") {
+				response, err = names.restore(parseSSEWithImplicitReasoning(bodyReader, scrubber, implicitReasoning, onDelta))
+				return err
 			}
-			message = scrub(truncate(message, 400), p.APIKey)
-			if len(images) > 0 {
-				message = "provider/model rejected image input: " + message
+			br := bufio.NewReader(bodyReader)
+			if !strings.Contains(ctype, "application/json") && looksLikeSSE(br) {
+				response, err = names.restore(parseSSEWithImplicitReasoning(br, scrubber, implicitReasoning, onDelta))
+				return err
 			}
-			if req.singleAttempt {
-				return domain.ModelResponse{}, NewHTTPStatusError(res.StatusCode, message)
+			respBody, err := io.ReadAll(io.LimitReader(br, 4<<20))
+			if err != nil {
+				return domain.E(domain.CodeProviderHTTP, scrub(err.Error(), p.APIKey))
 			}
-			lastErr = domain.E(domain.CodeProviderHTTP, message)
-			if isRetryableStatus(res.StatusCode) && attempt < maxRetries && ctx.Err() == nil {
-				continue
+			parsed, err := parseChatJSON(respBody, onDelta)
+			if err != nil {
+				return err
 			}
-			return domain.ModelResponse{}, lastErr
+			response, err = names.restore(parsed, nil)
+			return err
 		}
-
-		defer cancelAttempt()
-		defer func() { _ = res.Body.Close() }()
-		bodyReader := &idleTimeoutReader{r: res.Body, timeout: idleTimeout, cancel: cancelAttempt}
-		if req.oracle {
-			defer func() {
-				if completionErr != nil && bodyReader.didTimeout() {
-					completionErr = context.DeadlineExceeded
-				}
-			}()
-		}
-		scrubber := func(s string) string {
-			if len(images) > 0 {
-				s = imageDataURLRE.ReplaceAllString(s, "[image data omitted]")
-			}
-			return scrub(s, p.APIKey)
-		}
-		ctype := res.Header.Get("Content-Type")
-		if strings.Contains(ctype, "text/event-stream") {
-			return names.restore(parseSSEWithImplicitReasoning(bodyReader, scrubber, implicitReasoning, onDelta))
-		}
-		br := bufio.NewReader(bodyReader)
-		if !strings.Contains(ctype, "application/json") && looksLikeSSE(br) {
-			return names.restore(parseSSEWithImplicitReasoning(br, scrubber, implicitReasoning, onDelta))
-		}
-		respBody, err := io.ReadAll(io.LimitReader(br, 4<<20))
-		if err != nil {
-			return domain.ModelResponse{}, domain.E(domain.CodeProviderHTTP, scrub(err.Error(), p.APIKey))
-		}
-		parsed, err := parseChatJSON(respBody, onDelta)
-		if err != nil {
-			return domain.ModelResponse{}, err
-		}
-		return names.restore(parsed, nil)
 	}
-	return domain.ModelResponse{}, lastErr
+
+	policy := newRetryPolicy(p.MaxRetries, p.RetryBaseDelay, req.singleAttempt)
+	err = runWithRetry(ctx, policy, attempt)
+	if err != nil {
+		var statusErr *HTTPStatusError
+		if errors.As(err, &statusErr) {
+			if req.singleAttempt {
+				return response, err
+			}
+			return response, statusErr.cause
+		}
+		if req.oracle && errors.Is(err, context.DeadlineExceeded) {
+			return response, err
+		}
+		var transportErr *transportError
+		if errors.As(err, &transportErr) {
+			return response, domain.E(domain.CodeProviderHTTP, scrub(transportErr.err.Error(), p.APIKey))
+		}
+		if domain.IsCode(err, domain.CodeProviderHTTP) {
+			return response, err
+		}
+		return response, err
+	}
+	return response, nil
 }
 
 type idleTimeoutReader struct {
@@ -504,52 +499,6 @@ func looksLikeSSE(br *bufio.Reader) bool {
 	}
 }
 
-func isRetryableStatus(code int) bool {
-	switch code {
-	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return true
-	default:
-		return false
-	}
-}
-
-func isRetryableTransportErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) ||
-		errors.Is(err, syscall.ECONNABORTED) || errors.Is(err, syscall.ECONNREFUSED) {
-		return true
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "connection reset") ||
-		strings.Contains(msg, "broken pipe") ||
-		strings.Contains(msg, "eof") ||
-		strings.Contains(msg, "connection refused") ||
-		strings.Contains(msg, "server closed")
-}
-
-func sleepWithJitter(ctx context.Context, base time.Duration, retryIndex int) error {
-	if base <= 0 {
-		base = DefaultRetryBaseDelay
-	}
-	delay := base * time.Duration(1<<retryIndex)
-	jitter := 0.5 + rand.Float64()*0.5
-	wait := time.Duration(float64(delay) * jitter)
-	if wait <= 0 {
-		wait = time.Millisecond
-	}
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
-}
-
 // Redact removes API keys and bearer tokens from a string that might be logged.
 func Redact(s, key string) string { return scrub(s, key) }
 
@@ -557,12 +506,10 @@ func scrub(s, key string) string {
 	if key != "" {
 		s = strings.ReplaceAll(s, key, "[redacted]")
 	}
-	s = bearerRE.ReplaceAllString(s, "Bearer [redacted]")
-	s = strings.ReplaceAll(s, "Authorization:", "Authorization: [redacted]")
-	return s
+	// Provider errors historically use lowercase [redacted]. Keep that contract
+	// while sharing the central PEM, URL, bearer, and assignment rules.
+	return strings.ReplaceAll(security.Redact(s), security.Redacted, "[redacted]")
 }
-
-var bearerRE = regexp.MustCompile(`(?i)Bearer\s+\S+`)
 
 var imageDataURLRE = regexp.MustCompile(`(?i)data:image/(?:png|jpeg|webp|gif);base64,[a-z0-9+/=]*`)
 

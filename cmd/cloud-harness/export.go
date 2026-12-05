@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -38,19 +37,6 @@ type exportRecord struct {
 	sortTime time.Time
 	order    int
 }
-
-var (
-	exportLongTokenRE    = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}\b`)
-	exportHsurrRE        = regexp.MustCompile(`(?i)hsurr:[^\s,;}\]\)"']+`)
-	exportBearerRE       = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*`)
-	exportAuthHeaderRE   = regexp.MustCompile(`(?im)(\bauthorization\s*:\s*)[^\r\n]+`)
-	exportAuthJSONRE     = regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*")([^"]*)(")`)
-	exportAuthJSONSRE    = regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*')([^']*)(')`)
-	exportSensitiveKeyRE = regexp.MustCompile(`(?i)(?:^|[_-])(?:api[_-]?key|apikey|token|secret|password|authorization)(?:$|[_-])`)
-	exportSecretJSONRE   = regexp.MustCompile(`(?i)((?:api[_-]?key|apikey|token|secret|password)["']?\s*[:=]\s*")([^"]*)(")`)
-	exportSecretJSONSRE  = regexp.MustCompile(`(?i)((?:api[_-]?key|apikey|token|secret|password)["']?\s*[:=]\s*')([^']*)(')`)
-	exportSecretBareRE   = regexp.MustCompile(`(?i)((?:api[_-]?key|apikey|token|secret|password)["']?\s*[:=]\s*)([^,\s;&}\]"']+)`)
-)
 
 func cmdExport(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("export", flag.ContinueOnError)
@@ -767,7 +753,7 @@ func redactExportValue(value any, configuredKey string) any {
 		return v
 	case map[string]any:
 		for key, item := range v {
-			if exportSensitiveKeyRE.MatchString(key) {
+			if security.IsSensitiveKey(key) {
 				if _, ok := item.(string); ok {
 					v[key] = "[redacted]"
 					continue
@@ -786,15 +772,6 @@ func redactExportText(text, configuredKey string) string {
 	if configuredKey != "" {
 		text = strings.ReplaceAll(text, configuredKey, "[redacted]")
 	}
-	text = exportAuthHeaderRE.ReplaceAllString(text, `${1}[redacted]`)
-	text = exportAuthJSONRE.ReplaceAllString(text, `${1}[redacted]${3}`)
-	text = exportAuthJSONSRE.ReplaceAllString(text, `${1}[redacted]${3}`)
-	text = exportSecretJSONRE.ReplaceAllString(text, `${1}[redacted]${3}`)
-	text = exportSecretJSONSRE.ReplaceAllString(text, `${1}[redacted]${3}`)
-	text = exportSecretBareRE.ReplaceAllString(text, `${1}[redacted]`)
-	text = exportBearerRE.ReplaceAllString(text, "Bearer [redacted]")
-	text = exportLongTokenRE.ReplaceAllString(text, "[redacted]")
-	text = exportHsurrRE.ReplaceAllString(text, "[redacted]")
 	return text
 }
 

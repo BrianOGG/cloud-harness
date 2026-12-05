@@ -196,16 +196,48 @@ func (m *Manager) driveHooked(ctx context.Context, run storage.Run, batch *domai
 	return errors.Join(err, st.hookErr)
 }
 
+// invocationNeedsGoCheck reports whether a tool can change workspace Go files.
+// Readonly observations and tools declared side-effect free do not need either
+// scan. A readonly annotation alone is not enough: reversible/irreversible
+// tools still need checking, and run_command can write despite its legacy
+// readonly/none authorization facts. Nested program and poll calls are checked
+// at their own invokeHooked boundary.
+func (m *Manager) invocationNeedsGoCheck(inv domain.Invocation) bool {
+	fact, ok := m.Broker.Lookup(inv.Name)
+	if !ok {
+		return false
+	}
+	if !fact.Readonly {
+		return true
+	}
+	switch fact.SideEffect {
+	case "", security.SideNone, security.SideObservation:
+		if inv.Name == "run_command" {
+			return tools.Dangerous(jsonString(inv.Arguments, "command"), m.Workspace)
+		}
+		return false
+	default:
+		return true
+	}
+}
+
 // This surrounds Broker.Invoke, retaining its argument, grant, budget and hard
 // boundary checks. Even a failed executor can have changed a Go file.
 func (m *Manager) invokeHooked(ctx context.Context, run storage.Run, st *loopState, inv domain.Invocation, request tools.Request) (tools.Result, error) {
 	if st == nil || st.hooks == nil {
 		return m.Broker.Invoke(ctx, request)
 	}
-	before, scanErr := st.hooks.SnapshotGo(ctx)
+	checkGo := st.hooks.GoCheckEnabled() && m.invocationNeedsGoCheck(inv)
+	var before hooks.GoSnapshot
+	var scanErr error
+	if checkGo {
+		// SnapshotGo and CheckGo each own their DefaultTimeout. Keep the phases
+		// independent instead of wrapping both in one shared deadline here.
+		before, scanErr = st.hooks.SnapshotGo(ctx)
+	}
 	res, callErr := m.Broker.Invoke(ctx, request)
 	input := hooks.Input{Point: hooks.PostToolUse, RunID: run.ID, SessionID: run.SessionID, Tool: inv.Name, InvocationID: inv.ID, Arguments: inv.Arguments}
-	if res.Dispatched {
+	if res.Dispatched && checkGo {
 		check, err := st.hooks.CheckGo(ctx, input, before, scanErr, m.hookRecorder(run))
 		if err != nil {
 			st.hookErr = err

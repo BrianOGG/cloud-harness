@@ -1,4 +1,4 @@
-import type { PendingInvocation } from './api';
+import type { PendingInvocation, RunView } from './api';
 
 export const approvalModes = [
   {
@@ -44,6 +44,54 @@ export function approvalOperation(pending: PendingInvocation): string {
   const path = [args.path, args.file_path, args.directory, args.url, pending.resources?.[0]]
     .find((value): value is string => typeof value === 'string' && Boolean(value.trim()));
   return path ? tool + ' · ' + path : tool;
+}
+
+export interface ApprovalRequest {
+  run: RunView;
+  pending: PendingInvocation;
+}
+
+export type ApprovalDecision = 'approve' | 'deny';
+
+// A run can wait more than once. Invocation identity, not run identity alone,
+// owns the submission lock and focus lifecycle.
+export function approvalRequestKey(runId: string, pending: PendingInvocation): string {
+  const invocation = pending.invocation_id || pending.id || (pending.ordinal !== undefined ? 'ordinal:' + pending.ordinal : '') || pending.args_summary || pending.tool || pending.name || '';
+  return JSON.stringify([runId, invocation]);
+}
+
+export interface ApprovalKeyEvent {
+  key: string;
+  isComposing?: boolean;
+  keyCode?: number;
+  repeat?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  defaultPrevented?: boolean;
+}
+
+// Keep shortcuts inert while typing into an IME or operating a button/control.
+// The takeover handles composition state separately for browsers that clear
+// isComposing before the Enter that commits a candidate.
+export function approvalShortcut(event: ApprovalKeyEvent, target?: EventTarget | null): ApprovalDecision | undefined {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat
+    || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return undefined;
+  const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+  if (element?.closest('button, a, input, textarea, select, [contenteditable="true"], [role="button"], [data-slot="popover-content"]')) return undefined;
+  if (event.key === 'Enter') return 'approve';
+  if (event.key === 'Escape') return 'deny';
+  return undefined;
+}
+
+// Prefer the newest root wait, then a child wait. Only one request takes over
+// the composer; other waiting runs remain visible in their transcript cards.
+export function findPendingApproval(runs: readonly RunView[]): ApprovalRequest | undefined {
+  const waiting = runs.filter(run => run.status === 'WAITING' && run.wait_reason === 'APPROVAL' && run.pending_invocation);
+  const roots = waiting.filter(run => !run.parent_id);
+  const run = roots.at(-1) || waiting.at(-1);
+  return run?.pending_invocation ? { run, pending: run.pending_invocation } : undefined;
 }
 
 // Compare lexical paths without claiming to resolve backend symlinks.

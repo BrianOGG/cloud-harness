@@ -194,7 +194,7 @@ try {
     localStorage.setItem('cloud-harness.web-session', 'ses_a');
     await mount();
     await type('.composer textarea', '先保留这条草稿');
-    await clickText('开始实施');
+    await clickText('批准并实施');
     const submit = seen.find(request => request.path === '/v1/sessions/ses_a/runs?wait=0')?.body;
     assert.equal(submit?.message, '开始实施');
     assert.equal(submit?.plan_run_id, 'run_done');
@@ -544,7 +544,7 @@ try {
     assert.equal(seen.some((r) => r.method === 'PUT' && r.path.includes('/preferences')), false);
   });
   await test('manual compaction preserves draft, model preference and transcript while refreshing history and runs', async () => {
-    await reset(); linked = true; localStorage.setItem('cloud-harness.web-session', 'ses_a'); await mount();
+    await reset(); localStorage.setItem('cloud-harness.web-session', 'ses_a'); await mount();
     await type('.composer textarea', '压缩时保留这条草稿');
     const transcriptBefore = container.querySelector('.thread-inner')?.textContent || '';
     const modelBefore = container.querySelector<HTMLButtonElement>('.reasoning-trigger')!.dataset.modelId;
@@ -568,6 +568,31 @@ try {
     assert.equal(container.querySelector('.thread-inner')?.textContent, transcriptBefore);
     assert.equal(seen.some(request => request.method === 'PUT' && request.path.includes('/preferences')), false);
     assert.equal(seen.some(request => request.method === 'POST' && request.path.endsWith('/runs?wait=0')), false);
+  });
+
+  await test('durable drafts survive remount and clear only after the server accepts the run', async () => {
+    await reset(); localStorage.setItem('cloud-harness.web-session', 'ses_a'); await mount();
+    await type('.composer textarea', 'persist this draft');
+    await act(async () => { root!.unmount(); root = undefined; });
+    await mount();
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, 'persist this draft');
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 80)); });
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '');
+  });
+
+  await test('session rows support local rename, pin, and unread metadata', async () => {
+    await reset(); await mount();
+    const row = container.querySelector<HTMLElement>('[data-context-session-id="ses_a"]')!;
+    assert.ok(row);
+    await act(async () => row.querySelector<HTMLButtonElement>('button[aria-label^="重命名对话"]')!.click());
+    await type('.session-rename input', 'Renamed session');
+    await act(async () => row.querySelector<HTMLButtonElement>('button[aria-label="保存对话名称"]')!.click());
+    assert.match(row.textContent || '', /Renamed session/);
+    const meta = JSON.parse(localStorage.getItem('cloud-harness.web-session-meta') || '{}');
+    assert.equal(meta.ses_a.title, 'Renamed session');
+    await act(async () => row.querySelector<HTMLButtonElement>('button[aria-label^="置顶对话"]')!.click());
+    assert.equal(row.querySelector('button[aria-label^="取消置顶对话"]')?.getAttribute('data-active'), 'true');
   });
 } finally {
   if (root) await act(async () => { root!.unmount(); });

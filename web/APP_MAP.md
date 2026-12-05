@@ -27,7 +27,7 @@
 | :--- | :--- | :--- | :--- |
 | **全局命令中心（⌘K）** | 快捷键 `Cmd/Ctrl+K`（顶栏已精简移除按钮） | `components/ui/command.tsx` | 快速搜索并跳转会话、启动 Goal 模式、切换分屏与所有设置分区（含任务中心） |
 | **运行详情双标签分屏** | 对话「运行详情」/ ChangesCard / `?run=<id>` / ⌘K | `RunInspector.tsx`, `RunChanges.tsx`, `ReviewPatch.tsx`, `RunBudget.tsx`, `RuleSources.tsx` | 顶栏双标签切换：「代码变更」（文件 Diff 审查与返修）与「运行轨迹」（精简状态栏、核心预算卡含运行时长上限、规则来源、执行步骤与事件流） |
-| **右侧工作区侧边栏** | 对话页顶栏唯一右侧边栏展开按钮 / 回复内文件与 URL 链接 / `⌘K`（与运行详情分屏互斥，支持拖拽宽度） | `BrowserEntry.tsx` (`BrowserPanel`), `WorkspaceFilesPanel.tsx`, `WorkspaceTerminalPanel.tsx`, `terminalEmulator.ts`, `browserInput.ts` | 四标签切换：「文件」（工作区目录浏览、搜索、HTML/SVG 独立源实时渲染、Markdown/图片/PDF/代码预览与上传/新建/重命名/删除/下载）、「端口」（仅自动发现当前工作区监听端口，支持手动输入任意本机端口与无缓存切换）、「浏览器」（服务端 Chromium 实时画面与人工接管）、「终端」（真实 Linux PTY 交互式工作区 Shell，支持 ANSI 色彩、自动随分屏尺寸 resize、断线回放、Ctrl+C 与快捷按键） |
+| **右侧工作区侧边栏** | 对话页顶栏唯一右侧边栏展开按钮 / 回复内文件与 URL 链接 / `⌘K`（与运行详情分屏互斥，支持拖拽宽度） | `BrowserEntry.tsx` (`BrowserPanel`), `WorkspaceFilesPanel.tsx`, `WorkspaceTerminalPanel.tsx`, `terminalEmulator.ts`, `browserInput.ts` | 按会话持久化的多标签 Dock，可同时保留文件/端口/浏览器/终端内容并关闭标签；文件支持目录浏览、搜索、HTML/SVG 独立源实时渲染、Markdown/图片/PDF/代码预览、源码行号、50–300% 缩放与上传/新建/重命名/删除/下载；端口自动发现与手动输入；浏览器为服务端 Chromium 实时画面与人工接管；终端为真实 Linux PTY，支持 ANSI、resize、断线回放与快捷按键 |
 | **工作区选择器** | 欢迎页工作区胶囊 | `WorkspacePicker.tsx`, `SessionWorkspace.tsx`, `SessionDirectory.tsx` | 浏览/选择项目目录、隔离工作树配置与目录缺失提示 |
 
 ---
@@ -49,7 +49,7 @@
 | `src/components/ui/tooltip.tsx` | `Tooltip*` | `@radix-ui/react-tooltip` | 悬停/聚焦文字提示气泡 |
 | `src/components/ui/separator.tsx` | `Separator` | `@radix-ui/react-separator` | 水平/垂直语义分隔线 |
 | `src/components/ui/skeleton.tsx` | `Skeleton` | Tailwind 语义 Token | 匹配真实布局的骨架屏加载态（对话列表、历史、观测、设置、轨迹） |
-| `src/components/ui/toast.tsx` / `toastContext.ts` | `ToastProvider`, `useToast` | React Context + `aria-live` | 底部悬浮胶囊全局操作反馈（复制、保存、删除、目标控制） |
+| `src/components/ui/toast.tsx` / `toastContext.ts` | `ToastProvider`, `useToast` | React Context + `aria-live` | 底部悬浮胶囊全局操作反馈；支持语义 tone、操作按钮、常驻/悬停暂停与稳定 anchor 更新（复制、保存、归档撤销、目标控制） |
 | `src/components/ui/command.tsx` | `CommandDialog` | `Dialog` + 键盘导航 | `⌘K` 全局命令中心与模糊搜索面板 |
 
 ---
@@ -57,14 +57,25 @@
 ## 3. 业务模块清单一览（`web/src/`）
 
 ### 对话与输入（Chat & Composer）
-- `Chat.tsx`：回合渲染（`WorkBlock` 胶囊过程折叠、卡片式 WaitCard、时长等待时通过「增加运行时长（秒）」表单复用 `addBudget` 恢复、普通模型/Token/费用预算保持原操作、对账卡、胶囊式 `ChangesCard`、`ProcessCall`）、单层 Codex 风格底部 `Composer`（`[+ 添加上下文] [工作模式] [审批模式] ... [模型·思考强度] [发送]`）与 `CompactionControl` 手动压缩生命周期（单一顶栏入口、pending/running/done/failed、轮询、重试、409 指引、摘要 Dialog）
-- `SessionHistory.tsx` / `MessageList.tsx`：统一转录列表（含骨架屏加载态）与原始审计消息列表
+- `Chat.tsx`：回合渲染（`WorkBlock` 胶囊过程折叠、卡片式 WaitCard、时长等待时通过「增加运行时长（秒）」表单复用 `addBudget` 恢复、普通模型/Token/费用预算保持原操作、对账卡、胶囊式 `ChangesCard`、`ProcessCall`）、单层 Codex 风格底部 `Composer`（`[+ 添加上下文] [工作模式] [审批模式] ... [模型·思考强度] [发送]`）待审批时由 `ApprovalTakeover` 接管 composer（Enter 批准 / Escape 拒绝、IME 与重复提交保护），并与 `CompactionControl` 手动压缩生命周期（单一顶栏入口、pending/running/done/failed、轮询、重试、409 指引、摘要 Dialog）
+- `SessionHistory.tsx` / `MessageList.tsx`：统一转录列表（含骨架屏加载态）与原始审计消息列表；发送文本凭据默认遮罩并支持单值显示/复制原文
 - `Markdown.tsx` / `workspaceLinkContext.ts`：Markdown 渲染、代码卡片与带 Toast 反馈的复制菜单；在对话页上下文中自动支持工作区文件链接一键侧边栏预览/下载、本地 URL 一键直连端口预览及外链内置打开
 - `ToolImage.tsx`：工具产物截图缩略图与毛玻璃 Lightbox 大图预览
 - `ComposerContext.tsx` / `composerAttachments.ts`：上下文文件/图片附件选择（`+` 入口）与芯片展示
 - `SkillInput.tsx` / `skills.ts`：输入 `/` 触发 Skills 补全菜单
 - `MCPContextPicker.tsx` / `mcpDraft.ts`：输入 `@` 附加 MCP 上下文资源
-- `ApprovalMode.tsx` / `approval.ts`：下一轮审批策略选择器与「完全自主」风险确认弹窗
+- `ApprovalMode.tsx` / `approval.ts` / `ApprovalTakeover.tsx`：下一轮审批策略选择器、「完全自主」风险确认弹窗，以及待审批 composer 接管与键盘安全决策
+- `PlanReview.tsx`：已完成计划的持久评审卡、完整计划 Dialog、修改意见生成新计划与批准实施
+- `draftStore.ts`：草稿文本与文件引用跨刷新持久化；图片字节仅保留在内存，发送成功后按版本清理草稿
+- `ToolCallCard.tsx`：read/write/edit/search/command/web 等专用工具卡片，支持路径/命令/退出码、输出遮罩、右侧打开与调用详情
+- `markdownIncremental.ts`：追加式 Markdown 块级增量解析，冻结稳定前缀并只重解析尾部；未闭合 fence 与引用后缀安全回退
+- `SecretText.tsx` / `secretFormats.ts`：发送文本、会话标题、菜单与属性的展示层凭据遮罩；不改写模型/历史原文
+- `ShortcutReference.tsx` / `shortcuts.ts`：可搜索快捷键目录、有效绑定/冲突展示、录制与命令注册基础
+- `contextMenu.ts` / `ContextMenuRegistry.tsx`：捕获目标的统一右键菜单注册表，支持异步 provider、子菜单、键盘导航与失败 Toast
+- `QuestionOptions.tsx`：从问题文本解析编号/项目符号选项与推荐标记，支持快速回答和跳过
+- `MessageFeedback.tsx`：最终回答的顶/踩反馈、分类与备注，本地持久化且不改写模型输入
+- `SubagentBoard.tsx`：运行详情中的子代理/团队任务面板，按进行中、等待中、已结束分组，支持详情、继续提问与停止
+- 会话侧栏：支持工作区筛选、置顶排序、本地重命名、已读/未读标记与凭据遮罩标题
 - `ModelPicker.tsx` / `ReasoningEffort.tsx`：模型搜索选择器与思考强度滑块
 - `WorkModeSelector.tsx` / `GoalEditor.tsx` / `GoalCard.tsx` / `goalUtils.ts`：内嵌于对话框底部的普通/计划/目标模式切换、带模式退出的 Goal 编辑器与可折叠灵动岛状态控制卡
 - `FollowUpPanel.tsx` / `followUpApi.ts`：运行中追问与排队发送

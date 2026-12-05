@@ -1,6 +1,8 @@
+import { memo } from 'react';
 import type { SessionMessage } from './api';
 import { Icon } from './Icon';
 import { Markdown } from './Markdown';
+import { UserText } from './SecretText';
 
 const kindLabels: Record<SessionMessage['kind'], string> = {
   input: '你的消息',
@@ -31,7 +33,7 @@ function factLabel(message: SessionMessage) {
 }
 
 // Human dialogue, or the original audit inside a collapsed turn.
-export function MessageList({ messages, rewindMessageId, onRewind }: {
+export const MessageList = memo(function MessageList({ messages, rewindMessageId, onRewind }: {
   messages: readonly SessionMessage[];
   rewindMessageId?: string;
   onRewind?: () => void;
@@ -68,7 +70,7 @@ export function MessageList({ messages, rewindMessageId, onRewind }: {
                       </button>
                     </div>
                   )}
-                  <div className="user-bubble">{message.content || '（空消息）'}{validTime && <time className="user-message-time" dateTime={message.created_at} title={displayedTime + '（上海时间）'} aria-label={'消息时间：' + displayedTime + '（上海时间）'} tabIndex={0}>{displayedTime}</time>}</div>
+                  <UserText text={message.content}>{validTime && <time className="user-message-time" dateTime={message.created_at} title={displayedTime + '（上海时间）'} aria-label={'消息时间：' + displayedTime + '（上海时间）'} tabIndex={0}>{displayedTime}</time>}</UserText>
                 </div>
                 : system
                   ? <div className={`history-fact ${message.status === 'failed' ? 'history-failed' : ''}`}><strong>{factLabel(message)}</strong>{!mappedApprovalDecision && <p>{message.content || '（空消息）'}</p>}</div>
@@ -78,4 +80,4 @@ export function MessageList({ messages, rewindMessageId, onRewind }: {
         })}
       </ol>
   );
-}
+});

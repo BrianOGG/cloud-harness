@@ -54,6 +54,3 @@ linters:
       - path: internal/program/isolate_linux\.go
         linters: [unused]
         text: "var cpuSink is unused"
-      - path: internal/tools/local\.go
-        linters: [unused]
-        text: "func commandResources is unused"

@@ -21,6 +21,7 @@ import { memoryApi } from './projectMemoryApi';
 import { ApiError, api } from './api';
 import type { MemoryConsolidationScope, MemoryJob, MemoryJobStatus, MemoryOperation } from './api';
 import { errorText, shortId } from './format';
+import { startVisiblePolling } from './polling';
 
 type ScopeFilter = 'all' | MemoryScope;
 type MemoryStatusFilter = 'active' | 'archived';
@@ -520,26 +521,17 @@ function MemoryConsolidationPanel({ onMemoriesChanged }: { onMemoriesChanged: ()
   useEffect(() => {
     if (!jobID || (jobStatus !== 'pending' && jobStatus !== 'running')) return;
     const controller = new AbortController();
-    let cancelled = false;
-    let timer: number | undefined;
-    const poll = async () => {
+    return startVisiblePolling(async () => {
       try {
         const next = await api.getMemoryJob(jobID, controller.signal);
-        if (cancelled || controller.signal.aborted) return;
+        if (controller.signal.aborted) return;
         acceptJob(next);
         setPollError('');
         if (next.status === 'done') toast.show('记忆整理预览已生成');
-        if (next.status === 'pending' || next.status === 'running') timer = window.setTimeout(poll, 800);
       } catch (reason) {
-        if (!cancelled && !controller.signal.aborted) setPollError(errorText(reason));
+        if (!controller.signal.aborted) setPollError(errorText(reason));
       }
-    };
-    timer = window.setTimeout(poll, 800);
-    return () => {
-      cancelled = true;
-      controller.abort();
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
+    }, 800, { immediate: true, initialDelayMs: 800 });
   }, [jobID, jobStatus, pollRevision, acceptJob, toast]);
 
   const startPreview = async () => {

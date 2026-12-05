@@ -4,14 +4,20 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
 import { Skeleton } from './components/ui/skeleton';
 import { useToast } from './components/ui/toastContext';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { DragEvent, FormEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 import { ApiError, api } from './api';
 import type { Budget, BudgetExtension, CompactionJob, GoalRunLink, HarnessEvent, ModelOption, ReasoningEffort, RunView, TraceView } from './api';
 import { ApprovalModeMenu } from './ApprovalMode';
+import { ApprovalTakeover, type ApprovalDecisionHandler } from './ApprovalTakeover'
+import { UserText } from './SecretText'
+import { PlanReviewCard } from './PlanReview'
+import { ToolCallCard } from './ToolCallCard'
+import { QuestionOptions } from './QuestionOptions'
+import { MessageFeedback } from './MessageFeedback';
 import { ReasoningEffortPicker, type ReasoningPickerHandle } from './ReasoningEffort';
 import { pickerCommand } from './skills';
-import { approvalModeLabel, approvalOperation, approvalWaitReason, approvalWorkingDirectory } from './approval';
+import { approvalModeLabel, approvalOperation, approvalRequestKey, approvalWaitReason, approvalWorkingDirectory, type ApprovalRequest } from './approval';
 import { MessageList } from './MessageList';
 import { FollowUpTray, useFollowUps, type FollowUpContext } from './FollowUpPanel';
 import { SkillInput } from './SkillInput';
@@ -23,12 +29,17 @@ import { Icon } from './Icon';
 import { RunEventStatus } from './RunEventStatus';
 import { Markdown } from './Markdown';
 import { buildWork } from './timeline';
-import type { LiveReply, WorkItem } from './timeline';
+import type { WorkItem } from './timeline';
 import { runChanges } from './runChangesApi';
 import { ToolImage, toolImageArtifacts } from './ToolImage';
+import { startVisiblePolling } from './polling';
+import { sameTurnProps } from './turnProps';
+import type { TurnProps } from './turnProps';
 
 import { ContextInput, ContextMenu, ReferenceChips } from './ComposerContext';
 import { checkImages, hasReferences, type DraftContext } from './composerAttachments';
+
+const EMPTY_GOAL_RUNS: readonly GoalRunLink[] = [];
 
 const compactionStatus = {
   pending: { label: '排队中', variant: 'warn', description: '压缩请求已提交，正在等待开始。' },
@@ -118,25 +129,15 @@ export function CompactionControl({ sessionId, onCompleted }: { sessionId: strin
   useEffect(() => {
     if (!jobId || (jobStatus !== 'pending' && jobStatus !== 'running')) return;
     const controller = new AbortController();
-    let cancelled = false;
-    let timer: number | undefined;
-    const poll = async () => {
+    return startVisiblePolling(async () => {
       try {
         const next = await api.getCompaction(jobId, controller.signal);
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         acceptJob(next);
-        if (next.status === 'pending' || next.status === 'running') timer = window.setTimeout(poll, 800);
       } catch (reason) {
-        if (cancelled || controller.signal.aborted) return;
-        setPollError(`压缩状态读取失败：${errorText(reason)}`);
+        if (!controller.signal.aborted) setPollError(`压缩状态读取失败：${errorText(reason)}`);
       }
-    };
-    timer = window.setTimeout(poll, 400);
-    return () => {
-      cancelled = true;
-      controller.abort();
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
+    }, 800, { immediate: true, initialDelayMs: 400 });
   }, [acceptJob, jobId, jobStatus, pollAttempt]);
 
   // Keep the trigger available while a job runs so the status popover can be
@@ -232,6 +233,7 @@ export function CompactionControl({ sessionId, onCompleted }: { sessionId: strin
 
 export interface TurnActions {
   implementPlan?: (run: RunView) => void;
+  revisePlan?: (run: RunView, feedback: string) => void;
   rewind?: (run: RunView) => void;
   retry?: (run: RunView) => void;
   respond: (runId: string, body: { decision?: string; answer?: string }) => void;
@@ -264,18 +266,18 @@ function toolDetail(call: ToolCall | undefined) {
 }
 
 // Rows follow the reference step list: a short verb, then a monospaced detail.
-function WorkRow({ item, call }: { item: WorkItem; call?: ToolCall }) {
+function WorkRow({ item, call, onInspect }: { item: WorkItem; call?: ToolCall; onInspect?: () => void }) {
   if (item.kind === 'model') {
     return <li className="work-row"><b>{actionLabels[item.action] || item.action || '思考'}</b><span>{item.inputTokens + item.outputTokens} tokens · {item.latencyMs} ms</span></li>;
   }
   if (item.kind === 'tool') {
+    if (call) return <li className="work-row tool-work-row"><ToolCallCard call={call} onInspect={onInspect} /></li>;
     const name = item.name || '未知工具';
     const detail = toolDetail(call);
     const done = ['COMPLETED', 'SUCCEEDED', 'OK'].includes(item.status);
     return <li className="work-row" title={name}>
       <b>{toolVerbs.find(([pattern]) => pattern.test(name))?.[1] || '调用'}</b>
       <span>{detail ? name + ' ' + detail : name}</span>
-      {call && toolImageArtifacts(call.result?.data).length > 0 && <em className="image-cue">截图</em>}
       {!done && <em className={'tone-' + statusTone(item.status)}>{statusName(item.status)}</em>}
     </li>;
   }
@@ -351,7 +353,7 @@ export function ProcessCall({ runId, call }: { runId: string; call: ToolCall }) 
   </details>;
 }
 
-function WorkBlock({ turn, events, processReplies, acting, actions, approvalMode }: { turn: TranscriptTurn; events: Record<string, HarnessEvent[]>; processReplies: ReplySegment[]; acting: Record<string, boolean>; actions: TurnActions; approvalMode?: string }) {
+const WorkBlock = memo(function WorkBlock({ turn, events, processReplies, acting, actions, approvalMode }: { turn: TranscriptTurn; events: Record<string, HarnessEvent[]>; processReplies: ReplySegment[]; acting: Record<string, boolean>; actions: TurnActions; approvalMode?: string }) {
   const inProgress = turn.runs.some((run) => !['COMPLETED', 'FAILED', 'CANCELLED'].includes(run.status));
   const [expansion, setExpansion] = useState({ inProgress, open: inProgress });
   // Only a lifecycle transition resets the toggle. Live/version refreshes keep
@@ -427,7 +429,7 @@ function WorkBlock({ turn, events, processReplies, acting, actions, approvalMode
           const hasAudit = calls.length > 0 || log.length > 0 || Boolean(trace?.error);
           return <section className="process-run" key={run.id}>
             <h3>{run.parent_id ? '子任务 ' + (index + 1) : '本轮'} · {statusName(run.status)}</h3>
-            {work.items.length > 0 && <ol className="work-list">{work.items.map((item) => <WorkRow key={item.kind + '-' + item.seq + '-' + (item.kind === 'tool' ? item.key : '')} item={item} call={item.kind === 'tool' ? matchCall(item.callId, item.name, item.status) : undefined} />)}</ol>}
+            {work.items.length > 0 && <ol className="work-list">{work.items.map((item) => <WorkRow key={item.kind + '-' + item.seq + '-' + (item.kind === 'tool' ? item.key : '')} item={item} call={item.kind === 'tool' ? matchCall(item.callId, item.name, item.status) : undefined} onInspect={() => actions.inspect(run.id)} />)}</ol>}
             {trace?.error && <p className="history-error" role="alert">工具明细加载失败：{trace.error}<Button type="button" variant="ghost" onClick={() => setRetry((value) => value + 1)}>重试工具明细</Button></p>}
             {!trace && !work.items.length && <p className="process-note" role="status">正在加载工具参数与结果…</p>}
             {hasAudit && <details className="process-audit">
@@ -449,7 +451,7 @@ function WorkBlock({ turn, events, processReplies, acting, actions, approvalMode
       </div>}
     </div>
   );
-}
+});
 
 function ReconciliationCard({ run, acting, actions }: { run: RunView; acting: boolean; actions: TurnActions }) {
   const [retry, setRetry] = useState(0);
@@ -562,6 +564,7 @@ function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunV
     return (
       <div className="question">
         {!questionVisible && run.question && <div className="current-question"><Markdown text={run.question} /></div>}
+        {run.question && <QuestionOptions question={run.question} disabled={acting} onAnswer={answer => actions.respond(run.id, { answer })} />}
         <p className="question-hint">
           <Icon name="question" size={14} /><span>等待你的回答</span>
           <Button type="button" variant="ghost" disabled={acting} onClick={() => actions.focusAnswer(run.id)}>回答这个问题</Button>
@@ -610,26 +613,36 @@ function TurnMetrics({ budget }: { budget?: Budget }) {
   );
 }
 
-export function Turn({ turn, goalRuns = [], events, live, acting, actions, approvalMode }: {
-  turn: TranscriptTurn;
-  goalRuns?: readonly GoalRunLink[];
-  events: Record<string, HarnessEvent[]>;
-  live: Record<string, LiveReply>;
-  acting: Record<string, boolean>;
-  actions: TurnActions;
-  approvalMode?: string;
-}) {
+export const Turn = memo(function Turn({ turn, goalRuns = EMPTY_GOAL_RUNS, events, live, acting, actions, approvalMode, canRewind = Boolean(actions.rewind), canRetry = Boolean(actions.retry), canImplementPlan = Boolean(actions.implementPlan) }: TurnProps) {
   const root = turn.root;
   const goalLink = root ? goalRuns.find((run) => run.run_id === root.id) : undefined;
   const goalDriven = goalLink && ['start', 'continue', 'wrap_up'].includes(goalLink.trigger);
-  const conversation = goalDriven && root ? turn.conversation.filter((message) => !(message.kind === 'input' && (message.run_id === root.id || (!message.run_id && message.turn_id === root.turn_id)))) : turn.conversation;
+  const conversation = useMemo(() => goalDriven && root
+    ? turn.conversation.filter((message) => !(message.kind === 'input' && (message.run_id === root.id || (!message.run_id && message.turn_id === root.turn_id))))
+    : turn.conversation, [goalDriven, root, turn.conversation]);
   const terminalRoot = root && !isActive(root) && !goalDriven ? root : undefined;
   const primaryInput = terminalRoot ? conversation.find((message) => message.role === 'user' && message.kind === 'input') : undefined;
-  const canRewind = Boolean(terminalRoot && actions.rewind);
-  const canRetry = Boolean(terminalRoot && actions.retry);
+  const rewind = useCallback(() => {
+    if (terminalRoot) actions.rewind?.(terminalRoot);
+  }, [actions, terminalRoot]);
   const liveReply = root ? live[root.id] : undefined;
-  const replies = replyLaneSegments(turn, liveReply);
-  const processReplies = processReplySegments(turn, liveReply);
+  const replies = useMemo(() => replyLaneSegments(turn, liveReply), [turn, liveReply]);
+  const processReplies = useMemo(() => processReplySegments(turn, liveReply), [turn, liveReply]);
+  const finalBeforeActions = useMemo(() => {
+    if (!root) return undefined;
+    if (root.plan_mode) return root.status === 'COMPLETED'
+      ? <PlanReviewCard run={root} canReview={Boolean(canImplementPlan)} canRevise={Boolean(canImplementPlan && actions.revisePlan)}
+        onApprove={() => actions.implementPlan?.(root)} onRevise={feedback => actions.revisePlan?.(root, feedback)} />
+      : <div className="wait-actions"><span className="process-note">只读计划</span></div>;
+    if (root.status === 'COMPLETED') return <ChangesCard runId={root.id} onOpen={() => actions.inspect(root.id, 'changes')} />;
+    return undefined;
+  }, [actions, canImplementPlan, root]);
+  const finalActions = useMemo(() => <>
+    {canRetry && terminalRoot && <button type="button" className="icon-button" aria-label="重试本轮" title="重试本轮" onClick={() => actions.retry?.(terminalRoot)}><Icon name="retry" size={15} /></button>}
+    {root && !isActive(root) && <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id, 'trace')}><Icon name="panel" size={16} /></button>}
+    {root && !isActive(root) && <TurnMetrics budget={root.budget} />}
+    {root?.status === 'COMPLETED' && <MessageFeedback key={root.id} runId={root.id} messageId={root.turn_id} />}
+  </>, [actions, canRetry, root, terminalRoot]);
   const streaming = replies.some((segment) => segment.streaming);
   return (
     <article className="turn run-turn" data-run-id={root?.id} data-turn-id={turn.id} data-status={root?.status} aria-label="对话轮次">
@@ -637,7 +650,7 @@ export function Turn({ turn, goalRuns = [], events, live, acting, actions, appro
       <MessageList
         messages={conversation}
         rewindMessageId={canRewind ? primaryInput?.id : undefined}
-        onRewind={canRewind && terminalRoot ? () => actions.rewind?.(terminalRoot) : undefined}
+        onRewind={canRewind ? rewind : undefined}
       />
       <div className="assistant">
         <WorkBlock turn={turn} events={events} processReplies={processReplies} acting={acting} actions={actions} approvalMode={approvalMode} />
@@ -645,17 +658,8 @@ export function Turn({ turn, goalRuns = [], events, live, acting, actions, appro
           {streaming && <span className="sr-only">正在回复</span>}
           {replies.map((segment) => <div key={segment.key} className={['reply-segment', segment.final ? 'turn-final' : '', segment.streaming ? 'streaming' : ''].filter(Boolean).join(' ')} data-segment-id={segment.key} data-message-id={segment.messageId} aria-label={segment.final ? 'Harness 最终答复' : undefined}>
             <Markdown text={segment.text} copyReply={segment.final}
-              beforeActions={segment.final ? <>
-                {root?.plan_mode && <div className="wait-actions"><span className="process-note">只读计划</span>
-                  {root.status === 'COMPLETED' && <Button type="button" disabled={!actions.implementPlan} onClick={() => actions.implementPlan?.(root)}>开始实施</Button>}
-                </div>}
-                {root?.status === 'COMPLETED' && !root.plan_mode && <ChangesCard runId={root.id} onOpen={() => actions.inspect(root.id, 'changes')} />}
-              </> : undefined}
-              actions={segment.final ? <>
-                {canRetry && terminalRoot && <button type="button" className="icon-button" aria-label="重试本轮" title="重试本轮" onClick={() => actions.retry?.(terminalRoot)}><Icon name="retry" size={15} /></button>}
-                {root && !isActive(root) && <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id, 'trace')}><Icon name="panel" size={16} /></button>}
-                {root && !isActive(root) && <TurnMetrics budget={root.budget} />}
-              </> : undefined} />
+              beforeActions={segment.final ? finalBeforeActions : undefined}
+              actions={segment.final ? finalActions : undefined} />
           </div>)}
         </div>
         {!turn.finalAnswer && root?.plan_mode && <div className="wait-actions"><span className="process-note">只读计划</span></div>}
@@ -671,12 +675,12 @@ export function Turn({ turn, goalRuns = [], events, live, acting, actions, appro
       </div>
     </article>
   );
-}
+}, sameTurnProps);
 
 export function PendingTurn({ text }: { text: string }) {
   return (
     <article className="turn" data-status="SENDING">
-      <div className="user-row"><div className="user-bubble">{text}</div></div>
+      <div className="user-row"><UserText text={text} /></div>
       <div className="assistant">
         <div className="work" role="status"><div className="work-toggle static"><span className="shimmer">正在发送…</span></div></div>
       </div>
@@ -684,7 +688,7 @@ export function PendingTurn({ text }: { text: string }) {
   );
 }
 
-export function Composer({ session, context, onContext, followUp, mcpPicker, hasMCPInput, workModeControl, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+export function Composer({ session, context, onContext, followUp, mcpPicker, hasMCPInput, workModeControl, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approval, onApprovalDecision, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
   mcpPicker?: ReactNode;
   hasMCPInput?: boolean;
   workModeControl?: ReactNode;
@@ -704,6 +708,10 @@ export function Composer({ session, context, onContext, followUp, mcpPicker, has
   skillsEnabled?: boolean;
   hint?: string;
   autoFocus?: boolean;
+  // The root owns selection of the single pending request and the existing
+  // respond API. While present, this request replaces (not supplements) input.
+  approval?: ApprovalRequest;
+  onApprovalDecision?: ApprovalDecisionHandler;
   approvalMode: string;
   onApprovalModeChange: (value: string) => void;
   preferencesBusy?: boolean;
@@ -777,6 +785,7 @@ export function Composer({ session, context, onContext, followUp, mcpPicker, has
     ? '发消息将排入下一轮…'
     : placeholder;
   const showFollowUpActions = Boolean(followUpState?.target && hasDraft);
+  if (approval && onApprovalDecision) return <ApprovalTakeover key={approvalRequestKey(approval.run.id, approval.pending)} request={approval} onDecision={onApprovalDecision} />;
   return (
     <div className="composer-shell">
       {followUpState && <FollowUpTray state={followUpState} />}

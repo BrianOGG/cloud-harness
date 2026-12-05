@@ -18,6 +18,9 @@ const (
 // Read errors and error frames within a response stream use ordinary errors.
 type HTTPStatusError struct {
 	StatusCode int
+	// RetryAfter is the server-requested delay parsed from Retry-After. Zero
+	// means the header was absent, invalid, or already elapsed.
+	RetryAfter time.Duration
 	cause      *domain.Error
 }
 
@@ -55,9 +58,14 @@ type ProfileProvider struct {
 func (p *ProfileProvider) Complete(ctx context.Context, req Request) (domain.ModelResponse, error) {
 	req.Model = p.Model
 	req.singleAttempt = true
+	var lastErr error
 	for retry := 0; ; retry++ {
 		if retry > 0 {
-			if err := waitForRetry(ctx, profileRetryDelay(retry-1)); err != nil {
+			delay := profileRetryDelay(retry - 1)
+			if retryAfter := retryAfterDelay(lastErr); retryAfter > delay {
+				delay = retryAfter
+			}
+			if err := waitForRetry(ctx, delay); err != nil {
 				return domain.ModelResponse{}, err
 			}
 		}
@@ -65,6 +73,7 @@ func (p *ProfileProvider) Complete(ctx context.Context, req Request) (domain.Mod
 			return domain.ModelResponse{}, err
 		}
 		resp, err := p.Provider.Complete(ctx, req)
+		lastErr = err
 		reason := retryReason(err)
 		if reason == "" || len(resp.Items) > 0 || ctx.Err() != nil {
 			return resp, completionError(err)
@@ -75,8 +84,11 @@ func (p *ProfileProvider) Complete(ctx context.Context, req Request) (domain.Mod
 		if p.FallbackModel == "" || p.FallbackModel == p.Model {
 			return resp, completionError(err)
 		}
-		// Remember the switch even if the budget requires a wait before the
-		// backup can be called. A resumed run can then start on the backup.
+		// The primary model has exhausted its outer retry budget. The backup is
+		// intentionally a single attempt: req.singleAttempt remains set, so an
+		// inner provider loop cannot multiply retries or bypass BeforeAttempt.
+		// Remember the switch even if the budget denies the backup call. A
+		// resumed run can then start on the backup.
 		if p.OnFallback != nil {
 			ev := FallbackEvent{Role: p.Role, FromModel: p.Model, ToModel: p.FallbackModel, Reason: reason}
 			if err := p.OnFallback(ctx, ev); err != nil {
@@ -109,7 +121,7 @@ func retryReason(err error) string {
 		switch {
 		case status.StatusCode == http.StatusTooManyRequests:
 			return "rate_limited"
-		case status.StatusCode >= 500 && status.StatusCode < 600:
+		case isRetryableHTTPStatus(status.StatusCode):
 			return "upstream_5xx"
 		}
 	}
@@ -133,12 +145,5 @@ func profileRetryDelay(retry int) time.Duration {
 }
 
 func waitForRetry(ctx context.Context, delay time.Duration) error {
-	t := time.NewTimer(delay)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
+	return sleepContext(ctx, delay)
 }

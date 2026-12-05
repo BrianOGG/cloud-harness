@@ -307,10 +307,6 @@ func (st *loopState) setVersion(id string, v int) {
 	st.versions[id] = v
 }
 
-func (m *Manager) loop(ctx context.Context, run storage.Run, leaseVersion int64, messages []provider.Message) (storage.Run, error) {
-	return m.loopFrom(ctx, run, leaseVersion, messages, nil, "", &loopState{})
-}
-
 func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion int64, messages []provider.Message, continuation []domain.ResponseItem, contProvider string, st *loopState) (storage.Run, error) {
 	if st == nil {
 		st = &loopState{}
@@ -748,7 +744,7 @@ func (m *Manager) gate(ctx context.Context, run storage.Run, st *loopState) func
 		if st != nil {
 			switch dec.Gate {
 			case domain.GateDeny:
-				if dec.Reason != "" && (dec.Source == AuthSourcePolicy || dec.Source == AuthSourceCommandGuard) {
+				if dec.Reason != "" && (dec.Source == AuthSourcePolicy || dec.Source == AuthSourceCommandGuard || dec.Source == AuthSourceSensitiveGate) {
 					return st.denyPolicy(inv, dec.Reason)
 				}
 			case domain.GateNeedsApproval:
@@ -842,7 +838,7 @@ func (m *Manager) executeStarted(ctx context.Context, run storage.Run, st *loopS
 		ApprovalMode:       st.approvalMode,
 		SensitiveSeen:      st.sensitive,
 		DataClassification: st.dataClassification(),
-		Egress:             isEgressTool(m.Broker, inv.Name),
+		Egress:             isEgressTool(m.Broker, inv.Name, inv.Arguments),
 		Now:                m.now(),
 	})
 	if err != nil {
@@ -1333,8 +1329,11 @@ func jsonField(raw json.RawMessage, key string) json.RawMessage {
 	return m[key]
 }
 
-func isEgressTool(b *tools.Broker, name string) bool {
-	if name == "run_command" || name == "http_fetch" || name == tools.ToolAskOracle || tools.IsBrowserTool(name) {
+func isEgressTool(b *tools.Broker, name string, args json.RawMessage) bool {
+	if name == "run_command" {
+		return tools.CommandMayEgress(jsonString(args, "command"))
+	}
+	if name == "http_fetch" || name == tools.ToolAskOracle || tools.IsBrowserTool(name) {
 		return true
 	}
 	if strings.HasPrefix(name, "mcp.") && b != nil {

@@ -73,7 +73,8 @@ func HighestClassification(classes ...Classification) Classification {
 var sensitiveTextPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b`),
 	regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`),
-	regexp.MustCompile(`(?i)\b(?:confidential|restricted|sensitive|personally identifiable|pii)\b`),
+	regexp.MustCompile(`(?i)\b(?:confidential|restricted|sensitive)\s+(?:data|information|document|content|file|record|material)\b`),
+	regexp.MustCompile(`(?i)\b(?:personally identifiable information|personal data|pii data)\b`),
 	regexp.MustCompile(`敏感|机密|个人隐私`),
 }
 
@@ -159,13 +160,20 @@ func detectStructured(value any) Classification {
 	case map[string]any:
 		highest = classificationFromMap(item)
 		for key, child := range item {
-			if IsSensitiveKey(key) && !emptyStructuredValue(child) {
+			if IsSensitiveKey(key) && structuredCredentialValue(child) {
 				highest = HighestClassification(highest, ClassSecret)
 			}
 			highest = HighestClassification(highest, detectStructured(child))
 		}
 	}
 	return highest
+}
+
+func structuredCredentialValue(value any) bool {
+	if text, ok := value.(string); ok {
+		return plausibleCredentialLiteral(text, true) && !looksLikeSourceReference(text)
+	}
+	return !emptyStructuredValue(value)
 }
 
 func emptyStructuredValue(value any) bool {

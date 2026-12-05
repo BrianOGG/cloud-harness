@@ -105,7 +105,8 @@ export function WorkspaceFilesPanel({
   const [fileLoading, setFileLoading] = useState(false);
   const [fileError, setFileError] = useState('');
   const [fileNonce, setFileNonce] = useState(0);
-  const [previewMode, setPreviewMode] = useState<'preview' | 'source'>('preview');
+  const [previewMode, setPreviewMode] = useState<'preview' | 'source'>('preview')
+  const [previewZoom, setPreviewZoom] = useState(1);
   const [blobUrl, setBlobUrl] = useState('');
   const [iframeReload, setIframeReload] = useState(0);
 
@@ -141,6 +142,7 @@ export function WorkspaceFilesPanel({
     setSelectedPath(requestedPath);
     setCurrentDir(parentDirOf(requestedPath));
     setPreviewMode('preview');
+    setPreviewZoom(1);
     setFileNonce(n => n + 1);
   }, [requestedPath, requestNonce]);
 
@@ -386,6 +388,11 @@ export function WorkspaceFilesPanel({
             options={PREVIEW_VIEW_OPTIONS}
             onChange={setPreviewMode}
           />}
+          {fileData && (fileData.kind === 'image' || (!fileData.binary && fileData.kind !== 'pdf')) && <>
+            <button type="button" className="icon-button" aria-label="缩小文件预览" title="缩小文件预览" disabled={previewZoom <= 0.5} onClick={() => setPreviewZoom(value => Math.max(0.5, value - 0.25))}>−</button>
+            <button type="button" className="button small" aria-label="重置文件缩放" title="重置为 100%" onClick={() => setPreviewZoom(1)}>{Math.round(previewZoom * 100)}%</button>
+            <button type="button" className="icon-button" aria-label="放大文件预览" title="放大文件预览" disabled={previewZoom >= 3} onClick={() => setPreviewZoom(value => Math.min(3, value + 0.25))}>+</button>
+          </>}
           <button
             type="button"
             className="icon-button"
@@ -447,7 +454,7 @@ export function WorkspaceFilesPanel({
             )
           ) : fileData.kind === 'image' ? (
             <div className="ws-image-stage">
-              {mediaSrc ? <img src={mediaSrc} alt={fileData.name} /> : <Skeleton className="h-48 w-64 rounded-xl" />}
+              {mediaSrc ? <img src={mediaSrc} alt={fileData.name} style={{ transform: 'scale(' + previewZoom + ')', transformOrigin: 'center center' }} /> : <Skeleton className="h-48 w-64 rounded-xl" />}
             </div>
           ) : fileData.kind === 'pdf' ? (
             mediaSrc ? <iframe src={mediaSrc} title={fileData.name} className="browser-native-iframe" />
@@ -456,7 +463,7 @@ export function WorkspaceFilesPanel({
                 <p>正在加载 PDF 预览…</p>
               </div>
           ) : fileData.kind === 'markdown' && effectiveView === 'preview' ? (
-            <div className="ws-markdown-stage">
+            <div className="ws-markdown-stage" style={{ zoom: previewZoom }}>
               <Markdown text={fileData.content || ''} />
             </div>
           ) : fileData.binary || fileData.kind === 'binary' ? (
@@ -476,7 +483,7 @@ export function WorkspaceFilesPanel({
                   <Copy size={12} strokeWidth={1.75} aria-hidden="true" /> 复制源码
                 </button>
               </div>
-              <pre className="ws-code-pre"><code>{fileData.content || ''}</code></pre>
+              <pre className="ws-code-pre" style={{ zoom: previewZoom }}><code>{(fileData.content || '').split(String.fromCharCode(10)).map((line, index) => <span className="ws-code-line" key={index}><span className="ws-code-line-number" aria-hidden="true">{index + 1}</span><span>{line || ' '}</span></span>)}</code></pre>
             </div>
           )}
         </> : null}
@@ -647,6 +654,7 @@ export function WorkspaceFilesPanel({
                   setSearchText('');
                 } else {
                   setPreviewMode('preview');
+                  setPreviewZoom(1);
                   setSelectedPath(entry.path);
                 }
               }}

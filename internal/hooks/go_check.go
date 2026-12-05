@@ -23,6 +23,8 @@ func (e *Engine) GoCheckEnabled() bool {
 	return e != nil && e.Config != nil && (e.Config.GoCheck == nil || *e.Config.GoCheck)
 }
 
+// SnapshotGo owns the timeout for the pre-tool inspection phase. Its child
+// context does not constrain the tool call or the later post-tool check.
 func (e *Engine) SnapshotGo(ctx context.Context) (GoSnapshot, error) {
 	if !e.GoCheckEnabled() {
 		return nil, nil
@@ -79,6 +81,8 @@ func (e *Engine) SnapshotGo(ctx context.Context) (GoSnapshot, error) {
 // CheckGo runs only for packages containing changed Go files. Diagnostics are
 // returned for appending to the original tool result, so the next model call
 // can fix the change. It never formats files or changes go.mod/go.sum.
+// The post-tool inspection and vet share a fresh DefaultTimeout, independent of
+// the preceding SnapshotGo phase.
 func (e *Engine) CheckGo(ctx context.Context, input Input, before GoSnapshot, scanErr error, record Recorder) (Outcome, error) {
 	if !e.GoCheckEnabled() {
 		return Outcome{}, nil

@@ -5,12 +5,15 @@ import './index.css';
 import './App.css';
 import './BrowserPreview.css';
 import { ToastProvider } from './components/ui/toast';
+import { ContextMenuRegistryProvider } from './ContextMenuRegistry';
 import App from './App.tsx';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ToastProvider>
-      <App />
+      <ContextMenuRegistryProvider>
+        <App />
+      </ContextMenuRegistryProvider>
     </ToastProvider>
   </StrictMode>,
 );

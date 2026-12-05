@@ -7,12 +7,15 @@ RUN go mod download
 COPY . .
 ARG VERSION=0.0.0-dev
 ARG COMMIT=unknown
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}+${COMMIT}" -o /out/cloud-harness ./cmd/cloud-harness
+RUN version="${VERSION#v}" \
+    && commit="$(printf '%s' "$COMMIT" | cut -c1-12)" \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${version}+${commit}" -o /out/cloud-harness ./cmd/cloud-harness
 
-FROM alpine:3.21
+FROM alpine:3.22
 RUN apk add --no-cache \
     ca-certificates git bash coreutils findutils grep sed gawk curl jq make gcc musl-dev \
     python3 py3-pip nodejs npm openssh-client tar gzip unzip xz ripgrep fd sqlite \
+    chromium \
     postgresql-client tzdata \
   && adduser -D -u 10001 harness \
   && mkdir -p /data /workspace \

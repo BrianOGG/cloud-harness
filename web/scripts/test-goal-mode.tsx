@@ -172,10 +172,10 @@ try {
   });
 
   await test('polling stops for terminal goals and is cleaned up when the session changes', async () => {
-    const intervals = new Set<number>();
-    const originalSet = window.setInterval, originalClear = window.clearInterval;
-    window.setInterval = ((fn: TimerHandler, ms?: number) => { const id = originalSet(fn, ms); intervals.add(id as number); return id; }) as typeof window.setInterval;
-    window.clearInterval = ((id: number) => { intervals.delete(id); return originalClear(id); }) as typeof window.clearInterval;
+    const intervals = new Set<ReturnType<typeof setInterval>>();
+    const originalSet = globalThis.setInterval, originalClear = globalThis.clearInterval;
+    globalThis.setInterval = ((fn: TimerHandler, ms?: number) => { const id = originalSet(fn, ms); intervals.add(id); return id; }) as typeof globalThis.setInterval;
+    globalThis.clearInterval = ((id: ReturnType<typeof setInterval>) => { intervals.delete(id); return originalClear(id); }) as typeof globalThis.clearInterval;
     try {
       goal = { ...baseGoal, status: 'complete' };
       function Probe({ session }: { session: string }) {
@@ -196,8 +196,8 @@ try {
       await flush(30);
       assert.equal(intervals.has(oldTimer), false, 'session change clears old timer');
     } finally {
-      window.setInterval = originalSet;
-      window.clearInterval = originalClear;
+      globalThis.setInterval = originalSet;
+      globalThis.clearInterval = originalClear;
     }
   });
 } finally {

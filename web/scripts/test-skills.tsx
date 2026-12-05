@@ -181,7 +181,7 @@ test('an explicit skill without arguments sends on click and keeps the command i
   await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
   assert.equal(posts[0].body.skill, 'review_api');
   assert.equal(posts[0].body.message, '');
-  assert.equal(input().value, '/skill review_api');
+  assert.equal(input().value, '/skill review_api ');
   assert.match(document.querySelector('[role="alert"]')!.textContent || '', /无法加载所选技能/);
 });
 

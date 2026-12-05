@@ -1,4 +1,4 @@
-import { isValidElement, useEffect, useRef, useState } from 'react';
+import { isValidElement, memo, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Download, FileText, Globe, Monitor } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -7,6 +7,8 @@ import { extractLocalPortTarget } from './browserInput';
 import { useToast } from './components/ui/toastContext';
 import { Icon } from './Icon';
 import { resolveWorkspaceFileHref, useWorkspaceLinks } from './workspaceLinkContext';
+import { updateIncrementalMarkdown } from './markdownIncremental';
+import type { IncrementalMarkdownState, RenderedMarkdownBlock } from './markdownIncremental';
 
 function plainText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -124,7 +126,7 @@ function ReplyLink({ href, children }: { href?: string; children?: ReactNode }) 
   if (links) {
     const filePath = resolveWorkspaceFileHref(href, links.workspace);
     if (filePath) {
-      return <span className="reply-file-chip" data-copy-path={href}>
+      return <span className="reply-file-chip" data-copy-path={href} data-context-menu-target="file" data-context-file-id={filePath} data-context-menu-label={`文件 ${filePath}`}>
         <button
           type="button"
           className="reply-file-open"
@@ -167,9 +169,34 @@ function ReplyCodeBlock({ children }: { children?: ReactNode }) {
   return <CodeBlock copy={false}>{children}</CodeBlock>;
 }
 
-// Model output is rendered as Markdown. Raw HTML in it stays text.
-export function Markdown({ text, copyReply = false, beforeActions, actions }: { text: string; copyReply?: boolean; beforeActions?: ReactNode; actions?: ReactNode }) {
+function TableWrapper({ children }: { children?: ReactNode }) {
+  return <div className="table-scroll"><table>{children}</table></div>;
+}
+
+// react-markdown rebuilds its processor from these props on every render. Keep
+// both variants stable so memoized historical messages are not reparsed while a
+// different response is streaming.
+const REMARK_PLUGINS = [remarkGfm];
+const MARKDOWN_COMPONENTS = { pre: CodeBlock, a: ReplyLink, table: TableWrapper };
+const REPLY_MARKDOWN_COMPONENTS = { ...MARKDOWN_COMPONENTS, pre: ReplyCodeBlock };
+
+const CachedMarkdownBlock = memo(function CachedMarkdownBlock({ content, separated }: { content: ReactNode; separated: boolean }) {
+  return <>{separated ? '\n' : null}{content}</>;
+});
+
+// Model output is rendered as Markdown. Raw HTML in it stays text. There is no
+// syntax highlighter in this pipeline, so code blocks have no tokenizer state
+// that needs a separate resume path.
+export const Markdown = memo(function Markdown({ text, copyReply = false, beforeActions, actions }: { text: string; copyReply?: boolean; beforeActions?: ReactNode; actions?: ReactNode }) {
   const body = useRef<HTMLDivElement>(null);
+  const [cache, setCache] = useState<IncrementalMarkdownState<ReactNode> | undefined>(undefined);
+  const variant = copyReply ? 'reply' : 'default';
+  const rendered = updateIncrementalMarkdown(cache, text, variant, source => ReactMarkdown({
+    remarkPlugins: REMARK_PLUGINS,
+    components: copyReply ? REPLY_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS,
+    children: source,
+  }));
+  if (rendered !== cache) setCache(rendered);
   // Read exactly the blocks rendered by the Markdown parser, including indented code.
   const choices = () => {
     const markdown = body.current!;
@@ -184,16 +211,7 @@ export function Markdown({ text, copyReply = false, beforeActions, actions }: { 
   };
   return (
     <><div className="markdown" ref={body}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          pre: copyReply ? ReplyCodeBlock : CodeBlock,
-          a: ReplyLink,
-          table: ({ children }) => <div className="table-scroll"><table>{children}</table></div>,
-        }}
-      >
-        {text}
-      </ReactMarkdown>
+      {rendered.blocks.map((block: RenderedMarkdownBlock<ReactNode>, index) => <CachedMarkdownBlock key={block.key} content={block.content} separated={index > 0} />)}
     </div>{beforeActions}{copyReply && <div className="actions"><CopyAction label="复制回复" choices={choices} />{actions}</div>}</>
   );
-}
+});

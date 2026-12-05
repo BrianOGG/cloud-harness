@@ -278,7 +278,18 @@ func TestServeStartupAutoRecoversExpiredRunningRuns(t *testing.T) {
 	}
 
 	m := &agent.Manager{Store: db, Provider: &mockprovider.Mock{}, OwnerID: "api"}
-	h := (&Server{Manager: m}).Handler()
+	server := &Server{Manager: m}
+	h := server.Handler()
+
+	// Handler construction and requests must not perform a hidden recovery scan.
+	before := httptest.NewRecorder()
+	h.ServeHTTP(before, httptest.NewRequest(http.MethodGet, "/v1/runs/run_crashed", nil))
+	if before.Code != http.StatusOK || !strings.Contains(before.Body.String(), "\"RUNNING\"") || strings.Contains(before.Body.String(), "RECONCILIATION") {
+		t.Fatalf("handler unexpectedly recovered expired run: %s", before.Body.String())
+	}
+	if err := server.RecoverExpired(ctx); err != nil {
+		t.Fatal(err)
+	}
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/runs/run_crashed", nil)

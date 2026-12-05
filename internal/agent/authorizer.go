@@ -128,7 +128,7 @@ func (a *Authorizer) Authorize(ctx context.Context, run storage.Run, st *loopSta
 		if m.Broker == nil {
 			return AuthDecision{Gate: domain.GateDeny, Source: AuthSourceBrokerGrant, Reason: "no tool broker is configured"}, nil
 		}
-		if st != nil && isEgressTool(m.Broker, inv.Name) && (st.sensitive || st.dataClassification() == security.ClassSecret) {
+		if st != nil && isEgressTool(m.Broker, inv.Name, inv.Arguments) && (st.sensitive || st.dataClassification() == security.ClassSensitive || st.dataClassification() == security.ClassSecret) {
 			guard, guardErr := m.Broker.Authorize(ctx, tools.Request{
 				RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
 				SensitiveSeen: st.sensitive, DataClassification: st.dataClassification(), Egress: true, Now: m.now(),
@@ -157,7 +157,7 @@ func (a *Authorizer) Authorize(ctx context.Context, run storage.Run, st *loopSta
 		}
 	}
 
-	if st != nil && st.dataClassification() == security.ClassSecret && isEgressTool(m.Broker, inv.Name) {
+	if st != nil && st.dataClassification() == security.ClassSecret && isEgressTool(m.Broker, inv.Name, inv.Arguments) {
 		return AuthDecision{
 			Gate:   domain.GateDeny,
 			Source: AuthSourceSensitiveGate,
@@ -182,7 +182,7 @@ func (a *Authorizer) Authorize(ctx context.Context, run storage.Run, st *loopSta
 		ApprovalPossible:   policyApprovalPossible(inv.Name),
 		SensitiveSeen:      st != nil && st.sensitive,
 		DataClassification: st.dataClassification(),
-		Egress:             isEgressTool(m.Broker, inv.Name),
+		Egress:             isEgressTool(m.Broker, inv.Name, inv.Arguments),
 		Now:                m.now(),
 	})
 	if err != nil || (res.Error != nil && !res.NeedsApproval && !res.OK) {
@@ -207,8 +207,11 @@ func (a *Authorizer) Authorize(ctx context.Context, run storage.Run, st *loopSta
 			reason = err.Error()
 		}
 		source := AuthSourceBrokerGrant
-		if st != nil && st.sensitive && isEgressTool(m.Broker, inv.Name) {
-			source = AuthSourceSensitiveGate
+		if st != nil && isEgressTool(m.Broker, inv.Name, inv.Arguments) {
+			class := st.dataClassification()
+			if st.sensitive || class == security.ClassSensitive || class == security.ClassSecret {
+				source = AuthSourceSensitiveGate
+			}
 		}
 		return AuthDecision{
 			Gate:   domain.GateDeny,

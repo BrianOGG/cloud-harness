@@ -787,7 +787,7 @@ func (m *Manager) grantApprovedInvocation(ctx context.Context, run storage.Run, 
 		if err := m.Store.SaveGrant(ctx, g, now); err != nil {
 			return nil, err
 		}
-		if isEgressTool(m.Broker, inv.Name) {
+		if isEgressTool(m.Broker, inv.Name, inv.Arguments) {
 			g.ID = domain.NewID("grd_")
 			g.Op = "egress"
 			if err := m.Store.SaveGrant(ctx, g, now); err != nil {

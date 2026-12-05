@@ -4,6 +4,7 @@ import { followUps, type FollowUpItem, type FollowUpMode } from './followUpApi';
 import { Icon } from './Icon';
 import { Select } from './components/ui/select';
 import { useToast } from './components/ui/toastContext';
+import { startVisiblePolling } from './polling';
 
 export interface FollowUpContext {
   session: string;
@@ -160,13 +161,12 @@ export function useFollowUps(context: FollowUpContext | undefined, draft: string
     if (!session) return;
     mounted.current = true;
     const ctl = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      await load(ctl.signal);
-      if (!ctl.signal.aborted && watching) timer = setTimeout(poll, 1500);
+    const stopPolling = startVisiblePolling(() => load(ctl.signal), 1500, { immediate: true, repeat: watching });
+    return () => {
+      mounted.current = false;
+      ctl.abort();
+      stopPolling();
     };
-    void poll();
-    return () => { mounted.current = false; ctl.abort(); clearTimeout(timer); };
   }, [session, load, watching, target?.id]);
 
   const send = async (mode: FollowUpMode) => {

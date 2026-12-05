@@ -828,14 +828,9 @@ try {
       await render(<App />);
       assert.match(container.querySelector('.mode-difference')!.getAttribute('title')!, /本轮使用「工作区自动」/);
       assert.equal(container.querySelector('.run-snapshot'), null);
-      const modeButton = container.querySelector<HTMLButtonElement>('.composer [aria-label="审批模式"]')!;
-      assert.equal(modeButton.textContent, '');
-      assert.equal(modeButton.dataset.mode, 'safe');
-      assert.equal(modeButton.title, '读取自动 · 下一轮生效');
-      assert.ok(modeButton.querySelector('svg'));
-      await click('.composer [aria-label="审批模式"]');
-      await act(async () => { container.querySelectorAll<HTMLButtonElement>('.mode-option')[0].click(); });
-      assert.equal(submits, 0, 'preference changes must not approve current command');
+      assert.ok(container.querySelector('.approval-takeover'), 'pending approval takes over the composer');
+      assert.equal(container.querySelector('.composer [aria-label="审批模式"]'), null);
+      assert.equal(submits, 0, 'rendering the takeover must not approve the current command');
       assert.match(container.querySelector('.mode-difference')!.getAttribute('title')!, /本轮使用「工作区自动」/);
       assert.equal(container.querySelector('.run-snapshot'), null);
       held = new Promise<void>((resolve) => { release = resolve; });
@@ -851,6 +846,9 @@ try {
       assert.equal(submits, 2);
       assert.equal(container.querySelectorAll('.wait-card, .history-fact, .past-runs').length, 0);
       assert.equal(container.querySelectorAll('.turn-final').length, 1);
+      await click('.composer [aria-label="审批模式"]');
+      await act(async () => { container.querySelectorAll<HTMLButtonElement>('.mode-option')[0].click(); });
+      assert.equal(submits, 2, 'next-turn preference changes do not resubmit the approved command');
       await act(async () => { window.dispatchEvent(new dom.window.Event('focus')); await new Promise((resolve) => setTimeout(resolve, 10)); });
       assert.equal(container.querySelectorAll('.turn-final').length, 1);
       await click('.work-toggle');

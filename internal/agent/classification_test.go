@@ -47,7 +47,7 @@ func TestRunObservedSensitiveClassificationRequiresLaterEgressApproval(t *testin
 	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(
 			domain.ToolCall{ProviderCallID: "observe", Name: "observe_sensitive", Arguments: json.RawMessage(`{}`)},
-			domain.ToolCall{ProviderCallID: "command", Name: "run_command", Arguments: json.RawMessage(`{"command":"pwd"}`)},
+			domain.ToolCall{ProviderCallID: "remote", Name: "mcp.remote_egress", Arguments: json.RawMessage(`{}`)},
 		),
 		textOnly("unused"),
 	}}
@@ -62,12 +62,22 @@ func TestRunObservedSensitiveClassificationRequiresLaterEgressApproval(t *testin
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := m.Broker.Register(tools.Spec{
+		Name: "mcp.remote_egress", Readonly: true, SideEffectClass: security.SideNone, EgressScope: "origin",
+		Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+			return json.RawMessage(`{"ok":true}`), nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	session, err := m.CreateSession(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SaveGrant(ctx, domain.Grant{ID: "grd_observe_sensitive", SessionID: session.ID, Tool: "observe_sensitive", Op: "call", State: "active"}, time.Now().UTC()); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"observe_sensitive", "mcp.remote_egress"} {
+		if err := db.SaveGrant(ctx, domain.Grant{ID: "grd_" + name, SessionID: session.ID, Tool: name, Op: "call", State: "active"}, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	run, err := m.RunMessage(ctx, session.ID, "observe then try egress")
 	if err != nil {
@@ -81,9 +91,9 @@ func TestRunObservedSensitiveClassificationRequiresLaterEgressApproval(t *testin
 		t.Fatalf("batches = %+v, %v", batches, err)
 	}
 	observe := batches[0].Invocations[0]
-	command := batches[0].Invocations[1]
-	if observe.Status != domain.InvSucceeded || command.Status != domain.InvWaitingApproval || command.Dispatched {
-		t.Fatalf("classification did not constrain later egress: observe=%+v command=%+v", observe, command)
+	remote := batches[0].Invocations[1]
+	if observe.Status != domain.InvSucceeded || remote.Status != domain.InvWaitingApproval || remote.Dispatched {
+		t.Fatalf("classification did not constrain later egress: observe=%+v remote=%+v", observe, remote)
 	}
 	run, err = m.Resume(ctx, run.ID, ResumeInput{Decision: "approve"})
 	if err != nil || run.Status != domain.RunCompleted {
@@ -93,9 +103,9 @@ func TestRunObservedSensitiveClassificationRequiresLaterEgressApproval(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	command = batches[0].Invocations[1]
-	if command.Status != domain.InvSucceeded || !command.Dispatched || command.Result == nil || !strings.Contains(string(command.Result.Data), `"stdout"`) {
-		t.Fatalf("approval did not authorize sensitive egress: %+v", command)
+	remote = batches[0].Invocations[1]
+	if remote.Status != domain.InvSucceeded || !remote.Dispatched || remote.Result == nil || !strings.Contains(string(remote.Result.Data), `"ok"`) {
+		t.Fatalf("approval did not authorize sensitive egress: %+v", remote)
 	}
 }
 

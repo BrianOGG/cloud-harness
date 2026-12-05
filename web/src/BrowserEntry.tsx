@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type CompositionEvent as ReactCompositionEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type CompositionEvent as ReactCompositionEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { ExternalLink, Globe, Monitor, PanelRight, Plug, RefreshCw, Unplug } from 'lucide-react';
 import { ApiError, api, fetchWithToken, type BrowserControlState, type BrowserStatus, type PreviewStatus } from './api';
 import {
@@ -18,11 +18,13 @@ import {
 } from './browserInput';
 import { EventStreamDecoder } from './sse';
 import { Icon } from './Icon';
-import { WorkspaceFilesPanel } from './WorkspaceFilesPanel';
-import { WorkspaceTerminalPanel } from './WorkspaceTerminalPanel';
+import { startVisiblePolling } from './polling';
 import { SegmentedControl } from './components/ui/segmented-control';
 import { Skeleton } from './components/ui/skeleton';
 import { useToast } from './components/ui/toastContext';
+
+const WorkspaceFilesPanel = lazy(() => import('./WorkspaceFilesPanel').then(module => ({ default: module.WorkspaceFilesPanel })));
+const WorkspaceTerminalPanel = lazy(() => import('./WorkspaceTerminalPanel').then(module => ({ default: module.WorkspaceTerminalPanel })));
 
 export type DockTab = 'files' | 'port' | 'agent' | 'terminal';
 
@@ -73,6 +75,23 @@ const DOCK_NO_PORT_OPTIONS = [
   { value: 'agent', label: '浏览器' },
   { value: 'terminal', label: '终端' },
 ] as const;
+
+const DOCK_STATE_PREFIX = 'cloud-harness.web-dock:';
+const DOCK_TABS: readonly DockTab[] = ['files', 'port', 'agent', 'terminal'];
+
+function dockTabLabel(tab: DockTab): string {
+  return DOCK_ALL_OPTIONS.find(option => option.value === tab)?.label || tab;
+}
+
+function readDockState(sessionId?: string): { tabs: DockTab[]; active: DockTab } | undefined {
+  if (!sessionId) return;
+  try {
+    const value = JSON.parse(sessionStorage.getItem(DOCK_STATE_PREFIX + sessionId) || '{}') as { tabs?: unknown; active?: unknown };
+    const tabs = Array.isArray(value.tabs) ? value.tabs.filter((tab): tab is DockTab => typeof tab === 'string' && DOCK_TABS.includes(tab as DockTab)) : [];
+    const active = typeof value.active === 'string' && DOCK_TABS.includes(value.active as DockTab) ? value.active as DockTab : tabs[0];
+    return active ? { tabs: tabs.length ? tabs : [active], active } : undefined;
+  } catch { return undefined }
+}
 
 const COMMON_DEV_PORTS = new Set([3000, 3001, 4173, 4321, 5000, 5173, 5174, 8000, 8080, 8081, 8888, 9000]);
 
@@ -284,8 +303,27 @@ export function BrowserPanel({
   const frameImage = useRef<HTMLImageElement>(null);
   const inputCapture = useRef<HTMLTextAreaElement>(null);
 
-  const [mode, setMode] = useState<DockTab>(() => (docked && intent ? intent.tab : 'agent'));
+  const storedDock = readDockState(sessionId);
+  const initialMode: DockTab = docked && intent ? intent.tab : storedDock?.active || 'agent';
+  const [mode, setMode] = useState<DockTab>(initialMode);
+  const [openTabs, setOpenTabs] = useState<DockTab[]>(storedDock?.tabs?.length ? storedDock.tabs : [initialMode]);
   const userPickedMode = useRef(Boolean(docked && intent));
+  const activateMode = useCallback((next: DockTab, picked = true) => {
+    if (picked) userPickedMode.current = true;
+    setMode(next);
+    setOpenTabs(previous => previous.includes(next) ? previous : [...previous, next]);
+  }, []);
+  useEffect(() => {
+    if (!docked || !sessionId) return;
+    try { sessionStorage.setItem(DOCK_STATE_PREFIX + sessionId, JSON.stringify({ tabs: openTabs, active: mode })); } catch { /* best effort */ }
+  }, [docked, sessionId, openTabs, mode]);
+  const closeTab = (tab: DockTab) => {
+    if (openTabs.length <= 1) return;
+    const index = openTabs.indexOf(tab);
+    const next = openTabs.filter(item => item !== tab);
+    setOpenTabs(next);
+    if (mode === tab) activateMode(next[Math.min(index, next.length - 1)]);
+  };
   const [requestedFile, setRequestedFile] = useState<{ path: string; nonce: number }>(() => (
     intent?.filePath ? { path: intent.filePath, nonce: intent.id } : { path: '', nonce: 0 }
   ));
@@ -397,18 +435,19 @@ export function BrowserPanel({
   }, [activeMode]);
 
   const refreshPreviewPorts = useCallback(async (manual = false) => {
+    if (!manual && document.visibilityState !== 'visible') return;
     if (manual) setPortScanning(true);
     try {
-      const next = await api.previewPorts(sessionId);
+      const next = await api.previewPorts(sessionId, undefined, { fresh: manual });
       setPreviewStatus(next);
       if (next.enabled) {
         if (next.active_port > 0) {
           const formatted = formatPortInput(next.active_port, next.active_path);
           setPortInput(prev => document.activeElement === portField.current && prev ? prev : formatted);
         }
-        if (!userPickedMode.current) {
-          if (next.active_port > 0) setMode('port');
-          else if (docked && !livePageRef.current) setMode('port');
+        if (!userPickedMode.current && !readBrowserHistory(sessionId)) {
+          if (next.active_port > 0) activateMode('port', false);
+          else if (docked && !livePageRef.current) activateMode('port', false);
         }
       }
     } catch {
@@ -417,14 +456,15 @@ export function BrowserPanel({
       setPreviewChecked(true);
       if (manual) setPortScanning(false);
     }
-  }, [docked, sessionId]);
+  }, [activateMode, docked, sessionId]);
 
   useEffect(() => {
-    void refreshPreviewPorts(false);
-    const timer = window.setInterval(() => {
-      if (activeMode === 'port' || docked) void refreshPreviewPorts(false);
-    }, 4000);
-    return () => window.clearInterval(timer);
+    // Always perform the initial capability check, but only keep a timer while
+    // port discovery is relevant to the visible mode.
+    return startVisiblePolling(() => void refreshPreviewPorts(false), 4000, {
+      immediate: true,
+      repeat: activeMode === 'port' || docked,
+    });
   }, [activeMode, docked, refreshPreviewPorts]);
 
   useEffect(() => {
@@ -461,11 +501,10 @@ export function BrowserPanel({
         if (!cancelled) setNotice(reason instanceof Error ? reason.message : '无法读取浏览器状态。');
       }
     }
-    void poll();
-    const timer = window.setInterval(() => void poll(), activeMode === 'agent' ? 1500 : 5000);
+    const stopPolling = startVisiblePolling(() => void poll(), activeMode === 'agent' ? 1500 : 5000, { immediate: true });
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stopPolling();
     };
   }, [sessionId, activeMode]);
 
@@ -748,15 +787,14 @@ export function BrowserPanel({
       const next = await api.previewSetTarget(target.port, target.path, sessionId);
       setPreviewStatus(next);
       setIframeReload(n => n + 1);
-      userPickedMode.current = true;
-      setMode('port');
+      activateMode('port');
       toast.show(`已映射到 127.0.0.1:${target.port}`);
     } catch (reason) {
       setPortError(reason instanceof Error ? reason.message : '无法连接到该本地端口。');
     } finally {
       setPortBusy(false);
     }
-  }, [sessionId, toast]);
+  }, [activateMode, sessionId, toast]);
 
   async function disconnectPort() {
     setPortBusy(true);
@@ -818,26 +856,26 @@ export function BrowserPanel({
     handledIntentId.current = intent.id;
     userPickedMode.current = true;
     if (intent.tab === 'files') {
-      setMode('files');
+      activateMode('files');
       if (intent.filePath) {
         setRequestedFile({ path: intent.filePath, nonce: intent.id });
       }
       return;
     }
     if (intent.tab === 'terminal') {
-      setMode('terminal');
+      activateMode('terminal');
       return;
     }
     if (intent.tab === 'port') {
       if (portPreviewEnabled) {
-        setMode('port');
+        activateMode('port');
         if (intent.portTarget) {
           void connectPort(intent.portTarget);
         }
         return;
       }
       // Fallback to Agent browser when port-forwarding gateway is unavailable.
-      setMode('agent');
+      activateMode('agent');
       if (intent.browserUrl) {
         setAddress(intent.browserUrl);
         if (sessionId) {
@@ -850,7 +888,7 @@ export function BrowserPanel({
       }
       return;
     }
-    setMode('agent');
+    activateMode('agent');
     if (intent.browserUrl) {
       setAddress(intent.browserUrl);
       if (sessionId) {
@@ -861,7 +899,7 @@ export function BrowserPanel({
         });
       }
     }
-  }, [connectPort, docked, intent, navigate, portPreviewEnabled, previewChecked, sessionId]);
+  }, [activateMode, connectPort, docked, intent, navigate, portPreviewEnabled, previewChecked, sessionId]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -939,8 +977,7 @@ export function BrowserPanel({
           value={activeMode}
           options={modeOptions}
           onChange={next => {
-            userPickedMode.current = true;
-            setMode(next);
+            activateMode(next);
           }}
         />}
         <button type="button" className="icon-button" aria-label="关闭预览" title="关闭预览" onClick={onClose}>
@@ -949,15 +986,24 @@ export function BrowserPanel({
       </div>
     </div>
 
-    {activeMode === 'files' ? <WorkspaceFilesPanel
+    {docked && openTabs.length > 1 && <div className="browser-dock-tabs" role="tablist" aria-label="右侧工作区标签">
+      {openTabs.map(tab => <div key={tab} className="browser-dock-tab" data-active={mode === tab || undefined}>
+        <button type="button" role="tab" aria-selected={mode === tab} onClick={() => activateMode(tab)}>{dockTabLabel(tab)}</button>
+        <button type="button" className="browser-dock-tab-close" aria-label={`关闭${dockTabLabel(tab)}标签`} disabled={openTabs.length <= 1} onClick={() => closeTab(tab)}>×</button>
+      </div>)}
+    </div>}
+
+    {openTabs.includes('files') && <div hidden={activeMode !== 'files'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-xl" /><p>正在加载工作区文件…</p></div>}><WorkspaceFilesPanel
       sessionId={sessionId}
       requestedPath={requestedFile.path || undefined}
       requestNonce={requestedFile.nonce}
       resizing={resizing}
-    /> : activeMode === 'terminal' ? <WorkspaceTerminalPanel
+    /></Suspense></div>}
+    {openTabs.includes('terminal') && <div hidden={activeMode !== 'terminal'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-xl" /><p>正在加载工作区终端…</p></div>}><WorkspaceTerminalPanel
       sessionId={sessionId}
       onRunningChange={setTerminalRunning}
-    /> : activeMode === 'port' ? <>
+    /></Suspense></div>}
+    {openTabs.includes('port') && <div hidden={activeMode !== 'port'}>
       <form className="browser-preview-toolbar" onSubmit={submitPort}>
         <button
           type="button"
@@ -1064,7 +1110,8 @@ export function BrowserPanel({
           </div>}
         </div>}
       </div>
-    </> : <>
+    </div>}
+    {openTabs.includes('agent') && <div hidden={activeMode !== 'agent'}>
       <form className="browser-preview-toolbar" onSubmit={submit}>
         <button type="button" className="icon-button" disabled={!sessionId || index <= 0} aria-label="上一个预览地址" title="上一个预览地址"
           onClick={() => void navigate(index - 1, history[index - 1])}><Icon name="left" /></button>
@@ -1140,7 +1187,7 @@ export function BrowserPanel({
           </div>}
       </div>
       {notice && frame && <p className="browser-preview-note" role="status">{notice}</p>}
-    </>}
+    </div>}
   </div>;
 
   if (docked) {

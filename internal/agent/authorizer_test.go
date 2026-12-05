@@ -146,7 +146,7 @@ func TestAuthorizerDecisionsAndApprovalReasons(t *testing.T) {
 	// Sensitive read + egress tool -> AuthSourceSensitiveGate deny.
 	stSens := &loopState{sensitive: true, approvalMode: "ask"}
 	dec, err = auth.Authorize(ctx, run, stSens, domain.Invocation{
-		ID: "i4", Name: "run_command", Arguments: json.RawMessage(`{"command":"ls"}`),
+		ID: "i4", Name: tools.ToolAskOracle, Arguments: json.RawMessage(`{"question":"review"}`),
 	})
 	if err != nil || dec.Gate != domain.GateDeny || dec.Source != AuthSourceSensitiveGate {
 		t.Fatalf("sensitive egress deny=%+v err=%v", dec, err)

@@ -15,11 +15,15 @@ concurrency:
 
 jobs:
   go-test:
-    name: go / test
+    name: go / test (${{ matrix.mode }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [standard, race]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: gofmt
@@ -42,18 +46,24 @@ jobs:
           sudo apt-get install -y /tmp/google-chrome.deb
       - name: Allow unprivileged user namespaces for command sandbox tests
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
-      - run: go test ./... -count=1
-      - run: go test -race ./... -count=1
+      - name: Run ${{ matrix.mode }} tests
+        env:
+          TEST_MODE: ${{ matrix.mode }}
+        run: |
+          case "$TEST_MODE" in
+            race) go test -race ./... -count=1 ;;
+            *) go test ./... -count=1 ;;
+          esac
 
   go-lint:
     name: go / lint and govulncheck
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.15.0
       - name: govulncheck
@@ -63,10 +73,10 @@ jobs:
     name: go / macOS command sandbox
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: Verify real macOS runner and source revision
@@ -114,7 +124,7 @@ jobs:
         run: python3 scripts/test-macos-browser.py
       - name: Upload Mac-native desktop evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: macOS-desktop-smoke-evidence
           path: ${{ runner.temp }}/desktop-smoke
@@ -128,7 +138,7 @@ jobs:
           mkdir -p "$workspace"
           env -u CLOUD_HARNESS_SMOKE_EVIDENCE "bin/macos/Cloud Harness.app/Contents/MacOS/CloudHarness" --smoke-test "$workspace"
       - name: Upload desktop app
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Cloud-Harness-macOS
           path: bin/macos/Cloud-Harness-*.zip
@@ -156,8 +166,8 @@ jobs:
       GOARCH: ${{ matrix.goarch }}
       CGO_ENABLED: "0"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - run: go build ./...
@@ -169,8 +179,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: web/.nvmrc
           cache: npm

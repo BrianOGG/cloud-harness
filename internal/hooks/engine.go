@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/program"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 )
 
 // Input is sent as JSON on stdin, or through broker.invoke("hook.input", {}).
@@ -154,15 +154,8 @@ func (event Event) Message() string {
 	return text
 }
 
-var (
-	credentialAssignment = regexp.MustCompile(`(?i)((?:[a-z0-9_]*(?:api[_-]?key|secret|token|password|credential)[a-z0-9_]*|authorization)["']?\s*[:=]\s*["']?)([^\s"',;}]+)`)
-	bearerCredential     = regexp.MustCompile(`(?i)(\bbearer\s+)[a-z0-9._~+/=-]+`)
-	urlCredential        = regexp.MustCompile(`(://)[^/@\s]+:[^/@\s]+@`)
-	privateKey           = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`)
-)
-
-// Remove known process credentials even when a hook prints them literally,
-// plus common credential assignments, bearer headers and URL userinfo.
+// Keep exact process credentials as an additional defense even when they do
+// not resemble a generic token; all shape-based redaction is centralized.
 func newRedactor() func(string) string {
 	var secrets []string
 	for _, entry := range os.Environ() {
@@ -175,15 +168,11 @@ func newRedactor() func(string) string {
 	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
 	return func(text string) string {
 		for _, secret := range secrets {
-			text = strings.ReplaceAll(text, secret, "[REDACTED]")
+			text = strings.ReplaceAll(text, secret, security.Redacted)
 		}
-		text = privateKey.ReplaceAllString(text, "[REDACTED PRIVATE KEY]")
-		text = bearerCredential.ReplaceAllString(text, "${1}[REDACTED]")
-		text = urlCredential.ReplaceAllString(text, "${1}[REDACTED]@")
-		return credentialAssignment.ReplaceAllString(text, "${1}[REDACTED]")
+		return security.Redact(text)
 	}
 }
-
 func safeOutput(redact func(string) string, stdout, stderr string) (string, string) {
 	stdout = truncate(redact(stdout), MaxOutputBytes)
 	stderr = truncate(redact(stderr), MaxOutputBytes-len(stdout))

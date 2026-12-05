@@ -3,11 +3,11 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 )
 
 const ToolAskOracle = "ask_oracle"
@@ -85,34 +85,28 @@ func executeAskOracle(ctx context.Context, args json.RawMessage) (json.RawMessag
 
 func boundedOracleText(text string, limit int, marker string) string {
 	masked := maskOracleText(text)
-	if len(text) <= limit && len(masked) <= limit {
-		return masked
+	if len(text) <= limit {
+		if len(masked) <= limit {
+			return masked
+		}
 	}
 	n := min(len(masked), limit-len(marker))
+	if overflow := len(text) - limit; overflow > 0 {
+		// Redaction can shrink the text below the cap. Preserve source-length
+		// truncation so content beyond the original limit is still omitted.
+		n = min(n, len(masked)-overflow)
+		if n < 0 {
+			n = 0
+		}
+	}
 	for n < len(masked) && !utf8.RuneStart(masked[n]) {
 		n--
 	}
 	return masked[:n] + marker
 }
 
-// These text patterns follow the CLI's export --sanitize rules. Run them
-// before truncation so a cutoff cannot expose the prefix of a credential.
-var oracleMasks = []struct {
-	pattern     *regexp.Regexp
-	replacement string
-}{
-	{regexp.MustCompile(`(?i)((?:api[_-]?key|apikey|token|secret|password|authorization)["']?\s*(?::=|[:=])\s*")([^"]*)(")`), `${1}[redacted]${3}`},
-	{regexp.MustCompile(`(?i)((?:api[_-]?key|apikey|token|secret|password|authorization)["']?\s*(?::=|[:=])\s*')([^']*)(')`), `${1}[redacted]${3}`},
-	{regexp.MustCompile(`(?im)(\bauthorization\s*:\s*)[^\r\n]+`), `${1}[redacted]`},
-	{regexp.MustCompile(`(?i)((?:api[_-]?key|apikey|token|secret|password)["']?\s*(?::=|[:=])\s*)([^,\s;&}\]"']+)`), `${1}[redacted]`},
-	{regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*`), `Bearer [redacted]`},
-	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}\b`), `[redacted]`},
-	{regexp.MustCompile(`(?i)hsurr:[^\s,;}\]\)"']+`), `[redacted]`},
-}
-
+// maskOracleText uses the same central rules as history, hooks, and export.
+// Keep the established lowercase marker in consultation prompts.
 func maskOracleText(text string) string {
-	for _, mask := range oracleMasks {
-		text = mask.pattern.ReplaceAllString(text, mask.replacement)
-	}
-	return text
+	return strings.ReplaceAll(security.Redact(text), security.Redacted, "[redacted]")
 }

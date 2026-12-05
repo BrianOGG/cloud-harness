@@ -111,6 +111,7 @@ func (m *Manager) openMemoryJob(ctx context.Context, scope, projectID string) (s
 
 func (m *Manager) scheduleMemoryJob(ctx context.Context, job storage.MemoryJob) bool {
 	return m.scheduleBackgroundSummary(ctx, job.ID, func(jobCtx context.Context) error {
+		defer m.notifySummaryJob()
 		current, err := m.Store.GetMemoryJob(jobCtx, job.ID)
 		if err != nil {
 			return err
@@ -335,9 +336,10 @@ func (m *Manager) maybeScheduleMemoryConsolidation(ctx context.Context, run stor
 
 // WaitMemoryJob waits for a persisted preview to leave pending/running.
 func (m *Manager) WaitMemoryJob(ctx context.Context, id string) (storage.MemoryJob, error) {
-	ticker := time.NewTicker(10 * time.Millisecond)
+	ticker := time.NewTicker(summaryJobPollFallback)
 	defer ticker.Stop()
 	for {
+		notify := m.summaryJobWaitChannel()
 		job, err := m.Store.GetMemoryJob(ctx, id)
 		if err != nil {
 			return storage.MemoryJob{}, err
@@ -349,6 +351,7 @@ func (m *Manager) WaitMemoryJob(ctx context.Context, id string) (storage.MemoryJ
 		case <-ctx.Done():
 			return job, ctx.Err()
 		case <-ticker.C:
+		case <-notify:
 		}
 	}
 }

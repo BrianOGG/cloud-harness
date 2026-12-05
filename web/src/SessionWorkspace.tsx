@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { req } from './api';
+import { startVisiblePolling } from './polling';
 
 type WorkspaceMode = 'shared' | 'isolated';
 type Action = 'merge' | 'retain' | 'discard';
@@ -41,8 +42,7 @@ export function SessionWorkspace({ sessionId, busy, onBlocked }: {
 
   useEffect(() => {
     if (!status?.active || busy) return;
-    const poll = window.setInterval(() => setRevision(n => n + 1), 2000);
-    return () => window.clearInterval(poll);
+    return startVisiblePolling(() => setRevision(n => n + 1), 2000);
   }, [status?.active, busy]);
 
   useEffect(() => {

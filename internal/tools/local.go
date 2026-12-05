@@ -7,14 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/pathutil"
@@ -23,6 +26,7 @@ import (
 
 const (
 	maxFileBytes          = 1 << 20
+	binarySniffBytes      = 8000
 	defaultListDirEntries = 200
 	defaultListFiles      = 200
 	defaultGrepMaxHits    = 50
@@ -34,7 +38,10 @@ const (
 	securityNone          = "none"
 )
 
-var defaultCommandEnvVars = []string{"PATH", "HOME", "LANG", "LC_ALL", "TERM"}
+var (
+	defaultCommandEnvVars = []string{"PATH", "HOME", "LANG", "LC_ALL", "TERM"}
+	errGrepLimit          = errors.New("grep max hits reached")
+)
 
 // RegisterLocal adds read_file, write_file, edit_file, list_dir, list_files, grep, git_status, git_diff, git_log, and run_command rooted at root.
 // read_file, list_dir, list_files, grep, git_status, git_diff, and git_log are readonly. write_file, edit_file, and any command outside the safe
@@ -398,7 +405,7 @@ func editFileSpec(abs string) Spec {
 func listFilesSpec(abs string) Spec {
 	return Spec{
 		Name:            "list_files",
-		Description:     "List files inside the workspace (relative paths), skipping .git and .cloud-harness directories.",
+		Description:     "List files inside the workspace (relative paths), skipping .git, .cloud-harness, and gitignored paths.",
 		Required:        nil,
 		Readonly:        true,
 		Idempotent:      true,
@@ -414,58 +421,33 @@ func listFilesSpec(abs string) Spec {
 			}
 			return []string{p}, nil
 		},
-		Execute: func(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
+		Execute: func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			pattern := stringField(args, "pattern")
 			if _, err := resolveFilterScope(abs, pattern); err != nil {
 				return nil, err
 			}
-			if err := validateGlob(pattern); err != nil {
+			matcher, err := compileGlob(pattern)
+			if err != nil {
 				return nil, err
 			}
-			isControl := controlFiles(abs)
+			walker, err := newWorkspaceWalker(abs)
+			if err != nil {
+				return nil, err
+			}
 			files := []string{}
 			total := 0
 			truncated := false
-			err := filepath.WalkDir(abs, func(p string, d fs.DirEntry, walkErr error) error {
-				if walkErr != nil {
-					return nil
-				}
-				if p == abs {
-					return nil
-				}
-				if d.IsDir() && (d.Name() == ".git" || d.Name() == ".cloud-harness") {
-					return filepath.SkipDir
-				}
-				resolved, rerr := resolveInside(abs, p)
-				if rerr != nil {
-					if d.IsDir() {
-						return filepath.SkipDir
+			err = walker.walk(ctx, func(resolved, relSlash string, d fs.DirEntry) error {
+				if !d.Type().IsRegular() {
+					info, serr := os.Stat(resolved)
+					if serr != nil || info.IsDir() {
+						return nil
 					}
-					return nil
 				}
-				if isControl(resolved) {
-					if d.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if d.IsDir() {
-					return nil
-				}
-				info, serr := os.Stat(resolved)
-				if serr != nil || info.IsDir() {
-					return nil
-				}
-				rel, err := filepath.Rel(abs, p)
-				if err != nil {
-					return nil
-				}
-				relSlash := filepath.ToSlash(rel)
-				matched, merr := matchGlob(pattern, relSlash)
-				if merr != nil {
-					return merr
-				}
-				if !matched {
+				if !matcher.match(relSlash) {
 					return nil
 				}
 				total++
@@ -512,7 +494,10 @@ func listDirSpec(abs string) Spec {
 			}
 			return []string{p}, nil
 		},
-		Execute: func(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
+		Execute: func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			p, err := listDirPath(abs, stringField(args, "path"))
 			if err != nil {
 				return nil, err
@@ -531,6 +516,9 @@ func listDirSpec(abs string) Spec {
 			total := 0
 			truncated := false
 			for _, d := range dirEntries {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 				name := d.Name()
 				if name == ".git" || name == ".cloud-harness" {
 					continue
@@ -602,7 +590,7 @@ func listDirEntryType(d fs.DirEntry) string {
 func grepSpec(abs string) Spec {
 	return Spec{
 		Name:            "grep",
-		Description:     "Search workspace files for a regular expression or literal pattern, returning file:line:content matches.",
+		Description:     "Search workspace text files for a regular expression or literal pattern, returning file:line:content matches; binary and gitignored files are skipped.",
 		Required:        []string{"pattern"},
 		Readonly:        true,
 		Idempotent:      true,
@@ -612,7 +600,7 @@ func grepSpec(abs string) Spec {
 			"pattern":  {Type: "string", Description: "Regular expression (or literal string when literal is true) to search for."},
 			"glob":     {Type: "string", Description: "Optional glob filter for workspace-relative file paths."},
 			"literal":  {Type: "boolean", Description: "When true, treat pattern as literal text instead of a regular expression."},
-			"max_hits": {Type: "integer", Description: "Optional maximum number of matches to return."},
+			"max_hits": {Type: "integer", Description: "Optional maximum number of matches to return; scanning stops after one additional match and total becomes a lower bound."},
 		}, "pattern"),
 		ExtractResources: func(args json.RawMessage) ([]string, error) {
 			p, err := resolveFilterScope(abs, stringField(args, "glob"))
@@ -621,7 +609,10 @@ func grepSpec(abs string) Spec {
 			}
 			return []string{p}, nil
 		},
-		Execute: func(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
+		Execute: func(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			pattern := stringField(args, "pattern")
 			if pattern == "" {
 				return nil, domain.E(domain.CodeInvalidArgument, "pattern is required")
@@ -630,7 +621,8 @@ func grepSpec(abs string) Spec {
 			if _, err := resolveFilterScope(abs, glob); err != nil {
 				return nil, err
 			}
-			if err := validateGlob(glob); err != nil {
+			matcher, err := compileGlob(glob)
+			if err != nil {
 				return nil, err
 			}
 			literal := boolField(args, "literal")
@@ -652,77 +644,65 @@ func grepSpec(abs string) Spec {
 			if limit > hardGrepMaxHits {
 				limit = hardGrepMaxHits
 			}
-			isControl := controlFiles(abs)
+			walker, err := newWorkspaceWalker(abs)
+			if err != nil {
+				return nil, err
+			}
 			matches := []string{}
 			total := 0
 			truncated := false
-			walkErr := filepath.WalkDir(abs, func(p string, d fs.DirEntry, werr error) error {
-				if werr != nil {
-					return nil
-				}
-				if p == abs {
-					return nil
-				}
-				if d.IsDir() && (d.Name() == ".git" || d.Name() == ".cloud-harness") {
-					return filepath.SkipDir
-				}
-				resolved, rerr := resolveInside(abs, p)
-				if rerr != nil {
-					if d.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if isControl(resolved) {
-					if d.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if d.IsDir() {
-					return nil
-				}
-				info, serr := os.Stat(resolved)
-				if serr != nil || info.IsDir() {
-					return nil
-				}
-				rel, err := filepath.Rel(abs, p)
-				if err != nil {
-					return nil
-				}
-				relSlash := filepath.ToSlash(rel)
-				if glob != "" {
-					matched, merr := matchGlob(glob, relSlash)
-					if merr != nil {
-						return merr
-					}
-					if !matched {
+			walkErr := walker.walk(ctx, func(resolved, relSlash string, d fs.DirEntry) error {
+				if !d.Type().IsRegular() {
+					info, serr := os.Stat(resolved)
+					if serr != nil || !info.Mode().IsRegular() {
 						return nil
 					}
+				}
+				if !matcher.match(relSlash) {
+					return nil
 				}
 				f, oerr := os.Open(resolved)
 				if oerr != nil {
 					return nil
 				}
 				defer func() { _ = f.Close() }()
-				scanner := bufio.NewScanner(f)
-				scanner.Buffer(make([]byte, 0, 64*1024), maxFileBytes)
+
+				reader := bufio.NewReaderSize(f, binarySniffBytes)
+				prefix, perr := reader.Peek(binarySniffBytes)
+				if perr != nil && !errors.Is(perr, io.EOF) {
+					return domain.E(domain.CodeToolError, fmt.Sprintf("grep: read %s: %v", relSlash, perr))
+				}
+				if bytes.IndexByte(prefix, 0) >= 0 {
+					return nil
+				}
+
+				scanner := bufio.NewScanner(reader)
+				scanner.Buffer(make([]byte, 0, 4096), maxFileBytes)
 				lineNum := 0
 				for scanner.Scan() {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
 					lineNum++
 					line := scanner.Text()
 					if re.MatchString(line) {
 						total++
-						if len(matches) < limit {
-							matches = append(matches, fmt.Sprintf("%s:%d:%s", relSlash, lineNum, line))
-						} else {
+						if total > limit {
 							truncated = true
+							return errGrepLimit
 						}
+						matches = append(matches, relSlash+":"+strconv.Itoa(lineNum)+":"+line)
 					}
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := scanner.Err(); err != nil {
+					return domain.E(domain.CodeToolError, fmt.Sprintf("grep: scan %s: %v", relSlash, err))
 				}
 				return nil
 			})
-			if walkErr != nil {
+			if walkErr != nil && !errors.Is(walkErr, errGrepLimit) {
 				return nil, walkErr
 			}
 			out := map[string]any{
@@ -732,7 +712,7 @@ func grepSpec(abs string) Spec {
 				"truncated": truncated,
 			}
 			if truncated {
-				out["notice"] = fmt.Sprintf("truncated: showing %d of %d matches (cap %d)", len(matches), total, limit)
+				out["notice"] = fmt.Sprintf("truncated: showing %d of at least %d matches (cap %d)", len(matches), total, limit)
 			}
 			return json.Marshal(out)
 		},
@@ -1291,6 +1271,86 @@ func controlFiles(root string) func(resolved string) bool {
 	}
 }
 
+type workspaceWalker struct {
+	root         string
+	resolvedRoot string
+	isControl    func(string) bool
+	ignores      *gitIgnoreMatcher
+}
+
+func newWorkspaceWalker(root string) (*workspaceWalker, error) {
+	cleanRoot := filepath.Clean(root)
+	resolvedRoot, err := evalPath(cleanRoot)
+	if err != nil {
+		return nil, domain.E(domain.CodeAuthDenied, "path is outside the workspace")
+	}
+	ignores, err := newGitIgnoreMatcher(cleanRoot)
+	if err != nil {
+		return nil, err
+	}
+	return &workspaceWalker{
+		root:         cleanRoot,
+		resolvedRoot: resolvedRoot,
+		isControl:    controlFiles(cleanRoot),
+		ignores:      ignores,
+	}, nil
+}
+
+func (w *workspaceWalker) resolve(p string) (string, error) {
+	return resolveInsideWithResolvedRoot(w.root, w.resolvedRoot, p)
+}
+
+func (w *workspaceWalker) walk(ctx context.Context, visit func(resolved, relSlash string, d fs.DirEntry) error) error {
+	return filepath.WalkDir(w.root, func(p string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil {
+			// Preserve the historical best-effort behavior for entries that
+			// disappear or cannot be read during the walk.
+			return nil
+		}
+		if p == w.root {
+			return nil
+		}
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == ".cloud-harness") {
+			return filepath.SkipDir
+		}
+		rel, err := filepath.Rel(w.root, p)
+		if err != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		ignored, err := w.ignores.ignored(relSlash, d.IsDir())
+		if err != nil {
+			return err
+		}
+		if ignored {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		resolved, err := w.resolve(p)
+		if err != nil {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if w.isControl(resolved) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		return visit(resolved, relSlash, d)
+	})
+}
+
 func resolveInside(root, p string) (string, error) {
 	if strings.TrimSpace(p) == "" {
 		return "", domain.E(domain.CodeInvalidArgument, "path is empty")
@@ -1300,20 +1360,27 @@ func resolveInside(root, p string) (string, error) {
 	if err != nil {
 		return "", domain.E(domain.CodeAuthDenied, "path is outside the workspace")
 	}
+	return resolveInsideWithResolvedRoot(cleanRoot, evalRoot, p)
+}
+
+func resolveInsideWithResolvedRoot(root, resolvedRoot, p string) (string, error) {
+	if strings.TrimSpace(p) == "" {
+		return "", domain.E(domain.CodeInvalidArgument, "path is empty")
+	}
 	target := p
 	if !filepath.IsAbs(target) {
-		target = filepath.Join(cleanRoot, target)
+		target = filepath.Join(root, target)
 	}
 	target = filepath.Clean(target)
 	evalTarget, err := evalPath(target)
 	if err != nil {
 		return "", domain.E(domain.CodeAuthDenied, "path is outside the workspace")
 	}
-	rel, err := filepath.Rel(evalRoot, evalTarget)
+	rel, err := filepath.Rel(resolvedRoot, evalTarget)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", domain.E(domain.CodeAuthDenied, "path is outside the workspace")
 	}
-	return filepath.Clean(filepath.Join(cleanRoot, rel)), nil
+	return filepath.Clean(filepath.Join(root, rel)), nil
 }
 
 func evalPath(p string) (string, error) {
@@ -1385,36 +1452,34 @@ func validateGlob(pattern string) error {
 	return nil
 }
 
-func matchGlob(pattern, rel string) (bool, error) {
+type globMatcher struct {
+	all bool
+	re  *regexp.Regexp
+}
+
+func compileGlob(pattern string) (globMatcher, error) {
 	p := filepath.ToSlash(strings.TrimSpace(pattern))
 	p = strings.TrimPrefix(p, "./")
 	if p == "" || p == "*" || p == "**" || p == "**/*" {
-		return true, nil
+		return globMatcher{all: true}, nil
 	}
 	if err := validateGlob(p); err != nil {
-		return false, err
-	}
-	if strings.Contains(p, "**") {
-		re, err := globToRegex(p)
-		if err != nil {
-			return false, domain.E(domain.CodeInvalidArgument, "invalid glob pattern: "+err.Error())
-		}
-		return re.MatchString(rel), nil
+		return globMatcher{}, err
 	}
 	if !strings.Contains(p, "/") {
-		if ok, _ := path.Match(p, rel); ok {
-			return true, nil
-		}
-		if ok, _ := path.Match(p, path.Base(rel)); ok {
-			return true, nil
-		}
-		return false, nil
+		// Preserve the historical basename matching behavior for patterns
+		// such as *.go while still compiling the matcher only once.
+		p = "**/" + p
 	}
-	ok, err := path.Match(p, rel)
+	re, err := globToRegex(p)
 	if err != nil {
-		return false, domain.E(domain.CodeInvalidArgument, "invalid glob pattern: "+err.Error())
+		return globMatcher{}, domain.E(domain.CodeInvalidArgument, "invalid glob pattern: "+err.Error())
 	}
-	return ok, nil
+	return globMatcher{re: re}, nil
+}
+
+func (m globMatcher) match(rel string) bool {
+	return m.all || m.re.MatchString(rel)
 }
 
 func globToRegex(p string) (*regexp.Regexp, error) {
@@ -1422,7 +1487,7 @@ func globToRegex(p string) (*regexp.Regexp, error) {
 	b.WriteString("^")
 	for i := 0; i < len(p); {
 		if strings.HasPrefix(p[i:], "**/") {
-			b.WriteString("(?:.+/)?")
+			b.WriteString("(?:.*/)?")
 			i += 3
 			continue
 		}
@@ -1434,15 +1499,62 @@ func globToRegex(p string) (*regexp.Regexp, error) {
 		switch p[i] {
 		case '*':
 			b.WriteString("[^/]*")
+			i++
 		case '?':
 			b.WriteString("[^/]")
+			i++
+		case '[':
+			end, err := globClassEnd(p, i)
+			if err != nil {
+				return nil, err
+			}
+			class := p[i:end]
+			if strings.HasPrefix(class, "[^") {
+				class = "[^/" + class[2:]
+			}
+			b.WriteString(class)
+			i = end
+		case '\\':
+			if i+1 >= len(p) {
+				return nil, path.ErrBadPattern
+			}
+			r, size := utf8.DecodeRuneInString(p[i+1:])
+			b.WriteString(regexp.QuoteMeta(string(r)))
+			i += 1 + size
 		default:
-			b.WriteString(regexp.QuoteMeta(string(p[i])))
+			r, size := utf8.DecodeRuneInString(p[i:])
+			b.WriteString(regexp.QuoteMeta(string(r)))
+			i += size
 		}
-		i++
 	}
 	b.WriteString("$")
 	return regexp.Compile(b.String())
+}
+
+func globClassEnd(p string, start int) (int, error) {
+	i := start + 1
+	if i < len(p) && p[i] == '^' {
+		i++
+	}
+	if i < len(p) && p[i] == ']' {
+		i++
+	}
+	for i < len(p) {
+		switch p[i] {
+		case '\\':
+			if i+1 >= len(p) {
+				return 0, path.ErrBadPattern
+			}
+			_, size := utf8.DecodeRuneInString(p[i+1:])
+			i += 1 + size
+		case ']':
+			return i + 1, nil
+		default:
+			_, size := utf8.DecodeRuneInString(p[i:])
+			i += size
+		}
+	}
+	return 0, path.ErrBadPattern
 }
 
 var (
@@ -1469,10 +1581,6 @@ func ValidCwd(root, cwd string) bool {
 	}
 	_, err := resolveInside(root, cwd)
 	return err == nil
-}
-
-func commandResources(root, command string) ([]string, error) {
-	return commandResourcesWithCwd(root, "", command)
 }
 
 // ValidCommandCwd applies the run's frozen mode, never a model-supplied mode.
@@ -1550,10 +1658,6 @@ func CommandWorkDir(root, cwd, mode string) (string, error) {
 		return "", domain.E(domain.CodeInvalidArgument, "cwd is not a directory")
 	}
 	return workDir, nil
-}
-
-func commandResourcesWithCwd(root, cwd, command string) ([]string, error) {
-	return commandResourcesForMode(root, cwd, command, "")
 }
 
 func commandResourcesForMode(root, cwd, command, mode string) ([]string, error) {

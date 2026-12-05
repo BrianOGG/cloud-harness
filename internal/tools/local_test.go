@@ -646,8 +646,8 @@ func TestGrepFindsAndCaps(t *testing.T) {
 	if err := json.Unmarshal(capRes.Data, &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Matches) != defaultGrepMaxHits || got.Total != 80 || !got.Truncated || !strings.Contains(got.Notice, "truncated") {
-		t.Fatalf("expected capped grep result (%d of 80), got %+v", defaultGrepMaxHits, got)
+	if len(got.Matches) != defaultGrepMaxHits || got.Total != defaultGrepMaxHits+1 || !got.Truncated || !strings.Contains(got.Notice, "at least 51") {
+		t.Fatalf("expected capped grep result (%d of at least %d), got %+v", defaultGrepMaxHits, defaultGrepMaxHits+1, got)
 	}
 }
 

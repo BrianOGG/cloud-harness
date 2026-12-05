@@ -1524,6 +1524,15 @@
   opacity: 0.45;
   cursor: not-allowed;
 }
+.session-action[data-active='true'] { color: var(--blue); background: var(--blue-soft); }
+.session-unread { flex: none; box-shadow: 0 0 0 2px var(--sheet); }
+.session-rename { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; padding: 2px 4px; }
+.session-rename input { flex: 1; min-width: 0; height: 28px; padding: 0 7px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--sheet); color: var(--ink); font-size: 12px; outline: none; }
+.session-rename input:focus { border-color: var(--ink); }
+.workspace-filters { display: flex; align-items: center; gap: 5px; flex: none; padding: 2px 12px 8px; overflow-x: auto; scrollbar-width: none; }
+.workspace-filters::-webkit-scrollbar { display: none; }
+.workspace-filters button { flex: none; min-height: 26px; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--ink-3); font-size: 11.5px; cursor: pointer; }
+.workspace-filters button:hover, .workspace-filters button[data-active='true'] { background: var(--sheet); color: var(--ink); border-color: var(--line-2); }
 .archived-section {
   display: block;
   margin-top: 12px;
@@ -2217,7 +2226,9 @@ button.usage-model-row.selected {
   .topbar .icon-btn,
   .topbar .icon-button,
   .sidebar .icon-btn,
+  .sidebar .session-action,
   .side-foot .icon-button,
+  .browser-dock-tab-close,
   .composer-bar .composer-icon-btn,
   .composer-bar .send,
   .browser-preview-body .icon-button,
@@ -2225,4 +2236,66 @@ button.usage-model-row.selected {
     min-width: 44px;
     min-height: 44px;
   }
+}
+
+/* ---------- Plan review ---------- */
+.plan-review-card {
+  margin: 10px 0; padding: 14px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--surface); color: var(--ink);
+}
+.plan-review-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.plan-review-head code { color: var(--ink-3); font-size: 11px; }
+.plan-review-summary { margin: 10px 0 12px; color: var(--ink-2); font-size: 13px; line-height: 1.65; }
+.plan-review-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.plan-review-dialog { width: min(760px, calc(100vw - 32px)); max-height: min(860px, calc(100dvh - 40px)); }
+.plan-review-document {
+  min-height: 120px; max-height: 42dvh; overflow: auto; padding: 14px; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--surface); overscroll-behavior: contain;
+}
+.plan-review-feedback { display: grid; gap: 7px; color: var(--ink-2); font-size: 12.5px; }
+.plan-review-feedback textarea { width: 100%; resize: vertical; }
+
+/* ---------- Specialized tool cards ---------- */
+.tool-work-row { display: block; }
+.tool-card { min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink-2); }
+.tool-card > summary { display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 5px 9px; cursor: pointer; list-style: none; font-size: 12px; }
+.tool-card > summary::-webkit-details-marker { display: none; }
+.tool-card > summary:hover { background: var(--surface-2); }
+.tool-card-icon { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 6px; background: var(--sheet); color: var(--ink-2); }
+.tool-card-label { flex: none; color: var(--ink); font-weight: 550; }
+.tool-card-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-family: var(--mono); font-size: 11.5px; }
+.tool-card-status { flex: none; color: var(--ink-3); }
+.tool-card[data-state='ok'] .tool-card-status { color: var(--ok); }
+.tool-card[data-state='fail'] .tool-card-status { color: var(--red); }
+.tool-card-exit { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--sheet); font-family: var(--mono); font-size: 10.5px; }
+.tool-card-exit.ok { color: var(--ok); }
+.tool-card-exit.fail { color: var(--red); }
+.tool-card-body { display: grid; gap: 8px; padding: 8px 10px 10px; border-top: 1px solid var(--line); }
+.tool-card-path, .tool-card-command, .tool-card-pattern { display: block; max-width: 100%; overflow-x: auto; padding: 6px 8px; border-radius: 7px; background: var(--sheet); color: var(--ink); font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-card-body a { color: var(--blue); font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; }
+.tool-card-output { max-height: 260px; margin: 0; padding: 8px 10px; overflow: auto; border-radius: 8px; background: var(--code-bg); color: var(--ink-2); font-family: var(--mono); font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-card-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.tool-card-actions .ghost-button { min-height: 27px; font-size: 11.5px; }
+
+/* Structured questions, feedback, and subagent board */
+.question-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.question-options .button { min-height: 32px; }
+.feedback-dialog { width: min(480px, calc(100vw - 24px)); }
+.feedback-categories { display: flex; flex-wrap: wrap; gap: 6px; }
+.feedback-dialog textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; resize: vertical; }
+.subagent-board { display: grid; gap: 14px; padding: 4px 2px 18px; }
+.subagent-board section { display: grid; gap: 8px; }
+.subagent-board h3 { margin: 0; color: var(--ink-3); font-size: 11.5px; font-weight: 600; letter-spacing: .02em; }
+.subagent-grid { display: grid; gap: 8px; }
+.subagent-card { display: grid; gap: 8px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.subagent-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.subagent-card-head code { color: var(--ink); font-family: var(--mono); font-size: 12px; }
+.subagent-wait { margin: 0; color: var(--warn); font-size: 12px; }
+.subagent-meta { margin: 0; color: var(--ink-3); font-family: var(--mono); font-size: 10.5px; line-height: 1.5; }
+.subagent-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.subagent-actions .button { min-height: 28px; font-size: 11.5px; }
+
+@media (max-width: 640px) {
+  .plan-review-dialog { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); }
+  .plan-review-actions > button { flex: 1; }
 }

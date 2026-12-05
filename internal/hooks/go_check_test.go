@@ -1,10 +1,13 @@
 package hooks
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGoCheckDetectsRepeatedDirtyEditsWithoutMtimeChange(t *testing.T) {
@@ -36,6 +39,40 @@ func TestGoCheckDetectsRepeatedDirtyEditsWithoutMtimeChange(t *testing.T) {
 	result, err = engine.CheckGo(t.Context(), Input{}, unchanged, nil, nil)
 	if err != nil || result.Message != "" {
 		t.Fatalf("unchanged dirty file triggered check: %+v %v", result, err)
+	}
+}
+
+func TestGoCheckSnapshotPhaseCancellationDoesNotCancelPostPhase(t *testing.T) {
+	engine := engineFor(t)
+	preCtx, cancelPre := context.WithCancel(t.Context())
+	cancelPre()
+	before, scanErr := engine.SnapshotGo(preCtx)
+	if !errors.Is(scanErr, context.Canceled) {
+		t.Fatalf("pre-phase cancellation = %v", scanErr)
+	}
+
+	var recorded Event
+	var recordCtxErr error
+	out, err := engine.CheckGo(t.Context(), Input{InvocationID: "inv_cancel"}, before, scanErr, func(ctx context.Context, event Event) error {
+		recorded, recordCtxErr = event, ctx.Err()
+		return nil
+	})
+	if err != nil || !out.Blocked || !recorded.Blocked || recorded.TimedOut || recordCtxErr != nil {
+		t.Fatalf("post phase reused cancelled context: out=%+v event=%+v ctxErr=%v err=%v", out, recorded, recordCtxErr, err)
+	}
+}
+
+func TestGoCheckPostPhaseDeadlineRemainsBlocking(t *testing.T) {
+	engine := engineFor(t)
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	var recorded Event
+	out, err := engine.CheckGo(ctx, Input{InvocationID: "inv_deadline"}, nil, nil, func(_ context.Context, event Event) error {
+		recorded = event
+		return nil
+	})
+	if err != nil || !out.Blocked || !recorded.Blocked || !recorded.TimedOut || recorded.ExitCode != 2 {
+		t.Fatalf("post-phase deadline semantics changed: out=%+v event=%+v err=%v", out, recorded, err)
 	}
 }
 

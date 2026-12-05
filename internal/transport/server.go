@@ -23,6 +23,7 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
+	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 	"github.com/BrianOGG/cloud-harness/internal/trace"
 	"github.com/BrianOGG/cloud-harness/internal/workspaceroot"
@@ -30,7 +31,7 @@ import (
 )
 
 const (
-	// DefaultMaxBodyBytes caps POST and PUT request bodies at 1 MiB.
+	// DefaultMaxBodyBytes caps JSON request bodies at 1 MiB.
 	DefaultMaxBodyBytes int64 = 1 << 20
 	// DefaultHeartbeatInterval is the SSE ": ping" heartbeat interval.
 	DefaultHeartbeatInterval = 15 * time.Second
@@ -164,6 +165,17 @@ func (s *Server) pollInterval() time.Duration {
 	return DefaultPollInterval
 }
 
+// RecoverExpired performs the single startup recovery scan. cmdServe calls it
+// before serving requests and handles failures; Handler never performs hidden
+// background writes or suppresses recovery errors.
+func (s *Server) RecoverExpired(ctx context.Context) error {
+	if s.Manager == nil || s.Manager.Store == nil {
+		return nil
+	}
+	_, err := s.Manager.RecoverExpired(ctx)
+	return err
+}
+
 // Handler returns the HTTP routes wrapped with the Host and Origin checks,
 // bearer authentication, and body type and size limits.
 func (s *Server) Handler() http.Handler {
@@ -171,9 +183,6 @@ func (s *Server) Handler() http.Handler {
 	if s.Manager != nil {
 		if s.Now != nil && s.Manager.Now == nil {
 			s.Manager.Now = s.Now
-		}
-		if s.Manager.Store != nil {
-			_, _ = s.Manager.RecoverExpired(context.Background())
 		}
 	}
 	mux := http.NewServeMux()
@@ -308,7 +317,7 @@ func (s *Server) Handler() http.Handler {
 			})
 			return
 		}
-		if (r.Method == http.MethodPost || r.Method == http.MethodPut) && r.Body != nil {
+		if (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) && r.Body != nil {
 			r.Body = http.MaxBytesReader(w, r.Body, s.maxBodyBytes())
 		}
 		mux.ServeHTTP(w, r)
@@ -508,9 +517,10 @@ func (s *Server) listSessionRuns(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	choices := s.runPublicChoices(ctx, runs)
 	out := make([]view, 0, len(runs))
 	for _, run := range runs {
-		out = append(out, s.runView(ctx, run))
+		out = append(out, s.runViewWithChoices(ctx, run, choices))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -1087,6 +1097,30 @@ type view struct {
 }
 
 func (s *Server) runView(ctx context.Context, run storage.Run) view {
+	return s.runViewWithChoices(ctx, run, nil)
+}
+
+// runPublicChoices batches checkpoint projection for session run listings. The
+// fallback keeps alternate Store implementations source-compatible.
+func (s *Server) runPublicChoices(ctx context.Context, runs []storage.Run) map[string]sqlite.RunPublicChoices {
+	if s.Manager == nil || s.Manager.Store == nil || len(runs) == 0 {
+		return nil
+	}
+	ids := make([]string, len(runs))
+	for i, run := range runs {
+		ids[i] = run.ID
+	}
+	if reader, ok := s.Manager.Store.(interface {
+		RunPublicChoicesBatch(context.Context, []string) (map[string]sqlite.RunPublicChoices, error)
+	}); ok {
+		if choices, err := reader.RunPublicChoicesBatch(ctx, ids); err == nil {
+			return choices
+		}
+	}
+	return nil
+}
+
+func (s *Server) runViewWithChoices(ctx context.Context, run storage.Run, choices map[string]sqlite.RunPublicChoices) view {
 	v := view{PlanMode: run.PlanMode, PlanSourceRunID: run.PlanSourceRunID,
 		ID: run.ID, SessionID: run.SessionID, TurnID: run.TurnID, ParentID: run.ParentRunID, ParentInvocationID: run.ParentInvocationID, Status: run.Status, WaitReason: run.WaitReason,
 		WaitKind: string(run.WaitReason), Budget: run.Budget, FinalAnswer: run.FinalAnswer,
@@ -1101,7 +1135,25 @@ func (s *Server) runView(ctx context.Context, run storage.Run) view {
 	// Read only the public runtime choices from the persisted checkpoint. The
 	// session preference is for a future turn and must never stand in for this
 	// run's snapshot, including after a restart or while approval is pending.
-	if s.Manager != nil && s.Manager.Store != nil {
+	choice, hasChoice := choices[run.ID]
+	if !hasChoice && s.Manager != nil && s.Manager.Store != nil {
+		if reader, ok := s.Manager.Store.(interface {
+			RunPublicChoices(context.Context, string) (sqlite.RunPublicChoices, error)
+		}); ok {
+			if projected, err := reader.RunPublicChoices(ctx, run.ID); err == nil {
+				choice, hasChoice = projected, true
+			}
+		}
+	}
+	if hasChoice {
+		switch choice.ApprovalMode {
+		case "ask", "safe", "workspace-write", "full-auto":
+			v.ApprovalMode = choice.ApprovalMode
+			v.ReasoningEffort = choice.ReasoningEffort
+		}
+		v.Workspace = choice.Workspace
+	} else if s.Manager != nil && s.Manager.Store != nil {
+		// Compatibility fallback for stores without SQL projection.
 		var snapshot struct {
 			ApprovalMode    string `json:"approval_mode"`
 			ReasoningEffort string `json:"reasoning_effort"`

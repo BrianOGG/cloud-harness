@@ -90,13 +90,19 @@ func (db *DB) configure(ctx context.Context) error {
 // Migrate applies embedded scripts that are not yet in schema_migrations.
 // Each script runs in one transaction and can be reopened safely.
 func (db *DB) Migrate(ctx context.Context) error {
-	if _, err := db.sql.ExecContext(ctx, `
-		CREATE TABLE IF NOT EXISTS schema_migrations (
-			version INTEGER PRIMARY KEY,
-			name TEXT NOT NULL,
-			applied_at TEXT NOT NULL
-		)`); err != nil {
+	var migrationTable int
+	if err := db.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'`).Scan(&migrationTable); err != nil {
 		return err
+	}
+	if migrationTable == 0 {
+		if _, err := db.sql.ExecContext(ctx, `
+			CREATE TABLE IF NOT EXISTS schema_migrations (
+				version INTEGER PRIMARY KEY,
+				name TEXT NOT NULL,
+				applied_at TEXT NOT NULL
+			)`); err != nil {
+			return err
+		}
 	}
 	files, err := migrations.Files()
 	if err != nil {
@@ -116,7 +122,6 @@ func (db *DB) Migrate(ctx context.Context) error {
 	}
 	return nil
 }
-
 func (db *DB) apply(ctx context.Context, version int, name, script string) error {
 	tx, err := db.sql.BeginTx(ctx, nil)
 	if err != nil {

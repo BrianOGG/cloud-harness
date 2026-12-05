@@ -108,7 +108,7 @@ func (m *Manager) allowPolicyInvocation(ctx context.Context, run storage.Run, st
 		RunID: run.ID, SessionID: run.SessionID, ChildRun: child, InvocationID: inv.ID, Tool: inv.Name, Args: inv.Arguments,
 		DefaultAllow: m.goalAwareDefaultAllow(inv.Name), ApprovalMode: st.approvalMode,
 		SensitiveSeen: st.sensitive, DataClassification: st.dataClassification(),
-		Egress: isEgressTool(m.Broker, inv.Name), Now: m.now(),
+		Egress: isEgressTool(m.Broker, inv.Name, inv.Arguments), Now: m.now(),
 	})
 	if err != nil {
 		return false, err
@@ -135,7 +135,7 @@ func (m *Manager) allowPolicyInvocation(ctx context.Context, run storage.Run, st
 		Readonly: fact.Readonly, SideEffectClass: fact.SideEffect, Resources: resources,
 		UnresolvedResources: resourceErr != nil, SensitiveSeen: st.sensitive,
 		DataClassification: security.HighestClassification(st.dataClassification(), fact.DataClassification),
-		Egress:             isEgressTool(m.Broker, inv.Name), Now: m.now(), Policy: &policy,
+		Egress:             isEgressTool(m.Broker, inv.Name, inv.Arguments), Now: m.now(), Policy: &policy,
 		RestrictPolicyAllow: child,
 	})
 	if !decision.Allow {
