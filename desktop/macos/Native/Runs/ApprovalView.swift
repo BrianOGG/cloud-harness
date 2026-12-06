@@ -23,6 +23,24 @@ struct ApprovalRequestView: View {
         return resolved == URL(fileURLWithPath: workspace).standardizedFileURL.path ? nil : resolved
     }
 
+    /// The helper explains its built-in approval rules in English; a policy's own reason is shown as written.
+    static func localized(_ reason: String) -> String {
+        let subjects = [
+            ("file modification requires approval", "修改文件需要你批准"),
+            ("command execution requires approval", "执行命令需要你批准"),
+            ("browser access requires origin approval", "访问该网站需要你批准"),
+        ]
+        if let match = subjects.first(where: { reason.hasPrefix($0.0) }) { return match.1 }
+        let words = reason.split(separator: " ")
+        if words.count >= 4, words[0] == "external", words[1] == "MCP", words[2] == "tool", reason.hasSuffix("requires approval") {
+            return "外部 MCP 工具 \(words[3]) 需要你批准"
+        }
+        if words.count >= 4, words[0] == "tool", words[2] == "requires", words[3] == "approval" {
+            return "工具 \(words[1]) 需要你批准"
+        }
+        return reason
+    }
+
     var body: some View {
         RunsCard(tint: warnings.isEmpty ? .orange : .red) {
             HStack(spacing: 8) {
@@ -60,7 +78,7 @@ struct ApprovalRequestView: View {
                 .accessibilityLabel("将写入的内容")
             }
             if let reason = pending?.reason, !reason.isEmpty {
-                Text(reason).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(Self.localized(reason)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if let arguments, arguments.isObject {
                 DisclosureGroup("详情", isExpanded: $showArguments) {
