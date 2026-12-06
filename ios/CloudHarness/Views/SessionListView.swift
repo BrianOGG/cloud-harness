@@ -76,7 +76,7 @@ struct SessionListView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Toggle("显示已归档", systemImage: "archivebox", isOn: $showArchived)
-                        Button("服务连接", systemImage: "server.rack") { showSettings = true }
+                        Button("设置", systemImage: "gearshape") { showSettings = true }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }

@@ -83,6 +83,14 @@ final class APIDecodingTests: XCTestCase {
     func testHostConfigNormalizesAddress() {
         XCTAssertEqual(HostConfig.normalize(" 192.168.1.5:19421/ ")?.absoluteString, "http://192.168.1.5:19421")
         XCTAssertEqual(HostConfig.normalize("https://h.example.com/proxy")?.absoluteString, "https://h.example.com/proxy")
+        XCTAssertEqual(HostConfig.normalize("h.example.com:19421")?.absoluteString, "https://h.example.com:19421")
+        XCTAssertEqual(HostConfig.normalize("mac.local:19421")?.absoluteString, "http://mac.local:19421")
+        XCTAssertEqual(HostConfig.normalize("100.101.1.2:19421")?.scheme, "http")
+        XCTAssertEqual(HostConfig.normalize("172.32.0.1")?.scheme, "https")
+        XCTAssertEqual(HostConfig.normalize("[fd00::1]:19421")?.scheme, "http")
+        XCTAssertTrue(HostConfig.sendsTokenInClear(URL(string: "http://h.example.com")!))
+        XCTAssertFalse(HostConfig.sendsTokenInClear(URL(string: "http://10.0.0.2:1")!))
+        XCTAssertFalse(HostConfig.sendsTokenInClear(URL(string: "https://h.example.com")!))
         XCTAssertNil(HostConfig.normalize("  "))
         XCTAssertNil(HostConfig.normalize("ftp://host"))
     }

@@ -11,8 +11,10 @@ tools and the workspace stay on the host; the app talks to the HTTP API in
 - Chat with streamed replies, Markdown rendering and tool-call details.
 - Approve or deny tool calls, answer questions, extend a budget, stop a run.
 - Choose the model and approval mode per message.
+- Settings: model services (add, edit, delete, detect and refresh models, connection test,
+  enabled and default models), role routing, model usage, and stats with doctor checks.
 
-Settings, the terminal, browser takeover, files and MCP remain in the Web UI and the macOS app.
+The memory center, Skills, MCP, the task center, the terminal, browser takeover and files remain in the Web UI and the macOS app.
 
 ## Host setup
 
@@ -23,7 +25,9 @@ That requires a token of at least 16 characters:
 cloud-harness serve --addr 0.0.0.0:19421 --http-token "$(openssl rand -hex 24)"
 ```
 
-Enter `http://<host-ip>:19421` and the token in the app. The API is plain HTTP;
+Enter `http://<host-ip>:19421` and the token in the app. An address without a
+scheme uses HTTP for loopback, LAN, Tailscale and `.local` hosts and HTTPS for
+any other host; `http://` to a public host asks for confirmation first. The API is plain HTTP;
 on an untrusted network put it behind a VPN such as Tailscale or an HTTPS
 reverse proxy, and enter the `https://` address instead.
 

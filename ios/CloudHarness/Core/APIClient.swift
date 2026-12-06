@@ -13,11 +13,34 @@ struct HostConfig: Equatable {
     var baseURL: URL
     var token: String
 
+    /// Loopback, private LAN, link-local, CGNAT (Tailscale) and mDNS hosts: the networks
+    /// where `serve` is normally reached directly, without a TLS proxy.
+    static func isLocal(_ host: String) -> Bool {
+        let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if host == "localhost" || host == "::1" || host.hasSuffix(".local") { return true }
+        if host.hasPrefix("fe80:") || host.hasPrefix("fc") || host.hasPrefix("fd") { return host.contains(":") }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false).map { UInt8($0) }
+        guard parts.count == 4, let a = parts[0], let b = parts[1], parts[2] != nil, parts[3] != nil else { return false }
+        switch (a, b) {
+        case (10, _), (127, _), (192, 168), (169, 254), (172, 16...31), (100, 64...127): return true
+        default: return false
+        }
+    }
+
+    /// True when the bearer token would cross a public network unencrypted.
+    static func sendsTokenInClear(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "http" && !isLocal(url.host ?? "")
+    }
+
     /// Accepts `host:port`, `http://host:port` or a URL with a proxy path prefix.
+    /// Without a scheme, a local host gets HTTP and any other host HTTPS.
     static func normalize(_ input: String) -> URL? {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return nil }
-        if !text.contains("://") { text = "http://" + text }
+        if !text.contains("://") {
+            let host = URLComponents(string: "http://" + text)?.host ?? ""
+            text = (isLocal(host) ? "http://" : "https://") + text
+        }
         while text.hasSuffix("/") { text.removeLast() }
         guard let components = URLComponents(string: text),
               let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
