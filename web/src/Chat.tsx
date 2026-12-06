@@ -538,12 +538,18 @@ function DurationBudgetForm({ run, acting, actions }: { run: RunView; acting: bo
   );
 }
 
-function WaitCard({ run, acting, actions, questionVisible = false }: { run: RunView; acting: boolean; actions: TurnActions; questionVisible?: boolean }) {
+function WaitCard({ run, acting, actions, docked = false, questionVisible = false }: { run: RunView; acting: boolean; actions: TurnActions; docked?: boolean; questionVisible?: boolean }) {
   const pending = run.pending_invocation;
   if (run.wait_reason === 'APPROVAL') {
     if (!pending) return <div className="wait-card" role="status">正在同步待批操作…</div>;
     const args = pending.arguments && typeof pending.arguments === 'object' && !Array.isArray(pending.arguments) ? pending.arguments as Record<string, unknown> : {};
     const cwd = approvalWorkingDirectory(run.workspace, args.cwd);
+    // The composer area already shows this request with its details and buttons.
+    if (docked) return (
+      <div className="wait-card wait-card-docked" role="status">
+        <div className="wait-head"><Badge variant="warn"><Icon name="shield" size={14} />需要你的批准</Badge><code>{approvalOperation(pending)}</code><span className="wait-docked-hint">在下方批准或拒绝</span></div>
+      </div>
+    );
     return (
       <div className="wait-card" role="group" aria-label="等待审批">
         <div className="wait-head"><Badge variant="warn"><Icon name="shield" size={14} />需要你的批准</Badge>{pending.tool && <code>{pending.tool}</code>}</div>
@@ -612,7 +618,7 @@ function TurnMetrics({ budget }: { budget?: Budget }) {
   );
 }
 
-export const Turn = memo(function Turn({ turn, goalRuns = EMPTY_GOAL_RUNS, events, live, acting, actions, approvalMode, canRewind = Boolean(actions.rewind), canRetry = Boolean(actions.retry), canImplementPlan = Boolean(actions.implementPlan) }: TurnProps) {
+export const Turn = memo(function Turn({ turn, goalRuns = EMPTY_GOAL_RUNS, events, live, acting, actions, approvalMode, canRewind = Boolean(actions.rewind), canRetry = Boolean(actions.retry), canImplementPlan = Boolean(actions.implementPlan), dockedApprovalRunId }: TurnProps) {
   const root = turn.root;
   const goalLink = root ? goalRuns.find((run) => run.run_id === root.id) : undefined;
   const goalDriven = goalLink && ['start', 'continue', 'wrap_up'].includes(goalLink.trigger);
@@ -669,7 +675,7 @@ export const Turn = memo(function Turn({ turn, goalRuns = EMPTY_GOAL_RUNS, event
           <TurnMetrics budget={root.budget} />
         </div>}
         {turn.runs.filter((run) => run.status === 'WAITING' && ['APPROVAL', 'USER', 'BUDGET', 'RECONCILIATION'].includes(run.wait_reason || '')).map((run) => <section key={run.id} className="current-run" data-run-id={run.id} aria-label={(run.parent_id ? '子任务' : '本轮') + '当前操作'}>
-          <WaitCard run={run} acting={Boolean(acting[run.id])} actions={actions} questionVisible={turn.conversation.some((message) => message.run_id === run.id && message.kind === 'question' && message.content === run.question)} />
+          <WaitCard run={run} acting={Boolean(acting[run.id])} actions={actions} docked={run.id === dockedApprovalRunId} questionVisible={turn.conversation.some((message) => message.run_id === run.id && message.kind === 'question' && message.content === run.question)} />
         </section>)}
       </div>
     </article>

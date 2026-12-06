@@ -1203,7 +1203,11 @@ export default function App() {
         if (run.session_id === activeSession && run.plan_mode && run.status === 'COMPLETED') void send('开始实施', run.id);
       },
       revisePlan: busy || modelBlocked || answering ? undefined : (run, feedback) => {
-        if (run.session_id === activeSession && run.plan_mode && run.status === 'COMPLETED') void send(feedback, run.id, { keepDraft: true, planMode: true });
+        if (run.session_id !== activeSession || !run.plan_mode || run.status !== 'COMPLETED') return;
+        // The planner reads recent history, so feedback on an older plan must quote the plan it means.
+        const latest = activeRuns.filter(item => !item.parent_id).at(-1)?.id === run.id;
+        const message = latest || !run.final_answer ? feedback : `请修改下面这份较早的计划，而不是最近一份。\n\n修改意见：${feedback}\n\n原计划：\n${run.final_answer}`;
+        void send(message, run.id, { keepDraft: true, planMode: true });
       },
       rewind: canRewindSession ? (run) => { void openRewind(run, 'rewind'); } : undefined,
       retry: canRewindSession && !modelBlocked ? (run) => { void openRewind(run, 'retry'); } : undefined,
@@ -1763,7 +1767,7 @@ export default function App() {
             setAwayFromBottom(!stickToBottom.current);
           }}>
             <div className="thread-inner">
-              <SessionHistory messages={history.messages} runs={activeRuns} goalRuns={sessionGoal.runs} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} canRewind={canRewindSession} canRetry={canRewindSession && !modelBlocked} canImplementPlan={!busy && !modelBlocked && !answering} loading={history.loading} error={history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />
+              <SessionHistory messages={history.messages} runs={activeRuns} goalRuns={sessionGoal.runs} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} canRewind={canRewindSession} canRetry={canRewindSession && !modelBlocked} canImplementPlan={!busy && !modelBlocked && !answering} dockedApprovalRunId={pendingApproval?.run.id} loading={history.loading} error={history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />
               {optimistic && <PendingTurn text={optimistic.text} />}
             </div>
           </div>
