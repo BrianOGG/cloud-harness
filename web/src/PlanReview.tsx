@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import type { RunView } from './api'
 import { Markdown } from './Markdown'
 import { Button } from './components/ui/button'
@@ -17,7 +17,6 @@ export function PlanReviewCard({ run, canReview, canRevise, onApprove, onRevise 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const plan = run.final_answer || ''
-  const summary = useMemo(() => plan.replace(/\s+/g, ' ').trim().slice(0, 180), [plan])
 
   async function revise() {
     const text = feedback.trim()
@@ -37,8 +36,10 @@ export function PlanReviewCard({ run, canReview, canRevise, onApprove, onRevise 
 
   return <>
     <section className="plan-review-card" aria-label="计划待评审">
-      <div className="plan-review-head"><span className="badge"><Icon name="plan" size={13} />计划待评审</span><code>{run.id}</code></div>
-      <p className="plan-review-summary">{summary || '计划尚未生成。'}</p>
+      <div className="plan-review-head">
+        <span className="badge"><Icon name="plan" size={13} />计划待评审</span>
+        <span className="plan-review-hint">{plan ? '批准后按上方计划实施' : '计划尚未生成'}</span>
+      </div>
       <div className="plan-review-actions">
         <Button type="button" variant="ghost" disabled={!plan} onClick={() => setOpen(true)}>查看完整计划</Button>
         <Button type="button" variant="primary" disabled={!canReview || busy} onClick={onApprove}>批准并实施</Button>

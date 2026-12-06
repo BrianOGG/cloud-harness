@@ -8,7 +8,7 @@ import { CompactionControl, Composer, PendingTurn } from './Chat';
 import { RewindDialog, type RewindModalState } from './RewindDialog';
 import { skillInvocation } from './skills';
 import type { TurnActions } from './Chat';
-import { actionLabels, dayGroup, errorText, isActive, shortId, statusName, statusTone, waitLabels } from './format';
+import { actionLabels, callSummary, dayGroup, errorText, isActive, shortId, statusName, statusTone, waitLabels } from './format';
 import { Icon, type IconName } from './Icon';
 import { BrowserEntry, BrowserPanel, type DockIntent } from './BrowserEntry';
 import { extractLocalPortTarget } from './browserInput';
@@ -19,6 +19,7 @@ import { RuleSources } from './RuleSources';
 import { SessionWorkspace } from './SessionWorkspace';
 import { WorkspacePicker } from './WorkspacePicker';
 import { WorkModeSelector } from './WorkModeSelector';
+import { welcomeContent } from './welcome';
 import { GoalEditor } from './GoalEditor';
 import { GoalCard } from './GoalCard';
 import { emptyGoalDraft, goalPayload, openGoalStatus, useSessionGoal, type GoalDraft, type WorkMode } from './goalUtils';
@@ -103,13 +104,6 @@ const NARROW = '(max-width: 860px)';
 function sessionTitle(session: SessionView | undefined, fallback?: string) {
   return session?.title || fallback || '未命名对话';
 }
-
-const suggestions = [
-  { label: '了解助手能力', icon: 'spark', prompt: '介绍一下你能做什么' },
-  { label: '创建工作区文件', icon: 'folder-edit', prompt: '在工作区写一个 hello.txt，然后列出文件' },
-  { label: '规划一次部署', icon: 'question', prompt: '部署前先问我要用哪个区域' },
-  { label: '委派文件检查', icon: 'branch', prompt: '派一个子任务检查工作区里的文件' },
-] as const;
 
 function readStored<T>(key: string, fallback: T): T {
   try {
@@ -1351,6 +1345,8 @@ export default function App() {
   }), []);
 
   const workspaceOptions = useMemo(() => [...new Set(sessions.filter(session => !session.archived_at).map(session => session.workspace).filter((workspace): workspace is string => Boolean(workspace)))].sort(), [sessions]);
+  const welcomeWorkspace = workspaceOverride || sessionSummary?.workspace || workspaceSelection;
+  const welcome = useMemo(() => welcomeContent(welcomeWorkspace, sessions, session => maskUserText(sessionLabel(session))), [welcomeWorkspace, sessions, sessionLabel]);
   const { groups, archivedSessions } = useMemo(() => {
     const query = sessionQuery.trim().toLowerCase();
     const sorted = [...sessions].sort((a, b) => Number(Boolean(sessionMeta[b.id]?.pinned)) - Number(Boolean(sessionMeta[a.id]?.pinned))
@@ -1832,13 +1828,16 @@ export default function App() {
         </div>
         <div className="side-foot">
           <button type="button" className={`conn-btn nav-item ${view === 'settings' ? 'current' : ''}`}
-            aria-label="设置" aria-current={view === 'settings' ? 'page' : undefined}
-            title={online === false ? '设置 · 未连接' : online ? '设置 · 已连接' : '设置 · 连接中…'}
+            aria-label="设置" aria-current={view === 'settings' ? 'page' : undefined} title="设置"
             onClick={() => showPage('settings', settingsSection)}>
-            <span className={`dot ${online === false ? 'tone-fail' : online ? 'tone-ok' : 'tone-idle'}`} />
+            <Icon name="settings" size={15} />
             <span>设置</span>
-            <span className="conn-status">{online === false ? '未连接' : online ? '已连接' : '连接中…'}</span>
           </button>
+          {/* Connected is the normal state and stays quiet; only a problem is spelled out. */}
+          <span className={`conn-state${online ? '' : ' conn-state-alert'}`} role="status" title={online === false ? '与本地服务的连接已断开' : online ? '已连接本地服务' : '正在连接本地服务…'}>
+            <span className={`dot ${online === false ? 'tone-fail' : online ? 'tone-ok' : 'tone-idle'}`} />
+            <span className={online ? 'sr-only' : 'conn-status'}>{online === false ? '未连接' : online ? '已连接' : '连接中…'}</span>
+          </span>
           {appearanceControl}
         </div>
         </div>
@@ -1897,7 +1896,7 @@ export default function App() {
         {view === 'chat' && empty && (
           <div className="home welcome">
             <div className="hero">
-              <h2>今天想构建什么？</h2>
+              <h2>{welcome.title}</h2>
               <p className="hero-sub">支持普通对话、只读计划与持久目标模式；键入 / 调用技能，@ 附加上下文</p>
             </div>
             <div className="composer-wrap">
@@ -1908,7 +1907,8 @@ export default function App() {
                 {composer}
               </div>
               <div className="suggs" role="group" aria-label="示例任务">
-                {suggestions.map(({ label, icon, prompt }) => <button type="button" className="sugg" key={label} title={prompt} onClick={event => {
+                {welcome.suggestions.map(({ label, icon, prompt, sessionId }) => <button type="button" className="sugg" key={sessionId || label} title={prompt || label} onClick={event => {
+                  if (sessionId) { openSession(sessionId); return; }
                   setDraft(prompt);
                   event.currentTarget.closest('.welcome')?.querySelector('textarea')?.focus();
                 }}><span className="app-ic"><Icon name={icon} size={14} /></span><span>{label}</span></button>)}
@@ -2167,7 +2167,7 @@ function TracePanel({ runId, version }: { runId: string; version: number }) {
           <li key={step.id}>
             <div className="trace-title"><span className="trace-index">{index + 1}</span><strong>{actionLabels[action] || action || `步骤 ${index + 1}`}</strong></div>
             {(step.batches || []).flatMap((batch) => (batch.calls || []).map((call) => (
-              <div className="trace-call" key={call.id}><code>{call.name || '未知工具'}</code><span className={`chip tone-${statusTone(call.status)}`}>{statusName(call.status)}</span></div>
+              <div className="trace-call" key={call.id}><span className="trace-call-summary" title={call.name}>{callSummary(call.name, call.arguments)}</span><span className={`chip tone-${statusTone(call.status)}`}>{statusName(call.status)}</span></div>
             )))}
           </li>
         );

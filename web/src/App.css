@@ -1040,6 +1040,7 @@
 .budget-icon { display: none; }
 .budget-value { margin: 4px 0 6px; color: var(--ink-3); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .budget-value strong { color: var(--ink); font-size: var(--fs-base); font-weight: 600; }
+.budget-unknown { font-family: var(--font); }
 .budget-track { height: 3.5px; overflow: hidden; border-radius: var(--radius-pill); background: var(--surface-2); }
 .budget-track span { display: block; height: 100%; border-radius: inherit; background: var(--blue); transition: width var(--speed) ease; }
 .budget-details { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 6px; color: var(--ink-3); font-size: var(--fs-2xs); line-height: 1.5; }
@@ -1090,6 +1091,7 @@
 .trace-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fs-sm); }
 .trace-title code { color: var(--ink-3); font-size: var(--fs-xs); }
 .trace-index { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); color: var(--ink-2); font-size: var(--fs-2xs); font-weight: 600; }
+.trace-call-summary { min-width: 0; overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
 .trace-call { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0 0 28px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-xs); }
 .events { gap: 2px; }
 .events summary { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: var(--radius-md); cursor: pointer; font-size: var(--fs-xs); list-style: none; }
@@ -1142,6 +1144,13 @@
 .page-empty h3 { margin: 0; font-size: var(--fs-base); font-weight: 600; }
 .page-empty p { max-width: 38ch; margin: 6px 0 18px; color: var(--ink-3); font-size: var(--fs-sm); line-height: 1.6; }
 .page-empty .settings-actions { justify-content: center; }
+.page-empty-compact { flex-direction: row; gap: 12px; padding: 12px 14px; border: 1px dashed var(--line-2); border-radius: var(--radius-md); text-align: left; }
+.page-empty-compact .empty-symbol { flex: none; width: 30px; height: 30px; margin: 0; border-radius: var(--radius-sm); }
+.page-empty-compact .page-empty-copy { flex: 1; min-width: 0; }
+.page-empty-compact h3 { font-size: var(--fs-sm); }
+.page-empty-compact p { max-width: none; margin: 2px 0 0; font-size: var(--fs-xs); }
+.page-empty-compact .settings-actions { flex: none; margin: 0; }
+@media (max-width: 640px) { .page-empty-compact { flex-wrap: wrap; } }
 
 /* Settings & Providers */
 .settings-toolbar, .settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -2243,9 +2252,8 @@ button.usage-model-row.selected {
   margin: 10px 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-lg);
   background: var(--surface); color: var(--ink);
 }
-.plan-review-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.plan-review-head code { color: var(--ink-3); font-size: var(--fs-2xs); }
-.plan-review-summary { margin: 10px 0 12px; color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.65; }
+.plan-review-head { display: flex; align-items: center; justify-content: space-between; gap: 10px;  margin-bottom: 10px; }
+.plan-review-hint { color: var(--ink-3); font-size: var(--fs-xs); }
 .plan-review-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .plan-review-dialog { width: min(760px, calc(100vw - 32px)); max-height: min(860px, calc(100dvh - 40px)); }
 .plan-review-document {
@@ -2299,3 +2307,8 @@ button.usage-model-row.selected {
   .plan-review-dialog { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); }
   .plan-review-actions > button { flex: 1; }
 }
+
+.topbar-menu { display: grid; padding: 4px; }
+.topbar-menu-item { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.topbar-menu-item:hover:not(:disabled), .topbar-menu-item:focus-visible { background: var(--surface-2); }
+.topbar-menu-item:disabled { color: var(--ink-3); cursor: default; }

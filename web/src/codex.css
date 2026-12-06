@@ -323,7 +323,8 @@
 }
 .conn-btn:hover { background: var(--hover); color: var(--ink); }
 .conn-btn.current, .conn-btn[aria-current="page"] { background: var(--active); color: var(--ink); }
-.conn-btn .conn-status { margin-left: auto; font-size: var(--fs-2xs); color: var(--ink-3); font-weight: 400; }
+.conn-state { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 6px; border-radius: var(--radius-pill); color: var(--ink-3); font-size: var(--fs-2xs); }
+.conn-state-alert { padding: 0 8px; background: var(--surface-2); color: var(--ink-2); }
 
 /* Center Main Floating Sheet */
 .main {

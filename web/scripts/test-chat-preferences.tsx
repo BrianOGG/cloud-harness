@@ -576,12 +576,13 @@ try {
     const preferencesBefore = structuredClone(preferences.ses_a);
     const messagesBefore = messageReads;
     const runsBefore = runReads;
-    const entry = container.querySelector<HTMLButtonElement>('button[aria-label="压缩上下文"]')!;
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click(); });
+    const entry = document.querySelector<HTMLButtonElement>('button[aria-label="压缩上下文"]')!;
     assert.ok(entry, 'one manual compaction entry in the chat top bar');
-    assert.equal(container.querySelectorAll('button[aria-label="压缩上下文"]').length, 1);
+    assert.equal(document.querySelectorAll('button[aria-label="压缩上下文"]').length, 1);
     await act(async () => { entry.click(); });
     assert.equal(compactionPosts, 1);
-    assert.equal(container.querySelector<HTMLButtonElement>('button[aria-label="压缩上下文"]')!.disabled, false, 'running compaction keeps the status entry reopenable');
+    assert.equal(document.querySelector<HTMLButtonElement>('button[aria-label="压缩上下文"]')!.disabled, false, 'running compaction keeps the status entry reopenable');
     assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '压缩时保留这条草稿');
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 700)); });
     assert.match(document.body.textContent || '', /集成测试压缩摘要/);
