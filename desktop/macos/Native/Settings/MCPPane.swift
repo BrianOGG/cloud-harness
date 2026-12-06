@@ -329,9 +329,16 @@ private struct MCPEditor: View {
     }
 
     private var valid: Bool {
+        // The name of an existing service cannot change, so only new names are checked here.
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty, trimmed.count <= 64, trimmed.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return false }
-        if local { return command.trimmingCharacters(in: .whitespaces).hasPrefix("/") }
+        if !target.editing {
+            guard !trimmed.isEmpty, trimmed.count <= 64, trimmed.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return false }
+        }
+        if local {
+            let path = command.trimmingCharacters(in: .whitespaces)
+            // An unchanged command saved by operator configuration may rely on PATH.
+            return path.hasPrefix("/") || (target.editing && !path.isEmpty && path == initial.command)
+        }
         if target.isOperator { return true }
         guard URL(string: url.trimmingCharacters(in: .whitespaces))?.host != nil else { return false }
         return auth != "oauth" || (URL(string: issuer.trimmingCharacters(in: .whitespaces))?.host != nil && !client.trimmingCharacters(in: .whitespaces).isEmpty)
