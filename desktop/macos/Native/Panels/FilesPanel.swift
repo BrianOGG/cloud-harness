@@ -219,6 +219,8 @@ final class FilesModel {
                 files.append((item, Self.join(directory, relative)))
             }
         }
+        // The server trims the path it is given, so the conflict check must look at that same name.
+        files = files.map { ($0.0, $0.1.trimmingCharacters(in: .whitespacesAndNewlines)) }
         // The upload truncates its destination, so a file dropped onto itself would be emptied.
         let rootURL = URL(fileURLWithPath: root, isDirectory: true)
         func destination(_ path: String) -> URL { rootURL.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath() }
