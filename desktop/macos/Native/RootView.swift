@@ -26,7 +26,6 @@ struct RootView: View {
     @Bindable var store: WorkspaceStore
     @State private var columns: NavigationSplitViewVisibility = .all
     @State private var showInspector = false
-    @State private var showSettings = false
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -50,12 +49,11 @@ struct RootView: View {
         .alert("操作失败", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("好") { store.errorMessage = nil }
         } message: { Text(store.errorMessage ?? "") }
-        .sheet(isPresented: $showSettings) { SettingsSheet(store: store) }
         .onReceive(NotificationCenter.default.publisher(for: .nativeCommand)) { note in
             switch note.object as? String {
             case "new-chat": store.newChat()
             case "sidebar": withAnimation { columns = columns == .detailOnly ? .all : .detailOnly }
-            case "settings": showSettings = true
+            case "settings": NativeSettings.show(store)
             default: break
             }
         }
@@ -69,28 +67,6 @@ struct RootView: View {
             ForEach(Array(NativeRegistry.toolbarItems.enumerated()), id: \.offset) { _, item in item(store) }
             Button("运行详情", systemImage: "sidebar.trailing") { showInspector.toggle() }.help("显示或隐藏运行详情")
         }
-    }
-}
-
-/// Settings live in a sheet until the dedicated Settings window lands with its panes.
-private struct SettingsSheet: View {
-    let store: WorkspaceStore
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        Group {
-            if NativeRegistry.settingsPanes.isEmpty {
-                ContentUnavailableView("设置", systemImage: "gearshape", description: Text("原生设置面板尚未加入此版本。"))
-            } else {
-                TabView {
-                    ForEach(NativeRegistry.settingsPanes) { pane in
-                        pane.content(store).tabItem { Label(pane.title, systemImage: pane.systemImage) }
-                    }
-                }
-            }
-        }
-        .frame(minWidth: 720, minHeight: 520)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
     }
 }
 
