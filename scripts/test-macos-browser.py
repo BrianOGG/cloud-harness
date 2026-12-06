@@ -75,10 +75,10 @@ def main():
         binary = contents / "MacOS" / "CloudHarness"
         binary.parent.mkdir(parents=True)
         shutil.copy(native / "Info.plist", contents)
-        sources = sorted(source for source in native.glob("*.swift") if source.name != "main.swift")
-        subprocess.run(["xcrun", "swiftc", "-target", platform.machine() + "-apple-macosx13.3",
+        sources = sorted(source for source in native.glob("**/*.swift") if source.name != "main.swift")
+        subprocess.run(["xcrun", "swiftc", "-target", "arm64-apple-macosx14.0",
                         *sources, root / "tests/macos-browser/main.swift", "-framework", "AppKit",
-                        "-framework", "WebKit", "-framework", "Security", "-o", binary], check=True)
+                        "-framework", "WebKit", "-framework", "Security", "-framework", "SwiftUI", "-o", binary], check=True)
         subprocess.run(["codesign", "--force", "--sign", "-", contents.parent], check=True)
         second_origin = "http://127.0.0.1:" + str(second.server_port)
         for fixture in (server, second):
