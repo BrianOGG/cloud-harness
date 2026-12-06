@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -143,7 +145,18 @@ func (s *Server) schedules(w http.ResponseWriter, r *http.Request) {
 // localZoneName is the host's IANA zone, or UTC when it cannot be named
 // (time.Local reports "Local" when the zone comes from /etc/localtime).
 func localZoneName() string {
-	if name := time.Local.String(); name != "Local" {
+	// time.Local is always named "Local", so recover the IANA name from TZ
+	// or the /etc/localtime symlink.
+	names := []string{strings.TrimPrefix(os.Getenv("TZ"), ":")}
+	if target, err := os.Readlink("/etc/localtime"); err == nil {
+		if _, name, ok := strings.Cut(filepath.ToSlash(target), "zoneinfo/"); ok {
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
 		if _, err := schedule.Location(name); err == nil {
 			return name
 		}
