@@ -25,6 +25,8 @@ final class WorkspaceStore {
     var titles: [String: String]
     var drafts: [String: String] = [:]
 
+    /// Lets a composer accessory start the run itself so it can add attached files and images.
+    @ObservationIgnored var runStarter: ((_ session: String, _ message: String) async throws -> RunView)?
     @ObservationIgnored private var stream: Task<Void, Never>?
     @ObservationIgnored private var refresh: Task<Void, Never>?
     @ObservationIgnored private var following: String?
@@ -169,7 +171,7 @@ final class WorkspaceStore {
                 follow(run.id, in: id)
                 return true
             }
-            let run = try await api.createRun(id, message: message, preferences: preferences, plan: planMode)
+            let run = if let runStarter { try await runStarter(id, message) } else { try await api.createRun(id, message: message, preferences: preferences, plan: planMode) }
             await reloadConversation(id)
             follow(run.id, in: id)
             return true

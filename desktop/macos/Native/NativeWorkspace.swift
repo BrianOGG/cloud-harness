@@ -27,6 +27,7 @@ final class NativeWorkspace: WorkspaceSurface {
     init(origin: HelperOrigin, token: String, workspace: URL) {
         NativeSettings.register()
         store = WorkspaceStore(api: APIClient(origin: origin.url, token: token), workspace: workspace)
+        WorkspacePanels.register(store)
         let host = NSHostingView(rootView: RootView(store: store))
         host.sceneBridgingOptions = [.toolbars, .title]
         contentView = host

@@ -10,7 +10,7 @@ struct APIError: LocalizedError {
 final class APIClient: Sendable {
     private let origin: URL
     private let token: String
-    private let session: URLSession
+    let session: URLSession
 
     init(origin: URL, token: String) {
         self.origin = origin
@@ -38,7 +38,7 @@ final class APIClient: Sendable {
         return request
     }
 
-    private static func failure(_ http: HTTPURLResponse, _ data: Data) -> APIError {
+    static func failure(_ http: HTTPURLResponse, _ data: Data) -> APIError {
         var message = "\(http.statusCode) 请求失败"
         if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             if let text = object["error"] as? String { message = text }
