@@ -7,6 +7,8 @@ enum NativeRegistry {
     static var inspector: ((WorkspaceStore) -> AnyView)?
     /// Extra content shown above the composer for the active run (plan review, goal card, follow-ups).
     static var composerAccessories: [(WorkspaceStore) -> AnyView] = []
+    /// Ways to resume a run paused on budget or an unconfirmed tool result, shown beside Stop.
+    static var blockedRunActions: [(WorkspaceStore, RunView) -> AnyView] = []
     /// Extra toolbar items for the workspace panels (files, terminal, browser, preview).
     static var toolbarItems: [(WorkspaceStore) -> AnyView] = []
     /// Tabs of the Settings window, in display order.

@@ -184,6 +184,13 @@ final class WorkspaceStore {
         do { try await api.cancel(run.id) } catch { report(error) }
     }
 
+    func cancel(_ run: RunView) async {
+        do {
+            try await api.cancel(run.id)
+            await reloadConversation(run.sessionId)
+        } catch { report(error) }
+    }
+
     func savePreferences(_ value: SessionPreferences) {
         preferences = value
         guard let id = selection else { return }

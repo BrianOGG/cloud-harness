@@ -23,6 +23,18 @@ struct ComposerView: View {
             ForEach(Array(NativeRegistry.composerAccessories.enumerated()), id: \.offset) { _, item in item(store) }
             if let run = waitingApproval {
                 approval(run)
+            } else if let run = store.blockedRun, run.waitReason == "BUDGET" || run.waitReason == "RECONCILIATION" {
+                // A new message would start another turn and leave this run paused.
+                HStack(spacing: 10) {
+                    Image(systemName: "pause.circle.fill").foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(run.waitReason == "BUDGET" ? "运行已达预算上限" : "等待确认工具结果").font(.callout.weight(.medium))
+                        Text("运行已暂停，进度不会丢失。").font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    ForEach(Array(NativeRegistry.blockedRunActions.enumerated()), id: \.offset) { _, item in item(store, run) }
+                    Button("停止运行") { Task { await store.cancel(run) } }
+                }
             } else {
                 if let plan = reviewablePlan, NativeRegistry.composerAccessories.isEmpty {
                     HStack {
