@@ -30,6 +30,7 @@ final class WorkspaceStore {
     @ObservationIgnored private var stream: Task<Void, Never>?
     @ObservationIgnored private var refresh: Task<Void, Never>?
     @ObservationIgnored private var following: String?
+    @ObservationIgnored private var streamTurn: UUID?
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var titlesKey: String { "nativeTitles." + workspace.path }
 
@@ -218,9 +219,14 @@ final class WorkspaceStore {
 
     /// Follows one run's event stream, reconnecting from the last durable event.
     func follow(_ run: String, in session: String) {
+        // Callers ask again on every poll; restarting would replay the run and drop the text shown so far.
+        if following == run, let stream, !stream.isCancelled { return }
         stream?.cancel()
         following = run
+        let turn = UUID()
+        streamTurn = turn
         stream = Task { [weak self] in
+            defer { if let self, self.streamTurn == turn { self.following = nil } }
             var after = 0
             var attempts = 0
             while !Task.isCancelled, let self {
@@ -258,7 +264,7 @@ final class WorkspaceStore {
             liveText = ""
         default:
             // Durable facts changed: reread once the burst settles, then drop the committed live text.
-            let committed = event.type == "model.completed" || event.type.hasPrefix("run.")
+            let committed = event.type == "model.completed" || (event.type.hasPrefix("run.") && event.type != "run.created")
             refresh?.cancel()
             refresh = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(120))

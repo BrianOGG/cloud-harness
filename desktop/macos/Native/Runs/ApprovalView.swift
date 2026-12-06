@@ -54,7 +54,8 @@ struct ApprovalRequestView: View {
                     Text(content).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                 }
-                .frame(maxHeight: 180)
+                // A scroll view gives up all its height in a short window, which would hide what is being approved.
+                .frame(minHeight: 64, maxHeight: 180)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityLabel("将写入的内容")
             }
