@@ -124,6 +124,8 @@ type Manager struct {
 	cancels     map[string]context.CancelFunc
 	cancelOwner *Manager
 
+	followUpWake, goalWake queueWake
+
 	bgMu     sync.Mutex
 	bgActive int // includes accepted work before its run ID is available
 	bgClosed bool
@@ -1028,8 +1030,45 @@ func (m *Manager) untrackCancel(id string) {
 		return
 	}
 	m.cancelMu.Lock()
-	defer m.cancelMu.Unlock()
 	delete(m.cancels, id)
+	m.cancelMu.Unlock()
+	// An execution that stopped may have freed its session for queued work.
+	m.WakeQueues()
+}
+
+// queueWake lets a queue loop sleep until something it dispatches may be ready.
+type queueWake struct {
+	once sync.Once
+	ch   chan struct{}
+}
+
+func (w *queueWake) wait() chan struct{} {
+	w.once.Do(func() { w.ch = make(chan struct{}, 1) })
+	return w.ch
+}
+
+func (w *queueWake) signal() {
+	select {
+	case w.wait() <- struct{}{}:
+	default:
+	}
+}
+
+// queueFallback bounds how long the queues wait for changes no wake reports:
+// an expired lease or claim, or a write by another process.
+var queueFallback = 5 * time.Second
+
+// WakeQueues makes the follow-up and goal queues look for work now. Call it
+// after changing a goal or anything else those queues dispatch.
+func (m *Manager) WakeQueues() {
+	if m == nil {
+		return
+	}
+	for m.cancelOwner != nil {
+		m = m.cancelOwner
+	}
+	m.followUpWake.signal()
+	m.goalWake.signal()
 }
 
 func (m *Manager) tracked(id string) bool {
