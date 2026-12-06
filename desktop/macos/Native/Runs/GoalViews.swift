@@ -150,6 +150,8 @@ struct GoalEditorSheet: View {
     @State private var turns = ""
     @State private var minutes = ""
     @State private var tokens = ""
+    /// Limit fields as loaded; an untouched field is not sent back, so display rounding never rewrites a limit.
+    @State private var loaded: [String: String] = [:]
     @State private var attempted = false
     @State private var busy = false
     @State private var failure = ""
@@ -255,6 +257,7 @@ struct GoalEditorSheet: View {
         turns = String(goal.maxTurns)
         minutes = String(Int((Double(goal.maxSeconds) / 60).rounded()))
         tokens = RunsFormat.tokens(goal.maxTokens)
+        loaded = ["max_turns": turns, "max_seconds": minutes, "max_tokens": tokens]
     }
 
     private func save() {
@@ -263,6 +266,9 @@ struct GoalEditorSheet: View {
         let result = checked
         guard result.errors.isEmpty else { return }
         var body = result.values
+        if mode == .edit {
+            for (key, text) in ["max_turns": turns, "max_seconds": minutes, "max_tokens": tokens] where loaded[key] == text { body[key] = nil }
+        }
         if mode != .limits {
             body["objective"] = objective.trimmingCharacters(in: .whitespacesAndNewlines)
             let standard = criteria.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -52,9 +52,12 @@ enum RunsFormat {
         var compact = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "").replacingOccurrences(of: " ", with: "")
         let wan = compact.hasSuffix("万")
         if wan { compact.removeLast() }
-        guard let number = Double(compact), number >= 0 else { return nil }
-        let value = number * (wan ? 10_000 : 1)
-        return value == value.rounded() ? Int(value) : nil
+        // Decimal keeps "1.13 万" exact; Double would land just below 11300.
+        guard !compact.isEmpty, compact.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }),
+              let number = Decimal(string: compact, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+        let value = NSDecimalNumber(decimal: number * (wan ? 10_000 : 1))
+        guard value.doubleValue <= 1e15, value.decimalValue == Decimal(value.intValue) else { return nil }
+        return value.intValue
     }
 
     static func seconds(_ seconds: Int) -> String {
