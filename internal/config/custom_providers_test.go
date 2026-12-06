@@ -294,3 +294,23 @@ func TestCustomProviderKeychainEdgeCases(t *testing.T) {
 		t.Fatalf("a failed save removed the stored key: %v", keys.items)
 	}
 }
+
+func TestFailedSaveKeepsTheWorkingKeychainKey(t *testing.T) {
+	keys := &memoryKeys{items: map[string]string{}}
+	store := CustomProviderStore{Directory: t.TempDir(), Keys: keys, NewKeys: true}
+	provider := CustomProvider{ID: "p1", Name: "P1", BaseURL: "https://api.example.com/v1", Model: "m", APIKey: "sk-working"}
+	if _, err := store.Save(provider); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(store.Directory, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(store.Directory, 0o700) })
+	provider.APIKey = "sk-replacement"
+	if _, err := store.Save(provider); err == nil {
+		t.Skip("the config directory stays writable for this user")
+	}
+	if got := keys.items[keychainAccount(store.Directory, "p1")]; got != "sk-working" {
+		t.Fatalf("a failed save replaced the stored key with %q", got)
+	}
+}

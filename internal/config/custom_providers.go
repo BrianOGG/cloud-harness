@@ -229,7 +229,7 @@ func (s CustomProviderStore) Save(input CustomProvider) (CustomProviderInfo, err
 		return CustomProviderInfo{}, err
 	}
 	found := false
-	afterWrite := func() {}
+	afterWrite, undo := func() {}, func() {}
 	for i, p := range data.Providers {
 		if p.ID == input.ID {
 			found = true
@@ -245,7 +245,11 @@ func (s CustomProviderStore) Save(input CustomProvider) (CustomProviderInfo, err
 				}
 			}
 			if newKey {
-				afterWrite = s.storeNewKey(&input, p.KeyStorage == KeychainStorage)
+				previous := ""
+				if p.KeyStorage == KeychainStorage {
+					previous = p.APIKey
+				}
+				afterWrite, undo = s.storeNewKey(&input, p.KeyStorage == KeychainStorage, previous)
 			} else if p.KeyStorage == KeychainStorage && input.KeyStorage != KeychainStorage && s.Keys != nil {
 				afterWrite = func() { _ = s.Keys.Delete(keychainAccount(s.Directory, input.ID)) }
 			}
@@ -257,10 +261,11 @@ func (s CustomProviderStore) Save(input CustomProvider) (CustomProviderInfo, err
 		if input.APIKey == "" {
 			return CustomProviderInfo{}, domain.E(domain.CodeInvalidArgument, "API key is required for a new custom provider")
 		}
-		afterWrite = s.storeNewKey(&input, false)
+		afterWrite, undo = s.storeNewKey(&input, false, "")
 		data.Providers = append(data.Providers, input)
 	}
 	if err := s.write(data); err != nil {
+		undo()
 		return CustomProviderInfo{}, err
 	}
 	afterWrite()
@@ -360,18 +365,26 @@ func normalizeCustomProvider(p *CustomProvider) {
 // it. A Keychain failure keeps the key in the private file so saving still
 // works. The returned func removes a superseded item; run it only after the
 // file is written, so a failed write still points at a key that exists.
-func (s CustomProviderStore) storeNewKey(p *CustomProvider, hadItem bool) func() {
+func (s CustomProviderStore) storeNewKey(p *CustomProvider, hadItem bool, previous string) (afterWrite, undo func()) {
 	account := keychainAccount(s.Directory, p.ID)
 	forgetCachedKey(account)
 	if s.Keys != nil && s.NewKeys && s.Keys.Set(account, p.APIKey) == nil {
 		p.KeyStorage = KeychainStorage
-		return func() {}
+		// The config still names the old key when its write fails, so put that key back.
+		return func() {}, func() {
+			forgetCachedKey(account)
+			if previous != "" {
+				_ = s.Keys.Set(account, previous)
+			} else if !hadItem {
+				_ = s.Keys.Delete(account)
+			}
+		}
 	}
 	p.KeyStorage = ""
 	if hadItem && s.Keys != nil {
-		return func() { _ = s.Keys.Delete(account) }
+		return func() { _ = s.Keys.Delete(account) }, func() {}
 	}
-	return func() {}
+	return func() {}, func() {}
 }
 
 // MoveKeyToKeychain moves a file-stored key. The file copy is removed only
