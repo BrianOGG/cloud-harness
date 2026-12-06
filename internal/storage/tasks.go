@@ -11,6 +11,8 @@ type SkillSchedule struct {
 	Skill     string `json:"skill"`
 	Prompt    string `json:"prompt"`
 	Minutes   int    `json:"minutes"`
+	Cron      string `json:"cron"`
+	Timezone  string `json:"timezone"`
 	Paused    bool   `json:"paused"`
 	LastAt    int64  `json:"last_at"`
 	NextAt    int64  `json:"next_at"`
@@ -24,9 +26,22 @@ type SkillOccurrence struct {
 	RunID      string `json:"run_id,omitempty"`
 }
 
+// ScheduleSpec is the editable part of a schedule. Cron, when set, replaces
+// the fixed Minutes interval and is evaluated in Timezone.
+type ScheduleSpec struct {
+	Skill    string
+	Prompt   string
+	Minutes  int
+	Cron     string
+	Timezone string
+}
+
 type ScheduleStore interface {
-	CreateSchedule(context.Context, string, string, string, int, time.Time) (SkillSchedule, error)
-	UpdateSchedule(context.Context, string, string, string, string, int, time.Time) error
+	CreateSchedule(context.Context, string, ScheduleSpec, time.Time) (SkillSchedule, error)
+	UpdateSchedule(context.Context, string, string, ScheduleSpec, time.Time) error
+	// RunScheduleNow reserves one extra occurrence without moving the next
+	// regular slot.
+	RunScheduleNow(context.Context, string, string, time.Time) (*SkillSchedule, string, error)
 	ListSchedules(context.Context, string) ([]SkillSchedule, error)
 	SetSchedulePaused(context.Context, string, string, bool, time.Time) error
 	DeleteSchedule(context.Context, string, string) error

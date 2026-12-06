@@ -14,7 +14,7 @@ func TestMigration035AddsParentInvocationWithLegacyDefault(t *testing.T) {
 	ctx := context.Background()
 	db := openTest(t)
 	version, err := db.SchemaVersion(ctx)
-	if err != nil || version != 36 {
+	if err != nil || version != 37 {
 		t.Fatalf("schema version = %d, %v", version, err)
 	}
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)

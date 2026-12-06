@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/schedule"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -16,28 +17,45 @@ func taskSession(ctx context.Context, tx *sql.Tx, now time.Time) (string, error)
 	return id, err
 }
 
-func (db *DB) CreateSchedule(ctx context.Context, workspace, skill, prompt string, minutes int, now time.Time) (s storage.SkillSchedule, err error) {
+// firstSlot returns the slot after now and the minutes value to store.
+func firstSlot(spec storage.ScheduleSpec, now time.Time) (int64, int, error) {
+	if spec.Cron == "" {
+		return now.Add(time.Duration(spec.Minutes) * time.Minute).UnixMilli(), spec.Minutes, nil
+	}
+	next, err := schedule.Next(spec.Cron, spec.Timezone, now)
+	return next.UnixMilli(), 1, err
+}
+
+func (db *DB) CreateSchedule(ctx context.Context, workspace string, spec storage.ScheduleSpec, now time.Time) (s storage.SkillSchedule, err error) {
+	next, minutes, err := firstSlot(spec, now)
+	if err != nil {
+		return s, err
+	}
 	tx, err := db.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return s, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	s = storage.SkillSchedule{ID: domain.NewID("sched_"), Skill: skill, Prompt: prompt, Minutes: minutes, NextAt: now.Add(time.Duration(minutes) * time.Minute).UnixMilli()}
+	s = storage.SkillSchedule{ID: domain.NewID("sched_"), Skill: spec.Skill, Prompt: spec.Prompt, Minutes: spec.Minutes, Cron: spec.Cron, Timezone: spec.Timezone, NextAt: next}
 	s.SessionID, err = taskSession(ctx, tx, now)
 	if err != nil {
 		return s, err
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO skill_schedules(id,workspace,session_id,skill,prompt,minutes,next_at) VALUES(?,?,?,?,?,?,?)", s.ID, workspace, s.SessionID, skill, prompt, minutes, s.NextAt)
+	_, err = tx.ExecContext(ctx, "INSERT INTO skill_schedules(id,workspace,session_id,skill,prompt,minutes,cron,timezone,next_at) VALUES(?,?,?,?,?,?,?,?,?)",
+		s.ID, workspace, s.SessionID, spec.Skill, spec.Prompt, minutes, spec.Cron, spec.Timezone, s.NextAt)
 	if err != nil {
 		return s, err
 	}
 	return s, tx.Commit()
 }
 
-const scheduleFields = "id,session_id,skill,prompt,minutes,paused,last_at,next_at"
+const scheduleFields = "id,session_id,skill,prompt,minutes,cron,timezone,paused,last_at,next_at"
 
 func scanSchedule(row interface{ Scan(...any) error }) (s storage.SkillSchedule, err error) {
-	err = row.Scan(&s.ID, &s.SessionID, &s.Skill, &s.Prompt, &s.Minutes, &s.Paused, &s.LastAt, &s.NextAt)
+	err = row.Scan(&s.ID, &s.SessionID, &s.Skill, &s.Prompt, &s.Minutes, &s.Cron, &s.Timezone, &s.Paused, &s.LastAt, &s.NextAt)
+	if s.Cron != "" {
+		s.Minutes = 0
+	}
 	return
 }
 
@@ -75,11 +93,28 @@ func (db *DB) SetSchedulePaused(ctx context.Context, workspace, id string, pause
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	err = taskAffected(tx.ExecContext(ctx, `UPDATE skill_schedules SET
-      next_at=CASE WHEN paused=1 AND ?=0 THEN MAX(? + minutes*60000,last_at+1) ELSE next_at END,
-      paused=? WHERE workspace=? AND id=?`, paused, now.UnixMilli(), paused, workspace, id))
+	// The UPDATE takes the write lock. A resumed Cron row is marked with
+	// next_at=0 and re-aimed at its next slot inside the same transaction.
+	var cron, timezone string
+	var next int64
+	err = tx.QueryRowContext(ctx, `UPDATE skill_schedules SET
+      next_at=CASE WHEN paused=0 OR ?=1 THEN next_at WHEN cron<>'' THEN 0 ELSE MAX(? + minutes*60000,last_at+1) END,
+      paused=? WHERE workspace=? AND id=? RETURNING cron,timezone,next_at`,
+		paused, now.UnixMilli(), paused, workspace, id).Scan(&cron, &timezone, &next)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.E(domain.CodeNotFound, "任务不存在")
+	}
 	if err != nil {
 		return err
+	}
+	if next == 0 {
+		slot, err := schedule.Next(cron, timezone, now)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE skill_schedules SET next_at=? WHERE id=?", slot.UnixMilli(), id); err != nil {
+			return err
+		}
 	}
 	if paused {
 		// Retire uncertain pre-run claims before an explicit resume. A run
@@ -93,10 +128,16 @@ func (db *DB) SetSchedulePaused(ctx context.Context, workspace, id string, pause
 	return tx.Commit()
 }
 
-func (db *DB) UpdateSchedule(ctx context.Context, workspace, id, skill, prompt string, minutes int, now time.Time) error {
-	return taskAffected(db.sql.ExecContext(ctx, `UPDATE skill_schedules SET skill=?, prompt=?, minutes=?,
-        next_at=CASE WHEN minutes=? THEN next_at ELSE MAX(?+?*60000,last_at+1) END WHERE workspace=? AND id=?`,
-		skill, prompt, minutes, minutes, now.UnixMilli(), minutes, workspace, id))
+// An unchanged trigger keeps its pending slot; a changed one restarts from now.
+func (db *DB) UpdateSchedule(ctx context.Context, workspace, id string, spec storage.ScheduleSpec, now time.Time) error {
+	next, minutes, err := firstSlot(spec, now)
+	if err != nil {
+		return err
+	}
+	return taskAffected(db.sql.ExecContext(ctx, `UPDATE skill_schedules SET skill=?, prompt=?,
+        next_at=CASE WHEN minutes=? AND cron=? AND timezone=? THEN next_at ELSE MAX(?,last_at+1) END,
+        minutes=?, cron=?, timezone=? WHERE workspace=? AND id=?`,
+		spec.Skill, spec.Prompt, minutes, spec.Cron, spec.Timezone, next, minutes, spec.Cron, spec.Timezone, workspace, id))
 }
 
 func (db *DB) DeleteSchedule(ctx context.Context, workspace, id string) error {
@@ -113,11 +154,9 @@ func (db *DB) ClaimSchedule(ctx context.Context, workspace string, now time.Time
 	defer func() { _ = tx.Rollback() }()
 	n := now.UnixMilli()
 	s, err := scanSchedule(tx.QueryRowContext(ctx, `UPDATE skill_schedules SET last_at=next_at,
-      next_at=next_at+((?-next_at)/(minutes*60000)+1)*(minutes*60000)
+      next_at=CASE WHEN cron='' THEN next_at+((?-next_at)/(minutes*60000)+1)*(minutes*60000) ELSE next_at END
       WHERE id=(SELECT s.id FROM skill_schedules s WHERE s.workspace=? AND s.paused=0 AND s.next_at<=?
-      AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.session_id=s.session_id AND r.status IN ('RUNNING','WAITING'))
-      AND NOT EXISTS (SELECT 1 FROM skill_occurrences o WHERE o.schedule_id=s.id AND o.state='RESERVED'
-          AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id=o.run_id))
+      AND `+scheduleIdle+`
       ORDER BY s.next_at,s.id LIMIT 1) RETURNING `+scheduleFields, n, workspace, n))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", nil
@@ -125,24 +164,73 @@ func (db *DB) ClaimSchedule(ctx context.Context, workspace string, now time.Time
 	if err != nil {
 		return nil, "", err
 	}
-	id := domain.NewID("run_")
-	_, err = tx.ExecContext(ctx, "INSERT INTO skill_occurrences(run_id,schedule_id,skill,due_at,started_at,state) VALUES(?,?,?,?,?,?)", id, s.ID, s.Skill, s.LastAt, n, "RESERVED")
+	if s.Cron != "" {
+		// Computed from now, so slots missed while the host was down coalesce.
+		next, err := schedule.Next(s.Cron, s.Timezone, now)
+		if err != nil {
+			return nil, "", err
+		}
+		s.NextAt = next.UnixMilli()
+		if _, err = tx.ExecContext(ctx, "UPDATE skill_schedules SET next_at=? WHERE id=?", s.NextAt, s.ID); err != nil {
+			return nil, "", err
+		}
+	}
+	id, err := reserveOccurrence(ctx, tx, &s, s.LastAt, n)
 	if err != nil {
 		return nil, "", err
 	}
+	return &s, id, tx.Commit()
+}
+
+const scheduleIdle = `NOT EXISTS (SELECT 1 FROM runs r WHERE r.session_id=s.session_id AND r.status IN ('RUNNING','WAITING'))
+      AND NOT EXISTS (SELECT 1 FROM skill_occurrences o WHERE o.schedule_id=s.id AND o.state='RESERVED'
+          AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id=o.run_id))`
+
+func (db *DB) RunScheduleNow(ctx context.Context, workspace, id string, now time.Time) (*storage.SkillSchedule, string, error) {
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	n := now.UnixMilli()
+	s, err := scanSchedule(tx.QueryRowContext(ctx, `UPDATE skill_schedules AS s SET last_at=?
+      WHERE s.workspace=? AND s.id=? AND `+scheduleIdle+` RETURNING `+scheduleFields, n, workspace, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		var exists bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM skill_schedules WHERE workspace=? AND id=?)", workspace, id).Scan(&exists); err != nil {
+			return nil, "", err
+		}
+		if !exists {
+			return nil, "", domain.E(domain.CodeNotFound, "任务不存在")
+		}
+		return nil, "", domain.E(domain.CodeConflict, "该任务的上一次运行尚未结束")
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	runID, err := reserveOccurrence(ctx, tx, &s, n, n)
+	if err != nil {
+		return nil, "", err
+	}
+	return &s, runID, tx.Commit()
+}
+
+func reserveOccurrence(ctx context.Context, tx *sql.Tx, s *storage.SkillSchedule, due, n int64) (string, error) {
+	id := domain.NewID("run_")
+	_, err := tx.ExecContext(ctx, "INSERT INTO skill_occurrences(run_id,schedule_id,skill,due_at,started_at,state) VALUES(?,?,?,?,?,?)", id, s.ID, s.Skill, due, n, "RESERVED")
+	if err != nil {
+		return "", err
+	}
 	// last_at is the actual dispatch instant, including coalesced late slots.
 	if _, err = tx.ExecContext(ctx, "UPDATE skill_schedules SET last_at=? WHERE id=?", n, s.ID); err != nil {
-		return nil, "", err
+		return "", err
 	}
 	s.LastAt = n
 	// Failed or interrupted starts have no run for normal retention to prune.
 	_, err = tx.ExecContext(ctx, `DELETE FROM skill_occurrences WHERE run_id IN (
       SELECT o.run_id FROM skill_occurrences o WHERE schedule_id=? AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id=o.run_id)
       ORDER BY started_at DESC LIMIT -1 OFFSET 50)`, s.ID)
-	if err != nil {
-		return nil, "", err
-	}
-	return &s, id, tx.Commit()
+	return id, err
 }
 
 func (db *DB) SetOccurrenceState(ctx context.Context, id, state string) error {

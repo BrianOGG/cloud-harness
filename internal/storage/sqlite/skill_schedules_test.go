@@ -24,7 +24,7 @@ func TestScheduleClaimsAcrossConnectionsAndRestart(t *testing.T) {
 	}
 	one, two := open(), open()
 	now := time.Unix(1000, 0)
-	schedule, err := one.CreateSchedule(ctx, "workspace", "review", "check", 2, now)
+	schedule, err := one.CreateSchedule(ctx, "workspace", storage.ScheduleSpec{Skill: "review", Prompt: "check", Minutes: 2}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,5 +169,105 @@ func TestPublicationReservationRequiresManualRecoveryAfterRestart(t *testing.T) 
 	w, err = db.GetGitHubWork(ctx, "scope", w.ID)
 	if err != nil || w.PR != 15 || w.Publishing || w.RunStatus != "COMPLETED" {
 		t.Fatalf("association %+v %v", w, err)
+	}
+}
+
+func TestCronScheduleSlotsPauseEditAndRunNow(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "cron.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	at := func(value string) time.Time {
+		t.Helper()
+		parsed, err := time.Parse(time.RFC3339, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed
+	}
+	next := func(want string) storage.SkillSchedule {
+		t.Helper()
+		list, err := db.ListSchedules(ctx, "workspace")
+		if err != nil || len(list) != 1 || list[0].NextAt != at(want).UnixMilli() {
+			t.Fatalf("next slot: %+v %v, want %s", list, err, want)
+		}
+		return list[0]
+	}
+	// 09:00 in Shanghai is 01:00 UTC.
+	spec := storage.ScheduleSpec{Skill: "review", Prompt: "check", Cron: "0 9 * * *", Timezone: "Asia/Shanghai"}
+	created, err := db.CreateSchedule(ctx, "workspace", spec, at("2026-03-07T00:00:00Z"))
+	if err != nil || created.Minutes != 0 || created.Cron != spec.Cron {
+		t.Fatalf("create: %+v %v", created, err)
+	}
+	if row := next("2026-03-07T01:00:00Z"); row.Minutes != 0 || row.Timezone != "Asia/Shanghai" {
+		t.Fatalf("stored: %+v", row)
+	}
+	if task, _, err := db.ClaimSchedule(ctx, "workspace", at("2026-03-07T00:59:59Z")); err != nil || task != nil {
+		t.Fatalf("early claim: %+v %v", task, err)
+	}
+	// Three days offline coalesce into one run and the next future slot.
+	task, runID, err := db.ClaimSchedule(ctx, "workspace", at("2026-03-10T05:00:00Z"))
+	if err != nil || task == nil || task.NextAt != at("2026-03-11T01:00:00Z").UnixMilli() {
+		t.Fatalf("claim: %+v %v", task, err)
+	}
+	next("2026-03-11T01:00:00Z")
+	if err = db.SetOccurrenceState(ctx, runID, "START_FAILED"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Run now adds an occurrence, keeps the regular slot and refuses overlap.
+	manual, manualID, err := db.RunScheduleNow(ctx, "workspace", created.ID, at("2026-03-10T06:00:00Z"))
+	if err != nil || manual == nil || manualID == "" {
+		t.Fatalf("run now: %+v %v", manual, err)
+	}
+	next("2026-03-11T01:00:00Z")
+	if _, _, err = db.RunScheduleNow(ctx, "workspace", created.ID, at("2026-03-10T06:00:01Z")); !domain.IsCode(err, domain.CodeConflict) {
+		t.Fatalf("overlapping run now: %v", err)
+	}
+	if _, _, err = db.RunScheduleNow(ctx, "other", created.ID, at("2026-03-10T06:00:01Z")); !domain.IsCode(err, domain.CodeNotFound) {
+		t.Fatalf("foreign scope: %v", err)
+	}
+	if err = db.SetOccurrenceState(ctx, manualID, "START_FAILED"); err != nil {
+		t.Fatal(err)
+	}
+	if inbox, err := db.ListOccurrences(ctx, "workspace"); err != nil || len(inbox) != 2 {
+		t.Fatalf("inbox: %+v %v", inbox, err)
+	}
+
+	// Resuming aims at the next slot after the resume instant; resuming a
+	// running schedule again leaves it alone.
+	if err = db.SetSchedulePaused(ctx, "workspace", created.ID, true, at("2026-03-10T07:00:00Z")); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.SetSchedulePaused(ctx, "workspace", created.ID, false, at("2026-03-12T02:00:00Z")); err != nil {
+		t.Fatal(err)
+	}
+	next("2026-03-13T01:00:00Z")
+	if err = db.SetSchedulePaused(ctx, "workspace", created.ID, false, at("2026-03-14T02:00:00Z")); err != nil {
+		t.Fatal(err)
+	}
+	next("2026-03-13T01:00:00Z")
+
+	// An unchanged trigger keeps its slot; a new zone or interval restarts it.
+	spec.Prompt = "check again"
+	if err = db.UpdateSchedule(ctx, "workspace", created.ID, spec, at("2026-03-12T03:00:00Z")); err != nil {
+		t.Fatal(err)
+	}
+	next("2026-03-13T01:00:00Z")
+	spec.Timezone = "UTC"
+	if err = db.UpdateSchedule(ctx, "workspace", created.ID, spec, at("2026-03-12T03:00:00Z")); err != nil {
+		t.Fatal(err)
+	}
+	next("2026-03-12T09:00:00Z")
+	if err = db.UpdateSchedule(ctx, "workspace", created.ID, storage.ScheduleSpec{Skill: "review", Prompt: "check", Minutes: 30}, at("2026-03-12T03:00:00Z")); err != nil {
+		t.Fatal(err)
+	}
+	if row := next("2026-03-12T03:30:00Z"); row.Minutes != 30 || row.Cron != "" || row.Timezone != "" {
+		t.Fatalf("interval: %+v", row)
+	}
+	if err = db.UpdateSchedule(ctx, "workspace", "sched_missing", spec, at("2026-03-12T03:00:00Z")); !domain.IsCode(err, domain.CodeNotFound) {
+		t.Fatalf("missing schedule: %v", err)
 	}
 }

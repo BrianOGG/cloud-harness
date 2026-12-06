@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/schedule"
 	"github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
@@ -21,6 +22,7 @@ func (s *Server) taskRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/tasks/schedules/{id}", s.schedules)
 	mux.HandleFunc("POST /v1/tasks/schedules/{id}/configure", s.schedules)
 	mux.HandleFunc("DELETE /v1/tasks/schedules/{id}", s.schedules)
+	mux.HandleFunc("POST /v1/tasks/schedules/{id}/run", s.runScheduleNow)
 	mux.HandleFunc("GET /v1/tasks/inbox", s.taskInbox)
 	s.gitHubRoutes(mux)
 }
@@ -68,27 +70,50 @@ func (s *Server) schedules(w http.ResponseWriter, r *http.Request) {
 		}
 	case http.MethodPost:
 		var b struct {
-			Skill   string `json:"skill"`
-			Prompt  string `json:"prompt"`
-			Minutes int    `json:"minutes"`
+			Skill    string `json:"skill"`
+			Prompt   string `json:"prompt"`
+			Minutes  int    `json:"minutes"`
+			Cron     string `json:"cron"`
+			Timezone string `json:"timezone"`
 		}
 		if err = decode(r, &b); err != nil {
 			break
 		}
-		b.Prompt = strings.TrimSpace(b.Prompt)
-		if b.Minutes < 1 || b.Minutes > 525600 || utf8.RuneCountInString(b.Prompt) > 4000 {
-			err = domain.E(domain.CodeInvalidArgument, "间隔应为 1 至 525600 分钟，任务要求最多 4000 字")
+		spec := storage.ScheduleSpec{Skill: b.Skill, Prompt: strings.TrimSpace(b.Prompt), Minutes: b.Minutes,
+			Cron: strings.Join(strings.Fields(b.Cron), " "), Timezone: strings.TrimSpace(b.Timezone)}
+		if utf8.RuneCountInString(spec.Prompt) > 4000 {
+			err = domain.E(domain.CodeInvalidArgument, "任务要求最多 4000 字")
 			break
 		}
-		if _, _, err = s.loadRequestedSkill(b.Skill, b.Prompt); err != nil {
+		if spec.Cron != "" {
+			// A Cron trigger replaces the interval. Store the zone explicitly so
+			// the schedule does not shift when the host's zone changes.
+			if spec.Minutes != 0 {
+				err = domain.E(domain.CodeInvalidArgument, "固定间隔与 Cron 表达式只能选择一种")
+				break
+			}
+			if spec.Timezone == "" {
+				spec.Timezone = localZoneName()
+			}
+			if _, err = schedule.Next(spec.Cron, spec.Timezone, s.taskNow()); err != nil {
+				break
+			}
+		} else if spec.Timezone != "" {
+			err = domain.E(domain.CodeInvalidArgument, "时区仅适用于 Cron 表达式")
+			break
+		} else if spec.Minutes < 1 || spec.Minutes > 525600 {
+			err = domain.E(domain.CodeInvalidArgument, "间隔应为 1 至 525600 分钟")
+			break
+		}
+		if _, _, err = s.loadRequestedSkill(spec.Skill, spec.Prompt); err != nil {
 			break
 		}
 		if id := r.PathValue("id"); id != "" {
-			err = db.UpdateSchedule(ctx, scope, id, b.Skill, b.Prompt, b.Minutes, s.taskNow())
+			err = db.UpdateSchedule(ctx, scope, id, spec, s.taskNow())
 			break
 		}
 		var row storage.SkillSchedule
-		row, err = db.CreateSchedule(ctx, scope, b.Skill, b.Prompt, b.Minutes, s.taskNow())
+		row, err = db.CreateSchedule(ctx, scope, spec, s.taskNow())
 		if err == nil {
 			writeJSON(w, 201, row)
 			return
@@ -113,6 +138,47 @@ func (s *Server) schedules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// localZoneName is the host's IANA zone, or UTC when it cannot be named
+// (time.Local reports "Local" when the zone comes from /etc/localtime).
+func localZoneName() string {
+	if name := time.Local.String(); name != "Local" {
+		if _, err := schedule.Location(name); err == nil {
+			return name
+		}
+	}
+	return "UTC"
+}
+
+// runScheduleNow starts one extra occurrence, paused or not, and leaves the
+// next regular slot where it was.
+func (s *Server) runScheduleNow(w http.ResponseWriter, r *http.Request) {
+	scope, err := s.taskScope()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	db, ok := s.Manager.Store.(storage.ScheduleStore)
+	if !ok {
+		writeErr(w, domain.E("unavailable", "计划存储不可用"))
+		return
+	}
+	ctx := r.Context()
+	task, id, err := db.RunScheduleNow(ctx, scope, r.PathValue("id"), s.taskNow())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err = s.startTask(ctx, task.SessionID, id, runRequest{Skill: task.Skill, Message: task.Prompt}); err != nil {
+		if stateErr := db.SetOccurrenceState(context.WithoutCancel(ctx), id, "START_FAILED"); stateErr != nil {
+			err = stateErr
+		}
+		writeErr(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusAccepted, map[string]string{"run_id": id, "session_id": task.SessionID})
 }
 
 func (s *Server) taskInbox(w http.ResponseWriter, r *http.Request) {

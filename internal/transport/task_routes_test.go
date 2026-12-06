@@ -110,6 +110,67 @@ func TestScheduledSkillUsesSessionSettingsAndShutdown(t *testing.T) {
 	}
 }
 
+func TestScheduleCronTimezoneAndRunNow(t *testing.T) {
+	t.Setenv("CLOUD_HARNESS_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	m, _ := newServer(t)
+	m.Workspace, m.SkipPlanner = t.TempDir(), true
+	installSkill(t, m.Workspace, "review", "summary", "review instructions")
+	now := time.Date(2026, 3, 7, 0, 0, 0, 0, time.UTC)
+	srv := &Server{Manager: m, Token: approvalTestToken, Now: func() time.Time { return now }}
+	h := srv.Handler()
+	path := "/v1/tasks/schedules"
+	for _, body := range []map[string]any{
+		{"skill": "review", "cron": "0 9 * * *", "minutes": 5},
+		{"skill": "review", "cron": "@every 1s"},
+		{"skill": "review", "cron": "0 9 * *"},
+		{"skill": "review", "cron": "0 9 * * *", "timezone": "Mars/Olympus"},
+		{"skill": "review", "minutes": 5, "timezone": "UTC"},
+	} {
+		modelConfigRequest(t, h, "POST", path, body, 400, "")
+	}
+	rec := modelConfigRequest(t, h, "POST", path, map[string]any{"skill": "review", "prompt": "检查文档", "cron": " 0  9 * * 1-5 ", "timezone": "Asia/Shanghai"}, 201, "")
+	var sched storage.SkillSchedule
+	if err := json.Unmarshal(rec.Body.Bytes(), &sched); err != nil {
+		t.Fatal(err)
+	}
+	// Saturday 00:00 UTC; the next weekday 09:00 in Shanghai is Monday 01:00 UTC.
+	want := time.Date(2026, 3, 9, 1, 0, 0, 0, time.UTC).UnixMilli()
+	if sched.Cron != "0 9 * * 1-5" || sched.Timezone != "Asia/Shanghai" || sched.Minutes != 0 || sched.NextAt != want {
+		t.Fatalf("schedule = %+v", sched)
+	}
+	// Without a zone the host's zone is stored by name.
+	rec = modelConfigRequest(t, h, "POST", path, map[string]any{"skill": "review", "cron": "0 9 * * *"}, 201, "")
+	var local storage.SkillSchedule
+	if err := json.Unmarshal(rec.Body.Bytes(), &local); err != nil || local.Timezone == "" || local.Timezone == "Local" {
+		t.Fatalf("local schedule = %+v %v", local, err)
+	}
+
+	modelConfigRequest(t, h, "POST", path+"/sched_missing/run", nil, 404, "")
+	rec = modelConfigRequest(t, h, "POST", path+"/"+sched.ID+"/run", nil, 202, "")
+	var started struct {
+		RunID     string `json:"run_id"`
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &started); err != nil || started.RunID == "" || started.SessionID != sched.SessionID {
+		t.Fatalf("run now = %s %v", rec.Body, err)
+	}
+	awaitTask(t, m, started.RunID)
+	rec = modelConfigRequest(t, h, "GET", "/v1/tasks/inbox", nil, 200, "")
+	if !strings.Contains(rec.Body.String(), started.RunID) || !strings.Contains(rec.Body.String(), "COMPLETED") {
+		t.Fatal(rec.Body.String())
+	}
+	requests := m.Provider.(*mockprovider.Mock).Requests
+	input := requests[len(requests)-1].Messages
+	if !strings.Contains(input[len(input)-1].Content, "review instructions") || !strings.Contains(input[len(input)-1].Content, "检查文档") {
+		t.Fatal("skill was not invoked")
+	}
+	rec = modelConfigRequest(t, h, "GET", path, nil, 200, "")
+	var rows []storage.SkillSchedule
+	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil || len(rows) != 2 || rows[1].NextAt != want || rows[1].LastAt != now.UnixMilli() {
+		t.Fatalf("run now moved the regular slot: %+v %v", rows, err)
+	}
+}
+
 type githubFixture func(*http.Request) (*http.Response, error)
 
 func (f githubFixture) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
