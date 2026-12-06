@@ -65,6 +65,9 @@ type Manager struct {
 
 // NewManager builds a Chromium-backed supervisor.
 func NewManager(opts Options) *Manager {
+	if opts.BaseDir != "" {
+		ReapOrphans(opts.BaseDir)
+	}
 	return NewManagerWithFactory(opts, StartChromium)
 }
 

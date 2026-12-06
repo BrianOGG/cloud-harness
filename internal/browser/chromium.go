@@ -225,6 +225,8 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 		cleanupDir()
 		return nil, fmt.Errorf("start Chromium: %w", err)
 	}
+	// Lets the next harness start reap this browser if this one is killed.
+	_ = writePIDFile(sessionDir, cmd.Process.Pid)
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- cmd.Wait() }()
 
