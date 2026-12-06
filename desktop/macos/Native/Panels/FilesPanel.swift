@@ -339,7 +339,6 @@ struct FilesPanel: View {
             ForEach(model.rows) { row in
                 FileRow(row: row, expanded: model.expanded.contains(row.entry.path), searching: model.searching) { model.toggle(row.entry) }
                     .tag(row.entry.path)
-                    .contextMenu { menu(row.entry) }
                     .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                         drop(providers, into: row.entry.isDir ? row.entry.path : FilesModel.parent(row.entry.path))
                     }
@@ -354,10 +353,17 @@ struct FilesPanel: View {
         }
         .overlay { if dropTarget { RoundedRectangle(cornerRadius: 6).strokeBorder(.tint, lineWidth: 2).padding(2) } }
         .onDrop(of: [.fileURL], isTargeted: $dropTarget) { drop($0, into: "") }
-        .contextMenu {
-            Button("新建文件夹…") { model.selection = nil; name = ""; naming = .folder }
-            Button("上传…") { model.selection = nil; model.chooseUploads() }
-            Button("在访达中显示工作区") { model.reveal(nil) }
+        // Menus and double-click live on the list: a gesture or menu on the row itself takes the click that selects it.
+        .contextMenu(forSelectionType: String.self) { paths in
+            if let entry = model.entry(paths.first) {
+                menu(entry)
+            } else {
+                Button("新建文件夹…") { model.selection = nil; name = ""; naming = .folder }
+                Button("上传…") { model.selection = nil; model.chooseUploads() }
+                Button("在访达中显示工作区") { model.reveal(nil) }
+            }
+        } primaryAction: { paths in
+            if let entry = model.entry(paths.first), entry.isDir, !model.searching { model.toggle(entry) }
         }
         .onDeleteCommand { deleting = model.entry(model.selection) }
         .onKeyPress(.space) {
@@ -488,9 +494,7 @@ private struct FileRow: View {
             Text(searching ? row.entry.path : row.entry.name).lineLimit(1).truncationMode(.middle)
         }
         .padding(.leading, CGFloat(row.depth) * 14)
-        .contentShape(Rectangle())
-        // A plain double-tap gesture would swallow the single click that selects the row.
-        .simultaneousGesture(TapGesture(count: 2).onEnded { if row.entry.isDir { toggle() } })
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var icon: NSImage {
