@@ -1,6 +1,6 @@
 # Cloud Harness 架构落地对照与演进规划（ROADMAP）
 
-> **最后更新**：2026-12-05
+> **最后更新**：2026-12-06
 > **对照基线**：[总体架构设计 v1.1](architecture.md)
 > **用途**：记录各架构章节的真实落地状态、已超出原设计的增量能力，以及尚未开发到位的缺口与分阶段演进计划，作为后续开发与验收的统一清单。
 
@@ -12,18 +12,18 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **§2 核心实体与主流程** | Session / Turn / Run / Step / Invocation / Child Run / Event | **已完成** | `internal/domain/`, `internal/agent/`, `internal/storage/sqlite/` | 完整落地 |
 | **§3.1 上下文装配与 Context Planner** | 稳定前缀 + 动态后缀、确定性触发 Planner、三档精度 | **已完成** | `internal/context/assemble.go`, `internal/context/planner.go`, `internal/agent/memory.go` | 缺真实模型任务集收益校准（见 P2） |
-| **§3.2 三层信息结构与历史检索** | `history_docs` / `turn_summaries` / `session_memories` + FTS5/精确索引 | **部分完成** | `migrations/001_init.sql`, `internal/history/`, `internal/storage/sqlite/history.go` | 缺 **Metadata 过滤**、**可选 Embedding 混合检索**；中文分词仍为 bigram |
-| **§3.3 记忆维护机制** | `finish_turn` 独占提交、`memory_delta` 版本合并、后置轻量摘要 | **部分完成** | `internal/agent/loop.go`, `internal/agent/memory.go`, `internal/context/memory.go` | 生产 `serve` **未注入 `Summarizer`**（退化为本地截断），且 `runModelSummary` 仍同步执行 |
-| **§3.4 上下文窗口与压缩** | 单轮 `compactContext`、多轮 `CompactSession`、Opaque 保护、Cache 友好排序 | **部分完成** | `internal/agent/compaction.go`, `internal/context/compact.go`, `internal/context/assemble.go` | `CompactSession` 仅 CLI `/compact` 手动触发，缺自动阈值触发与 Web UI/HTTP 入口 |
+| **§3.2 三层信息结构与历史检索** | `history_docs` / `turn_summaries` / `session_memories` + FTS5/精确索引 | **部分完成** | `migrations/001_init.sql`, `internal/history/`, `internal/storage/sqlite/history.go` | Metadata 过滤已完成（M3）；仍缺**可选 Embedding 混合检索**，中文分词仍为 bigram |
+| **§3.3 记忆维护机制** | `finish_turn` 独占提交、`memory_delta` 版本合并、后置轻量摘要 | **已完成** | `internal/agent/loop.go`, `internal/agent/memory.go`, `internal/context/memory.go` | M2：生产 `Summarizer` 已装配，摘要异步执行并可重试 |
+| **§3.4 上下文窗口与压缩** | 单轮 `compactContext`、多轮 `CompactSession`、Opaque 保护、Cache 友好排序 | **已完成** | `internal/agent/compaction.go`, `internal/context/compact.go`, `internal/context/assemble.go` | M2：自动阈值触发，HTTP / Web 手动压缩入口 |
 | **§4.1–4.2 主循环与协议** | 5 类行动语义、Opaque Reasoning 原样存储与回传、`update_plan` | **已完成** | `internal/domain/action.go`, `internal/agent/loop.go`, `internal/provider/` | 完整落地 |
-| **§4.3–4.4 暂停恢复与多工具批次** | 有序 Batch、审批/拒绝/跳过、崩溃不重放 | **部分完成** | `internal/agent/loop.go`, `internal/agent/resume.go`, `internal/agent/child.go` | 根 Run 完整；**子 Run 进入 `WAITING` 会直接失败，尚未支持挂起恢复** |
-| **§5.1–5.2 直接调用与 Starlark 脚本** | Direct Tool Calling、`execute_program` 预授权沙箱、安全重放 | **部分完成** | `internal/tools/broker.go`, `internal/program/`, `internal/agent/script.go` | Linux 可用（cgroup 不可写时退化 `RLIMIT_AS` 8 GiB）；非 Linux 禁用 |
-| **§5.3 Sub-Agent Delegation** | `delegate_task` 独立轨迹/预算向上归集/禁止嵌套委托 | **部分完成** | `internal/agent/child.go`, `internal/agents/` | 缺**子任务暂停审批恢复**与**受控并发扇出** |
-| **§6 Loop Controller** | 预算账本、3 次重复提醒、`A→B→A→B` 无进展阻断、`poll_tool` | **部分完成** | `internal/domain/budget.go`, `internal/runtime/repeat.go`, `internal/tools/poll.go` | 缺**单 Run 运行时间硬上限**；默认预算与重复阻断阈值仍为硬编码常量 |
-| **§7 权限管理与隔离** | Broker 统一入口、分层策略、工作区信任、敏感数据+外发组合拦截 | **部分完成** | `internal/security/`, `internal/tools/broker.go`, `internal/agent/authorizer.go` | `Spec.DataClassification` 字段已声明但未接入策略执行 |
-| **§8 状态机、租约与一致性** | Run/Invocation 状态机、Lease/Heartbeat、`IdempotencyKey`、`StatusProbe`、`UNKNOWN` 核实 | **已完成（局部增强空间）** | `internal/domain/state.go`, `internal/storage/sqlite/`, `internal/tools/local.go` | `write_file`/`edit_file` 已实现 `StatusProbe`；外部 MCP 工具未透传幂等键 |
-| **§9 Trace 与可观测性** | 持久 Event 与 SSE `stream.delta` 分离、`Last-Event-ID`、Trace 树 | **部分完成** | `internal/trace/`, `internal/transport/events.go` | 缺**事件/历史采集层的统一敏感脱敏管道**与**按数据分类的分级保留周期** |
-| **§11 真实评测与配置化** | `eval suite`、参数可配置、MCP 接入 | **部分完成** | `internal/eval/`, `internal/config/`, `internal/tools/stdio_mcp.go` | MCP 已支持 stdio + Streamable HTTP + OAuth；评测与阈值校准仍以测试脚本为主 |
+| **§4.3–4.4 暂停恢复与多工具批次** | 有序 Batch、审批/拒绝/跳过、崩溃不重放 | **已完成** | `internal/agent/loop.go`, `internal/agent/resume.go`, `internal/agent/child.go` | M5：子 Run 支持审批 / 提问 / 预算挂起后原地恢复 |
+| **§5.1–5.2 直接调用与 Starlark 脚本** | Direct Tool Calling、`execute_program` 预授权沙箱、安全重放 | **部分完成** | `internal/tools/broker.go`, `internal/program/`, `internal/agent/script.go` | Linux 可用（cgroup 不可写时退化 `RLIMIT_AS` 8 GiB）；**macOS / Windows 仍禁用**，待 Seatbelt / Job Objects 沙箱 |
+| **§5.3 Sub-Agent Delegation** | `delegate_task` 独立轨迹/预算向上归集/禁止嵌套委托 | **已完成** | `internal/agent/child.go`, `internal/agents/` | M5：子任务暂停恢复与受控并发扇出 |
+| **§6 Loop Controller** | 预算账本、3 次重复提醒、`A→B→A→B` 无进展阻断、`poll_tool` | **已完成** | `internal/domain/budget.go`, `internal/runtime/repeat.go`, `internal/tools/poll.go` | M1 / M8：预算与阈值全部配置化，`MaxDurationSec` 运行时长上限 |
+| **§7 权限管理与隔离** | Broker 统一入口、分层策略、工作区信任、敏感数据+外发组合拦截 | **已完成** | `internal/security/`, `internal/tools/broker.go`, `internal/agent/authorizer.go` | M4：`Spec.DataClassification` 参与外发策略校验 |
+| **§8 状态机、租约与一致性** | Run/Invocation 状态机、Lease/Heartbeat、`IdempotencyKey`、`StatusProbe`、`UNKNOWN` 核实 | **已完成** | `internal/domain/state.go`, `internal/storage/sqlite/`, `internal/tools/local.go` | M8：外部 MCP 工具经 `_meta["idempotency-key"]` 透传幂等键 |
+| **§9 Trace 与可观测性** | 持久 Event 与 SSE `stream.delta` 分离、`Last-Event-ID`、Trace 树 | **已完成** | `internal/trace/`, `internal/transport/events.go` | M4：统一脱敏管道与按数据分类的保留周期 |
+| **§11 真实评测与配置化** | `eval suite`、参数可配置、MCP 接入 | **部分完成** | `internal/eval/`, `internal/config/`, `internal/tools/stdio_mcp.go` | 已有真实模型评测基线（M8）；基于真实任务的阈值校准尚未常态化 |
 
 ---
 
@@ -142,6 +142,21 @@
   - 定期运行真实模型 `eval suite --live`，基于真实任务数据校准 `Context Planner` 触发条件、`len/4` Token 估算系数、默认预算和无进展阈值；
   - 完善 macOS 桌面端 M2/M3（Keychain 凭据托管、Developer ID 签名、Apple 公证与 DMG 分发）；
   - 调研 macOS Seatbelt / Windows Job Objects 下的 `execute_program` 安全沙箱支持。
+
+#### M8 之后的增量（2026-12-06）
+- 任务中心支持 5 段 Cron 表达式、独立时区与立即运行（`migrations/037_schedule_cron.sql`、`internal/schedule/`）。
+- Go 自检扫描跳过 `node_modules` / `vendor`；macOS 本地 `go test ./...` 全绿。
+- follow-up 与 Goal 队列改为事件唤醒，5 秒定时器仅作兜底；启动时回收被强杀的 harness 遗留的 Chromium 进程与会话目录。
+
+### 仍未完成
+
+| 项目 | 现状 | 阻塞 / 前置 |
+| :--- | :--- | :--- |
+| `execute_program` 跨平台沙箱 | macOS / Windows 禁用 | 需验证 Seatbelt / Job Objects 隔离 |
+| 历史 Embedding 混合检索 | 未开始；中文仍为 bigram 分词 | 需选定 Embedding 来源 |
+| 真实任务阈值校准 | 仅有一次性基线 | 需定期运行 `eval suite --live` |
+| macOS 桌面端分发 | 开发版；Keychain、签名、公证、DMG 未完成 | 签名与公证需 Apple Developer ID |
+| Windows 运行时验收 | 仅交叉编译通过 | 需 Windows 设备或 runner |
 
 ---
 
