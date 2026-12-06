@@ -29,13 +29,17 @@ universal="${CLOUD_HARNESS_UNIVERSAL:-0}"
 
 build_helper() {
   local arch="$1" output="$2"
+  local goarch="$arch"
+  if [[ "$arch" == "x86_64" ]]; then
+    goarch=amd64
+  fi
   (
     cd "$root"
     local tags_args=()
     if [[ -n "${CLOUD_HARNESS_BUILD_TAGS:-}" ]]; then
       tags_args=(-tags "$CLOUD_HARNESS_BUILD_TAGS")
     fi
-    GOOS=darwin GOARCH="$arch" CGO_ENABLED=0 go build "${tags_args[@]}" -trimpath \
+    GOOS=darwin GOARCH="$goarch" CGO_ENABLED=0 go build "${tags_args[@]}" -trimpath \
       -ldflags="-s -w -X main.version=$build_version" \
       -o "$output" ./cmd/cloud-harness
   )
