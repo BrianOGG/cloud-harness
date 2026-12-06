@@ -54,6 +54,10 @@ func cmdUpdate(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "update takes no positional arguments")
 		return 2
 	}
+	if runtime.GOOS == "windows" {
+		_, _ = fmt.Fprintln(stderr, "update is not supported on Windows; download the latest release archive manually")
+		return 1
+	}
 
 	targetPath, err := updateTargetPath(*target)
 	if err != nil {

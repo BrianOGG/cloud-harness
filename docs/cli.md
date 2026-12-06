@@ -644,7 +644,7 @@ names `cloud-harness trust approve`; file contents are never printed.
 cloud-harness update [--check] [--yes] [--json]
 ```
 
-`update` checks the latest GitHub release in `BrianOGG/cloud-harness`, selects
+`update` supports Linux and macOS; Windows archives are updated manually. It checks the latest GitHub release in `BrianOGG/cloud-harness`, selects
 the asset for the current OS and CPU architecture, verifies the archive against
 `checksums.txt`, and replaces the installed program in place. `--check` only
 reports whether a newer release exists. Without `--yes`, installation asks for
