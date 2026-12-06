@@ -70,6 +70,14 @@ final class WorkspaceStore {
         }
         return nil
     }
+    /// The top-level run that a possibly delegated run belongs to.
+    func turn(of run: RunView) -> RunView {
+        var current = run
+        while let parent = current.parentId, let next = runs.first(where: { $0.id == parent }), next.id != current.id {
+            current = next
+        }
+        return current
+    }
     private var runningRun: RunView? { runs.last { $0.status == "RUNNING" } }
 
     func start() async {
