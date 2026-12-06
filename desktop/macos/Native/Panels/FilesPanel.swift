@@ -184,7 +184,12 @@ final class FilesModel {
 
     func delete(_ entry: WorkspaceFileEntry) async {
         await perform {
-            try await api.deleteFile(session: session, path: entry.path)
+            // The server resolves a link and deletes its target; remove the link itself instead.
+            if let url = localURL(entry), (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
+                try FileManager.default.removeItem(at: url)
+            } else {
+                try await api.deleteFile(session: session, path: entry.path)
+            }
             if selection == entry.path { selection = nil; preview = .none }
             expanded = expanded.filter { $0 != entry.path && !$0.hasPrefix(entry.path + "/") }
         }
