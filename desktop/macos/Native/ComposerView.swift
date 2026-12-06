@@ -98,6 +98,7 @@ struct ComposerView: View {
                 .lineLimit(1...10)
                 .focused($focused)
                 .onSubmit(submit)
+                .disabled(store.sending)
                 .padding(.horizontal, 10).padding(.vertical, 8)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
                 .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(focused ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator)) }
@@ -159,7 +160,10 @@ struct ComposerView: View {
     private func submit() {
         let text = draft.wrappedValue
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, store.activeRun?.status != "RUNNING" else { return }
-        draft.wrappedValue = ""
-        Task { await store.send(text) }
+        let origin = key
+        Task {
+            guard await store.send(text) else { return }
+            if store.drafts[origin] == text { store.drafts[origin] = nil }
+        }
     }
 }

@@ -134,9 +134,11 @@ final class WorkspaceStore {
         } catch { if selection == id { report(error) } }
     }
 
-    func send(_ text: String) async {
+    /// Returns whether the server accepted the message, so the caller keeps the draft otherwise.
+    @discardableResult
+    func send(_ text: String) async -> Bool {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty, !sending else { return }
+        guard !message.isEmpty, !sending else { return false }
         sending = true
         defer { sending = false }
         do {
@@ -148,18 +150,21 @@ final class WorkspaceStore {
                 id = created
                 if titles[created] == nil { rename(created, to: String(message.prefix(40))) }
             }
-            guard let id else { return }
+            guard let id else { return false }
             if let run = blockedRun, run.waitReason == "USER" {
                 _ = try await api.respond(run.id, answer: message)
                 await reloadConversation(id)
                 follow(run.id, in: id)
-                return
+                return true
             }
             let run = try await api.createRun(id, message: message, preferences: preferences, plan: planMode)
-            drafts[id] = nil
             await reloadConversation(id)
             follow(run.id, in: id)
-        } catch { report(error) }
+            return true
+        } catch {
+            report(error)
+            return false
+        }
     }
 
     func decide(_ run: RunView, approve: Bool) async {
