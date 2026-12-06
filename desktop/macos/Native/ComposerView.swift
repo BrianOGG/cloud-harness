@@ -33,7 +33,8 @@ struct ComposerView: View {
                     }
                     Spacer()
                     ForEach(Array(NativeRegistry.blockedRunActions.enumerated()), id: \.offset) { _, item in item(store, run) }
-                    Button("停止运行") { Task { await store.cancel(run) } }
+                    // Stopping only a delegated run would resume its parent; stop the whole turn.
+                    Button("停止运行") { Task { await store.cancel(store.activeRun ?? run) } }
                 }
             } else {
                 if let plan = reviewablePlan, NativeRegistry.composerAccessories.isEmpty {
