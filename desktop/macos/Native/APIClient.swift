@@ -10,7 +10,7 @@ struct APIError: LocalizedError {
 final class APIClient: Sendable {
     private let origin: URL
     private let token: String
-    private let session: URLSession
+    let session: URLSession
 
     init(origin: URL, token: String) {
         self.origin = origin
@@ -27,7 +27,7 @@ final class APIClient: Sendable {
 
     func invalidate() { session.invalidateAndCancel() }
 
-    private func request(_ path: String, method: String = "GET", body: Data? = nil) -> URLRequest {
+    func request(_ path: String, method: String = "GET", body: Data? = nil) -> URLRequest {
         var request = URLRequest(url: URL(string: path, relativeTo: origin)!.absoluteURL)
         request.httpMethod = method
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
@@ -38,7 +38,7 @@ final class APIClient: Sendable {
         return request
     }
 
-    private static func failure(_ http: HTTPURLResponse, _ data: Data) -> APIError {
+    static func failure(_ http: HTTPURLResponse, _ data: Data) -> APIError {
         var message = "\(http.statusCode) 请求失败"
         if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             if let text = object["error"] as? String { message = text }
@@ -48,23 +48,23 @@ final class APIClient: Sendable {
     }
 
     @discardableResult
-    private func send(_ request: URLRequest) async throws -> Data {
+    func send(_ request: URLRequest) async throws -> Data {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw APIError(status: 0, message: "服务没有响应") }
         guard (200..<300).contains(http.statusCode) else { throw Self.failure(http, data) }
         return data
     }
 
-    private func get<T: Decodable>(_ path: String) async throws -> T {
+    func get<T: Decodable>(_ path: String) async throws -> T {
         try JSONDecoder().decode(T.self, from: try await send(request(path)))
     }
 
-    private func post<T: Decodable>(_ path: String, _ body: [String: Any] = [:], method: String = "POST") async throws -> T {
+    func post<T: Decodable>(_ path: String, _ body: [String: Any] = [:], method: String = "POST") async throws -> T {
         let data = try JSONSerialization.data(withJSONObject: body)
         return try JSONDecoder().decode(T.self, from: try await send(request(path, method: method, body: data)))
     }
 
-    private static func escape(_ id: String) -> String {
+    static func escape(_ id: String) -> String {
         id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_."))) ?? id
     }
 
