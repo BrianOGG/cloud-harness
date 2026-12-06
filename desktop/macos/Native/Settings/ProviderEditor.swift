@@ -252,9 +252,17 @@ struct ProviderEditor: View {
         defer { saving = false }
         var models = [defaultModel]
         for id in chatEnabled where !models.contains(id) { models.append(id) }
+        // The store accepts at most 1000 catalog entries; entries of enabled models are kept first.
+        var saved = catalog
+        if saved.count > 1000 {
+            let kept = Set(models)
+            let extra = saved.filter { !kept.contains($0.id) }.prefix(max(0, 1000 - saved.filter { kept.contains($0.id) }.count))
+            let allowed = kept.union(extra.map(\.id))
+            saved = Array(saved.filter { allowed.contains($0.id) }.prefix(1000))
+        }
         let value = ProviderInput(id: provider?.id ?? UUID().uuidString.lowercased(), name: name.trimmingCharacters(in: .whitespaces),
                                   baseUrl: baseURL.trimmingCharacters(in: .whitespaces), model: defaultModel, apiKey: key.isEmpty ? nil : key,
-                                  protocol: proto, protocolSource: source, models: models, catalog: catalog, catalogFetchedAt: fetchedAt)
+                                  protocol: proto, protocolSource: source, models: models, catalog: saved, catalogFetchedAt: fetchedAt)
         do {
             try await model.save(value)
             key = ""
