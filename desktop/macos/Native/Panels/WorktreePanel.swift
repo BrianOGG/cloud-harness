@@ -16,7 +16,7 @@ final class WorktreeModel {
         self.session = session
     }
 
-    var isolated: Bool { status?.mode == "worktree" }
+    var isolated: Bool { status?.mode == "isolated" }
     var disabled: Bool { busy || status?.active == true || status?.closed == true }
 
     func reload() async {
@@ -26,7 +26,7 @@ final class WorktreeModel {
             let next = try await api.worktree(session)
             status = next
             error = nil
-            if next.mode == "worktree", !next.closed { diff = try await api.worktreeDiff(session) } else { diff = nil }
+            if next.mode == "isolated", !next.closed { diff = try await api.worktreeDiff(session) } else { diff = nil }
         } catch { self.error = panelMessage(error) }
     }
 
