@@ -27,7 +27,7 @@ arch="$(uname -m)"
     CGO_ENABLED=0 go build -trimpath -o "$app/Contents/Helpers/cloud-harness" ./cmd/cloud-harness
   fi
 )
-xcrun swiftc -O -target "$arch-apple-macosx$minimum" "$root"/desktop/macos/*.swift "$root"/desktop/macos/Native/*.swift -framework AppKit -framework SwiftUI -framework WebKit -framework Security -o "$app/Contents/MacOS/CloudHarness"
+xcrun swiftc -O -target "$arch-apple-macosx$minimum" "$root"/desktop/macos/*.swift "$root"/desktop/macos/Native/*.swift "$root"/desktop/macos/Native/Settings/*.swift -framework AppKit -framework SwiftUI -framework WebKit -framework Security -o "$app/Contents/MacOS/CloudHarness"
 for binary in "$app/Contents/MacOS/CloudHarness" "$app/Contents/Helpers/cloud-harness"; do
   if ! xcrun vtool -show-build "$binary" | awk -v max="$minimum" '
     function version(s, n) { split(s, n, "."); return n[1] * 65536 + n[2] * 256 + n[3] }
