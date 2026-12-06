@@ -248,6 +248,11 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 	}
 	wsURL := "ws://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) + wsPath
 	conn, err := connectCDP(ctx, wsURL, rt.handleEvent)
+	// A cold Chromium on a loaded host can accept the socket long before it
+	// answers the upgrade, so one handshake timeout is not yet a failure.
+	for attempt := 0; err != nil && attempt < 2 && ctx.Err() == nil; attempt++ {
+		conn, err = connectCDP(ctx, wsURL, rt.handleEvent)
+	}
 	if err != nil {
 		_ = cmd.Process.Kill()
 		if waitErr := <-waitCh; waitErr != nil {
