@@ -184,7 +184,7 @@ try {
     reset();
     await mount();
     await click('新建定时任务');
-    assert.match(dialog()?.textContent || '', /当前接口不支持 Cron 表达式/);
+    assert.match(dialog()?.textContent || '', /从保存时刻起计/);
     await type('Skill', 'review');
     await type('任务要求', '  检查发布文档  ');
     await type('运行间隔（分钟）', '30');
@@ -220,6 +220,50 @@ try {
       { skill: 'review', prompt: '检查发布文档', minutes: 30 },
     ]);
     assert.equal(writes.some((call) => 'paused' in (call.body || {}) || 'cron' in (call.body || {}) || 'enabled' in (call.body || {})), false);
+  });
+
+  await test('a Cron task posts the expression with its time zone and no interval', async () => {
+    reset();
+    await mount();
+    await click('新建定时任务');
+    await type('Skill', 'review');
+    await type('任务要求', '检查发布文档');
+    await openTab('Cron 表达式');
+    await type('Cron 表达式', '0 9 * *');
+    await click('创建定时任务');
+    assert.match(dialog()?.textContent || '', /Cron 表达式应为 5 段/);
+    await click('工作日 09:00');
+    assert.equal((field('Cron 表达式') as HTMLInputElement).value, '0 9 * * 1-5');
+    await click('创建定时任务');
+    assert.equal(dialog(), null);
+    const body = calls.find((call) => call.method === 'POST' && call.path === '/v1/tasks/schedules')?.body as Record<string, unknown>;
+    assert.equal(body.cron, '0 9 * * 1-5');
+    assert.equal(typeof body.timezone, 'string');
+    assert.notEqual(body.timezone, '');
+    assert.equal('minutes' in body, false);
+  });
+
+  await test('run now posts to the run endpoint, reports a conflict, and shows the Cron rule', async () => {
+    reset({ schedules: [schedule({ minutes: 0, cron: '0 9 * * 1-5', timezone: 'Asia/Shanghai' })] });
+    await mount();
+    assert.match(container.textContent || '', /Cron 0 9 \* \* 1-5/);
+    assert.match(container.textContent || '', /Asia\/Shanghai/);
+    let runs = 0;
+    responder = (call) => {
+      if (call.method === 'POST' && call.path === '/v1/tasks/schedules/sched_a/run') {
+        runs += 1;
+        return runs === 1
+          ? Response.json({ error: { message: '该任务的上一次运行尚未结束' } }, { status: 409 })
+          : Response.json({ run_id: 'run_now', session_id: 'ses_a' }, { status: 202 });
+      }
+      return undefined;
+    };
+    await click('立即运行 review');
+    assert.match(container.textContent || '', /立即运行失败：该任务的上一次运行尚未结束/);
+    await click('立即运行 review');
+    assert.equal(runs, 2);
+    assert.match(toast()?.textContent || '', /已开始运行 review/);
+    assert.doesNotMatch(container.textContent || '', /立即运行失败/);
   });
 
   await test('editing uses configure, preserves paused state, shows errors, and retries the same task', async () => {

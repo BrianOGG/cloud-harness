@@ -265,7 +265,11 @@ export interface SkillSchedule {
   session_id: string;
   skill: string;
   prompt: string;
+  /** 0 when the schedule uses a Cron expression. */
   minutes: number;
+  cron: string;
+  /** IANA zone the Cron expression is evaluated in; empty for intervals. */
+  timezone: string;
   paused: boolean;
   last_at: number;
   next_at: number;
@@ -274,7 +278,10 @@ export interface SkillSchedule {
 export interface SkillScheduleInput {
   skill: string;
   prompt: string;
-  minutes: number;
+  /** Exactly one of minutes or cron. */
+  minutes?: number;
+  cron?: string;
+  timezone?: string;
 }
 
 export interface SkillOccurrence {
@@ -692,6 +699,7 @@ export const api = {
     method: 'PUT',
     body: JSON.stringify({ paused }),
   }),
+  runSkillScheduleNow: (id: string) => req<{ run_id: string; session_id: string }>(`/v1/tasks/schedules/${encodeURIComponent(id)}/run`, { method: 'POST' }),
   deleteSkillSchedule: (id: string) => req<void>(`/v1/tasks/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   listTaskInbox: (signal?: AbortSignal) => req<SkillOccurrence[]>('/v1/tasks/inbox', { signal }),
   listProviders: () => req<CustomProvider[]>('/v1/providers'),
