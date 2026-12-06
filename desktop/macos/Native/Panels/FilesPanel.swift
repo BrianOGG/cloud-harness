@@ -45,8 +45,10 @@ final class FilesModel {
     var rows: [Row] {
         if searching { return (children["?"] ?? []).map { Row(entry: $0, depth: 0) } }
         var rows: [Row] = []
+        // A symlinked folder lists its target's entries, so a path can come back as its own descendant.
+        var seen: Set<String> = []
         func walk(_ directory: String, _ depth: Int) {
-            for entry in children[directory] ?? [] {
+            for entry in children[directory] ?? [] where seen.insert(entry.path).inserted {
                 rows.append(Row(entry: entry, depth: depth))
                 if entry.isDir, expanded.contains(entry.path) { walk(entry.path, depth + 1) }
             }
