@@ -252,10 +252,10 @@ struct ProviderEditor: View {
         defer { saving = false }
         var models = [defaultModel]
         for id in chatEnabled where !models.contains(id) { models.append(id) }
-        // The store accepts at most 1000 catalog entries; entries of enabled models are kept first.
+        // The store accepts at most 1000 catalog entries; enabled models and manual overrides are kept first.
         var saved = catalog
         if saved.count > 1000 {
-            let kept = Set(models)
+            let kept = Set(models).union(saved.filter { $0.specSource == "manual" }.map(\.id))
             let extra = saved.filter { !kept.contains($0.id) }.prefix(max(0, 1000 - saved.filter { kept.contains($0.id) }.count))
             let allowed = kept.union(extra.map(\.id))
             saved = Array(saved.filter { allowed.contains($0.id) }.prefix(1000))
