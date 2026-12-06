@@ -10,7 +10,7 @@ struct ComposerView: View {
         Binding(get: { store.drafts[key] ?? "" }, set: { store.drafts[key] = $0 })
     }
     private var waitingApproval: RunView? {
-        guard let run = store.activeRun, run.status == "WAITING", run.waitReason == "APPROVAL" else { return nil }
+        guard let run = store.blockedRun, run.waitReason == "APPROVAL" else { return nil }
         return run
     }
     private var reviewablePlan: RunView? {
@@ -140,7 +140,7 @@ struct ComposerView: View {
     }
 
     private var placeholder: String {
-        if store.activeRun?.waitReason == "USER" { return store.activeRun?.question ?? "回答问题…" }
+        if let run = store.blockedRun, run.waitReason == "USER" { return run.question ?? "回答问题…" }
         return store.planMode ? "描述要规划的任务…" : "给 Cloud Harness 发送消息…"
     }
 
