@@ -147,7 +147,7 @@ export function CompactionControl({ sessionId, onCompleted }: { sessionId: strin
   const title = requesting ? '正在提交压缩请求…'
     : compacting ? (pollError ? '压缩状态待确认，点击查看' : '上下文压缩正在进行，请等待完成')
       : '压缩当前会话上下文';
-  const label = requesting ? '提交中…' : compacting ? (pollError ? '查看状态' : '压缩中…') : '压缩上下文';
+  const label = requesting ? '提交中…' : compacting ? (pollError ? '查看状态' : '压缩中…') : jobStatus === 'done' ? '再次压缩' : '压缩上下文';
   const retryAction = job?.status === 'failed' ? retry : start;
 
   return (
@@ -161,7 +161,7 @@ export function CompactionControl({ sessionId, onCompleted }: { sessionId: strin
         <PopoverContent align="end" className="w-[min(360px,calc(100vw-24px))] rounded-md p-0">
           <div className="topbar-menu" role="menu" aria-label="更多操作">
             <button type="button" role="menuitem" className="topbar-menu-item" aria-label="压缩上下文" title={title} disabled={disabled}
-              onClick={() => { if (!job && !requestError && !pollError && !requesting) void start(); }}>
+              onClick={() => { if ((!job || jobStatus === 'done') && !requestError && !pollError && !requesting) void start(); }}>
               <Icon name={disabled || compacting ? 'loading' : 'archive'} size={14} />
               <span>{label}</span>
             </button>

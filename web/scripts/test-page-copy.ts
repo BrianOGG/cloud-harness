@@ -9,6 +9,8 @@ test('doctor diagnostics are shown in Chinese with a way to fix them', () => {
   assert.deepEqual(doctorText('config', 'field provider: must be openai, openai-responses, or anthropic'), { text: '未配置模型服务', fix: { label: '去添加模型服务', hash: '#settings' } });
   assert.equal(doctorText('overall', '1 fail(s), 2 warning(s)').text, '1 项失败，2 项警告');
   assert.equal(doctorText('overall', '0 fail(s), 0 warning(s)').text, '全部检查通过');
+  assert.equal(doctorText('overall', '1 failure, 2 warnings').text, '1 项失败，2 项警告');
+  assert.equal(doctorText('overall', '0 failures, 0 warnings').text, '全部检查通过');
   assert.equal(doctorText('provider', 'OPENAI_API_KEY is not set; OpenAI connectivity probe skipped').text, '未设置 OPENAI_API_KEY，已跳过连通性检查');
   assert.equal(doctorText('git', 'git executable available at /usr/bin/git').text, 'git 可用：/usr/bin/git');
   assert.equal(doctorText('database', '').text, '无详细信息');

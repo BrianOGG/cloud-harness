@@ -20,7 +20,7 @@ export function RunBudget({ budget }: { budget: Budget }) {
             <div className="budget-stat-top"><span className="budget-icon"><Icon name={icon} /></span><span>{label}</span></div>
             {/^[\d$]/.test(usedText)
               ? <div className="budget-value"><strong>{usedText}</strong>{max > 0 && <span> / {maxText}</span>}</div>
-              : <div className="budget-value budget-unknown">{usedText}</div>}
+              : <div className="budget-value budget-unknown">{usedText}{max > 0 && <span> · 上限 {maxText}</span>}</div>}
             {max > 0 && <div className="budget-track"><span style={{ width: `${ratio}%` }} /></div>}
             {details && <div className="budget-details">{details.map((detail) => <span key={detail}>{detail}</span>)}</div>}
           </div>

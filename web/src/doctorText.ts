@@ -9,7 +9,7 @@ const providerFix = { label: '去添加模型服务', hash: '#settings' };
 const mcpFix = { label: '检查 MCP 服务', hash: '#mcp' };
 
 const rules: [RegExp, (match: RegExpMatchArray) => DoctorText][] = [
-  [/^(\d+) fail\(s\), (\d+) warning\(s\)$/, m => ({ text: m[1] === '0' && m[2] === '0' ? '全部检查通过' : `${m[1]} 项失败，${m[2]} 项警告` })],
+  [/^(\d+) (?:failures?|fail\(s\)), (\d+) (?:warnings?|warning\(s\))$/, m => ({ text: m[1] === '0' && m[2] === '0' ? '全部检查通过' : `${m[1]} 项失败，${m[2]} 项警告` })],
   [/^field provider: must be /, () => ({ text: '未配置模型服务', fix: providerFix })],
   [/^field provider: unsupported provider$/, () => ({ text: '模型服务类型不受支持', fix: providerFix })],
   [/^no provider configured/, () => ({ text: '未配置模型服务', fix: providerFix })],

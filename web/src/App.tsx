@@ -1346,7 +1346,7 @@ export default function App() {
 
   const workspaceOptions = useMemo(() => [...new Set(sessions.filter(session => !session.archived_at).map(session => session.workspace).filter((workspace): workspace is string => Boolean(workspace)))].sort(), [sessions]);
   const welcomeWorkspace = workspaceOverride || sessionSummary?.workspace || workspaceSelection;
-  const welcome = useMemo(() => welcomeContent(welcomeWorkspace, sessions, sessionLabel), [welcomeWorkspace, sessions, sessionLabel]);
+  const welcome = useMemo(() => welcomeContent(welcomeWorkspace, sessions, session => maskUserText(sessionLabel(session))), [welcomeWorkspace, sessions, sessionLabel]);
   const { groups, archivedSessions } = useMemo(() => {
     const query = sessionQuery.trim().toLowerCase();
     const sorted = [...sessions].sort((a, b) => Number(Boolean(sessionMeta[b.id]?.pinned)) - Number(Boolean(sessionMeta[a.id]?.pinned))
