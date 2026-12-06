@@ -106,8 +106,13 @@ struct ModelRolesView: View {
             saved = true
             saveError = nil
         } catch let failure as APIError where failure.status == 409 {
-            // Another client saved first: adopt its version and keep this draft for review.
+            // Another client saved first: keep only the roles edited here, take the rest from it.
             if let latest = try? await client.modelRoles() {
+                if let base = loaded?.roles {
+                    for role in [\ModelRoles.executor, \.fast, \.planner] where draft[keyPath: role] == base[keyPath: role] {
+                        self.draft?[keyPath: role] = latest[keyPath: role]
+                    }
+                }
                 loaded?.roles = latest
                 self.draft?.version = latest.version
                 saveError = "角色路由已被其他客户端更新。已加载最新版本（v\(latest.version)），请核对后重新保存。"
