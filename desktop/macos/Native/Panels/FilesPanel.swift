@@ -181,7 +181,12 @@ final class FilesModel {
         let target = Self.join(Self.parent(entry.path), name)
         guard target != entry.path else { return }
         await perform {
-            try await api.renameFile(session: session, from: entry.path, to: target)
+            // The server resolves a link and moves its target; rename the link itself instead.
+            if let url = localURL(entry), (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
+                try FileManager.default.moveItem(at: url, to: url.deletingLastPathComponent().appendingPathComponent(name))
+            } else {
+                try await api.renameFile(session: session, from: entry.path, to: target)
+            }
             if selection == entry.path { selection = target }
         }
     }
