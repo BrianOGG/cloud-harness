@@ -54,3 +54,18 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 - `Settings/`：独立的原生设置窗口（⌘, 打开，侧栏分组导航），通过 `NativeRegistry.settingsPanes` 注册模型服务与角色路由、模型用量（Swift Charts）、记忆中心、Skills、MCP 服务、任务中心、观测和外观面板。各面板的接口调用以 `extension APIClient` 写在本目录内；MCP 授权在系统浏览器完成后经 `cloudharness://mcp` 返回，本地 stdio 可执行文件用 `NSOpenPanel` 选择。
 
 WKWebView 外壳已移除；桌面 smoke 通过同一个 `WorkspaceStore` 驱动原生界面（加载会话、发送消息、等待回复、截图）。
+
+### 原生界面已知问题（待修复）
+
+实机测试（Apple 芯片，仓库自带的 `web/scripts/demo-provider.py`）发现、尚未修复：
+
+- 侧栏展开时，窗口最窄约 947 pt 宽；收起侧栏后才能缩到 640×460。
+- 对话中的事件文字（如 `Approval requested for write_file`）和运行状态（如 `COMPLETED`）仍为英文。
+- 浅色主题下，回复下方的操作图标和用量文字对比度偏低。
+- 运行详情检查器不显示审批理由，理由只出现在输入框上方的审批区。
+- 问题卡片没有选项按钮；文件更改不能逐行评审或回写。
+- 文件面板不能编辑或下载；浏览器面板没有前进、后退。
+- 端口列表在手动输入端口前可能为空。
+- 上下文压缩失败后没有重试入口；推理强度用菜单选择，不是 Web 端的滑块。
+- 后台系统通知是否送达未确认；VoiceOver 和窄窗口未做专项检查。
+- 未用真实模型测试（规划质量、计费、摘要质量未覆盖）。
