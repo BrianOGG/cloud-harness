@@ -28,7 +28,8 @@ func TestNextRejectsUnsupportedInput(t *testing.T) {
 	for _, tc := range []struct{ expr, zone string }{
 		{"", "UTC"}, {"* * * *", "UTC"}, {"* * * * * *", "UTC"}, {"@every 1s", "UTC"},
 		{"TZ=UTC 0 9 * * *", "UTC"}, {"CRON_TZ=UTC 0 9 * * *", "UTC"}, {"61 * * * *", "UTC"},
-		{"0 0 31 2 *", "UTC"}, {"0 9 * * *", "Mars/Olympus"}, {"0 9 * * *", "Local"},
+		{"0 0 31 2 *", "UTC"}, {"0 0 31 2 *", "America/New_York"}, {"0 0 31 2 *", "Australia/Lord_Howe"},
+		{"0 9 * * *", "Mars/Olympus"}, {"0 9 * * *", "Local"},
 	} {
 		if got, err := Next(tc.expr, tc.zone, time.Now()); err == nil {
 			t.Errorf("Next(%q, %q) = %v, want error", tc.expr, tc.zone, got)

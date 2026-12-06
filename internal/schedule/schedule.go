@@ -48,9 +48,11 @@ func Next(expr, timezone string, after time.Time) (time.Time, error) {
 	// The evaluator steps in whole hours, so a DST shift that is not a whole
 	// hour (Australia/Lord_Howe) makes it step over slots on that day. Check
 	// every minute of the day after such a shift.
+	// The evaluator itself gives up five years out.
+	limit := after.AddDate(5, 0, 0)
 	for at := after; ; {
 		_, shift := at.ZoneBounds()
-		if shift.IsZero() || (!next.IsZero() && !shift.Before(next)) {
+		if !shift.After(at) || shift.After(limit) || (!next.IsZero() && !shift.Before(next)) {
 			break
 		}
 		_, before := shift.Add(-time.Second).Zone()
