@@ -484,3 +484,26 @@ func TestPreviewBoundedBuffer(t *testing.T) {
 		t.Fatalf("data after overflow = %q, want abcde", got)
 	}
 }
+
+func TestPreviewStatusReusesRecentPortDiscovery(t *testing.T) {
+	proxy := NewPreviewProxy(PreviewProxyOptions{})
+	calls := 0
+	proxy.discoverPorts = func(map[int]bool, string) []ListeningPort {
+		calls++
+		return []ListeningPort{{Port: 5173}}
+	}
+	for range 3 {
+		if got := proxy.Status("localhost", "http", "").ListeningPorts; len(got) != 1 || got[0].Port != 5173 {
+			t.Fatalf("ports = %+v", got)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("discovery ran %d times within the cache window", calls)
+	}
+	proxy.Status("localhost", "http", t.TempDir())
+	proxy.SetListenAddr("127.0.0.1:4000")
+	proxy.Status("localhost", "http", "")
+	if calls != 3 {
+		t.Fatalf("discovery ran %d times, want a rescan per workspace and after the excluded ports change", calls)
+	}
+}

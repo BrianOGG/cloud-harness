@@ -51,7 +51,7 @@ jobs:
           TEST_MODE: ${{ matrix.mode }}
         run: |
           case "$TEST_MODE" in
-            race) go test -race ./... -count=1 ;;
+            race) go test -race ./... -count=1 -timeout 20m ;;
             *) go test ./... -count=1 ;;
           esac
 

@@ -63,6 +63,25 @@ type PreviewProxy struct {
 	discoverPorts    func(excluded map[int]bool, workspaceRoot string) []ListeningPort
 	dialCheck        func(ctx context.Context, port int) (string, error)
 	reverseTransport http.RoundTripper
+
+	// Status is polled every few seconds per open browser panel while port
+	// discovery scans /proc or spawns lsof, so results are reused briefly.
+	portCacheMu   sync.Mutex
+	portCacheRoot string
+	portCacheAt   time.Time
+	portCache     []ListeningPort
+}
+
+const previewPortCacheTTL = 2 * time.Second
+
+func (p *PreviewProxy) listeningPorts(discover func(map[int]bool, string) []ListeningPort, excluded map[int]bool, root string) []ListeningPort {
+	p.portCacheMu.Lock()
+	defer p.portCacheMu.Unlock()
+	if p.portCache == nil || p.portCacheRoot != root || time.Since(p.portCacheAt) >= previewPortCacheTTL {
+		p.portCache = append([]ListeningPort{}, discover(excluded, root)...)
+		p.portCacheRoot, p.portCacheAt = root, time.Now()
+	}
+	return append([]ListeningPort{}, p.portCache...)
 }
 
 // PreviewProxyOptions configures PreviewProxy.
@@ -142,6 +161,9 @@ func (p *PreviewProxy) SetListenAddr(addr string) {
 	p.listenPort = port
 	p.excludedPorts[port] = true
 	p.mu.Unlock()
+	p.portCacheMu.Lock()
+	p.portCache = nil
+	p.portCacheMu.Unlock()
 }
 
 // Status builds a snapshot of the preview gateway state and currently listening
@@ -166,9 +188,7 @@ func (p *PreviewProxy) Status(reqHost, reqScheme, workspaceRoot string) PreviewS
 
 	ports := []ListeningPort{}
 	if discover != nil {
-		if found := discover(excluded, canonicalWorkspacePath(workspaceRoot)); len(found) > 0 {
-			ports = found
-		}
+		ports = p.listeningPorts(discover, excluded, canonicalWorkspacePath(workspaceRoot))
 	}
 	if path == "" {
 		path = "/"

@@ -117,7 +117,7 @@ enum DesktopSmoke {
                 if (reads.has('/v1/providers') && main.querySelector('.page-empty .primary')) {
                     const selected = main.querySelector('nav[aria-label="设置类别"] [aria-current="page"]');
                     assertStyle(selected, 'font-size', '13px');
-                    assertStyle(selected, 'color', '17,17,20,255');
+                    assertStyle(selected, 'color', document.documentElement.dataset.theme === 'dark' ? '244,244,246,255' : '17,17,20,255');
                     if (!capture('03-settings')) return 'capture:03-settings';
                     if (navigate(['Skills'])) step = 'skills';
                 }
@@ -283,9 +283,9 @@ enum DesktopSmoke {
                 if (problem) throw new Error(problem.textContent.slice(0, 350));
             }
             if (step === 'send-plan' && navigate(['发送'])) step = 'plan-complete';
-            if (step === 'plan-complete' && main.querySelector('.run-turn[data-status=COMPLETED] .wait-actions')) {
+            if (step === 'plan-complete' && main.querySelector('.run-turn[data-status=COMPLETED] .plan-review-actions button:last-child:not(:disabled)')) {
                 if (!capture('16-plan')) return 'capture:16-plan';
-                if (navigate(['开始实施'])) step = 'verify-implementation';
+                if (navigate(['批准并实施'])) step = 'verify-implementation';
             }
             if (step === 'verify-implementation' && main.querySelectorAll('.run-turn[data-status=COMPLETED]').length === 2) {
                 if (!capture('17-implementation')) return 'capture:17-implementation';

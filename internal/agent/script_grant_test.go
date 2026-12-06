@@ -43,6 +43,7 @@ func TestGrantScriptToolsCreatesBroadRunScopedGrants(t *testing.T) {
 
 func TestPolicyAllowedScriptGrantsNestedToolsBeforeLegacyReturn(t *testing.T) {
 	m, db, root := testManager(t, nil)
+	m.ensureTools()
 	ctx := context.Background()
 	session, err := m.CreateSession(ctx)
 	if err != nil {
