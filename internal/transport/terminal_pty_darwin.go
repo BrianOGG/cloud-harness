@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -74,9 +75,20 @@ func terminateShellProcess(cmd *exec.Cmd) {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
-	// Setsid makes the shell's pgid equal its pid, so this reaches its children too.
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP)
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	pid := cmd.Process.Pid
+	// A shell that was already reaped has given up its pid, which may now name another group.
+	if syscall.Kill(pid, 0) != nil {
+		return
+	}
+	// Setsid makes the shell's pgid equal its pid. The shell passes the hangup on to its
+	// background jobs, which sit in their own groups, so it gets a moment before the kill.
+	_ = syscall.Kill(-pid, syscall.SIGHUP)
+	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if syscall.Kill(pid, 0) != nil {
+			return
+		}
+	}
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
 }
 
 const ptySupported = true
