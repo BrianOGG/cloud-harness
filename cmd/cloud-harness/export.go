@@ -20,6 +20,8 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/security"
 )
 
+var errDatabaseFileChanged = errors.New("database file changed while reading")
+
 type exportDocument struct {
 	Run    map[string]any `json:"run"`
 	Usage  map[string]any `json:"usage"`
@@ -189,10 +191,18 @@ func copyStableDatabase(sourcePath, destinationPath string) error {
 	for attempt := 0; attempt < 3; attempt++ {
 		before, err := readDatabaseSnapshot(paths)
 		if err != nil {
+			if errors.Is(err, errDatabaseFileChanged) {
+				time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
+				continue
+			}
 			return fmt.Errorf("read database snapshot: %w", err)
 		}
 		after, err := readDatabaseSnapshot(paths)
 		if err != nil {
+			if errors.Is(err, errDatabaseFileChanged) {
+				time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
+				continue
+			}
 			return fmt.Errorf("read database snapshot: %w", err)
 		}
 		if !equalDatabaseSnapshot(before, after) {
@@ -223,6 +233,10 @@ func copyStableDatabase(sourcePath, destinationPath string) error {
 		}
 		after, err = readDatabaseSnapshot(paths)
 		if err != nil {
+			if errors.Is(err, errDatabaseFileChanged) {
+				time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
+				continue
+			}
 			return fmt.Errorf("verify database snapshot: %w", err)
 		}
 		if stableCopy && equalDatabaseSnapshot(before, copied) && equalDatabaseSnapshot(before, after) {
@@ -268,7 +282,7 @@ func readDatabaseSnapshot(paths []string) ([]databaseSnapshotFile, error) {
 			return nil, closeErr
 		}
 		if size != before.Size() || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-			return nil, fmt.Errorf("%q changed while reading", path)
+			return nil, fmt.Errorf("%q changed while reading: %w", path, errDatabaseFileChanged)
 		}
 		var digest [sha256.Size]byte
 		copy(digest[:], hash.Sum(nil))
