@@ -64,7 +64,19 @@ final class WorkspaceStore {
     var latestRun: RunView? { runs.last { $0.parentId == nil } }
     /// The run blocked on the user, which may be a delegated child while its parent waits on it.
     var blockedRun: RunView? {
-        runs.last { $0.status == "WAITING" && ["APPROVAL", "USER", "BUDGET", "RECONCILIATION"].contains($0.waitReason ?? "") }
+        // Several delegated runs can wait at once; what the user can answer comes before a pause.
+        for reason in ["APPROVAL", "USER", "BUDGET", "RECONCILIATION"] {
+            if let run = runs.first(where: { $0.status == "WAITING" && $0.waitReason == reason }) { return run }
+        }
+        return nil
+    }
+    /// The top-level run that a possibly delegated run belongs to.
+    func turn(of run: RunView) -> RunView {
+        var current = run
+        while let parent = current.parentId, let next = runs.first(where: { $0.id == parent }), next.id != current.id {
+            current = next
+        }
+        return current
     }
     private var runningRun: RunView? { runs.last { $0.status == "RUNNING" } }
 

@@ -89,6 +89,11 @@ struct PendingInvocation: Codable, Hashable {
 
     /// The content a write would store, so it can be reviewed before approving.
     var proposedContent: String? {
+        if let removed = arguments?["old_string"], !removed.isEmpty {
+            let lines = { (text: String, sign: String) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { sign + $0 }.joined(separator: "\n") }
+            let added = arguments?["new_string"] ?? ""
+            return added.isEmpty ? lines(removed, "- ") : lines(removed, "- ") + "\n" + lines(added, "+ ")
+        }
         for key in ["content", "new_string", "patch", "diff"] {
             if let text = arguments?[key], !text.isEmpty { return text }
         }
