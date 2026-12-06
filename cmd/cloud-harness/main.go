@@ -277,6 +277,15 @@ func load(c *commonFlags) (config.Config, error) {
 			cfg.HTTPAllowInsecure = true
 		}
 	}
+	if cfg.DBPath == config.DefaultDB && c != nil {
+		workspace := c.workspace
+		if workspace == "" {
+			workspace = "."
+		}
+		if abs, err := filepath.Abs(workspace); err == nil {
+			cfg.DBPath = filepath.Join(abs, config.DefaultDB)
+		}
+	}
 	if err := config.ValidateHTTPToken(cfg.HTTPToken); err != nil {
 		return config.Config{}, err
 	}
@@ -960,7 +969,11 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 	_ = enc.Encode(view)
 	if run.Status == domain.RunWaiting && run.WaitReason == domain.WaitApproval {
-		_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with: cloud-harness runs resume --decision approve --db %q %s\n", run.ID, cfg.DBPath, run.ID)
+		_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with: cloud-harness runs resume --decision approve --db %q --workspace %q", run.ID, cfg.DBPath, c.workspaceOrDot())
+		if cfg.Provider != "" {
+			_, _ = fmt.Fprintf(stderr, " --provider %q", cfg.Provider)
+		}
+		_, _ = fmt.Fprintf(stderr, " %s\n", run.ID)
 		_, _ = fmt.Fprintln(stderr, "to allow similar edits automatically, configure .cloud-harness/policy.json (see docs/config.md)")
 	}
 	if run.Status == domain.RunFailed {
