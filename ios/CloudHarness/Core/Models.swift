@@ -167,7 +167,14 @@ struct ModelOption: Decodable, Identifiable, Hashable {
     var name: String
     var model: String?
     var provider: String?
+    var providerId: String?
     var providerName: String?
+    var displayName: String?
+
+    var label: String {
+        for text in [name, displayName ?? "", model ?? ""] where !text.isEmpty { return text }
+        return id
+    }
 }
 
 struct SessionPreferences: Codable, Hashable {

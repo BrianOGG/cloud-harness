@@ -156,6 +156,49 @@ final class APIClient: Sendable {
         return all
     }
 
+    // MARK: Settings
+
+    func listProviders() async throws -> [CustomProvider] { try await get("/v1/providers") }
+
+    func saveProvider(_ value: ProviderInput) async throws -> CustomProvider {
+        try await post("PUT", "/v1/providers", body: value)
+    }
+
+    func deleteProvider(_ id: String) async throws {
+        _ = try await send(makeRequest("DELETE", "/v1/providers/" + Self.segment(id)))
+    }
+
+    func detectProvider(_ value: DetectInput) async throws -> ModelDetection {
+        try await post("POST", "/v1/providers/detect", body: value)
+    }
+
+    func refreshProviderModels(_ id: String) async throws -> CustomProvider {
+        try await post("POST", "/v1/providers/" + Self.segment(id) + "/refresh-models")
+    }
+
+    func testProvider(_ id: String) async throws -> ProviderTest {
+        try await post("POST", "/v1/providers/" + Self.segment(id) + "/test")
+    }
+
+    func modelRoles() async throws -> ModelRoles { try await get("/v1/settings/model-roles") }
+
+    func saveModelRoles(_ value: ModelRoles) async throws -> ModelRoles {
+        try await post("PUT", "/v1/settings/model-roles", body: value)
+    }
+
+    func usage(days: Int, model: String?) async throws -> UsageAnalytics {
+        var query = [
+            URLQueryItem(name: "days", value: String(days)),
+            URLQueryItem(name: "tz_offset", value: String(TimeZone.current.secondsFromGMT() / 60)),
+        ]
+        if let model, !model.isEmpty { query.append(URLQueryItem(name: "model", value: model)) }
+        return try await get("/v1/usage", query: query)
+    }
+
+    func stats() async throws -> StatsView { try await get("/v1/stats") }
+
+    func doctor() async throws -> [DoctorCheck] { try await get("/v1/doctor") }
+
     // MARK: Runs
 
     func listRuns(_ sessionID: String) async throws -> [RunView] {
