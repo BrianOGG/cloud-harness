@@ -51,4 +51,4 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 - `RootView.swift`：`NavigationSplitView` 窗口骨架和 `NativeRegistry` 扩展点（运行详情检查器、输入框上方的附加区、工具栏项、设置面板）。新功能以新文件注册到扩展点，避免改动骨架。
 - `SidebarView.swift`、`ChatView.swift`、`ComposerView.swift`、`MarkdownText.swift`：会话列表、流式对话、输入区和 Markdown 渲染。
 
-过渡期可用 `defaults write com.cloudharness.desktop desktopUI web` 切回 WKWebView 外壳；桌面 smoke 仍走该外壳，原生界面达到功能对齐后移除。
+过渡期可用 `defaults write io.github.brianogg.cloud-harness desktopUI web` 切回 WKWebView 外壳；桌面 smoke 仍走该外壳，原生界面达到功能对齐后移除。
