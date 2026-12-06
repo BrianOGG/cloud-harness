@@ -333,6 +333,7 @@ Apache-2.0. See [LICENSE](LICENSE).
 - [docs/state-machine.md](docs/state-machine.md) run and invocation transitions
 - [docs/worker-starlark.md](docs/worker-starlark.md) worker isolation
 - [docs/macos-desktop-plan.md](docs/macos-desktop-plan.md) macOS desktop architecture and distribution
+- [ios/README.md](ios/README.md) iOS client for a remote host
 - [docs/eval/tasks.json](docs/eval/tasks.json) task list
 - [docs/eval/live-suite.md](docs/eval/live-suite.md) real-model eval subset
 - [docs/release.md](docs/release.md) binaries and container image
