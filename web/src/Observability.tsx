@@ -3,6 +3,7 @@ import { Skeleton } from './components/ui/skeleton';
 import { Icon } from './Icon';
 import { api } from './api';
 import type { DoctorCheck, StatsView } from './api';
+import { doctorText } from './doctorText';
 
 type Result<T> = { data: T; error?: never } | { error: string; data?: never };
 
@@ -12,7 +13,7 @@ const timestamps = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeSt
 const checkLabels: Record<string, string> = {
   config: '配置', mcp: 'MCP 服务', database: '数据库', workspace: '工作区', project_rules: '项目规则',
   policy: '策略', git: 'Git', shadow_repository: '快照仓库', worktrees: '隔离工作区', provider: '模型服务',
-  failed_runs: '失败运行', overall: '总览',
+  failed_runs: '失败运行', oracle: 'Oracle 咨询', overall: '总览',
 };
 const checkStates: Record<string, { label: string; order: number }> = {
   fail: { label: '失败', order: 0 }, warn: { label: '警告', order: 1 }, ok: { label: '通过', order: 2 },
@@ -92,13 +93,15 @@ function Summary({ stats }: { stats: StatsView }) {
 function DoctorRow({ check, onOpenRun }: { check: DoctorCheck; onOpenRun: (runId: string) => void }) {
   const state = checkStates[check.status];
   const runId = check.run_id?.trim();
+  const { text, fix } = doctorText(check.name, check.detail);
   return (
     <div className={`doctor-row${state ? ` doctor-${check.status}` : ''}`}>
       <span className={`check-state${state ? ` check-${check.status}` : ''}`}>{state?.label ?? '未知'}</span>
       <div className="doctor-copy">
         <strong>{checkLabels[check.name] || check.name.replaceAll('_', ' ').trim() || '检查项'}</strong>
-        <span>{check.detail.trim() || '无详细信息'}</span>
+        <span title={check.detail}>{text}</span>
       </div>
+      {fix && check.status !== 'ok' && <a className="link-button" href={fix.hash}>{fix.label} <Icon name="arrow-right" /></a>}
       {runId && <button className="link-button" type="button" onClick={() => onOpenRun(runId)}>查看运行 <Icon name="arrow-right" /></button>}
     </div>
   );

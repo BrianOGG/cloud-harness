@@ -65,7 +65,9 @@
 - `SkillInput.tsx` / `skills.ts`：输入 `/` 触发 Skills 补全菜单
 - `MCPContextPicker.tsx` / `mcpDraft.ts`：输入 `@` 附加 MCP 上下文资源
 - `ApprovalMode.tsx` / `approval.ts` / `ApprovalTakeover.tsx`：下一轮审批策略选择器、「完全自主」风险确认弹窗，以及待审批 composer 接管与键盘安全决策
-- `PlanReview.tsx`：已完成计划的持久评审卡、完整计划 Dialog、修改意见生成新计划与批准实施
+- `PlanReview.tsx`：已完成计划的持久评审卡（只含状态与操作，不重复计划正文和 run id）、完整计划 Dialog、修改意见生成新计划与批准实施
+- `doctorText.ts`：把 Doctor 的英文诊断转成中文并给出修复入口；未知诊断原样保留
+- `welcome.ts`：欢迎页标题与建议，按新对话所在工作区生成（可继续的对话优先）
 - `draftStore.ts`：草稿文本与文件引用跨刷新持久化；图片字节仅保留在内存，发送成功后按版本清理草稿
 - `ToolCallCard.tsx`：read/write/edit/search/command/web 等专用工具卡片，支持路径/命令/退出码、输出遮罩、右侧打开与调用详情
 - `markdownIncremental.ts`：追加式 Markdown 块级增量解析，冻结稳定前缀并只重解析尾部；未闭合 fence 与引用后缀安全回退

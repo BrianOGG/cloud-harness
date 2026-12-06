@@ -96,8 +96,8 @@ async function checkObservation() {
       policy: text('.policy-count b'),
       hooks: text('.strip-section:last-child .strip-values strong'),
       errors: text('.failure-copy p'),
-      overall: text('.doctor-overall .doctor-copy span'),
-      doctors: text('.doctor-list .doctor-copy span'),
+      overall: [...document.querySelectorAll('.doctor-overall .doctor-copy span')].map((node) => node.title),
+      doctors: [...document.querySelectorAll('.doctor-list .doctor-copy span')].map((node) => node.title),
     };
   });
   const number = (value) => value.toLocaleString('zh-CN');
@@ -288,7 +288,7 @@ try {
     id: document.querySelector('.inspector-head code').textContent,
     steps: [...document.querySelectorAll('.inspector .trace > li')].map((node) => ({
       title: node.querySelector('.trace-title strong').textContent,
-      calls: [...node.querySelectorAll('.trace-call code')].map((call) => call.textContent),
+      calls: [...node.querySelectorAll('.trace-call-summary')].map((call) => call.title),
     })),
     budget: [...document.querySelectorAll('.inspector .budget-value')].map((node) => node.textContent.replace(/\s+/g, ' ').trim()),
   }));

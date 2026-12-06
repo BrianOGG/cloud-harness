@@ -107,7 +107,11 @@ func (m *Manager) SubmitFollowUp(ctx context.Context, f storage.FollowUp) (stora
 	if sourceScope != scope || (run.WorktreeOwner() != run.SessionID && (run.WorktreePath != "") != m.Worktree) {
 		return f, domain.E(domain.CodeConflict, "工作区或隔离模式已变化")
 	}
-	return m.Store.SubmitFollowUp(ctx, f, scope, m.Worktree)
+	f, err = m.Store.SubmitFollowUp(ctx, f, scope, m.Worktree)
+	if err == nil {
+		m.WakeQueues()
+	}
+	return f, err
 }
 
 func (m *Manager) prepareRootWorkspace(ctx context.Context, run *storage.Run, session storage.Session, claim *storage.FollowUpClaim) (*Manager, error) {
@@ -138,7 +142,7 @@ func (m *Manager) prepareRootWorkspace(ctx context.Context, run *storage.Run, se
 // RunFollowUpQueue is owned by the HTTP server lifecycle. No browser or open
 // event stream is needed. The claim expires if the process exits before commit.
 func (m *Manager) RunFollowUpQueue(ctx context.Context, validateModel func(RunOptions) error) {
-	timer := time.NewTicker(time.Second)
+	timer := time.NewTicker(queueFallback)
 	defer timer.Stop()
 	for ctx.Err() == nil {
 		if _, err := m.dispatchNext(ctx, validateModel); err != nil && ctx.Err() == nil {
@@ -147,6 +151,7 @@ func (m *Manager) RunFollowUpQueue(ctx context.Context, validateModel func(RunOp
 		select {
 		case <-ctx.Done():
 			return
+		case <-m.followUpWake.wait():
 		case <-timer.C:
 		}
 	}

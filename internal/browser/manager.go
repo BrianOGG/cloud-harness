@@ -65,6 +65,15 @@ type Manager struct {
 
 // NewManager builds a Chromium-backed supervisor.
 func NewManager(opts Options) *Manager {
+	if opts.BaseDir != "" {
+		ReapOrphans(opts.BaseDir)
+		// Snap Chromium sessions live under the snap's own directory instead.
+		if binary, err := FindBinary(opts.BinaryPath); err == nil {
+			if _, relocated := resolveRuntimeBaseDir(binary, opts.BaseDir); relocated != "" {
+				ReapOrphans(relocated)
+			}
+		}
+	}
 	return NewManagerWithFactory(opts, StartChromium)
 }
 

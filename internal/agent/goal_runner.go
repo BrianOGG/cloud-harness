@@ -28,10 +28,11 @@ type GoalTurnStart struct {
 // a starter that resolves the session's current model and approval mode.
 type GoalTurnStarter func(context.Context, GoalTurnStart) (*Execution, error)
 
-// RunGoalQueue polls durable goal state. It is safe next to run recovery and
+// RunGoalQueue reconciles durable goal state on each wake, and on a slow
+// timer for changes no wake reports. It is safe next to run recovery and
 // follow-up dispatch because admission itself is transactional in the store.
 func (m *Manager) RunGoalQueue(ctx context.Context, starter GoalTurnStarter) {
-	timer := time.NewTicker(time.Second)
+	timer := time.NewTicker(queueFallback)
 	defer timer.Stop()
 	for ctx.Err() == nil {
 		if err := m.ReconcileGoals(ctx, starter); err != nil && ctx.Err() == nil {
@@ -40,6 +41,7 @@ func (m *Manager) RunGoalQueue(ctx context.Context, starter GoalTurnStarter) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-m.goalWake.wait():
 		case <-timer.C:
 		}
 	}
