@@ -48,18 +48,47 @@ func systemKeyStore() KeyStore {
 
 const securityTool = "/usr/bin/security"
 
-var sharedKeychain = &securityKeychain{cache: map[string]cachedKey{}}
-
-type cachedKey struct {
-	key  string
-	read time.Time
-}
+var sharedKeychain = &securityKeychain{}
 
 // securityKeychain drives /usr/bin/security, so the unsigned CLI and the
 // ad-hoc signed desktop helper reach the same login-keychain items without cgo.
-type securityKeychain struct {
-	mu    sync.Mutex
-	cache map[string]cachedKey
+type securityKeychain struct{ mu sync.Mutex }
+
+// keyCache spares a process launch per settings read. An entry is tied to the
+// exact settings file it was read for: another process that replaces a key
+// also rewrites the file, so a key is never paired with a newer base URL.
+var keyCache = struct {
+	sync.Mutex
+	items map[string]cachedKey
+}{items: map[string]cachedKey{}}
+
+type cachedKey struct {
+	key  string
+	file [sha256.Size]byte
+	read time.Time
+}
+
+// forgetCachedKey must precede every write to account in this process, which
+// may leave the settings file byte-identical.
+func forgetCachedKey(account string) {
+	keyCache.Lock()
+	delete(keyCache.items, account)
+	keyCache.Unlock()
+}
+
+func cachedKeychainKey(keys KeyStore, account string, file [sha256.Size]byte) string {
+	keyCache.Lock()
+	defer keyCache.Unlock()
+	if hit, ok := keyCache.items[account]; ok && hit.file == file && time.Since(hit.read) < 30*time.Second {
+		return hit.key
+	}
+	key, err := keys.Get(account)
+	if err != nil || key == "" {
+		delete(keyCache.items, account)
+		return ""
+	}
+	keyCache.items[account] = cachedKey{key: key, file: file, read: time.Now()}
+	return key
 }
 
 func (k *securityKeychain) run(stdin string, args ...string) (string, error) {
@@ -76,22 +105,15 @@ func (k *securityKeychain) run(stdin string, args ...string) (string, error) {
 func (k *securityKeychain) Get(account string) (string, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	// Another process may replace the item; a short cache keeps settings reads cheap.
-	if hit, ok := k.cache[account]; ok && time.Since(hit.read) < 30*time.Second {
-		return hit.key, nil
-	}
 	key, err := k.run("", "find-generic-password", "-s", keychainService, "-a", account, "-w")
 	if err != nil || key == "" {
-		delete(k.cache, account)
 		return "", errors.New("the key is not readable from the macOS Keychain")
 	}
-	k.cache[account] = cachedKey{key: key, read: time.Now()}
 	return key, nil
 }
 
 func (k *securityKeychain) Set(account, key string) error {
 	k.mu.Lock()
-	delete(k.cache, account)
 	// The key travels on stdin as hex, never in the argument list.
 	_, err := k.run("add-generic-password -U -s "+keychainService+" -a "+account+" -l \"Cloud Harness model key\" -X "+hex.EncodeToString([]byte(key))+"\n", "-i")
 	k.mu.Unlock()
@@ -109,7 +131,6 @@ func (k *securityKeychain) Set(account, key string) error {
 func (k *securityKeychain) Delete(account string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	delete(k.cache, account)
 	_, err := k.run("", "delete-generic-password", "-s", keychainService, "-a", account)
 	return err
 }

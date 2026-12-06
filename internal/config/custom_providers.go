@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -149,7 +150,7 @@ func (s CustomProviderStore) load() (customProviderFile, error) {
 			// settings page reports, rather than failing every other provider.
 			p.APIKey = ""
 			if s.Keys != nil {
-				p.APIKey, _ = s.Keys.Get(keychainAccount(s.Directory, p.ID))
+				p.APIKey = cachedKeychainKey(s.Keys, keychainAccount(s.Directory, p.ID), sha256.Sum256(raw))
 			}
 		} else {
 			p.KeyStorage = ""
@@ -228,6 +229,7 @@ func (s CustomProviderStore) Save(input CustomProvider) (CustomProviderInfo, err
 		return CustomProviderInfo{}, err
 	}
 	found := false
+	afterWrite := func() {}
 	for i, p := range data.Providers {
 		if p.ID == input.ID {
 			found = true
@@ -236,12 +238,16 @@ func (s CustomProviderStore) Save(input CustomProvider) (CustomProviderInfo, err
 				if err != nil {
 					return CustomProviderInfo{}, err
 				}
-				if input.APIKey != "" {
+				// An unreadable Keychain key keeps its reference for the same
+				// origin, so it works again once the Keychain is readable.
+				if origin := providerOrigin(p.BaseURL); input.APIKey != "" || (origin != "" && origin == providerOrigin(input.BaseURL)) {
 					input.KeyStorage = p.KeyStorage
 				}
 			}
 			if newKey {
-				s.storeNewKey(&input, p.KeyStorage == KeychainStorage)
+				afterWrite = s.storeNewKey(&input, p.KeyStorage == KeychainStorage)
+			} else if p.KeyStorage == KeychainStorage && input.KeyStorage != KeychainStorage && s.Keys != nil {
+				afterWrite = func() { _ = s.Keys.Delete(keychainAccount(s.Directory, input.ID)) }
 			}
 			data.Providers[i] = input
 			break
@@ -251,12 +257,13 @@ func (s CustomProviderStore) Save(input CustomProvider) (CustomProviderInfo, err
 		if input.APIKey == "" {
 			return CustomProviderInfo{}, domain.E(domain.CodeInvalidArgument, "API key is required for a new custom provider")
 		}
-		s.storeNewKey(&input, false)
+		afterWrite = s.storeNewKey(&input, false)
 		data.Providers = append(data.Providers, input)
 	}
 	if err := s.write(data); err != nil {
 		return CustomProviderInfo{}, err
 	}
+	afterWrite()
 	return s.info(input), nil
 }
 
@@ -275,6 +282,7 @@ func (s CustomProviderStore) Delete(id string) error {
 				return err
 			}
 			if p.KeyStorage == KeychainStorage && s.Keys != nil {
+				forgetCachedKey(keychainAccount(s.Directory, id))
 				_ = s.Keys.Delete(keychainAccount(s.Directory, id))
 			}
 			return nil
@@ -349,17 +357,21 @@ func normalizeCustomProvider(p *CustomProvider) {
 }
 
 // storeNewKey puts a newly entered key in the Keychain when this store uses
-// it. A Keychain failure keeps the key in the private file so saving still works.
-func (s CustomProviderStore) storeNewKey(p *CustomProvider, hadItem bool) {
+// it. A Keychain failure keeps the key in the private file so saving still
+// works. The returned func removes a superseded item; run it only after the
+// file is written, so a failed write still points at a key that exists.
+func (s CustomProviderStore) storeNewKey(p *CustomProvider, hadItem bool) func() {
 	account := keychainAccount(s.Directory, p.ID)
+	forgetCachedKey(account)
 	if s.Keys != nil && s.NewKeys && s.Keys.Set(account, p.APIKey) == nil {
 		p.KeyStorage = KeychainStorage
-		return
+		return func() {}
 	}
 	p.KeyStorage = ""
 	if hadItem && s.Keys != nil {
-		_ = s.Keys.Delete(account)
+		return func() { _ = s.Keys.Delete(account) }
 	}
+	return func() {}
 }
 
 // MoveKeyToKeychain moves a file-stored key. The file copy is removed only
@@ -384,6 +396,7 @@ func (s CustomProviderStore) MoveKeyToKeychain(id string) (CustomProviderInfo, e
 		if p.APIKey == "" {
 			return CustomProviderInfo{}, domain.E(domain.CodeInvalidArgument, "该服务没有可迁移的 API key，请重新输入")
 		}
+		forgetCachedKey(keychainAccount(s.Directory, id))
 		if err := s.Keys.Set(keychainAccount(s.Directory, id), p.APIKey); err != nil {
 			return CustomProviderInfo{}, domain.E(domain.CodeConflict, "无法写入钥匙串，密钥仍保存在配置文件中")
 		}

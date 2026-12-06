@@ -58,7 +58,8 @@ export function MCPConnectorForm({ initial, editing, operator, localEdit, busy, 
     const form: MCPForm = { name: name.trim(), readonly };
     if (local) {
       form.command = command.trim();
-      form.args = args.split('\n').map(line => line.trim()).filter(Boolean);
+      // Untouched arguments go back verbatim; the textarea cannot hold every value (an empty or multi-line argument).
+      form.args = args === (initial.args?.join('\n') || '') ? initial.args || [] : args.split('\n').filter(Boolean);
     } else if (!operator) {
       form.url = url.trim();
       if (auth === 'oauth') form.oauth = { issuer: issuer.trim(), client_id: client.trim(), redirect_uri: callback, scopes: scopes.trim().split(/\s+/).filter(Boolean) };

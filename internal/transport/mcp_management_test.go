@@ -335,4 +335,13 @@ func TestMCPManageLocalCommandOnlyInDesktop(t *testing.T) {
 	if cfg, ok := set.Configuration("local"); !ok || cfg.Command != moved || !cfg.Readonly {
 		t.Fatalf("live configuration: %+v", cfg)
 	}
+	// An unchanged command saves even after its file is gone.
+	if err := os.Remove(moved); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"name": "local", "command": moved, "args": []string{"--stdio"}, "readonly": false})
+	connectorRequest(t, handler, "PUT", connectors+"/local", string(raw), token, origin, 204)
+	if cfg, ok := set.Configuration("local"); !ok || cfg.Command != moved || cfg.Readonly {
+		t.Fatalf("read-only toggle: %+v", cfg)
+	}
 }

@@ -236,3 +236,61 @@ func TestCustomProviderKeyFallsBackToTheFileAndCanMove(t *testing.T) {
 		t.Fatalf("the moved key is not readable: %+v", got)
 	}
 }
+
+func TestCustomProviderKeychainEdgeCases(t *testing.T) {
+	keys := &memoryKeys{items: map[string]string{}}
+	store := CustomProviderStore{Directory: t.TempDir(), Keys: keys, NewKeys: true}
+	provider := CustomProvider{ID: "p1", Name: "P1", BaseURL: "https://api.example.com/v1", Model: "m", APIKey: "sk-first"}
+	if _, err := store.Save(provider); err != nil {
+		t.Fatal(err)
+	}
+	account := keychainAccount(store.Directory, "p1")
+
+	// Another process replaces the key and the origin: the file changes, so
+	// the key cached for the old file must not be paired with the new URL.
+	if got, _ := store.Get("p1"); got.APIKey != "sk-first" {
+		t.Fatalf("warm cache: %+v", got)
+	}
+	keys.items[account] = "sk-second"
+	raw, _ := os.ReadFile(store.path())
+	if err := os.WriteFile(store.path(), bytes.Replace(raw, []byte("api.example.com"), []byte("other.example.com"), 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := store.Get("p1"); got.APIKey != "sk-second" {
+		t.Fatalf("stale key paired with a new origin: %+v", got)
+	}
+
+	// While the Keychain is unreadable, a blank-key edit keeps the reference.
+	saved := keys.items[account]
+	delete(keys.items, account)
+	forgetCachedKey(account)
+	provider.APIKey, provider.BaseURL, provider.Name = "", "https://other.example.com/v1", "Renamed"
+	if info, err := store.Save(provider); err != nil || info.KeyStorage != KeychainStorage || info.HasAPIKey {
+		t.Fatalf("unreadable edit: %+v %v", info, err)
+	}
+	keys.items[account] = saved
+	forgetCachedKey(account)
+	if got, _ := store.Get("p1"); got.APIKey != "sk-second" {
+		t.Fatalf("the key did not come back with the Keychain: %+v", got)
+	}
+
+	// A fallback to the file removes the old item only once the file is written.
+	keys.fail = true
+	blocked := filepath.Join(store.Directory, "blocked")
+	if err := os.WriteFile(blocked, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	broken := CustomProviderStore{Directory: store.Directory, Keys: keys, NewKeys: true}
+	if err := os.Chmod(store.Directory, 0500); err != nil {
+		t.Fatal(err)
+	}
+	provider.APIKey = "sk-third"
+	_, err := broken.Save(provider)
+	_ = os.Chmod(store.Directory, 0700)
+	if err == nil {
+		t.Skip("the settings directory stayed writable")
+	}
+	if keys.items[account] != "sk-second" {
+		t.Fatalf("a failed save removed the stored key: %v", keys.items)
+	}
+}

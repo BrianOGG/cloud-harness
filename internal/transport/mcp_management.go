@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
@@ -137,8 +138,12 @@ func (s *Server) manageMCP(w http.ResponseWriter, r *http.Request) {
 				if !s.canEditLocalMCP() || input.URL != "" || input.OAuth != nil || (old != nil && !localCommand(*old)) {
 					return nil, domain.E(domain.CodeInvalidArgument, "本地命令仅可在桌面应用或本地配置中修改。")
 				}
-				if err := validLocalCommand(input.Command, input.Args); err != nil {
-					return nil, err
+				// An unchanged command is not re-checked, so a read-only toggle
+				// still saves for an operator's PATH-based or missing program.
+				if old == nil || old.Command != input.Command || !slices.Equal(old.Args, input.Args) {
+					if err := validLocalCommand(input.Command, input.Args); err != nil {
+						return nil, err
+					}
 				}
 				cfg = config.MCPServerConfig{Name: name, Command: input.Command, Args: input.Args, Readonly: input.Readonly}
 				if cfg.Args == nil {
