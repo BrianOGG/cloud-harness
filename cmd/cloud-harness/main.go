@@ -635,6 +635,8 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer stop()
 	var desktopReady chan func() bool
 	if *desktop {
+		// The desktop app has no terminal environment to carry keys.
+		config.NewKeysInKeychain = true
 		if err := configureDesktopHost(&cfg, stdin); err != nil {
 			_, _ = fmt.Fprintln(stderr, err)
 			return 1

@@ -23,11 +23,14 @@ import (
 
 // CustomProvider is the input and private on-disk record. Only CustomProviderInfo may be returned by the API.
 type CustomProvider struct {
-	ID               string              `json:"id"`
-	Name             string              `json:"name"`
-	BaseURL          string              `json:"base_url"`
-	Model            string              `json:"model"`
-	APIKey           string              `json:"api_key,omitempty"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	BaseURL string `json:"base_url"`
+	Model   string `json:"model"`
+	APIKey  string `json:"api_key,omitempty"`
+	// KeyStorage is "keychain" when the file holds no key and the macOS
+	// Keychain does. It is decided by the store, never by API input.
+	KeyStorage       string              `json:"key_storage,omitempty"`
 	Protocol         string              `json:"protocol"`
 	ProtocolSource   string              `json:"protocol_source"`
 	Models           []string            `json:"models"`
@@ -36,16 +39,19 @@ type CustomProvider struct {
 }
 
 type CustomProviderInfo struct {
-	ID               string              `json:"id"`
-	Name             string              `json:"name"`
-	BaseURL          string              `json:"base_url"`
-	Model            string              `json:"model"`
-	HasAPIKey        bool                `json:"has_api_key"`
-	Protocol         string              `json:"protocol"`
-	ProtocolSource   string              `json:"protocol_source"`
-	Models           []string            `json:"models"`
-	Catalog          []modelconfig.Model `json:"catalog"`
-	CatalogFetchedAt *time.Time          `json:"catalog_fetched_at,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	BaseURL   string `json:"base_url"`
+	Model     string `json:"model"`
+	HasAPIKey bool   `json:"has_api_key"`
+	// KeyStorage is "keychain" or "file"; KeychainAvailable offers the move.
+	KeyStorage        string              `json:"key_storage,omitempty"`
+	KeychainAvailable bool                `json:"keychain_available,omitempty"`
+	Protocol          string              `json:"protocol"`
+	ProtocolSource    string              `json:"protocol_source"`
+	Models            []string            `json:"models"`
+	Catalog           []modelconfig.Model `json:"catalog"`
+	CatalogFetchedAt  *time.Time          `json:"catalog_fetched_at,omitempty"`
 }
 
 // SavedKeyForBase permits path changes on a provider, but keeps its stored
@@ -98,14 +104,20 @@ func providerOrigin(base string) string {
 type customProviderFile struct {
 	Providers []CustomProvider `json:"providers"`
 }
-type CustomProviderStore struct{ Directory string }
+type CustomProviderStore struct {
+	Directory string
+	// Keys resolves keychain-stored keys; nil keeps every key in the file.
+	Keys KeyStore
+	// NewKeys sends newly entered keys to Keys instead of the file.
+	NewKeys bool
+}
 
 var customProviderMu sync.Mutex
 var providerIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func NewCustomProviderStore() (CustomProviderStore, error) {
 	dir, err := security.ConfigDirectory()
-	return CustomProviderStore{Directory: dir}, err
+	return CustomProviderStore{Directory: dir, Keys: systemKeyStore(), NewKeys: NewKeysInKeychain}, err
 }
 
 func (s CustomProviderStore) path() string {
@@ -130,7 +142,18 @@ func (s CustomProviderStore) load() (customProviderFile, error) {
 		data.Providers = []CustomProvider{}
 	}
 	for i := range data.Providers {
-		normalizeCustomProvider(&data.Providers[i])
+		p := &data.Providers[i]
+		normalizeCustomProvider(p)
+		if p.KeyStorage == KeychainStorage {
+			// An unreadable item leaves the provider without a key, which the
+			// settings page reports, rather than failing every other provider.
+			p.APIKey = ""
+			if s.Keys != nil {
+				p.APIKey, _ = s.Keys.Get(keychainAccount(s.Directory, p.ID))
+			}
+		} else {
+			p.KeyStorage = ""
+		}
 	}
 	return data, nil
 }
@@ -142,7 +165,7 @@ func (s CustomProviderStore) List() ([]CustomProviderInfo, error) {
 	}
 	out := make([]CustomProviderInfo, 0, len(data.Providers))
 	for _, p := range data.Providers {
-		out = append(out, providerInfo(p))
+		out = append(out, s.info(p))
 	}
 	return out, nil
 }
@@ -167,6 +190,8 @@ func (s CustomProviderStore) Save(input CustomProvider) (CustomProviderInfo, err
 	input.Name = strings.TrimSpace(input.Name)
 	input.Model = strings.TrimSpace(input.Model)
 	input.BaseURL = strings.TrimRight(strings.TrimSpace(input.BaseURL), "/")
+	input.KeyStorage = ""
+	newKey := input.APIKey != ""
 	if !providerIDPattern.MatchString(input.ID) || input.Name == "" || len(input.Name) > 100 || input.Model == "" || len(input.Model) > 200 {
 		return CustomProviderInfo{}, domain.E(domain.CodeInvalidArgument, "provider id, display name, model, and base URL are required")
 	}
@@ -211,6 +236,12 @@ func (s CustomProviderStore) Save(input CustomProvider) (CustomProviderInfo, err
 				if err != nil {
 					return CustomProviderInfo{}, err
 				}
+				if input.APIKey != "" {
+					input.KeyStorage = p.KeyStorage
+				}
+			}
+			if newKey {
+				s.storeNewKey(&input, p.KeyStorage == KeychainStorage)
 			}
 			data.Providers[i] = input
 			break
@@ -220,12 +251,13 @@ func (s CustomProviderStore) Save(input CustomProvider) (CustomProviderInfo, err
 		if input.APIKey == "" {
 			return CustomProviderInfo{}, domain.E(domain.CodeInvalidArgument, "API key is required for a new custom provider")
 		}
+		s.storeNewKey(&input, false)
 		data.Providers = append(data.Providers, input)
 	}
 	if err := s.write(data); err != nil {
 		return CustomProviderInfo{}, err
 	}
-	return providerInfo(input), nil
+	return s.info(input), nil
 }
 
 // Delete changes only the connection catalog, not session or run preferences.
@@ -239,7 +271,13 @@ func (s CustomProviderStore) Delete(id string) error {
 	for i, p := range data.Providers {
 		if p.ID == id {
 			data.Providers = append(data.Providers[:i], data.Providers[i+1:]...)
-			return s.write(data)
+			if err := s.write(data); err != nil {
+				return err
+			}
+			if p.KeyStorage == KeychainStorage && s.Keys != nil {
+				_ = s.Keys.Delete(keychainAccount(s.Directory, id))
+			}
+			return nil
 		}
 	}
 	return domain.E(domain.CodeNotFound, "custom provider not found")
@@ -250,7 +288,14 @@ func (s CustomProviderStore) write(data customProviderFile) error {
 	if err := os.MkdirAll(s.Directory, 0o700); err != nil {
 		return err
 	}
-	raw, err := json.MarshalIndent(data, "", "  ")
+	// Keychain-held keys are in memory only; the file keeps the reference.
+	disk := customProviderFile{Providers: append([]CustomProvider(nil), data.Providers...)}
+	for i := range disk.Providers {
+		if disk.Providers[i].KeyStorage == KeychainStorage {
+			disk.Providers[i].APIKey = ""
+		}
+	}
+	raw, err := json.MarshalIndent(disk, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -302,8 +347,68 @@ func normalizeCustomProvider(p *CustomProvider) {
 		p.Catalog = []modelconfig.Model{}
 	}
 }
+
+// storeNewKey puts a newly entered key in the Keychain when this store uses
+// it. A Keychain failure keeps the key in the private file so saving still works.
+func (s CustomProviderStore) storeNewKey(p *CustomProvider, hadItem bool) {
+	account := keychainAccount(s.Directory, p.ID)
+	if s.Keys != nil && s.NewKeys && s.Keys.Set(account, p.APIKey) == nil {
+		p.KeyStorage = KeychainStorage
+		return
+	}
+	p.KeyStorage = ""
+	if hadItem && s.Keys != nil {
+		_ = s.Keys.Delete(account)
+	}
+}
+
+// MoveKeyToKeychain moves a file-stored key. The file copy is removed only
+// after the Keychain has returned the same key.
+func (s CustomProviderStore) MoveKeyToKeychain(id string) (CustomProviderInfo, error) {
+	customProviderMu.Lock()
+	defer customProviderMu.Unlock()
+	if s.Keys == nil {
+		return CustomProviderInfo{}, domain.E(domain.CodeInvalidArgument, "此系统没有可用的钥匙串")
+	}
+	data, err := s.load()
+	if err != nil {
+		return CustomProviderInfo{}, err
+	}
+	for i, p := range data.Providers {
+		if p.ID != id {
+			continue
+		}
+		if p.KeyStorage == KeychainStorage && p.APIKey != "" {
+			return s.info(p), nil
+		}
+		if p.APIKey == "" {
+			return CustomProviderInfo{}, domain.E(domain.CodeInvalidArgument, "该服务没有可迁移的 API key，请重新输入")
+		}
+		if err := s.Keys.Set(keychainAccount(s.Directory, id), p.APIKey); err != nil {
+			return CustomProviderInfo{}, domain.E(domain.CodeConflict, "无法写入钥匙串，密钥仍保存在配置文件中")
+		}
+		p.KeyStorage = KeychainStorage
+		data.Providers[i] = p
+		if err := s.write(data); err != nil {
+			return CustomProviderInfo{}, err
+		}
+		return s.info(p), nil
+	}
+	return CustomProviderInfo{}, domain.E(domain.CodeNotFound, "custom provider not found")
+}
+
+func (s CustomProviderStore) info(p CustomProvider) CustomProviderInfo {
+	info := providerInfo(p)
+	info.KeychainAvailable = s.Keys != nil
+	return info
+}
+
 func providerInfo(p CustomProvider) CustomProviderInfo {
-	return CustomProviderInfo{ID: p.ID, Name: p.Name, BaseURL: p.BaseURL, Model: p.Model, HasAPIKey: p.APIKey != "", Protocol: p.Protocol, ProtocolSource: p.ProtocolSource, Models: p.Models, Catalog: p.Catalog, CatalogFetchedAt: p.CatalogFetchedAt}
+	storage := p.KeyStorage
+	if storage == "" && p.APIKey != "" {
+		storage = "file"
+	}
+	return CustomProviderInfo{KeyStorage: storage, ID: p.ID, Name: p.Name, BaseURL: p.BaseURL, Model: p.Model, HasAPIKey: p.APIKey != "", Protocol: p.Protocol, ProtocolSource: p.ProtocolSource, Models: p.Models, Catalog: p.Catalog, CatalogFetchedAt: p.CatalogFetchedAt}
 }
 
 // UpdateCatalog atomically replaces only the cache. Concurrent edits cannot be
@@ -330,7 +435,7 @@ func (s CustomProviderStore) UpdateCatalog(before CustomProvider, result modelco
 		if err := s.write(data); err != nil {
 			return CustomProviderInfo{}, err
 		}
-		return providerInfo(p), nil
+		return s.info(p), nil
 	}
 	return CustomProviderInfo{}, domain.E(domain.CodeNotFound, "custom provider not found")
 }
