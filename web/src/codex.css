@@ -209,15 +209,15 @@
   transition: background-color 130ms ease;
 }
 .brand:hover { background: var(--hover); }
-.brand .icon {
-  color: var(--inv-ink);
-  background: var(--inv);
-  border-radius: var(--radius-sm);
-  padding: 3px;
-  box-sizing: content-box;
-  width: 14px;
-  height: 14px;
+.brand-logo {
+  width: 20px;
+  height: 20px;
+  display: block;
+  flex: none;
 }
+.brand-logo-dark { display: none; }
+[data-theme="dark"] .brand-logo-light { display: none; }
+[data-theme="dark"] .brand-logo-dark { display: block; }
 .grow { flex: 1; }
 
 .icon-btn {

@@ -1,11 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- Terminal from Lucide. Copyright Cole Bemis 2013-2022 and Lucide Contributors 2022.
-       Permission to use, copy, modify, and/or distribute this software for any purpose with or
-       without fee is hereby granted, provided that the above copyright notice and this permission
-       notice appear in all copies. -->
-  <rect width="32" height="32" rx="8" fill="#212121"/>
-  <g transform="translate(4 4)" fill="none" stroke="#fff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-    <polyline points="4 17 10 11 4 5"/>
-    <line x1="12" y1="19" x2="20" y2="19"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" color="#fff"><rect width="32" height="32" rx="7.5" fill="#111114"/><g transform="translate(4.48 4.48) scale(0.72)"><path d="M23.69 9.98A10.0 10.0 0 1 0 23.69 22.02" fill="none" stroke="currentColor" stroke-width="3.0" stroke-linecap="round"/><rect x="23.2" y="13.5" width="5.0" height="5.0" rx="1.5" fill="currentColor"/><path d="M12.7 14.3v2.6M18.1 14.3v2.6" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></g></svg>

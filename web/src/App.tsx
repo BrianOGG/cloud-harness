@@ -1625,7 +1625,7 @@ export default function App() {
         }}>
         <div className="side-inner">
         <div className="side-head sidebar-top">
-          <button type="button" className="brand" onClick={() => openSession(null)}><Icon name="terminal" size={16} />Cloud Harness</button>
+          <button type="button" className="brand" onClick={() => openSession(null)}><img className="brand-logo brand-logo-light" src="/ui/logo.svg" alt="" /><img className="brand-logo brand-logo-dark" src="/ui/logo-light.svg" alt="" />Cloud Harness</button>
           <span className="grow" />
           <button type="button" className="icon-btn" aria-label="收起侧栏" title="收起侧栏" onClick={() => toggleSidebar(false)}><Icon name="sidebar" size={18} /></button>
         </div>
