@@ -136,7 +136,7 @@ extension APIClient {
         return decoder
     }()
 
-    private static func query(_ items: [(String, String?)]) -> String {
+    private static func panelQuery(_ items: [(String, String?)]) -> String {
         let allowed = CharacterSet.alphanumerics.union(.init(charactersIn: "-_.~"))
         let pairs = items.compactMap { name, value -> String? in
             guard let value, !value.isEmpty else { return nil }
@@ -160,17 +160,17 @@ extension APIClient {
     // Workspace files
 
     func fileTree(session: String?, path: String, search: String = "", showHidden: Bool = false) async throws -> WorkspaceTree {
-        try await panel("/v1/workspace-files/tree" + Self.query([
+        try await panel("/v1/workspace-files/tree" + Self.panelQuery([
             ("session_id", session), ("path", path), ("q", search), ("show_hidden", showHidden ? "1" : nil),
         ]))
     }
 
     func fileContent(session: String?, path: String) async throws -> WorkspaceFileContent {
-        try await panel("/v1/workspace-files/content" + Self.query([("session_id", session), ("path", path)]))
+        try await panel("/v1/workspace-files/content" + Self.panelQuery([("session_id", session), ("path", path)]))
     }
 
     func fileData(session: String?, path: String) async throws -> Data {
-        try await send(request("/v1/workspace-files/raw" + Self.query([("session_id", session), ("path", path)])))
+        try await send(request("/v1/workspace-files/raw" + Self.panelQuery([("session_id", session), ("path", path)])))
     }
 
     @discardableResult
@@ -184,7 +184,7 @@ extension APIClient {
     }
 
     func deleteFile(session: String?, path: String) async throws {
-        try await send(request("/v1/workspace-files" + Self.query([("session_id", session), ("path", path)]), method: "DELETE"))
+        try await send(request("/v1/workspace-files" + Self.panelQuery([("session_id", session), ("path", path)]), method: "DELETE"))
     }
 
     /// Uploads one local file in chunks that stay under the server's JSON body limit.
@@ -394,7 +394,7 @@ extension APIClient {
     // Port preview
 
     func previewPorts(session: String?) async throws -> PreviewStatus {
-        try await panel("/v1/preview/ports" + Self.query([("session_id", session)]))
+        try await panel("/v1/preview/ports" + Self.panelQuery([("session_id", session)]))
     }
 
     func setPreviewTarget(session: String?, port: Int, path: String) async throws -> PreviewStatus {
