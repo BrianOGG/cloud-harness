@@ -120,9 +120,13 @@ type Manager struct {
 	priceOnce    sync.Once
 	loadedPrices map[string]config.ModelPrice
 
-	cancelMu    sync.Mutex
-	cancels     map[string]context.CancelFunc
+	cancelMu sync.Mutex
+	cancels  map[string]context.CancelFunc
+	// cancelling counts the Cancel calls still recording each run's outcome.
+	cancelling  map[string]int
 	cancelOwner *Manager
+
+	followUpWake, goalWake queueWake
 
 	bgMu     sync.Mutex
 	bgActive int // includes accepted work before its run ID is available
@@ -1028,8 +1032,46 @@ func (m *Manager) untrackCancel(id string) {
 		return
 	}
 	m.cancelMu.Lock()
-	defer m.cancelMu.Unlock()
 	delete(m.cancels, id)
+	m.cancelMu.Unlock()
+	m.notifyStopped(id)
+	// An execution that stopped may have freed its session for queued work.
+	m.WakeQueues()
+}
+
+// queueWake lets a queue loop sleep until something it dispatches may be ready.
+type queueWake struct {
+	once sync.Once
+	ch   chan struct{}
+}
+
+func (w *queueWake) wait() chan struct{} {
+	w.once.Do(func() { w.ch = make(chan struct{}, 1) })
+	return w.ch
+}
+
+func (w *queueWake) signal() {
+	select {
+	case w.wait() <- struct{}{}:
+	default:
+	}
+}
+
+// queueFallback bounds how long the queues wait for changes no wake reports:
+// an expired lease or claim, or a write by another process.
+var queueFallback = 5 * time.Second
+
+// WakeQueues makes the follow-up and goal queues look for work now. Call it
+// after changing a goal or anything else those queues dispatch.
+func (m *Manager) WakeQueues() {
+	if m == nil {
+		return
+	}
+	for m.cancelOwner != nil {
+		m = m.cancelOwner
+	}
+	m.followUpWake.signal()
+	m.goalWake.signal()
 }
 
 func (m *Manager) tracked(id string) bool {
@@ -1038,7 +1080,39 @@ func (m *Manager) tracked(id string) bool {
 	}
 	m.cancelMu.Lock()
 	defer m.cancelMu.Unlock()
-	return m.cancels[id] != nil
+	return m.cancels[id] != nil || m.cancelling[id] > 0
+}
+
+// beginCancel keeps id executing until the returned func runs. Cancel stops
+// the execution first, so without this a run could be CANCELLED and no longer
+// executing before its run.cancelled event exists, and an event stream that
+// looked just then would end without it.
+func (m *Manager) beginCancel(id string) func() {
+	if m.cancelOwner != nil {
+		return m.cancelOwner.beginCancel(id)
+	}
+	m.cancelMu.Lock()
+	defer m.cancelMu.Unlock()
+	if m.cancelling == nil {
+		m.cancelling = map[string]int{}
+	}
+	m.cancelling[id]++
+	return func() {
+		m.cancelMu.Lock()
+		if m.cancelling[id]--; m.cancelling[id] <= 0 {
+			delete(m.cancelling, id)
+		}
+		m.cancelMu.Unlock()
+		m.notifyStopped(id)
+	}
+}
+
+// notifyStopped lets an event stream that saw the run's last event while the
+// run still counted as executing look again, instead of waiting for its poll.
+func (m *Manager) notifyStopped(id string) {
+	if stream, ok := m.Stream.(interface{ Notify(runID string) }); ok {
+		stream.Notify(id)
+	}
 }
 
 // onStop arranges for fn to run when Cancel stops id's tracked execution.
@@ -1073,6 +1147,7 @@ func (m *Manager) stopRun(id string) bool {
 // Cancel moves a running or waiting run to CANCELLED and cancels in-flight work.
 // Cancelling twice is success.
 func (m *Manager) Cancel(ctx context.Context, runID string) (storage.Run, error) {
+	defer m.beginCancel(runID)()
 	active := m.stopRun(runID)
 	run, err := m.Store.GetRun(ctx, runID)
 	if err != nil {

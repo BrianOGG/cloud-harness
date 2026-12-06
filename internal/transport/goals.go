@@ -74,6 +74,7 @@ func (s *Server) createGoal(w http.ResponseWriter, r *http.Request) {
 		MaxTokens:       limits.MaxTokens,
 	}
 	created, err := s.Manager.Store.CreateGoal(r.Context(), goal)
+	s.Manager.WakeQueues()
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -124,6 +125,7 @@ func (s *Server) patchGoal(w http.ResponseWriter, r *http.Request) {
 		next.MaxTokens = *body.MaxTokens
 	}
 	updated, err := s.Manager.Store.UpdateGoal(r.Context(), next, *body.Version)
+	s.Manager.WakeQueues()
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -186,6 +188,7 @@ func (s *Server) changeGoal(w http.ResponseWriter, r *http.Request, action stora
 		next.BlockerStreak = 0
 	}
 	updated, err := s.Manager.Store.UpdateGoal(r.Context(), next, goal.Version)
+	s.Manager.WakeQueues()
 	if err != nil {
 		writeErr(w, err)
 		return
