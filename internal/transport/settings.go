@@ -238,6 +238,19 @@ func (s *Server) customProviders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.enrichProvider(result))
 }
 
+func (s *Server) moveProviderKeyToKeychain(w http.ResponseWriter, r *http.Request) {
+	if s.ProviderSettings.Directory == "" {
+		writeErr(w, domain.E("internal", "custom provider settings are unavailable"))
+		return
+	}
+	result, err := s.ProviderSettings.MoveKeyToKeychain(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.enrichProvider(result))
+}
+
 func (s *Server) deleteCustomProvider(w http.ResponseWriter, r *http.Request) {
 	if s.ProviderSettings.Directory == "" {
 		writeErr(w, domain.E("internal", "custom provider settings are unavailable"))

@@ -1,0 +1,284 @@
+import Foundation
+import Observation
+
+/// App-wide state for one open workspace. Views read it; only the store calls the API.
+@MainActor
+@Observable
+final class WorkspaceStore {
+    let api: APIClient
+    let workspace: URL
+
+    var sessions: [SessionView] = []
+    var selection: String?
+    var messages: [SessionMessage] = []
+    var runs: [RunView] = []
+    var models: [ModelOption] = []
+    var preferences: SessionPreferences?
+    var liveText = ""
+    var planMode = false
+    var showArchived = false
+    var search = ""
+    var loadingSessions = true
+    var loadingMessages = false
+    var sending = false
+    var errorMessage: String?
+    var titles: [String: String]
+    var drafts: [String: String] = [:]
+
+    /// Lets a composer accessory start the run itself so it can add attached files and images.
+    @ObservationIgnored var runStarter: ((_ session: String, _ message: String) async throws -> RunView)?
+    @ObservationIgnored private var stream: Task<Void, Never>?
+    @ObservationIgnored private var refresh: Task<Void, Never>?
+    @ObservationIgnored private var following: String?
+    @ObservationIgnored private var streamTurn: UUID?
+    @ObservationIgnored private let defaults = UserDefaults.standard
+    @ObservationIgnored private var titlesKey: String { "nativeTitles." + workspace.path }
+
+    init(api: APIClient, workspace: URL) {
+        self.api = api
+        self.workspace = workspace
+        titles = UserDefaults.standard.dictionary(forKey: "nativeTitles." + workspace.path) as? [String: String] ?? [:]
+    }
+
+    func shutdown() {
+        stream?.cancel()
+        refresh?.cancel()
+        api.invalidate()
+    }
+
+    // MARK: Sessions
+
+    var visibleSessions: [SessionView] {
+        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+        return sessions
+            .filter { ($0.archivedAt != nil) == showArchived }
+            .filter { query.isEmpty || title(for: $0).lowercased().contains(query) }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    func title(for session: SessionView) -> String {
+        if let custom = titles[session.id], !custom.isEmpty { return custom }
+        if let title = session.title, !title.isEmpty { return title }
+        return "新对话"
+    }
+
+    var selectedSession: SessionView? { sessions.first { $0.id == selection } }
+    var activeRun: RunView? { runs.last { $0.parentId == nil && $0.active } }
+    var latestRun: RunView? { runs.last { $0.parentId == nil } }
+    /// The run blocked on the user, which may be a delegated child while its parent waits on it.
+    var blockedRun: RunView? {
+        // Several delegated runs can wait at once; what the user can answer comes before a pause.
+        for reason in ["APPROVAL", "USER", "BUDGET", "RECONCILIATION"] {
+            if let run = runs.first(where: { $0.status == "WAITING" && $0.waitReason == reason }) { return run }
+        }
+        return nil
+    }
+    /// The top-level run that a possibly delegated run belongs to.
+    func turn(of run: RunView) -> RunView {
+        var current = run
+        while let parent = current.parentId, let next = runs.first(where: { $0.id == parent }), next.id != current.id {
+            current = next
+        }
+        return current
+    }
+    private var runningRun: RunView? { runs.last { $0.status == "RUNNING" } }
+
+    func start() async {
+        await reloadSessions()
+        models = (try? await api.models()) ?? []
+        if selection == nil { selection = visibleSessions.first?.id }
+    }
+
+    func reloadSessions() async {
+        do { sessions = try await api.sessions() } catch { report(error) }
+        loadingSessions = false
+    }
+
+    func rename(_ id: String, to title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        titles[id] = trimmed.isEmpty ? nil : trimmed
+        defaults.set(titles, forKey: titlesKey)
+    }
+
+    func newChat() { selection = nil; planMode = false }
+
+    func setArchived(_ id: String, _ archived: Bool) async {
+        do {
+            try await api.setArchived(id, archived)
+            if selection == id { selection = nil }
+            await reloadSessions()
+        } catch { report(error) }
+    }
+
+    func delete(_ id: String) async {
+        do {
+            try await api.deleteSession(id)
+            if selection == id { selection = nil }
+            rename(id, to: "")
+            drafts[id] = nil
+            await reloadSessions()
+        } catch { report(error) }
+    }
+
+    // MARK: Conversation
+
+    /// Called when the sidebar selection changes.
+    func open(_ id: String?) async {
+        stream?.cancel()
+        liveText = ""
+        messages = []
+        runs = []
+        preferences = nil
+        guard let id else { return }
+        loadingMessages = true
+        await reloadConversation(id)
+        loadingMessages = false
+        guard selection == id else { return }
+        preferences = try? await api.preferences(id)
+        if let run = runningRun ?? activeRun { follow(run.id, in: id) }
+    }
+
+    func reloadConversation(_ id: String) async {
+        do {
+            async let nextMessages = api.messages(id)
+            async let nextRuns = api.runs(id)
+            let (loadedMessages, loadedRuns) = try await (nextMessages, nextRuns)
+            guard selection == id else { return }
+            messages = loadedMessages
+            runs = loadedRuns
+        } catch { if selection == id { report(error) } }
+    }
+
+    /// Returns whether the server accepted the message, so the caller keeps the draft otherwise.
+    @discardableResult
+    func send(_ text: String) async -> Bool {
+        let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty, !sending else { return false }
+        sending = true
+        defer { sending = false }
+        do {
+            var id = selection
+            if id == nil {
+                let created = try await api.createSession()
+                await reloadSessions()
+                selection = created
+                id = created
+                if titles[created] == nil { rename(created, to: String(message.prefix(40))) }
+            }
+            guard let id else { return false }
+            if let run = blockedRun, run.waitReason == "USER" {
+                _ = try await api.respond(run.id, answer: message)
+                await reloadConversation(id)
+                follow(run.id, in: id)
+                return true
+            }
+            let run = if let runStarter { try await runStarter(id, message) } else { try await api.createRun(id, message: message, preferences: preferences, plan: planMode) }
+            await reloadConversation(id)
+            follow(run.id, in: id)
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
+    func decide(_ run: RunView, approve: Bool) async {
+        do {
+            _ = try await api.respond(run.id, decision: approve ? "approve" : "deny")
+            await reloadConversation(run.sessionId)
+            follow(run.id, in: run.sessionId)
+        } catch { report(error) }
+    }
+
+    func implement(_ plan: RunView) async {
+        do {
+            let run = try await api.implementPlan(plan.sessionId, planRun: plan.id, preferences: preferences)
+            planMode = false
+            await reloadConversation(plan.sessionId)
+            follow(run.id, in: plan.sessionId)
+        } catch { report(error) }
+    }
+
+    func cancelActiveRun() async {
+        guard let run = activeRun else { return }
+        do { try await api.cancel(run.id) } catch { report(error) }
+    }
+
+    func cancel(_ run: RunView) async {
+        do {
+            try await api.cancel(run.id)
+            await reloadConversation(run.sessionId)
+        } catch { report(error) }
+    }
+
+    func savePreferences(_ value: SessionPreferences) {
+        preferences = value
+        guard let id = selection else { return }
+        Task { do { try await api.save(value, for: id) } catch { report(error) } }
+    }
+
+    /// Follows one run's event stream, reconnecting from the last durable event.
+    func follow(_ run: String, in session: String) {
+        // Callers ask again on every poll; restarting would replay the run and drop the text shown so far.
+        if following == run, let stream, !stream.isCancelled { return }
+        stream?.cancel()
+        following = run
+        let turn = UUID()
+        streamTurn = turn
+        stream = Task { [weak self] in
+            defer { if let self, self.streamTurn == turn { self.following = nil } }
+            var after = 0
+            var attempts = 0
+            while !Task.isCancelled, let self {
+                do {
+                    for try await event in self.api.events(run, after: after) {
+                        guard self.selection == session else { return }
+                        attempts = 0
+                        if event.seq > after { after = event.seq }
+                        self.apply(event, session: session)
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                }
+                await self.reloadConversation(session)
+                await self.reloadSessions()
+                guard self.selection == session else { return }
+                guard let current = self.runs.first(where: { $0.id == run }), current.status == "RUNNING" else {
+                    self.liveText = ""
+                    // Work moves between a parent and its delegated runs; keep streaming whichever is running.
+                    if let next = self.runningRun, next.id != run { self.follow(next.id, in: session) }
+                    return
+                }
+                attempts += 1
+                try? await Task.sleep(for: .milliseconds(min(4000, 300 * attempts)))
+            }
+        }
+    }
+
+    private func apply(_ event: ServerEvent, session: String) {
+        switch event.type {
+        case "stream.delta":
+            guard let object = try? JSONSerialization.jsonObject(with: Data(event.data.utf8)) as? [String: Any] else { return }
+            liveText += (object["text"] ?? object["delta"] ?? object["content"]) as? String ?? ""
+        case "stream.reset":
+            liveText = ""
+        default:
+            // Durable facts changed: reread once the burst settles, then drop the committed live text.
+            let committed = event.type == "model.completed" || (event.type.hasPrefix("run.") && event.type != "run.created")
+            refresh?.cancel()
+            refresh = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled, let self else { return }
+                await self.reloadConversation(session)
+                if committed { self.liveText = "" }
+                if let followed = self.following, self.runs.first(where: { $0.id == followed })?.status != "RUNNING",
+                   let next = self.runningRun { self.follow(next.id, in: session) }
+            }
+        }
+    }
+
+    func report(_ error: Error) {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+        errorMessage = error.localizedDescription
+    }
+}

@@ -208,6 +208,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/providers", s.customProviders)
 	mux.HandleFunc("PUT /v1/providers", s.customProviders)
 	mux.HandleFunc("DELETE /v1/providers/{id}", s.deleteCustomProvider)
+	mux.HandleFunc("POST /v1/providers/{id}/keychain", s.moveProviderKeyToKeychain)
 	mux.HandleFunc("POST /v1/providers/{id}/test", s.testCustomProvider)
 	mux.HandleFunc("POST /v1/providers/detect", s.detectCustomProvider)
 	mux.HandleFunc("POST /v1/providers/enrich", s.enrichCustomModels)

@@ -9,7 +9,7 @@ scripts/build-macos.sh
 open "bin/macos/Cloud Harness.app"
 ```
 
-打包脚本构建当前架构的应用和 ZIP。应用包含 Go 服务和已提交的 Web 生产构建，运行时只需要 macOS 13.3 或更新系统。修改 Web 源码后，先在 `web/` 运行 `npm ci && npm run build`。CI 在 macOS runner 上通过打包后的原生窗口加载 Web 工作区，并将 ZIP 上传到 **Cloud-Harness-macOS** 构建产物。开发版使用 ad-hoc 签名，公开下载分发还需 Developer ID 和 Apple 公证。
+打包脚本构建当前架构的应用和 ZIP。应用包含 Go 服务和已提交的 Web 生产构建，运行时只需要 macOS 14 或更新系统。修改 Web 源码后，先在 `web/` 运行 `npm ci && npm run build`。CI 在 macOS runner 上通过打包后的原生窗口加载 Web 工作区，并将 ZIP 上传到 **Cloud-Harness-macOS** 构建产物。开发版使用 ad-hoc 签名，公开下载分发还需 Developer ID 和 Apple 公证。
 
 ## 窗口与运行时
 
@@ -26,7 +26,9 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 | M2 · 凭据与扩展 | 3–5 天。接入 Keychain，完成系统浏览器 OAuth 回跳、GUI 下的 stdio 可执行文件选择，复用 Web 扩展管理。 | Finder 启动时不依赖终端环境。能添加 Skill 并从聊天调用；远程 MCP 授权、断开、重连成功；本地 MCP 缺少可执行文件时能定位配置并修正。 |
 | M3 · 可分发内测版 | 3–5 天。macOS runner 构建应用和 helper，Developer ID 签名、公证、装订票据并生成 DMG。 | 在未安装开发工具的另一台 Mac 从下载目录安装，通过 Gatekeeper 检查；覆盖升级、备份恢复、休眠唤醒、网络中断、中文输入、深浅主题和窄窗口。 |
 
-从零到可分发内测版的原估计为 **11–18 个工程日**。最低系统版本定为 macOS 13.3。Apple Silicon 和 Intel 的分发包需分别构建并验收。Apple 开发者账号、签名证书和公证权限在 M3 前准备；M0–M2 可使用本地开发签名推进。首个公开版先做手动升级，后续根据分发范围决定是否加入签名自动更新。
+**M2 现状（已实现）。** 桌面应用中新填写的模型服务 API key 写入登录钥匙串（服务名 `com.cloudharness.provider-key`），`compatible-providers.json` 只保留 `key_storage: keychain` 引用；已有的文件密钥可在设置页“移入钥匙串”，钥匙串不可用时回退到 0600 文件。远程 MCP 授权在系统浏览器完成后，通过 `cloudharness://mcp` 回到应用并刷新连接状态；该链接不携带任何数据。本地 MCP 的可执行文件在桌面应用中用原生面板选择并保存绝对路径，所在目录自动加入子进程 PATH；Web 部署仍只能由运维在配置文件中修改命令。签名、公证与 DMG 属于 M3。
+
+从零到可分发内测版的原估计为 **11–18 个工程日**。最低系统版本定为 macOS 14。Apple Silicon 和 Intel 的分发包需分别构建并验收。Apple 开发者账号、签名证书和公证权限在 M3 前准备；M0–M2 可使用本地开发签名推进。首个公开版先做手动升级，后续根据分发范围决定是否加入签名自动更新。
 
 ## 三个需要先跑通的边界
 
@@ -39,3 +41,31 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 - 在独立 Mac 下载 ZIP，选择带空格的路径，开两个不同的项目并重启，检查会话和本地技能作用域。
 - 使用真实模型运行一轮文件修改，批准及拒绝各一次。覆盖系统浏览器 OAuth、端口被占用、休眠唤醒和中文输入。
 - 如需公开发布，先签 helper 再签应用，启用 hardened runtime，用 `notarytool` 提交并装订票据，最后在未安装开发工具的设备验收 Gatekeeper。[Apple 公证流程](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+
+## 原生界面（进行中）
+
+桌面端正在从 WKWebView 外壳改写为 SwiftUI/AppKit 原生界面，只支持 Apple 芯片，最低系统版本为 macOS 14。源码在 `desktop/macos/Native/`：
+
+- `APIClient.swift`、`Models.swift`：通过回环地址和本次启动的 bearer 访问随包服务，含运行事件流。
+- `WorkspaceStore.swift`：一个工作区的全部界面状态；视图只读状态，只有 store 调接口。
+- `RootView.swift`：`NavigationSplitView` 窗口骨架和 `NativeRegistry` 扩展点（运行详情检查器、输入框上方的附加区、工具栏项、设置面板）。新功能以新文件注册到扩展点，避免改动骨架。
+- `Runs/`：计划评审、审批、待发消息、持久目标、回滚与运行详情检查器（轨迹、用量、文件更改、子任务、记忆召回）。`RunsFeature.register()` 通过 `NativeRegistry` 接入；`RunsStore` 依附于 `WorkspaceStore`，只保存这一区域需要的运行详情。
+- `SidebarView.swift`、`ChatView.swift`、`ComposerView.swift`、`MarkdownText.swift`：会话列表、流式对话、输入区和 Markdown 渲染。
+- `Settings/`：独立的原生设置窗口（⌘, 打开，侧栏分组导航），通过 `NativeRegistry.settingsPanes` 注册模型服务与角色路由、模型用量（Swift Charts）、记忆中心、Skills、MCP 服务、任务中心、观测和外观面板。各面板的接口调用以 `extension APIClient` 写在本目录内；MCP 授权在系统浏览器完成后经 `cloudharness://mcp` 返回，本地 stdio 可执行文件用 `NSOpenPanel` 选择。
+
+WKWebView 外壳已移除；桌面 smoke 通过同一个 `WorkspaceStore` 驱动原生界面（加载会话、发送消息、等待回复、截图）。
+
+### 原生界面已知问题（待修复）
+
+实机测试（Apple 芯片，仓库自带的 `web/scripts/demo-provider.py`）发现、尚未修复：
+
+- 侧栏展开时，窗口最窄约 947 pt 宽；收起侧栏后才能缩到 640×460。
+- 对话中的事件文字（如 `Approval requested for write_file`）和运行状态（如 `COMPLETED`）仍为英文。
+- 浅色主题下，回复下方的操作图标和用量文字对比度偏低。
+- 运行详情检查器不显示审批理由，理由只出现在输入框上方的审批区。
+- 问题卡片没有选项按钮；文件更改不能逐行评审或回写。
+- 文件面板不能编辑或下载；浏览器面板没有前进、后退。
+- 端口列表在手动输入端口前可能为空。
+- 上下文压缩失败后没有重试入口；推理强度用菜单选择，不是 Web 端的滑块。
+- 后台系统通知是否送达未确认；VoiceOver 和窄窗口未做专项检查。
+- 未用真实模型测试（规划质量、计费、摘要质量未覆盖）。

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -149,5 +150,167 @@ func TestCustomProviderConcurrentSavesPreserveBothRecords(t *testing.T) {
 	rows, err := (CustomProviderStore{Directory: dir}).List()
 	if err != nil || len(rows) != 2 {
 		t.Fatal("concurrent saves lost a record")
+	}
+}
+
+type memoryKeys struct {
+	items map[string]string
+	fail  bool
+}
+
+func (m *memoryKeys) Get(account string) (string, error) {
+	key, ok := m.items[account]
+	if !ok {
+		return "", errors.New("missing")
+	}
+	return key, nil
+}
+
+func (m *memoryKeys) Set(account, key string) error {
+	if m.fail {
+		return errors.New("locked")
+	}
+	m.items[account] = key
+	return nil
+}
+
+func (m *memoryKeys) Delete(account string) error {
+	delete(m.items, account)
+	return nil
+}
+
+func TestCustomProviderKeysLiveInTheKeychain(t *testing.T) {
+	keys := &memoryKeys{items: map[string]string{}}
+	store := CustomProviderStore{Directory: t.TempDir(), Keys: keys, NewKeys: true}
+	provider := CustomProvider{ID: "p1", Name: "P1", BaseURL: "https://api.example.com/v1", Model: "m", APIKey: "sk-keychain-secret"}
+	info, err := store.Save(provider)
+	if err != nil || info.KeyStorage != KeychainStorage || !info.HasAPIKey || !info.KeychainAvailable {
+		t.Fatalf("save: %+v %v", info, err)
+	}
+	raw, err := os.ReadFile(store.path())
+	if err != nil || strings.Contains(string(raw), "sk-keychain-secret") || !strings.Contains(string(raw), `"key_storage": "keychain"`) {
+		t.Fatalf("the file must hold only the reference: %s %v", raw, err)
+	}
+	// A store that never writes to the Keychain (the CLI) still resolves it.
+	reader := CustomProviderStore{Directory: store.Directory, Keys: keys}
+	if got, err := reader.Get("p1"); err != nil || got.APIKey != "sk-keychain-secret" {
+		t.Fatalf("resolve: %+v %v", got, err)
+	}
+	// Saving without a key keeps the stored one where it is.
+	provider.APIKey, provider.Name = "", "Renamed"
+	if info, err = reader.Save(provider); err != nil || info.KeyStorage != KeychainStorage || !info.HasAPIKey {
+		t.Fatalf("resave: %+v %v", info, err)
+	}
+	// Without a Keychain the provider reports a missing key instead of failing.
+	if rows, err := (CustomProviderStore{Directory: store.Directory}).List(); err != nil || len(rows) != 1 || rows[0].HasAPIKey || rows[0].KeyStorage != KeychainStorage {
+		t.Fatalf("no keychain: %+v %v", rows, err)
+	}
+	if err := store.Delete("p1"); err != nil || len(keys.items) != 0 {
+		t.Fatalf("delete must remove the item: %v %v", err, keys.items)
+	}
+}
+
+func TestCustomProviderKeyFallsBackToTheFileAndCanMove(t *testing.T) {
+	keys := &memoryKeys{items: map[string]string{}, fail: true}
+	store := CustomProviderStore{Directory: t.TempDir(), Keys: keys, NewKeys: true}
+	provider := CustomProvider{ID: "p1", Name: "P1", BaseURL: "https://api.example.com/v1", Model: "m", APIKey: "sk-file-secret", KeyStorage: KeychainStorage}
+	info, err := store.Save(provider)
+	if err != nil || info.KeyStorage != "file" || !info.HasAPIKey {
+		t.Fatalf("a locked keychain must not block saving: %+v %v", info, err)
+	}
+	if _, err := store.MoveKeyToKeychain("p1"); err == nil {
+		t.Fatal("moving into a locked keychain must fail")
+	}
+	if got, _ := store.Get("p1"); got.APIKey != "sk-file-secret" || got.KeyStorage != "" {
+		t.Fatalf("a failed move must keep the file key: %+v", got)
+	}
+	keys.fail = false
+	if info, err = store.MoveKeyToKeychain("p1"); err != nil || info.KeyStorage != KeychainStorage {
+		t.Fatalf("move: %+v %v", info, err)
+	}
+	raw, _ := os.ReadFile(store.path())
+	if strings.Contains(string(raw), "sk-file-secret") {
+		t.Fatalf("the moved key is still in the file: %s", raw)
+	}
+	if got, _ := store.Get("p1"); got.APIKey != "sk-file-secret" {
+		t.Fatalf("the moved key is not readable: %+v", got)
+	}
+}
+
+func TestCustomProviderKeychainEdgeCases(t *testing.T) {
+	keys := &memoryKeys{items: map[string]string{}}
+	store := CustomProviderStore{Directory: t.TempDir(), Keys: keys, NewKeys: true}
+	provider := CustomProvider{ID: "p1", Name: "P1", BaseURL: "https://api.example.com/v1", Model: "m", APIKey: "sk-first"}
+	if _, err := store.Save(provider); err != nil {
+		t.Fatal(err)
+	}
+	account := keychainAccount(store.Directory, "p1")
+
+	// Another process replaces the key and the origin: the file changes, so
+	// the key cached for the old file must not be paired with the new URL.
+	if got, _ := store.Get("p1"); got.APIKey != "sk-first" {
+		t.Fatalf("warm cache: %+v", got)
+	}
+	keys.items[account] = "sk-second"
+	raw, _ := os.ReadFile(store.path())
+	if err := os.WriteFile(store.path(), bytes.Replace(raw, []byte("api.example.com"), []byte("other.example.com"), 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := store.Get("p1"); got.APIKey != "sk-second" {
+		t.Fatalf("stale key paired with a new origin: %+v", got)
+	}
+
+	// While the Keychain is unreadable, a blank-key edit keeps the reference.
+	saved := keys.items[account]
+	delete(keys.items, account)
+	forgetCachedKey(account)
+	provider.APIKey, provider.BaseURL, provider.Name = "", "https://other.example.com/v1", "Renamed"
+	if info, err := store.Save(provider); err != nil || info.KeyStorage != KeychainStorage || info.HasAPIKey {
+		t.Fatalf("unreadable edit: %+v %v", info, err)
+	}
+	keys.items[account] = saved
+	forgetCachedKey(account)
+	if got, _ := store.Get("p1"); got.APIKey != "sk-second" {
+		t.Fatalf("the key did not come back with the Keychain: %+v", got)
+	}
+
+	// A fallback to the file removes the old item only once the file is written.
+	keys.fail = true
+	blocked := filepath.Join(store.Directory, "blocked")
+	if err := os.WriteFile(blocked, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	broken := CustomProviderStore{Directory: store.Directory, Keys: keys, NewKeys: true}
+	if err := os.Chmod(store.Directory, 0500); err != nil {
+		t.Fatal(err)
+	}
+	provider.APIKey = "sk-third"
+	_, err := broken.Save(provider)
+	_ = os.Chmod(store.Directory, 0700)
+	if err == nil {
+		t.Skip("the settings directory stayed writable")
+	}
+	if keys.items[account] != "sk-second" {
+		t.Fatalf("a failed save removed the stored key: %v", keys.items)
+	}
+}
+
+func TestFailedSaveKeepsTheWorkingKeychainKey(t *testing.T) {
+	keys := &memoryKeys{items: map[string]string{}}
+	store := CustomProviderStore{Directory: t.TempDir(), Keys: keys, NewKeys: true}
+	provider := CustomProvider{ID: "p1", Name: "P1", BaseURL: "https://api.example.com/v1", Model: "m", APIKey: "sk-working"}
+	if _, err := store.Save(provider); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(store.Directory, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(store.Directory, 0o700) })
+	provider.APIKey = "sk-replacement"
+	if _, err := store.Save(provider); err == nil {
+		t.Skip("the config directory stays writable for this user")
+	}
+	if got := keys.items[keychainAccount(store.Directory, "p1")]; got != "sk-working" {
+		t.Fatalf("a failed save replaced the stored key with %q", got)
 	}
 }

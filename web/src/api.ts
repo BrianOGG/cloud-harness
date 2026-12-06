@@ -194,7 +194,7 @@ export interface ModelOption {
   input_modalities?: string[];
   spec_source?: ModelSpecSource;
 }
-export interface CustomProvider { id: string; name: string; base_url: string; model: string; has_api_key: boolean; protocol?: ProviderProtocol; protocol_source?: 'auto' | 'manual'; models?: string[]; catalog?: CatalogModel[]; catalog_fetched_at?: string; }
+export interface CustomProvider { id: string; name: string; base_url: string; model: string; has_api_key: boolean; key_storage?: 'keychain' | 'file'; keychain_available?: boolean; protocol?: ProviderProtocol; protocol_source?: 'auto' | 'manual'; models?: string[]; catalog?: CatalogModel[]; catalog_fetched_at?: string; }
 
 
 export type GoalStatus = 'active' | 'waiting' | 'paused' | 'blocked' | 'budget_limited' | 'complete' | 'cleared';
@@ -708,6 +708,7 @@ export const api = {
   detectProvider: (value: { base_url: string; api_key?: string; provider_id?: string; protocol?: ProviderProtocol }) => req<ModelDetection>('/v1/providers/detect', { method: 'POST', body: JSON.stringify(value) }),
   enrichModels: (value: { base_url?: string; protocol?: ProviderProtocol; models: CatalogModel[] }) => req<{ models: CatalogModel[] }>('/v1/providers/enrich', { method: 'POST', body: JSON.stringify(value) }),
   refreshProviderModels: (id: string) => req<CustomProvider>('/v1/providers/' + encodeURIComponent(id) + '/refresh-models', { method: 'POST' }),
+  moveProviderKeyToKeychain: (id: string) => req<CustomProvider>('/v1/providers/' + encodeURIComponent(id) + '/keychain', { method: 'POST' }),
   testProvider: (id: string) => req<{ ok: boolean; model_available: boolean }>('/v1/providers/' + encodeURIComponent(id) + '/test', { method: 'POST' }),
   listMessages: (sessionId: string, options?: { limit?: number; cursor?: string; signal?: AbortSignal }): Promise<SessionMessagesPage> => {
     const params = new URLSearchParams();

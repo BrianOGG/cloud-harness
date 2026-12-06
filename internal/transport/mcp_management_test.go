@@ -285,3 +285,63 @@ func TestMCPManagePersistenceFailureKeepsLiveRecord(t *testing.T) {
 		t.Fatal("overwrote operator edit")
 	}
 }
+
+func TestMCPManageLocalCommandOnlyInDesktop(t *testing.T) {
+	const token, origin = "fixture-desktop-bearer", "http://localhost:19421"
+	dir := t.TempDir()
+	file := config.MCPFile{Path: filepath.Join(dir, "config.json")}
+	if err := os.WriteFile(file.Path, []byte(`{"servers":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	executable, plain := filepath.Join(dir, "mcp-server"), filepath.Join(dir, "notes.txt")
+	if os.WriteFile(executable, []byte("#!/bin/sh\nexit 0\n"), 0700) != nil || os.WriteFile(plain, nil, 0600) != nil {
+		t.Fatal("write failed")
+	}
+	set := tools.StartMCPConnections(t.Context(), nil, nil, time.Second, NewRemoteMCPServer)
+	defer func() { _ = set.Close() }()
+	server := &Server{MCP: set, MCPFile: file, LoopbackBind: true, HTTPToken: token}
+	handler := server.Handler()
+	body := func(command string) string {
+		raw, _ := json.Marshal(map[string]any{"name": "local", "command": command, "args": []string{"--stdio"}, "readonly": true})
+		return string(raw)
+	}
+	// A bearer-protected web host still leaves commands to the operator.
+	connectorRequest(t, handler, "POST", connectors, body(executable), token, origin, 400)
+	if out := connectorRequest(t, handler, "GET", "/v1/mcp/management", "", token, origin, 200); strings.Contains(out, `"can_edit_local":true`) {
+		t.Fatal("local commands offered outside the desktop app")
+	}
+
+	server.DesktopAddr = "127.0.0.1:19421"
+	if out := connectorRequest(t, handler, "GET", "/v1/mcp/management", "", token, origin, 200); !strings.Contains(out, `"can_edit_local":true`) {
+		t.Fatalf("desktop management: %s", out)
+	}
+	for _, bad := range []string{"mcp-server", plain, filepath.Join(dir, "missing")} {
+		connectorRequest(t, handler, "POST", connectors, body(bad), token, origin, 400)
+	}
+	connectorRequest(t, handler, "POST", connectors, body(executable), token, origin, 204)
+	if out := connectorRequest(t, handler, "GET", connectors+"/local", "", token, origin, 200); !strings.Contains(out, executable) || !strings.Contains(out, "--stdio") {
+		t.Fatalf("the desktop form must return the command for correction: %s", out)
+	}
+	saved, _ := os.ReadFile(file.Path)
+	if !strings.Contains(string(saved), executable) {
+		t.Fatalf("command not persisted: %s", saved)
+	}
+	// Correcting a moved executable replaces only the command.
+	moved := filepath.Join(dir, "mcp-server-2")
+	if err := os.Rename(executable, moved); err != nil {
+		t.Fatal(err)
+	}
+	connectorRequest(t, handler, "PUT", connectors+"/local", body(moved), token, origin, 204)
+	if cfg, ok := set.Configuration("local"); !ok || cfg.Command != moved || !cfg.Readonly {
+		t.Fatalf("live configuration: %+v", cfg)
+	}
+	// An unchanged command saves even after its file is gone.
+	if err := os.Remove(moved); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"name": "local", "command": moved, "args": []string{"--stdio"}, "readonly": false})
+	connectorRequest(t, handler, "PUT", connectors+"/local", string(raw), token, origin, 204)
+	if cfg, ok := set.Configuration("local"); !ok || cfg.Command != moved || cfg.Readonly {
+		t.Fatalf("read-only toggle: %+v", cfg)
+	}
+}

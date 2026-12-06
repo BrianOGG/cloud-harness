@@ -164,6 +164,16 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
       setChecks((previous) => ({ ...previous, [id]: { error: errorText(reason) } }));
     }
   };
+  const moveKey = async (id: string) => {
+    setChecks((previous) => ({ ...previous, [id]: { busy: true } }));
+    try {
+      const result = await api.moveProviderKeyToKeychain(id);
+      setProviders((previous) => previous.map((p) => p.id === id ? result : p));
+      setChecks((previous) => ({ ...previous, [id]: { message: '密钥已移入钥匙串，配置文件中的副本已清除' } }));
+    } catch (reason) {
+      setChecks((previous) => ({ ...previous, [id]: { error: errorText(reason) } }));
+    }
+  };
   const remove = async (id: string) => {
     setRemoving(true); setError(''); setNotice('');
     try {
@@ -216,7 +226,12 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
         <dl className="provider-info">
           <div><dt>地址</dt><dd>{p.base_url}</dd></div>
           <div><dt>默认模型</dt><dd>{p.model}</dd></div>
-          <div><dt>密钥</dt><dd>{p.has_api_key ? '已配置' : '未配置'}</dd></div>
+          <div><dt>密钥</dt><dd>{p.key_storage === 'keychain'
+            ? (p.has_api_key ? '已配置 · 保存在钥匙串' : '钥匙串中的密钥不可读，请编辑后重新输入')
+            : p.has_api_key ? (p.keychain_available ? '已配置 · 保存在配置文件' : '已配置') : '未配置'}
+            {p.has_api_key && p.key_storage === 'file' && p.keychain_available &&
+              <> <button type="button" className="link-button" disabled={checks[p.id]?.busy} onClick={() => void moveKey(p.id)}>移入钥匙串</button></>}
+          </dd></div>
         </dl>
         {enabledIds.length > 0 && <ul className="provider-enabled-models" aria-label="已启用模型规格">
           {enabledIds.map((id) => {

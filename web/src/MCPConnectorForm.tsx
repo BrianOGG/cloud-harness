@@ -7,6 +7,8 @@ type Props = {
   initial: MCPForm;
   editing: boolean;
   operator: boolean;
+  // The desktop app lets its user set the local command; elsewhere it stays in operator configuration.
+  localEdit?: boolean;
   busy: boolean;
   onSave: (form: MCPForm) => void;
   onCancel: () => void;
@@ -21,10 +23,15 @@ function callbackForPage({ protocol, hostname, origin }: Location): string {
     ? origin + '/v1/mcp/oauth/callback' : '';
 }
 
-export function MCPConnectorForm({ initial, editing, operator, busy, onSave, onCancel }: Props) {
+export function MCPConnectorForm({ initial, editing, operator, localEdit, busy, onSave, onCancel }: Props) {
   const [name, setName] = useState(initial.name);
   const [url, setURL] = useState(initial.url || '');
-  const [local, setLocal] = useState(false);
+  const localForm = !!localEdit && (!editing || initial.command !== undefined);
+  const [local, setLocal] = useState(editing && localForm);
+  const [command, setCommand] = useState(initial.command || '');
+  const [args, setArgs] = useState(initial.args?.join('\n') || '');
+  const [picking, setPicking] = useState(false);
+  const picker = window.webkit?.messageHandlers?.workspaceExecutable;
   const [auth, setAuth] = useState(initial.oauth ? 'oauth' : 'none');
   const [issuer, setIssuer] = useState(initial.oauth?.issuer || '');
   const [client, setClient] = useState(initial.oauth?.client_id || '');
@@ -33,13 +40,27 @@ export function MCPConnectorForm({ initial, editing, operator, busy, onSave, onC
   const currentCallback = callbackForPage(window.location);
   const registered = (editing && initial.oauth?.redirect_uri) || '';
   const [callback, setCallback] = useState(registered || currentCallback);
-  const instructions = local || auth === 'token_env';
+  const instructions = (local && !localForm) || (!local && auth === 'token_env');
+
+  async function pick() {
+    if (!picker || picking) return;
+    setPicking(true);
+    try {
+      const chosen = await picker.postMessage(command.trim());
+      if (chosen) setCommand(chosen);
+    } catch { /* The panel was dismissed with the window; the typed path stays. */ }
+    finally { setPicking(false); }
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault();
     if (instructions || busy) return;
     const form: MCPForm = { name: name.trim(), readonly };
-    if (!operator) {
+    if (local) {
+      form.command = command.trim();
+      // Untouched arguments go back verbatim; the textarea cannot hold every value (an empty or multi-line argument).
+      form.args = args === (initial.args?.join('\n') || '') ? initial.args || [] : args.split('\n').filter(Boolean);
+    } else if (!operator) {
       form.url = url.trim();
       if (auth === 'oauth') form.oauth = { issuer: issuer.trim(), client_id: client.trim(), redirect_uri: callback, scopes: scopes.trim().split(/\s+/).filter(Boolean) };
     }
@@ -52,6 +73,17 @@ export function MCPConnectorForm({ initial, editing, operator, busy, onSave, onC
       {!editing && <label>连接方式<Select id="mcp-connection" menuLabel="连接方式" value={local ? 'stdio' : 'http'} onChange={(value) => setLocal(value === 'stdio')} options={[
         { value: 'http', label: '远程 URL' }, { value: 'stdio', label: '本地命令（stdio）' },
       ]} /></label>}
+      {local && localForm && <>
+        <label>服务名称<input name="name" required maxLength={64} pattern="[A-Za-z0-9_\-]+" value={name} disabled={editing} onChange={(e) => setName(e.target.value)} placeholder="例如 local_docs" /></label>
+        <label>可执行文件
+          <span className="mcp-command-row">
+            <input name="command" required value={command} onChange={(e) => setCommand(e.target.value)} placeholder="/opt/homebrew/bin/npx" spellCheck={false} autoCapitalize="off" autoCorrect="off" />
+            {picker && <Button type="button" disabled={picking} onClick={() => void pick()}>{picking ? '选择中…' : '选择…'}</Button>}
+          </span>
+        </label>
+        <small>填写绝对路径。从访达启动的应用不会读取终端的 PATH；所选程序所在目录会自动加入它的 PATH。</small>
+        <label>参数（每行一个，可选）<textarea name="args" rows={3} value={args} onChange={(e) => setArgs(e.target.value)} placeholder={'-y\n@modelcontextprotocol/server-filesystem'} spellCheck={false} /></label>
+      </>}
       {!local && <>
         <label>服务名称<input name="name" required maxLength={64} pattern="[A-Za-z0-9_\-]+" value={name} disabled={editing} onChange={(e) => setName(e.target.value)} placeholder="例如 docs" /></label>
         {!operator && <>
@@ -74,7 +106,7 @@ export function MCPConnectorForm({ initial, editing, operator, busy, onSave, onC
         </>}
       </>}
       {instructions ? <OperatorSetup local={local} /> : <>
-        {operator && <p className="muted">命令、参数和环境令牌绑定仅可在本地配置中修改。</p>}
+        {operator && !local && <p className="muted">命令、参数和环境令牌绑定仅可在本地配置中修改。</p>}
         <label className="mcp-readonly"><input type="checkbox" checked={readonly} onChange={(e) => setReadonly(e.target.checked)} /> 此服务的所有工具均为只读</label>
         <small>{editing ? '保存后断开当前连接；重新连接后使用新配置。' : '保存后可连接并读取工具列表。'}</small>
       </>}

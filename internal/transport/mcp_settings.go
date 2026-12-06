@@ -2,6 +2,7 @@ package transport
 
 import (
 	"crypto/subtle"
+	"io"
 	"net/http"
 	"strings"
 
@@ -68,13 +69,33 @@ func (s *Server) mcpCallback(w http.ResponseWriter, r *http.Request) {
 		code = ""
 	}
 	if err := s.MCP.FinishOAuth(r.Context(), state, code, r.URL.Query().Get("iss"), r.Host); err != nil {
+		if desktop {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, oauthPage("MCP 授权未完成", "授权或连接失败。"+retry, desktopReturnLink, false))
+			return
+		}
 		http.Error(w, "授权或连接失败。"+retry, http.StatusBadRequest)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	next := `<a href="/ui/#mcp">返回 MCP 服务</a>`
 	if desktop {
-		next = "<p>请切回 Cloud Harness 桌面窗口查看连接状态。可以关闭此浏览器页面。</p>"
+		_, _ = io.WriteString(w, oauthPage("MCP 授权完成", "授权完成，服务已连接。正在返回 Cloud Harness；之后可以关闭此页面。", desktopReturnLink, true))
+		return
 	}
-	_, _ = strings.NewReader(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>MCP 授权完成</title><p>授权完成，服务已连接。</p>` + next + `</html>`).WriteTo(w)
+	_, _ = io.WriteString(w, oauthPage("MCP 授权完成", "授权完成，服务已连接。", `<a href="/ui/#mcp">返回 MCP 服务</a>`, false))
+}
+
+// The desktop app registers this scheme; opening it only raises its window.
+const desktopReturnURL = "cloudharness://mcp"
+const desktopReturnLink = `<a href="` + desktopReturnURL + `">返回 Cloud Harness</a>`
+
+// oauthPage is static markup under a no-script, no-style policy.
+func oauthPage(title, message, link string, autoReturn bool) string {
+	refresh := ""
+	if autoReturn {
+		refresh = `<meta http-equiv="refresh" content="0;url=` + desktopReturnURL + `">`
+	}
+	return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+		refresh + `<title>` + title + `</title><h1>` + title + `</h1><p>` + message + `</p><p>` + link + `</p></html>`
 }

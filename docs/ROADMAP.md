@@ -37,7 +37,7 @@
    - Web 设置页升级为「记忆中心」（[ProjectMemory.tsx](../web/src/ProjectMemory.tsx)）。
 2. **Focus Canvas Web 工作台与右侧四标签工作区侧边栏**
    - 极简三浮层画布、模型用量日历热力图、会话归档/回退（Rewind）与 Git 影子快照、扩展思考强度配置、回复指标与缓存命中率显示。
-   - 独立隔离端口预览代理（`:19448` / Tailscale `:8448`）、工作区文件浏览/HTML 实时预览与管理、会话级 Chromium 实时画面与人工接管、真实 Linux PTY 交互式工作区终端。
+   - 独立隔离端口预览代理（`:19448` / Tailscale `:8448`）、工作区文件浏览/HTML 实时预览与管理、会话级 Chromium 实时画面与人工接管、真实 PTY（Linux 与 macOS） 交互式工作区终端。
 3. **Goal 自主续跑与独立验证闭环**
    - 支持会话级 Goal 定义、预算内自动续跑、独立验证器验收与灵动岛状态控制。
 4. **Skills 与 MCP 扩展体系**

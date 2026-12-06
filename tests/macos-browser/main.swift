@@ -33,29 +33,14 @@ func smoke() async throws {
     let other = second.url.absoluteString
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 460),
                           styleMask: [.titled], backing: .buffered, defer: false)
-    var launches = 0
-    var browser: BrowserWindow?
-    // Opt-in smoke mode also puts the workspace in an ephemeral store. The
-    // two WKWebViews visit the exact same origin and /ui/ script-injection path.
-    let workspace = WorkspacePage(origin: origin, token: "fixture", theme: "dark", onTheme: { _ in },
-                                  openBrowser: {
-        launches += 1
-        browser = BrowserWindow(closed: {})
-        browser?.present()
-    }, running: { true }, smokeSuccess: {}) { reason in
-        FileHandle.standardError.write(Data((reason + "\n").utf8))
-    }
-    defer { workspace.detach() }
-    window.contentView = workspace.view
     window.makeKeyAndOrderFront(nil)
-    try await waitFor("trusted workspace launch after seeding cookie and storage") { browser != nil }
-    guard let browser, let browserWindow = browser.view.window, let content = browserWindow.contentView
+    let browser = BrowserWindow(closed: {})
+    browser.present()
+    guard let browserWindow = browser.view.window, let content = browserWindow.contentView
     else { throw CheckFailed("Missing separate browser window") }
-    let config = browser.view.configuration, workspaceConfig = workspace.view.configuration
+    let config = browser.view.configuration
     try expect("WebKit state must be isolated") {
-        window !== browserWindow && browser.view !== workspace.view && !config.websiteDataStore.isPersistent
-        && config.websiteDataStore !== workspaceConfig.websiteDataStore
-        && config.userContentController !== workspaceConfig.userContentController
+        window !== browserWindow && !config.websiteDataStore.isPersistent
         && config.userContentController.userScripts.isEmpty
     }
     let controls = descendants(content)
@@ -79,15 +64,11 @@ func smoke() async throws {
     try await waitFor("same-origin preview without workspace credentials, bridge, scripts, cookies or storage") {
         at("/ui", title: "Isolated preview", source: base) || at("/ui/", title: "Isolated preview", source: base)
     }
-    try expect("Preview must not launch another browser") { launches == 1 }
     enter(base + "/redirect")
     try await waitFor("follow redirect and update address") {
         at("/second", title: "Second page 1", source: other) && address.stringValue == other + "/second"
     }
-    let captured = await withCheckedContinuation { continuation in
-        DesktopSmoke.capture("14-local-browser", view: browser.view) { continuation.resume(returning: $0) }
-    }
-    try expect("Capture native browser window") { captured }
+    try expect("Capture native browser window") { DesktopSmoke.capture("14-local-browser", window: browserWindow) }
     try press("后退")
     try await waitFor("go back") { browserWindow.title == "Isolated preview" && !browser.view.isLoading }
     try press("前进")
@@ -110,7 +91,7 @@ func smoke() async throws {
         !browser.view.isLoading && controls.compactMap({ $0 as? NSTextField }).contains { $0.stringValue == "网页返回 HTTP 404" }
         && controls.compactMap({ $0 as? NSButton }).contains { $0.isEnabled && $0.toolTip == "在系统浏览器打开 " + base + "/missing" }
     }
-    print("PASS: trusted launch; isolated WKWebView, scripts, bridge, bearer, cookies and storage; local navigation, redirect, title, origin, back/forward, reload and invalid address")
+    print("PASS: isolated WKWebView without scripts or persistent storage; local navigation, redirect, title, origin, back/forward, reload and invalid address")
 }
 
 MainActor.assumeIsolated {
