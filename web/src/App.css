@@ -797,10 +797,10 @@
 .goal-card-body { display: grid; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .goal-card-text { margin: 0; color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .goal-card-reason { margin: 4px 0 0; color: var(--ink-3); font-size: var(--fs-xs); }
-.goal-usage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.goal-usage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 22px; row-gap: 8px; }
 .goal-usage-item { min-width: 0; }
-.goal-usage-line { display: flex; justify-content: space-between; gap: 6px; color: var(--ink-3); font-size: var(--fs-2xs); }
-.goal-usage-line strong { color: var(--ink); font-family: var(--mono); font-weight: 500; }
+.goal-usage-line { display: grid; gap: 2px; color: var(--ink-3); font-size: var(--fs-2xs); }
+.goal-usage-line strong { min-width: 0; overflow-wrap: anywhere; color: var(--ink); font-family: var(--mono); font-size: var(--fs-xs); font-weight: 500; line-height: 1.25; }
 .goal-meter { height: 3.5px; margin-top: 4px; overflow: hidden; border-radius: var(--radius-pill); background: var(--surface-2); }
 .goal-meter span { display: block; height: 100%; border-radius: inherit; background: var(--blue); }
 .goal-usage-item[data-warning='true'] .goal-usage-line strong { color: var(--warn); }

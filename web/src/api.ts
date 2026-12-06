@@ -165,7 +165,7 @@ export interface CatalogModel {
   spec_source?: ModelSpecSource;
 }
 export interface ModelDetection { protocol: ProviderProtocol; models: CatalogModel[]; fetched_at: string; alternatives?: ProviderProtocol[]; }
-export interface SessionPreferences { approval_mode: string; model_id: string; reasoning_effort?: ReasoningEffort; }
+export interface SessionPreferences { approval_mode: string; model_id: string; reasoning_effort?: ReasoningEffort; work_mode?: 'normal' | 'plan'; }
 export type ModelRole = 'executor' | 'fast' | 'planner';
 export interface ModelRoleConfig { model_id: string; fallback_model_id: string; }
 export interface ModelRoles {

@@ -84,7 +84,13 @@ globalThis.fetch = async (input, init) => {
   } else if (path.includes('/messages')) { messageReads += 1; result = { messages: [{ id: 'msg_a', session_id: path.split('/')[3], run_id: 'run_done', turn_id: 'turn_done', role: 'assistant', kind: 'response', status: 'recorded', content: '最终回答始终可见', created_at: now }], next_cursor: '' }; }
   else if (path.endsWith('/compact') && method === 'POST') { compactionPosts += 1; result = { ...compactionJob, status: 'pending', result: '' }; }
   else if (path.startsWith('/v1/compactions/')) result = compactionJob;
-  else if (path.endsWith('/runs?wait=0')) result = { ...waiting, id: 'run_created', session_id: path.split('/')[3], status: 'COMPLETED', wait_reason: null };
+  else if (path.endsWith('/runs?wait=0')) {
+    if (body?.plan_run_id) {
+      const id = path.split('/')[3];
+      if (preferences[id]) preferences[id] = { ...preferences[id], work_mode: 'normal' };
+    }
+    result = { ...waiting, id: 'run_created', session_id: path.split('/')[3], status: 'COMPLETED', wait_reason: null };
+  }
   else if (path.endsWith('/runs')) { runReads += 1; result = completedPlan && path.includes('ses_a') ? [{ ...waiting, id: 'run_done', turn_id: 'turn_done', status: 'COMPLETED', plan_mode: true, final_answer: '最终回答始终可见' }] : linked && path.includes('ses_a') ? [{ ...waiting, id: 'run_done', turn_id: 'turn_done', status: 'COMPLETED', final_answer: '最终回答始终可见' }, waiting] : []; }
   else if (path === '/v1/runs/run_wait') result = waiting;
   else throw new Error('Unexpected request: ' + path);
@@ -186,13 +192,18 @@ try {
     assert.deepEqual(submit?.image_ids, ['img_draft']);
     assert.equal(submit?.skill, 'review');
     assert.equal(submit?.message, '检查');
-    assert.equal(submit?.plan, true);
+    assert.equal(submit?.plan, undefined);
+    assert.equal(preferences.ses_a.work_mode, 'plan');
+    await act(async () => { root!.unmount(); root = undefined; });
+    await mount();
+    assert.ok(container.querySelector('button[aria-label="工作模式：计划"]'), 'persisted plan mode restores after remount');
     assert.equal(container.querySelector('.reference-chips button'), null);
   });
 
   await test('implementing a completed plan uses its source run and preserves the current draft', async () => {
     await reset();
     completedPlan = true;
+    preferences.ses_a = { ...preferences.ses_a, work_mode: 'plan' };
     localStorage.setItem('cloud-harness.web-session', 'ses_a');
     await mount();
     await type('.composer textarea', '先保留这条草稿');
@@ -202,6 +213,7 @@ try {
     assert.equal(submit?.plan_run_id, 'run_done');
     assert.equal(submit?.approval_mode, 'safe');
     assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '先保留这条草稿');
+    assert.ok(container.querySelector('button[aria-label="工作模式：普通"]'), 'implementation resets selector to normal');
   });
 
   await test('revising a completed plan uses the memoized action and preserves the draft', async () => {
@@ -403,11 +415,13 @@ try {
   });
   await test('new conversation keeps local choices, then persists them and passes createRun options', async () => {
     await reset(); await mount(); await choose('审批模式', 'full-auto'); await choose('会话模型', 'profile:fast');
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="工作模式：普通"]')!.click(); });
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((button) => button.textContent?.includes('计划'))!.click(); });
     assert.equal(seen.some((r) => r.method === 'PUT' && r.path.includes('/preferences')), false);
-    assert.deepEqual(JSON.parse(localStorage.getItem('cloud-harness.web-draft-preferences')!), { approval_mode: 'full-auto', model_id: 'profile:fast' });
+    assert.deepEqual(JSON.parse(localStorage.getItem('cloud-harness.web-draft-preferences')!), { approval_mode: 'full-auto', model_id: 'profile:fast', work_mode: 'plan' });
     await type('textarea', 'hello');
     await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click(); });
-    assert.deepEqual(preferences.ses_created, { approval_mode: 'full-auto', model_id: 'profile:fast' });
+    assert.deepEqual(preferences.ses_created, { approval_mode: 'full-auto', model_id: 'profile:fast', work_mode: 'plan' });
     assert.deepEqual(seen.find((r) => r.path.endsWith('/runs?wait=0'))?.body, { message: 'hello', approval_mode: 'full-auto', model_id: 'profile:fast' });
   });
   await test('an existing session confirms full-auto before persisting the next-turn preference', async () => {

@@ -527,16 +527,17 @@ func (s *Server) listSessionRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 type runRequest struct {
-	Plan            bool             `json:"plan"`
-	PlanRunID       string           `json:"plan_run_id"`
-	Files           []string         `json:"files"`
-	ImageIDs        []string         `json:"image_ids"`
-	Skill           string           `json:"skill"`
-	Message         string           `json:"message"`
-	ModelID         string           `json:"model_id"`
-	ReasoningEffort string           `json:"reasoning_effort"`
-	ApprovalMode    string           `json:"approval_mode"`
-	MCPContext      []tools.MCPInput `json:"mcp_context"`
+	Plan                 bool `json:"plan"`
+	disablePersistedPlan bool
+	PlanRunID            string           `json:"plan_run_id"`
+	Files                []string         `json:"files"`
+	ImageIDs             []string         `json:"image_ids"`
+	Skill                string           `json:"skill"`
+	Message              string           `json:"message"`
+	ModelID              string           `json:"model_id"`
+	ReasoningEffort      string           `json:"reasoning_effort"`
+	ApprovalMode         string           `json:"approval_mode"`
+	MCPContext           []tools.MCPInput `json:"mcp_context"`
 }
 
 func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
@@ -573,17 +574,17 @@ func (s *Server) prepareRunRequest(ctx context.Context, sessionID string, body r
 		return "", agent.RunOptions{}, domain.E(domain.CodeInvalidArgument, "message is required")
 	}
 
-	if body.Plan || body.PlanRunID != "" {
-		if goal, err := s.Manager.Store.CurrentGoal(ctx, sessionID); err == nil &&
-			(goal.Status == storage.GoalStatusActive || goal.Status == storage.GoalStatusWaiting) {
-			return "", agent.RunOptions{}, domain.E(domain.CodeConflict, "目标进行中，不能进入计划模式；请先暂停目标")
-		}
-	}
-
 	settings := s.Manager.Store
 	prefs, err := settings.GetSessionPreferences(ctx, sessionID)
 	if err != nil {
 		return "", agent.RunOptions{}, err
+	}
+	persistedPlan := prefs.WorkMode == "plan" && body.PlanRunID == "" && !body.disablePersistedPlan
+	if body.Plan || body.PlanRunID != "" || persistedPlan {
+		if goal, err := s.Manager.Store.CurrentGoal(ctx, sessionID); err == nil &&
+			(goal.Status == storage.GoalStatusActive || goal.Status == storage.GoalStatusWaiting) {
+			return "", agent.RunOptions{}, domain.E(domain.CodeConflict, "目标进行中，不能进入计划模式；请先暂停目标")
+		}
 	}
 	if body.ModelID == "" {
 		body.ModelID = prefs.ModelID
@@ -616,7 +617,7 @@ func (s *Server) prepareRunRequest(ctx context.Context, sessionID string, body r
 	}
 	opts := agent.RunOptions{
 		MCPContext: body.MCPContext,
-		Plan:       body.Plan, PlanSourceRunID: body.PlanRunID, Files: body.Files, ModelID: body.ModelID, Model: selected.Model, FallbackModel: selected.FallbackModel,
+		Plan:       body.Plan || persistedPlan, PlanSourceRunID: body.PlanRunID, Files: body.Files, ModelID: body.ModelID, Model: selected.Model, FallbackModel: selected.FallbackModel,
 		ProviderID: selected.ProviderID, ApprovalMode: body.ApprovalMode, ReasoningEffort: body.ReasoningEffort,
 	}
 	if body.Skill != "" {
@@ -627,6 +628,9 @@ func (s *Server) prepareRunRequest(ctx context.Context, sessionID string, body r
 	}
 	next := prefs
 	next.ModelID, next.ApprovalMode, next.ReasoningEffort = body.ModelID, body.ApprovalMode, body.ReasoningEffort
+	if body.PlanRunID != "" {
+		next.WorkMode = "normal"
+	}
 	if next != prefs {
 		opts.PreferencesUpdate = &storage.SessionPreferencesUpdate{Previous: prefs, Next: next}
 	}

@@ -135,7 +135,7 @@ func TestMigration034DefaultsLegacyEventsToInternal(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	version, err := db.SchemaVersion(ctx)
-	if err != nil || version != 37 {
+	if err != nil || version != 38 {
 		t.Fatalf("schema version = %d, %v", version, err)
 	}
 	events, err := db.ListEvents(ctx, "run_legacy", 0)

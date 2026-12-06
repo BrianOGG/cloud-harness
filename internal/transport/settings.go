@@ -47,13 +47,14 @@ func (s *Server) sessionSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.ModelID = s.resolveModelID(p.ModelID)
-		writeJSON(w, http.StatusOK, map[string]string{"approval_mode": p.ApprovalMode, "model_id": p.ModelID, "reasoning_effort": p.ReasoningEffort})
+		writeJSON(w, http.StatusOK, map[string]string{"approval_mode": p.ApprovalMode, "model_id": p.ModelID, "reasoning_effort": p.ReasoningEffort, "work_mode": p.WorkMode})
 		return
 	}
 	var body struct {
-		ApprovalMode    string `json:"approval_mode"`
-		ModelID         string `json:"model_id"`
-		ReasoningEffort string `json:"reasoning_effort"`
+		ApprovalMode    string  `json:"approval_mode"`
+		ModelID         string  `json:"model_id"`
+		ReasoningEffort string  `json:"reasoning_effort"`
+		WorkMode        *string `json:"work_mode"`
 	}
 	if err := decode(r, &body); err != nil {
 		writeErr(w, err)
@@ -79,12 +80,28 @@ func (s *Server) sessionSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.E(domain.CodeInvalidArgument, "selected model is not configured"))
 		return
 	}
-	p := storage.SessionPreferences{SessionID: id, ApprovalMode: body.ApprovalMode, ModelID: body.ModelID, ReasoningEffort: body.ReasoningEffort}
+	p, err := store.GetSessionPreferences(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	workMode := p.WorkMode
+	if body.WorkMode != nil {
+		workMode = *body.WorkMode
+	}
+	if workMode == "" {
+		workMode = "normal"
+	}
+	if workMode != "normal" && workMode != "plan" {
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "invalid work mode"))
+		return
+	}
+	p = storage.SessionPreferences{SessionID: id, ApprovalMode: body.ApprovalMode, ModelID: body.ModelID, ReasoningEffort: body.ReasoningEffort, WorkMode: workMode}
 	if err := store.SaveSessionPreferences(r.Context(), p); err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"approval_mode": p.ApprovalMode, "model_id": p.ModelID, "reasoning_effort": p.ReasoningEffort})
+	writeJSON(w, http.StatusOK, map[string]string{"approval_mode": p.ApprovalMode, "model_id": p.ModelID, "reasoning_effort": p.ReasoningEffort, "work_mode": p.WorkMode})
 }
 
 func (s *Server) configuredModels() []ModelOption {

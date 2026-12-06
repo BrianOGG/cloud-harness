@@ -99,7 +99,7 @@ export function WorkModeSelector({ value, onChange, disabled, planDisabledReason
 
   return <>
     <button ref={trigger} type="button" className="composer-icon-btn work-mode-chip" data-mode={value} disabled={disabled} aria-haspopup="menu" aria-expanded={open}
-      aria-label={`工作模式：${current.label}`} title={`工作模式：${current.label} · ${current.hint}`} onClick={() => open ? close(true) : setOpen(true)}>
+      aria-label={`工作模式：${current.label}`} title={value === 'plan' && planDisabledReason ? planDisabledReason : `工作模式：${current.label} · ${current.hint}`} onClick={() => open ? close(true) : setOpen(true)}>
       <Icon name={current.icon} size={16} />
     </button>
     {menu}

@@ -22,7 +22,7 @@ func TestSessionPreferencesDefaultsAndPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := db.GetSessionPreferences(ctx, "one")
-	if err != nil || p.ModelID != "default" || p.ApprovalMode != "ask" {
+	if err != nil || p.ModelID != "default" || p.ApprovalMode != "ask" || p.WorkMode != "normal" {
 		t.Fatalf("defaults: %+v %v", p, err)
 	}
 	for _, mode := range []string{"safe", "workspace-write", "ask", "full-auto"} {
@@ -37,6 +37,15 @@ func TestSessionPreferencesDefaultsAndPersistence(t *testing.T) {
 		if err := db.SaveSessionPreferences(ctx, storage.SessionPreferences{SessionID: "one", ApprovalMode: mode}); err == nil {
 			t.Fatalf("invalid mode %q persisted", mode)
 		}
+	}
+	if err := db.SaveSessionPreferences(ctx, storage.SessionPreferences{SessionID: "one", ModelID: "custom:example", ApprovalMode: "safe", WorkMode: "plan"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.GetSessionPreferences(ctx, "one"); err != nil || got.WorkMode != "plan" {
+		t.Fatalf("work mode round trip: %+v %v", got, err)
+	}
+	if err := db.SaveSessionPreferences(ctx, storage.SessionPreferences{SessionID: "one", ApprovalMode: "safe", WorkMode: "goal"}); err == nil {
+		t.Fatal("invalid work mode persisted")
 	}
 	if err := db.SaveSessionPreferences(ctx, storage.SessionPreferences{SessionID: "missing", ApprovalMode: "safe"}); !domain.IsCode(err, domain.CodeNotFound) {
 		t.Fatalf("missing session: %v", err)
@@ -53,7 +62,7 @@ func TestSessionPreferencesDefaultsAndPersistence(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	p, err = db.GetSessionPreferences(ctx, "one")
-	if err != nil || p.ModelID != "custom:example" || p.ApprovalMode != "full-auto" || p.UpdatedAt.IsZero() {
+	if err != nil || p.ModelID != "custom:example" || p.ApprovalMode != "safe" || p.WorkMode != "plan" || p.UpdatedAt.IsZero() {
 		t.Fatalf("reopened: %+v %v", p, err)
 	}
 }
@@ -93,7 +102,7 @@ func TestFullAutoPreferencesMigrationPreservesExisting011(t *testing.T) {
 		if _, err := raw.ExecContext(ctx, `INSERT INTO session_preferences(session_id, approval_mode, model_id, updated_at) VALUES(?,?,?,?)`, mode, mode, "profile:"+mode, formatTime(updated)); err != nil {
 			t.Fatal(err)
 		}
-		want[mode] = storage.SessionPreferences{SessionID: mode, ApprovalMode: mode, ModelID: "profile:" + mode, ReasoningEffort: "default", UpdatedAt: updated}
+		want[mode] = storage.SessionPreferences{SessionID: mode, ApprovalMode: mode, ModelID: "profile:" + mode, ReasoningEffort: "default", WorkMode: "normal", UpdatedAt: updated}
 	}
 	if _, err := raw.ExecContext(ctx, `UPDATE session_preferences SET approval_mode='full-auto' WHERE session_id='ask'`); err == nil {
 		t.Fatal("011 fixture unexpectedly accepts full-auto")
