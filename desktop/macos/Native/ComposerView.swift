@@ -3,13 +3,14 @@ import SwiftUI
 struct ComposerView: View {
     @Bindable var store: WorkspaceStore
     @FocusState private var focused: Bool
+    @State private var confirmingFullAuto = false
 
     private var key: String { store.selection ?? "" }
     private var draft: Binding<String> {
         Binding(get: { store.drafts[key] ?? "" }, set: { store.drafts[key] = $0 })
     }
     private var waitingApproval: RunView? {
-        guard let run = store.activeRun, run.status == "WAITING", run.waitReason == "APPROVAL" else { return nil }
+        guard let run = store.blockedRun, run.waitReason == "APPROVAL" else { return nil }
         return run
     }
     private var reviewablePlan: RunView? {
@@ -22,6 +23,18 @@ struct ComposerView: View {
             ForEach(Array(NativeRegistry.composerAccessories.enumerated()), id: \.offset) { _, item in item(store) }
             if let run = waitingApproval {
                 approval(run)
+            } else if let run = store.blockedRun, run.waitReason == "BUDGET" || run.waitReason == "RECONCILIATION" {
+                // A new message would start another turn and leave this run paused.
+                HStack(spacing: 10) {
+                    Image(systemName: "pause.circle.fill").foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(run.waitReason == "BUDGET" ? "运行已达预算上限" : "等待确认工具结果").font(.callout.weight(.medium))
+                        Text("运行已暂停，进度不会丢失。").font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    ForEach(Array(NativeRegistry.blockedRunActions.enumerated()), id: \.offset) { _, item in item(store, run) }
+                    Button("停止运行") { Task { await store.cancel(run) } }
+                }
             } else {
                 if let plan = reviewablePlan, NativeRegistry.composerAccessories.isEmpty {
                     HStack {
@@ -43,17 +56,38 @@ struct ComposerView: View {
     }
 
     private func approval(_ run: RunView) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "shield.lefthalf.filled").foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("需要你的批准").font(.callout.weight(.medium))
-                Text(run.pendingInvocation?.operation ?? "工具调用").font(.system(.callout, design: .monospaced))
-                    .foregroundStyle(.secondary).lineLimit(2)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(run.pendingInvocation?.warnings ?? [], id: \.self) { warning in
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            Button("拒绝") { Task { await store.decide(run, approve: false) } }.keyboardShortcut(.cancelAction)
-            Button("批准并继续") { Task { await store.decide(run, approve: true) } }
-                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            if let content = run.pendingInvocation?.proposedContent {
+                ScrollView {
+                    Text(content).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                }
+                .frame(maxHeight: 180)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityLabel("将写入的内容")
+            }
+            HStack(spacing: 10) {
+                Image(systemName: "shield.lefthalf.filled").foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(run.parentId == nil ? "需要你的批准" : "子任务需要你的批准").font(.callout.weight(.medium))
+                    Text(run.pendingInvocation?.operation ?? "工具调用").font(.system(.callout, design: .monospaced))
+                        .foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
+                }
+                Spacer()
+                Button("拒绝") { Task { await store.decide(run, approve: false) } }.keyboardShortcut(.cancelAction)
+                // A call with lasting effects must be approved deliberately, not with Return.
+                if run.pendingInvocation?.warnings?.isEmpty == false {
+                    Button("批准并继续") { Task { await store.decide(run, approve: true) } }
+                } else {
+                    Button("批准并继续") { Task { await store.decide(run, approve: true) } }
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                }
+            }
         }
     }
 
@@ -64,6 +98,7 @@ struct ComposerView: View {
                 .lineLimit(1...10)
                 .focused($focused)
                 .onSubmit(submit)
+                .disabled(store.sending)
                 .padding(.horizontal, 10).padding(.vertical, 8)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
                 .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(focused ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator)) }
@@ -82,13 +117,21 @@ struct ComposerView: View {
                     .labelsHidden().controlSize(.small).fixedSize()
                 }
                 Picker("审批", selection: Binding(get: { store.preferences?.approvalMode ?? "ask" }, set: { mode in
-                    var next = store.preferences ?? SessionPreferences(approvalMode: "ask", modelId: "", reasoningEffort: nil)
-                    next.approvalMode = mode
-                    store.savePreferences(next)
+                    if mode == "full-auto", store.preferences?.approvalMode != "full-auto" {
+                        confirmingFullAuto = true
+                    } else {
+                        setApprovalMode(mode)
+                    }
                 })) {
                     ForEach(ApprovalMode.all) { Text($0.label).tag($0.id).help($0.detail) }
                 }
                 .labelsHidden().controlSize(.small).fixedSize()
+                .confirmationDialog("启用完全自主？", isPresented: $confirmingFullAuto) {
+                    Button("我了解风险，启用", role: .destructive) { setApprovalMode("full-auto") }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("之后的对话将自动执行原本需要你确认的命令和文件写入；拒绝规则仍然生效。仅在你信任当前任务时使用。")
+                }
                 Spacer()
                 if store.activeRun?.status == "RUNNING" {
                     Button("停止", systemImage: "stop.fill") { Task { await store.cancelActiveRun() } }
@@ -103,15 +146,24 @@ struct ComposerView: View {
         }
     }
 
+    private func setApprovalMode(_ mode: String) {
+        var next = store.preferences ?? SessionPreferences(approvalMode: "ask", modelId: "", reasoningEffort: nil)
+        next.approvalMode = mode
+        store.savePreferences(next)
+    }
+
     private var placeholder: String {
-        if store.activeRun?.waitReason == "USER" { return store.activeRun?.question ?? "回答问题…" }
+        if let run = store.blockedRun, run.waitReason == "USER" { return run.question ?? "回答问题…" }
         return store.planMode ? "描述要规划的任务…" : "给 Cloud Harness 发送消息…"
     }
 
     private func submit() {
         let text = draft.wrappedValue
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, store.activeRun?.status != "RUNNING" else { return }
-        draft.wrappedValue = ""
-        Task { await store.send(text) }
+        let origin = key
+        Task {
+            guard await store.send(text) else { return }
+            if store.drafts[origin] == text { store.drafts[origin] = nil }
+        }
     }
 }

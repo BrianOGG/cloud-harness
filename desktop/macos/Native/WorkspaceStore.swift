@@ -27,6 +27,7 @@ final class WorkspaceStore {
 
     @ObservationIgnored private var stream: Task<Void, Never>?
     @ObservationIgnored private var refresh: Task<Void, Never>?
+    @ObservationIgnored private var following: String?
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var titlesKey: String { "nativeTitles." + workspace.path }
 
@@ -61,6 +62,11 @@ final class WorkspaceStore {
     var selectedSession: SessionView? { sessions.first { $0.id == selection } }
     var activeRun: RunView? { runs.last { $0.parentId == nil && $0.active } }
     var latestRun: RunView? { runs.last { $0.parentId == nil } }
+    /// The run blocked on the user, which may be a delegated child while its parent waits on it.
+    var blockedRun: RunView? {
+        runs.last { $0.status == "WAITING" && ["APPROVAL", "USER", "BUDGET", "RECONCILIATION"].contains($0.waitReason ?? "") }
+    }
+    private var runningRun: RunView? { runs.last { $0.status == "RUNNING" } }
 
     func start() async {
         await reloadSessions()
@@ -114,7 +120,7 @@ final class WorkspaceStore {
         loadingMessages = false
         guard selection == id else { return }
         preferences = try? await api.preferences(id)
-        if let run = activeRun { follow(run.id, in: id) }
+        if let run = runningRun ?? activeRun { follow(run.id, in: id) }
     }
 
     private func reloadConversation(_ id: String) async {
@@ -128,9 +134,11 @@ final class WorkspaceStore {
         } catch { if selection == id { report(error) } }
     }
 
-    func send(_ text: String) async {
+    /// Returns whether the server accepted the message, so the caller keeps the draft otherwise.
+    @discardableResult
+    func send(_ text: String) async -> Bool {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty, !sending else { return }
+        guard !message.isEmpty, !sending else { return false }
         sending = true
         defer { sending = false }
         do {
@@ -142,18 +150,21 @@ final class WorkspaceStore {
                 id = created
                 if titles[created] == nil { rename(created, to: String(message.prefix(40))) }
             }
-            guard let id else { return }
-            if let run = activeRun, run.status == "WAITING", run.waitReason == "USER" {
+            guard let id else { return false }
+            if let run = blockedRun, run.waitReason == "USER" {
                 _ = try await api.respond(run.id, answer: message)
                 await reloadConversation(id)
                 follow(run.id, in: id)
-                return
+                return true
             }
             let run = try await api.createRun(id, message: message, preferences: preferences, plan: planMode)
-            drafts[id] = nil
             await reloadConversation(id)
             follow(run.id, in: id)
-        } catch { report(error) }
+            return true
+        } catch {
+            report(error)
+            return false
+        }
     }
 
     func decide(_ run: RunView, approve: Bool) async {
@@ -178,6 +189,13 @@ final class WorkspaceStore {
         do { try await api.cancel(run.id) } catch { report(error) }
     }
 
+    func cancel(_ run: RunView) async {
+        do {
+            try await api.cancel(run.id)
+            await reloadConversation(run.sessionId)
+        } catch { report(error) }
+    }
+
     func savePreferences(_ value: SessionPreferences) {
         preferences = value
         guard let id = selection else { return }
@@ -187,6 +205,7 @@ final class WorkspaceStore {
     /// Follows one run's event stream, reconnecting from the last durable event.
     private func follow(_ run: String, in session: String) {
         stream?.cancel()
+        following = run
         stream = Task { [weak self] in
             var after = 0
             var attempts = 0
@@ -203,9 +222,11 @@ final class WorkspaceStore {
                 }
                 await self.reloadConversation(session)
                 await self.reloadSessions()
-                guard self.selection == session,
-                      let current = self.runs.first(where: { $0.id == run }), current.status == "RUNNING" else {
+                guard self.selection == session else { return }
+                guard let current = self.runs.first(where: { $0.id == run }), current.status == "RUNNING" else {
                     self.liveText = ""
+                    // Work moves between a parent and its delegated runs; keep streaming whichever is running.
+                    if let next = self.runningRun, next.id != run { self.follow(next.id, in: session) }
                     return
                 }
                 attempts += 1
@@ -230,6 +251,8 @@ final class WorkspaceStore {
                 guard !Task.isCancelled, let self else { return }
                 await self.reloadConversation(session)
                 if committed { self.liveText = "" }
+                if let followed = self.following, self.runs.first(where: { $0.id == followed })?.status != "RUNNING",
+                   let next = self.runningRun { self.follow(next.id, in: session) }
             }
         }
     }
