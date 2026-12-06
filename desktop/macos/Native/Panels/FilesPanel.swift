@@ -205,7 +205,21 @@ final class FilesModel {
                 files.append((item, Self.join(directory, relative)))
             }
         }
+        // The upload truncates its destination, so a file dropped onto itself would be emptied.
+        let rootURL = URL(fileURLWithPath: root, isDirectory: true)
+        func destination(_ path: String) -> URL { rootURL.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath() }
+        if !root.isEmpty { files.removeAll { $0.0.standardizedFileURL.resolvingSymlinksInPath() == destination($0.1) } }
         guard !files.isEmpty else { return }
+        let existing = root.isEmpty ? [] : files.filter { FileManager.default.fileExists(atPath: destination($0.1).path) }
+        if !existing.isEmpty {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = existing.count == 1 ? "“\(existing[0].1)”已存在，要替换吗？" : "有 \(existing.count) 个文件已存在，要替换吗？"
+            alert.informativeText = "替换后原有内容无法恢复。"
+            alert.addButton(withTitle: "替换")
+            alert.addButton(withTitle: "取消")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
         await perform {
             defer { progress = nil }
             for (index, file) in files.enumerated() {
