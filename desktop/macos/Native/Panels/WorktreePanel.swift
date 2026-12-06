@@ -19,25 +19,30 @@ final class WorktreeModel {
     var isolated: Bool { status?.mode == "isolated" }
     var disabled: Bool { busy || status?.active == true || status?.closed == true }
 
-    func reload() async {
+    func reload(keepingError: Bool = false) async {
         busy = true
         defer { busy = false }
         do {
             let next = try await api.worktree(session)
             status = next
-            error = nil
+            if !keepingError { error = nil }
             if next.mode == "isolated", !next.closed { diff = try await api.worktreeDiff(session) } else { diff = nil }
         } catch { self.error = panelMessage(error) }
     }
 
     func apply(_ action: String) async {
         busy = true
+        var failed = false
         do {
             status = try await api.changeWorktree(session, action: action)
             error = nil
-        } catch { self.error = panelMessage(error) }
+        } catch {
+            self.error = panelMessage(error)
+            failed = true
+        }
         busy = false
-        await reload()
+        // The refresh must not wipe the reason the merge or discard was refused.
+        await reload(keepingError: failed)
     }
 }
 
