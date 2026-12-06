@@ -363,7 +363,7 @@ final class BrowserFrameView: NSView {
     /// macOS key code → DOM `key`, DOM `code`, Windows virtual key code.
     private static let named: [UInt16: (String, String, Int)] = [
         36: ("Enter", "Enter", 13), 76: ("Enter", "NumpadEnter", 13), 48: ("Tab", "Tab", 9), 51: ("Backspace", "Backspace", 8),
-        53: ("Escape", "Escape", 27), 117: ("Delete", "Delete", 46), 49: (" ", "Space", 32),
+        53: ("Escape", "Escape", 27), 117: ("Delete", "Delete", 46),
         123: ("ArrowLeft", "ArrowLeft", 37), 126: ("ArrowUp", "ArrowUp", 38), 124: ("ArrowRight", "ArrowRight", 39), 125: ("ArrowDown", "ArrowDown", 40),
         115: ("Home", "Home", 36), 119: ("End", "End", 35), 116: ("PageUp", "PageUp", 33), 121: ("PageDown", "PageDown", 34),
         122: ("F1", "F1", 112), 120: ("F2", "F2", 113), 99: ("F3", "F3", 114), 118: ("F4", "F4", 115), 96: ("F5", "F5", 116), 97: ("F6", "F6", 117),
