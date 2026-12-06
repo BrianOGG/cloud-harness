@@ -11,7 +11,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let smokeWorkspace: URL?
     private var workspace: URL?
     private var helper: Helper?
-    private var page: WorkspaceSurface?
+    private var page: NativeWorkspace?
     private var browser: BrowserWindow?
     private var generation = 0
     private var quitting = false
@@ -26,6 +26,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenu()
         applyTheme(defaults.string(forKey: "desktopTheme") ?? "system")
+        if smokeWorkspace == nil {
+            NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.applyTheme(self?.defaults.string(forKey: "desktopTheme") ?? "system") }
+            }
+        }
         window.title = "Cloud Harness"
         window.minSize = NSSize(width: 640, height: 460)
         window.isReleasedWhenClosed = false
@@ -39,7 +44,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in
                 guard let self else { return }
-                self.finishSmoke(false, "等待超时：" + (self.page?.smokeStage ?? "启动工作区服务"))
+                self.finishSmoke(false, "等待超时：" + DesktopSmoke.stage)
             }
             open(smokeWorkspace)
         } else if let last = recent.first {
@@ -227,7 +232,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 self.start(folder, port: 0, revision: revision, retries: retries - 1)
             }
         }
-        child.start(workspace: folder, port: port) { [weak self, weak child] origin, token in
+        child.start(workspace: folder, port: port) { [weak self] origin, token in
             guard let self, current() else { return }
             if self.smokeWorkspace == nil, let owner = self.owners[String(origin.port)], owner != folder.path {
                 // Web storage belongs to an origin. Never load another project's saved origin.
@@ -235,22 +240,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 return
             }
             self.remember(folder, port: origin.port)
-            // The WKWebView shell stays reachable until the native panes reach parity.
-            let page: WorkspaceSurface
-            if self.smokeWorkspace == nil, self.defaults.string(forKey: "desktopUI") != "web" {
-                page = NativeWorkspace(origin: origin, token: token, workspace: folder)
-            } else {
-                let success: (() -> Void)? = self.smokeWorkspace == nil ? nil : { [weak self] in
-                    self?.finishSmoke(true, "Web 界面及认证请求已验证。")
-                }
-                let theme = self.smokeWorkspace == nil ? self.defaults.string(forKey: "desktopTheme") : DesktopSmoke.requestedTheme
-                page = WorkspacePage(origin: origin, token: token, theme: theme, onTheme: { [weak self] value in
-                    guard let self, current(), self.smokeWorkspace == nil else { return }
-                    self.defaults.set(value, forKey: "desktopTheme")
-                    self.applyTheme(value)
-                }, openBrowser: { [weak self] in self?.showBrowser() },
-                   running: { current() && child?.process.isRunning == true }, smokeSuccess: success) { [weak self] error in
-                    if current() { self?.showFailure(error) }
+            let page = NativeWorkspace(origin: origin, token: token, workspace: folder)
+            if self.smokeWorkspace != nil {
+                Task { [weak self] in
+                    let failure = await DesktopSmoke.run(page.store, window: self?.window ?? NSWindow())
+                    self?.finishSmoke(failure == nil, failure ?? "原生界面及认证请求已验证。")
                 }
             }
             self.page = page
@@ -363,11 +357,18 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         let view = submenu("显示")
         command(view, "切换侧栏", "b", "sidebar")
+        command(view, "运行详情", "i", "toggle-inspector")
+        view.items.last?.keyEquivalentModifierMask = [.command, .option]
+        command(view, "停止运行", ".", "stop")
         let openBrowser = view.addItem(withTitle: "内置浏览器", action: #selector(showBrowser), keyEquivalent: "b")
         openBrowser.keyEquivalentModifierMask = [.command, .option]
         openBrowser.target = self
         let windows = submenu("窗口")
         windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windows.addItem(withTitle: "进入全屏", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f").keyEquivalentModifierMask = [.command, .control]
+        windows.addItem(.separator())
+        windows.addItem(withTitle: "前置全部窗口", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = windows
         NSApp.mainMenu = menu
     }

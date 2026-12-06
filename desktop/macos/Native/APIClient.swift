@@ -1,3 +1,4 @@
+import os
 import Foundation
 
 struct APIError: LocalizedError {
@@ -11,6 +12,7 @@ final class APIClient: Sendable {
     private let origin: URL
     private let token: String
     let session: URLSession
+    private let closed = OSAllocatedUnfairLock(initialState: false)
 
     init(origin: URL, token: String) {
         self.origin = origin
@@ -25,7 +27,11 @@ final class APIClient: Sendable {
         session = URLSession(configuration: config)
     }
 
-    func invalidate() { session.invalidateAndCancel() }
+    /// Views of a closed workspace may still ask; an invalidated session would raise on those, so requests are refused here instead.
+    func invalidate() {
+        closed.withLock { $0 = true }
+        session.getAllTasks { $0.forEach { $0.cancel() } }
+    }
 
     func request(_ path: String, method: String = "GET", body: Data? = nil) -> URLRequest {
         var request = URLRequest(url: URL(string: path, relativeTo: origin)!.absoluteURL)
@@ -49,6 +55,7 @@ final class APIClient: Sendable {
 
     @discardableResult
     func send(_ request: URLRequest) async throws -> Data {
+        if closed.withLock({ $0 }) { throw CancellationError() }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw APIError(status: 0, message: "服务没有响应") }
         guard (200..<300).contains(http.statusCode) else { throw Self.failure(http, data) }
@@ -142,10 +149,11 @@ final class APIClient: Sendable {
         var request = request("/v1/runs/" + Self.escape(run) + "/events")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         if after > 0 { request.setValue(String(after), forHTTPHeaderField: "Last-Event-ID") }
-        let session = session
+        let session = session, closed = closed
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    if closed.withLock({ $0 }) { throw CancellationError() }
                     let (bytes, response) = try await session.bytes(for: request)
                     guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                         throw APIError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, message: "事件流不可用")

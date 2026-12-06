@@ -49,12 +49,20 @@ struct RootView: View {
         .alert("操作失败", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("好") { store.errorMessage = nil }
         } message: { Text(store.errorMessage ?? "") }
+        .onChange(of: store.blockedRun?.id) { _, run in
+            if run != nil { Attention.post("需要你的处理", store.selectedSession.map(store.title(for:)) ?? "运行正在等待审批或回答。") }
+        }
+        .onChange(of: store.activeRun?.id) { old, run in
+            if old != nil, run == nil { Attention.post("运行已结束", store.selectedSession.map(store.title(for:)) ?? "") }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .nativeCommand)) { note in
             switch note.object as? String {
             case "new-chat": store.newChat()
             case "sidebar": withAnimation { columns = columns == .detailOnly ? .all : .detailOnly }
             case "settings": NativeSettings.show(store)
             case "inspector": showInspector = true
+            case "toggle-inspector": showInspector.toggle()
+            case "stop": Task { await store.cancelActiveRun() }
             default: break
             }
         }
