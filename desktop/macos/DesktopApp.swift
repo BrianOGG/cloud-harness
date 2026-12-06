@@ -17,6 +17,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var quitting = false
     private var checkingSwitch = false
     private var openingWorkspace = false
+    private var checkingUpdates = false
 
     init(smokeWorkspace: URL?) {
         self.smokeWorkspace = smokeWorkspace
@@ -308,6 +309,117 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         page?.performCommand(command)
     }
 
+
+    private struct HelperUpdateStatus: Decodable {
+        let latestVersion: String
+        let updateAvailable: Bool
+        let updated: Bool
+        let restartRequired: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case latestVersion = "latest_version"
+            case updateAvailable = "update_available"
+            case updated
+            case restartRequired = "restart_required"
+        }
+    }
+
+    @objc private func checkForUpdates() {
+        guard !checkingUpdates, !quitting, window.attachedSheet == nil else { return }
+        checkingUpdates = true
+        runHelperUpdate(arguments: ["update", "--check", "--json"]) { [weak self] code, stdout, stderr in
+            guard let self else { return }
+            self.checkingUpdates = false
+            guard !self.quitting else { return }
+            guard code == 0, let status = self.decodeUpdateStatus(stdout) else {
+                self.notify("无法检查更新：" + self.updateErrorText(stdout: stdout, stderr: stderr))
+                return
+            }
+            guard status.updateAvailable else {
+                self.notify("Cloud Harness 已是最新版本。")
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = "发现新版本 " + status.latestVersion
+            alert.informativeText = "更新会替换当前安装的 Cloud Harness.app。安装完成后需要重启应用。"
+            alert.addButton(withTitle: "安装更新")
+            alert.addButton(withTitle: "取消")
+            alert.beginSheetModal(for: self.window) { response in
+                guard response == .alertFirstButtonReturn else { return }
+                self.installAvailableUpdate()
+            }
+        }
+    }
+
+    private func installAvailableUpdate() {
+        guard !checkingUpdates, !quitting else { return }
+        checkingUpdates = true
+        runHelperUpdate(arguments: ["update", "--yes", "--json"]) { [weak self] code, stdout, stderr in
+            guard let self else { return }
+            self.checkingUpdates = false
+            guard !self.quitting else { return }
+            guard code == 0, let result = self.decodeUpdateStatus(stdout), result.updated else {
+                self.notify("无法安装更新：" + self.updateErrorText(stdout: stdout, stderr: stderr))
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = "已更新到 " + result.latestVersion
+            alert.informativeText = "重启 Cloud Harness 后使用新版本。"
+            alert.addButton(withTitle: "立即重启")
+            alert.addButton(withTitle: "稍后")
+            alert.beginSheetModal(for: self.window) { response in
+                if response == .alertFirstButtonReturn { self.restartApplication() }
+            }
+        }
+    }
+
+    private func runHelperUpdate(arguments: [String], completion: @escaping (Int32, Data, Data) -> Void) {
+        let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/cloud-harness")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            let stdout = Pipe()
+            let stderr = Pipe()
+            process.executableURL = executable
+            process.arguments = arguments
+            process.standardOutput = stdout
+            process.standardError = stderr
+            do {
+                try process.run()
+                process.waitUntilExit()
+                let out = stdout.fileHandleForReading.readDataToEndOfFile()
+                let err = stderr.fileHandleForReading.readDataToEndOfFile()
+                let code = process.terminationStatus
+                DispatchQueue.main.async { completion(code, out, err) }
+            } catch {
+                let err = error.localizedDescription.data(using: .utf8) ?? Data()
+                DispatchQueue.main.async { completion(-1, Data(), err) }
+            }
+        }
+    }
+
+    private func decodeUpdateStatus(_ data: Data) -> HelperUpdateStatus? {
+        try? JSONDecoder().decode(HelperUpdateStatus.self, from: data)
+    }
+
+    private func updateErrorText(stdout: Data, stderr: Data) -> String {
+        let text = String(data: stderr, encoding: .utf8) ?? ""
+        if !text.isEmpty { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return (String(data: stdout, encoding: .utf8) ?? "未知错误").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    private func restartApplication() {
+        let path = shellQuote(Bundle.main.bundleURL.path)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "sleep 1; open " + path]
+        try? process.run()
+        NSApp.terminate(nil)
+    }
+
     @objc private func showBrowser() {
         guard !quitting else { return }
         if browser == nil { browser = BrowserWindow { [weak self] in self?.browser = nil } }
@@ -318,7 +430,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if menuItem.action == #selector(workspaceCommand(_:)) {
             return page?.commandsAvailable == true && !checkingSwitch && window.attachedSheet == nil
         }
-        return !checkingSwitch && window.attachedSheet == nil && !quitting
+        return !checkingSwitch && !checkingUpdates && window.attachedSheet == nil && !quitting
     }
 
     private func installMenu() {
@@ -338,6 +450,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         app.addItem(withTitle: "关于 Cloud Harness", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
         command(app, "设置…", ",", "settings")
+        app.addItem(.separator())
+        app.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "隐藏 Cloud Harness", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 Cloud Harness", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

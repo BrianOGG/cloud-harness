@@ -638,6 +638,26 @@ for the workspace `.cloud-harness/hooks.json` and `policy.json`, with the
 content hash. An untrusted or changed file turns both checks into `warn` and
 names `cloud-harness trust approve`; file contents are never printed.
 
+## update
+
+```bash
+cloud-harness update [--check] [--yes] [--json]
+```
+
+`update` checks the latest GitHub release in `BrianOGG/cloud-harness`, selects
+the asset for the current OS and CPU architecture, verifies the archive against
+`checksums.txt`, and replaces the installed program in place. `--check` only
+reports whether a newer release exists. Without `--yes`, installation asks for
+confirmation. `--json` prints `current_version`, `latest_version`,
+`update_available`, `install_kind`, `asset_name`, `updated`, and
+`restart_required`.
+
+On macOS, when the command runs from the helper bundled inside
+`Cloud Harness.app`, it updates the whole `.app` bundle and reports that a
+restart is required. The desktop app exposes the same flow as **Cloud Harness →
+检查更新…**. Release and installation details are in
+[release artifacts](release.md#ota-updates).
+
 ## trust
 
 ```bash

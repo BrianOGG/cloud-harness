@@ -200,3 +200,72 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Build and test on an iOS simulator
         run: scripts/test-ios.sh
+
+  dev-release-tag:
+    name: release / tag dev patch release
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: [go-test, go-lint, go-test-macos, go-cross-build, web, ios]
+    permissions:
+      contents: write
+    outputs:
+      release_tag: ${{ steps.tag.outputs.release_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Create next patch tag
+        id: tag
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch origin --tags
+          existing="$(git tag --points-at "$RELEASE_SHA" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)"
+          if [ -n "$existing" ]; then
+            echo "This dev commit already has release tag $existing; publishing it again."
+            echo "release_tag=$existing" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3 4 5; do
+            latest="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)"
+            if [ -z "$latest" ]; then
+              next="v0.0.1"
+            else
+              major_minor="${latest%.*}"
+              patch="${latest##*.}"
+              next="${major_minor}.$((patch + 1))"
+            fi
+            if git rev-parse -q --verify "refs/tags/$next" >/dev/null; then
+              echo "$next already exists locally; recomputing"
+              sleep 2
+              git fetch origin --tags
+              continue
+            fi
+            git tag -a "$next" -m "Cloud Harness $next" "$RELEASE_SHA"
+            if git push origin "refs/tags/$next"; then
+              echo "Tagged $RELEASE_SHA as $next"
+              echo "release_tag=$next" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git tag -d "$next" >/dev/null
+            echo "Could not push $next; refreshing tags and retrying"
+            sleep 3
+            git fetch origin --tags
+          done
+          echo "Could not create a unique release tag after five attempts" >&2
+          exit 1
+
+  dev-release:
+    name: release / build and publish dev
+    needs: dev-release-tag
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.dev-release-tag.outputs.release_tag != ''
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/release.yml
+    with:
+      release_ref: ${{ needs.dev-release-tag.outputs.release_tag }}
+      release_sha: ${{ github.sha }}
