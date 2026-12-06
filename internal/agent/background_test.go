@@ -92,6 +92,44 @@ func TestCancelRightAfterStartStopsExecution(t *testing.T) {
 	}
 }
 
+// cancelEventStore delays run.cancelled until the execution has unwound.
+type cancelEventStore struct {
+	storage.Store
+	unwound   chan (<-chan struct{})
+	executing func(runID string) bool
+	seen      chan bool
+}
+
+func (s *cancelEventStore) AppendEvent(ctx context.Context, ev storage.Event) (int64, error) {
+	if ev.Type == "run.cancelled" {
+		<-<-s.unwound
+		s.seen <- s.executing(ev.RunID)
+	}
+	return s.Store.AppendEvent(ctx, ev)
+}
+
+// An event stream ends once a terminal run is no longer executing, so a run
+// being cancelled has to stay executing until run.cancelled is stored.
+func TestCancelKeepsRunExecutingUntilItsEventIsStored(t *testing.T) {
+	m, session := backgroundManager(t, newBlockingProvider(nil))
+	store := &cancelEventStore{Store: m.Store, unwound: make(chan (<-chan struct{}), 1), executing: m.Executing, seen: make(chan bool, 1)}
+	m.Store = store
+	ex, err := m.StartMessage(t.Context(), session.ID, "hello", RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.unwound <- ex.Done()
+	if _, err := m.Cancel(t.Context(), ex.Run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !<-store.seen {
+		t.Fatal("run stopped executing before run.cancelled was stored")
+	}
+	if m.Executing(ex.Run.ID) {
+		t.Fatal("run still executing after Cancel returned")
+	}
+}
+
 // Nobody is waiting on a background execution to read its error, so an error
 // that left the run RUNNING is recorded on the run.
 func TestBackgroundExecutionErrorFailsRun(t *testing.T) {
