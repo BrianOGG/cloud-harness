@@ -150,10 +150,10 @@ export function Observability({ onOpenRun }: { onOpenRun: (runId: string) => voi
       {!stats ? <div className="observability-loading" role="status">
         <span className="sr-only">正在读取统计数据…</span>
         <div className="stat-grid">
-          <Skeleton className="h-24 rounded-2xl" />
-          <Skeleton className="h-24 rounded-2xl" />
-          <Skeleton className="h-24 rounded-2xl" />
-          <Skeleton className="h-24 rounded-2xl" />
+          <Skeleton className="h-24 rounded-lg" />
+          <Skeleton className="h-24 rounded-lg" />
+          <Skeleton className="h-24 rounded-lg" />
+          <Skeleton className="h-24 rounded-lg" />
         </div>
       </div> : stats.error ? (
         <div className="observability-error" role="alert">
@@ -170,9 +170,9 @@ export function Observability({ onOpenRun }: { onOpenRun: (runId: string) => voi
           </div>
           {!doctor ? <div className="space-y-2.5 py-3" role="status">
             <span className="sr-only">正在运行诊断…</span>
-            <Skeleton className="h-11 w-full rounded-lg" />
-            <Skeleton className="h-11 w-full rounded-lg" />
-            <Skeleton className="h-11 w-5/6 rounded-lg" />
+            <Skeleton className="h-11 w-full rounded-md" />
+            <Skeleton className="h-11 w-full rounded-md" />
+            <Skeleton className="h-11 w-5/6 rounded-md" />
           </div> : doctor.error ? (
             <div className="panel-message error-message" role="alert">
               <strong>检查结果加载失败</strong><span>{doctor.error}</span>

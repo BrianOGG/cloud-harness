@@ -91,7 +91,7 @@ export function ApprovalTakeover({ request, onDecision }: { request: ApprovalReq
                 <Icon name="alert" size={14} />风险警告 · {warnings.length}
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-[min(360px,calc(100vw-24px))] space-y-3 rounded-lg p-4" aria-label="风险警告">
+            <PopoverContent align="end" className="w-[min(360px,calc(100vw-24px))] space-y-3 rounded-md p-4" aria-label="风险警告">
               <h2 className="text-sm font-semibold">批准前请查看</h2>
               <ul className="space-y-2 text-sm text-secondary-foreground">
                 {warnings.map((warning, index) => <li key={index} className="flex gap-2"><span className="mt-0.5 shrink-0 text-destructive"><Icon name="alert" size={14} /></span><span>{warning}</span></li>)}
@@ -105,11 +105,11 @@ export function ApprovalTakeover({ request, onDecision }: { request: ApprovalReq
             <p className="text-xs text-muted-foreground">工具</p>
             <code className="break-words text-sm font-semibold">{pending.tool || pending.name || '工具调用'}</code>
           </div>
-          <code className="block max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm" tabIndex={0}>{operation}</code>
+          <code className="block max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-muted p-3 text-sm" tabIndex={0}>{operation}</code>
           {cwd && <p className="break-words text-xs text-muted-foreground">工作目录 <code>{cwd}</code></p>}
           {pending.arguments !== undefined && <details className="approval-takeover-details" open>
             <summary>调用详情</summary>
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-xs">{JSON.stringify(pending.arguments, null, 2)}</pre>
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-muted p-3 text-xs">{JSON.stringify(pending.arguments, null, 2)}</pre>
           </details>}
           <p id={descriptionId} className="text-xs text-muted-foreground">{approvalWaitReason()} 按 Enter 批准并继续，按 Escape 拒绝。输入法选词与按钮聚焦时快捷键不生效。</p>
           {error && <p id={errorId} role="alert" className="text-sm text-destructive">{error}</p>}

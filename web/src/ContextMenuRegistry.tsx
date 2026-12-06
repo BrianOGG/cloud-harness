@@ -223,13 +223,13 @@ function ContextMenuRoot({ request, registry }: { request: ContextMenuRequest; r
       }}
     >
       {request.status === 'loading' && (
-        <div role="status" className="flex items-center gap-2 px-3 py-3 text-[12.5px] text-[var(--ink-2)]">
+        <div role="status" className="flex items-center gap-2 px-3 py-3 text-sm text-[var(--ink-2)]">
           <Icon name="loading" size={15} />
           正在加载菜单…
         </div>
       )}
       {request.status === 'error' && (
-        <div role="alert" className="flex flex-col items-start gap-2 px-3 py-3 text-[12.5px] text-[var(--ink-2)]">
+        <div role="alert" className="flex flex-col items-start gap-2 px-3 py-3 text-sm text-[var(--ink-2)]">
           <span className="break-words">菜单加载失败：{request.error}</span>
           <button
             type="button"
@@ -408,7 +408,7 @@ function MenuList({
           )
         })}
         {!entries.length && (
-          <div role="status" className="px-3 py-3 text-[12.5px] text-[var(--ink-3)]">没有可用操作</div>
+          <div role="status" className="px-3 py-3 text-sm text-[var(--ink-3)]">没有可用操作</div>
         )}
       </div>
       {openSubmenu && submenuItem && submenuItem.children && (
@@ -488,13 +488,13 @@ function MenuItem({
       <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
         <span className="max-w-full truncate">{item.label}</span>
         {disabled && item.disabledReason && (
-          <span id={reasonId} className="max-w-full break-words text-[11px] font-normal leading-snug text-[var(--ink-3)]">
+          <span id={reasonId} className="max-w-full break-words text-2xs font-normal leading-snug text-[var(--ink-3)]">
             {item.disabledReason}
           </span>
         )}
       </span>
       {item.shortcut && (
-        <kbd className="shrink-0 rounded-md bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10.5px] font-normal text-[var(--ink-3)]">
+        <kbd className="shrink-0 rounded-sm bg-[var(--surface)] px-1.5 py-0.5 font-mono text-2xs font-normal text-[var(--ink-3)]">
           {item.shortcut}
         </kbd>
       )}
@@ -617,13 +617,13 @@ function Submenu({
       onPointerEnter={onPointerEnter}
     >
       {state.status === 'loading' && (
-        <div role="status" className="flex items-center gap-2 px-3 py-3 text-[12.5px] text-[var(--ink-2)]">
+        <div role="status" className="flex items-center gap-2 px-3 py-3 text-sm text-[var(--ink-2)]">
           <Icon name="loading" size={15} />
           正在加载子菜单…
         </div>
       )}
       {state.status === 'error' && (
-        <div role="alert" className="flex flex-col items-start gap-2 px-3 py-3 text-[12.5px] text-[var(--ink-2)]">
+        <div role="alert" className="flex flex-col items-start gap-2 px-3 py-3 text-sm text-[var(--ink-2)]">
           <span className="break-words">子菜单加载失败：{state.error}</span>
           <button type="button" role="menuitem" tabIndex={-1} className="workspace-menu-item" onClick={() => setAttempt(value => value + 1)}>
             <Icon name="retry" size={15} />

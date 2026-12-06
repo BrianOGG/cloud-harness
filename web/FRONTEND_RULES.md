@@ -18,7 +18,8 @@
 * **样式与 Token 约束**：
   * **严禁**新建 `.css` / `.scss` 文件或编写内联 `style={{ ... }}`（仅动态计算坐标/宽高时例外）；重构旧模块时应逐步清除历史散装 `.css` 文件。
   * **严禁**硬编码任意十六进制颜色（如 `#3b82f6`）或随意使用 Tailwind 原始色值（如 `bg-blue-500`）；必须使用在 `web/tailwind.config.js` 与入口样式中注册的语义化 Design Token（`bg-background`、`bg-card`、`text-foreground`、`text-muted-foreground`、`bg-primary`、`border-border`、`text-destructive`）。
-  * **间距与圆角节制**：卡片内边距统一使用 `p-4` 或 `p-6`，区块间距统一使用 `space-y-4` 或 `space-y-6`，圆角统一使用 `rounded-lg` 或 `rounded-md`。禁止同一页面混用超过 3 种圆角或间距规格。
+  * **间距节制**：卡片内边距统一使用 `p-4` 或 `p-6`，区块间距统一使用 `space-y-4` 或 `space-y-6`。
+  * **字号与圆角只走 Token**：字号 5 级 `--fs-2xs/xs/sm/base/xl`（11/12/13/15/21px，对应 `text-2xs`、`text-xs`、`text-sm`、`text-base`、`text-xl`）；圆角 4 级 `--radius-sm/md/lg/pill`（6/10/14px/胶囊，对应 `rounded-sm`、`rounded-md`、`rounded-lg`、`rounded-full`）。**严禁**在 CSS 中写 `px` 字号或圆角，也不得使用 `text-[13px]`、`rounded-[9px]` 这类任意值；`scripts/test-design-tokens.ts` 会拦截。
 * **图标规范**：仅使用 `lucide-react`（统一通过 `web/src/Icon.tsx` 或直接按需引入），按钮内图标固定 `h-4 w-4`，禁止混用 Emoji 作为功能性 UI 图标。
 
 ---

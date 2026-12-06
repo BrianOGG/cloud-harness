@@ -19,7 +19,7 @@ function SecretValue({ segment, index }: { segment: Extract<UserTextSegment, { t
   return <>
     <button
       type="button"
-      className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-border bg-surface-2 px-1.5 py-0.5 align-baseline font-sans text-xs font-normal leading-4 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="mx-0.5 inline-flex items-center gap-1 rounded-sm border border-border bg-surface-2 px-1.5 py-0.5 align-baseline font-sans text-xs font-normal leading-4 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       aria-label={accessibleLabel}
       aria-pressed={revealed}
       title={accessibleLabel}
@@ -29,7 +29,7 @@ function SecretValue({ segment, index }: { segment: Extract<UserTextSegment, { t
       <Icon name="eye" size={12} />
       <span aria-hidden="true">{revealed ? label + '已显示' : '••••••••'}</span>
     </button>
-    {revealed && <code className="whitespace-pre-wrap break-all rounded-md bg-surface-2 px-1 py-0.5 font-mono text-xs">{segment.text}</code>}
+    {revealed && <code className="whitespace-pre-wrap break-all rounded-sm bg-surface-2 px-1 py-0.5 font-mono text-xs">{segment.text}</code>}
   </>;
 }
 
@@ -71,7 +71,7 @@ export const UserText = memo(function UserText({ text, children, emptyText = '�
     {hasSecrets && <div className="mt-2 flex items-center gap-2 whitespace-normal">
       <button
         type="button"
-        className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex items-center gap-1 rounded-sm px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         aria-label="复制原始消息（含凭据）"
         title="复制原始消息（含凭据）"
         onClick={() => void copyOriginal()}

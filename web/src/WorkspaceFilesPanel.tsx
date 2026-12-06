@@ -444,7 +444,7 @@ export function WorkspaceFilesPanel({
       <div className="ws-preview-stage" data-resizing={resizing || undefined}>
         {fileLoading ? <div className="ws-preview-loading" role="status">
           <Skeleton className="h-5 w-48" />
-          <Skeleton className="h-52 w-full rounded-xl" />
+          <Skeleton className="h-52 w-full rounded-lg" />
         </div> : fileError ? <div className="ws-empty-state" role="alert">
           <File size={22} strokeWidth={1.5} aria-hidden="true" />
           <p>{fileError}</p>
@@ -476,7 +476,7 @@ export function WorkspaceFilesPanel({
             </div>
           ) : fileData.kind === 'image' ? (
             <div className="ws-image-stage">
-              {mediaSrc ? <img src={mediaSrc} alt={fileData.name} style={{ transform: 'scale(' + previewZoom + ')', transformOrigin: 'center center' }} /> : <Skeleton className="h-48 w-64 rounded-xl" />}
+              {mediaSrc ? <img src={mediaSrc} alt={fileData.name} style={{ transform: 'scale(' + previewZoom + ')', transformOrigin: 'center center' }} /> : <Skeleton className="h-48 w-64 rounded-lg" />}
             </div>
           ) : fileData.kind === 'pdf' ? (
             mediaSrc ? <iframe src={mediaSrc} title={fileData.name} className="browser-native-iframe" />
@@ -634,10 +634,10 @@ export function WorkspaceFilesPanel({
 
     <div className="ws-file-list">
       {treeLoading && !tree ? <div className="ws-list-skeleton" role="status">
-        <Skeleton className="h-8 w-full rounded-lg" />
-        <Skeleton className="h-8 w-5/6 rounded-lg" />
-        <Skeleton className="h-8 w-4/5 rounded-lg" />
-        <Skeleton className="h-8 w-11/12 rounded-lg" />
+        <Skeleton className="h-8 w-full rounded-md" />
+        <Skeleton className="h-8 w-5/6 rounded-md" />
+        <Skeleton className="h-8 w-4/5 rounded-md" />
+        <Skeleton className="h-8 w-11/12 rounded-md" />
       </div> : treeError ? <div className="ws-empty-state" role="alert">
         <Folder size={22} strokeWidth={1.5} aria-hidden="true" />
         <p>{treeError}</p>

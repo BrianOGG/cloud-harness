@@ -102,19 +102,19 @@ export function CommandDialog({
             }}
             placeholder={placeholder}
             aria-label="搜索命令"
-            className="flex-1 min-w-0 border-0 bg-transparent text-[14.5px] text-foreground outline-none placeholder:text-muted-foreground"
+            className="flex-1 min-w-0 border-0 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground"
           />
-          <kbd className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">ESC</kbd>
+          <kbd className="rounded-sm bg-surface px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">ESC</kbd>
         </div>
         <div className="max-h-[360px] overflow-y-auto p-2" role="listbox" aria-label="命令列表">
           {filtered.length === 0 ? (
-            <p className="py-8 text-center text-[13px] text-muted-foreground" role="status">
+            <p className="py-8 text-center text-sm text-muted-foreground" role="status">
               没有匹配的命令或会话
             </p>
           ) : (
             grouped.map(({ group, entries }) => (
               <div key={group} className="mb-1 last:mb-0">
-                <div className="px-3 pb-1 pt-2 text-[11px] font-semibold tracking-wide text-muted-foreground">
+                <div className="px-3 pb-1 pt-2 text-2xs font-semibold tracking-wide text-muted-foreground">
                   {group}
                 </div>
                 {entries.map(({ item, index }) => (
@@ -126,7 +126,7 @@ export function CommandDialog({
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => run(item)}
                     className={cn(
-                      'flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-[13px] text-foreground transition-colors',
+                      'flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm text-foreground transition-colors',
                       index === safeIndex ? 'bg-surface' : 'hover:bg-hover',
                     )}
                   >
@@ -135,7 +135,7 @@ export function CommandDialog({
                       <span className="truncate">{item.label}</span>
                     </span>
                     {item.hint && (
-                      <small className="shrink-0 font-mono text-[11.5px] text-muted-foreground">
+                      <small className="shrink-0 font-mono text-xs text-muted-foreground">
                         {item.hint}
                       </small>
                     )}

@@ -166,7 +166,7 @@ export function CompactionControl({ sessionId, onCompleted }: { sessionId: strin
             <span>{label}</span>
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-[min(360px,calc(100vw-24px))] rounded-lg p-0">
+        <PopoverContent align="end" className="w-[min(360px,calc(100vw-24px))] rounded-md p-0">
           <section className="p-4" aria-label="上下文压缩状态">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
@@ -213,7 +213,7 @@ export function CompactionControl({ sessionId, onCompleted }: { sessionId: strin
         </PopoverContent>
       </Popover>
       <Dialog open={summaryOpen} onOpenChange={setSummaryOpen}>
-        <DialogContent className="rounded-lg p-0">
+        <DialogContent className="rounded-md p-0">
           <DialogHeader className="flex-row items-start justify-between gap-3 p-4 pb-0">
             <div className="space-y-1">
               <DialogTitle>压缩摘要</DialogTitle>
@@ -524,7 +524,7 @@ function DurationBudgetForm({ run, acting, actions }: { run: RunView; acting: bo
           disabled={acting}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? errorId : undefined}
-          className="h-9 min-w-32 flex-1 rounded-md border border-border bg-background px-3 text-sm text-foreground focus-visible:border-ring"
+          className="h-9 min-w-32 flex-1 rounded-sm border border-border bg-background px-3 text-sm text-foreground focus-visible:border-ring"
           onChange={(event) => {
             const value = event.currentTarget.value;
             setSeconds(value);

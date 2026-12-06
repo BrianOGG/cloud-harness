@@ -315,8 +315,8 @@ function MemoryList({ creating, onCloseCreate, onCreate, revision, onMemoriesCha
 
     {loading && <div className="space-y-3 py-3" role="status" aria-label="正在加载记忆">
       <span className="sr-only">正在加载记忆…</span>
-      <Skeleton className="h-16 w-full rounded-xl" />
-      <Skeleton className="h-16 w-full rounded-xl" />
+      <Skeleton className="h-16 w-full rounded-lg" />
+      <Skeleton className="h-16 w-full rounded-lg" />
     </div>}
 
     {!loading && error && <p className="settings-error" role="alert">
@@ -666,8 +666,8 @@ function MemoryConsolidationPanel({ onMemoriesChanged }: { onMemoriesChanged: ()
 
     {loading && <div className="space-y-3 py-3" role="status" aria-label="正在加载整理记录">
       <span className="sr-only">正在加载整理记录…</span>
-      <Skeleton className="h-20 w-full rounded-xl" />
-      <Skeleton className="h-28 w-full rounded-xl" />
+      <Skeleton className="h-20 w-full rounded-lg" />
+      <Skeleton className="h-28 w-full rounded-lg" />
     </div>}
 
     {!loading && listError && !job && <div className="memory-empty" role="alert">
@@ -705,7 +705,7 @@ function MemoryConsolidationPanel({ onMemoriesChanged }: { onMemoriesChanged: ()
           <strong>{job.status === 'pending' ? '整理任务排队中' : 'AI 正在分析记忆'}</strong>
           <p>任务在后台运行，关闭此窗口不会中断；稍后可从整理记录继续查看。</p>
         </div>
-        <Skeleton className="h-16 w-full rounded-xl" />
+        <Skeleton className="h-16 w-full rounded-lg" />
       </div>}
 
       {job.status === 'failed' && <div className="memory-job-failed">

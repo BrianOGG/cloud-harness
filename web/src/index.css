@@ -13,7 +13,7 @@
 html, body, #root { height: 100%; min-height: 100%; margin: 0; }
 html, body { overscroll-behavior: none; }
 body {
-  font: 400 14px/1.55 var(--font);
+  font: 400 var(--fs-sm)/1.55 var(--font);
   letter-spacing: -0.006em;
   background: var(--frame);
   color: var(--ink);
@@ -52,7 +52,7 @@ button, a, summary {
   cursor: not-allowed;
   opacity: 1;
 }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 8px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-md); }
 ::selection { background: color-mix(in srgb, var(--blue) 22%, transparent); }
 a { color: inherit; text-underline-offset: 0.18em; }
 code, pre, kbd, samp, time, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
@@ -60,12 +60,12 @@ code { font-size: 0.9em; }
 
 /* Segmented Control (Radix RadioGroup + lightweight CSS thumb) */
 .segmented-control {
-  @apply inline-flex min-w-0 items-center gap-0.5 rounded-[9px] p-0.5 align-middle;
+  @apply inline-flex min-w-0 items-center gap-0.5 rounded-md p-0.5 align-middle;
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .segmented-control .segment {
-  @apply relative isolate inline-flex h-7 flex-1 cursor-pointer items-center justify-center whitespace-nowrap rounded-[7px] border-0 bg-transparent px-2.5 text-[13px] font-medium leading-none tracking-tight;
+  @apply relative isolate inline-flex h-7 flex-1 cursor-pointer items-center justify-center whitespace-nowrap rounded-sm border-0 bg-transparent px-2.5 text-sm font-medium leading-none tracking-tight;
   color: var(--ink-2);
   transition: color 140ms, background-color 140ms, transform 140ms;
 }
@@ -73,7 +73,7 @@ code { font-size: 0.9em; }
 .segment:active { transform: scale(0.98); }
 .segment[data-state="checked"] { color: var(--ink); }
 .segment-thumb {
-  @apply pointer-events-none absolute inset-0 rounded-[7px];
+  @apply pointer-events-none absolute inset-0 rounded-sm;
   background: var(--sheet);
   box-shadow: 0 1px 2px rgba(17, 17, 20, 0.08), 0 0 0 1px var(--line);
   opacity: 0;

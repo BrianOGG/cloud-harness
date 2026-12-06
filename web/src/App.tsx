@@ -1799,9 +1799,9 @@ export default function App() {
           {listState === 'loading' && <div className="sidebar-empty" role="status">
             <span className="sr-only">正在加载对话…</span>
             <div className="sidebar-skeleton">
-              <Skeleton className="h-8 w-full rounded-lg" />
-              <Skeleton className="h-8 w-5/6 rounded-lg" />
-              <Skeleton className="h-8 w-4/5 rounded-lg" />
+              <Skeleton className="h-8 w-full rounded-md" />
+              <Skeleton className="h-8 w-5/6 rounded-md" />
+              <Skeleton className="h-8 w-4/5 rounded-md" />
             </div>
           </div>}
           {listState === 'ready' && groups.length === 0 && archivedSessions.length === 0 && <p className="sidebar-empty" role="status">{sessionQuery ? '没有匹配的对话' : '历史对话会显示在这里'}</p>}
@@ -1947,7 +1947,7 @@ export default function App() {
             <Suspense fallback={<div className="settings-shell settings-page" role="status" aria-label="正在加载设置">
               <span className="sr-only">正在加载设置…</span>
               <Skeleton className="h-8 w-40" />
-              <Skeleton className="h-64 w-full rounded-xl" />
+              <Skeleton className="h-64 w-full rounded-lg" />
             </div>}>
               <Settings
                 section={settingsSection}
@@ -2023,8 +2023,8 @@ export default function App() {
             {inspectorTab === 'changes' ? (
               <Suspense fallback={<div className="space-y-2 py-2" role="status">
                 <span className="sr-only">正在加载代码变更…</span>
-                <Skeleton className="h-7 w-full rounded-lg" />
-                <Skeleton className="h-7 w-3/4 rounded-lg" />
+                <Skeleton className="h-7 w-full rounded-md" />
+                <Skeleton className="h-7 w-3/4 rounded-md" />
               </div>}>
                 <RunChanges key={`${inspectedRun.id}:${inspectedRun.status}`} runId={inspectedRun.id}
                   reviewBlocked={activeRuns.some(isActive) ? '当前运行结束后即可发起返修。'
@@ -2149,9 +2149,9 @@ function TracePanel({ runId, version }: { runId: string; version: number }) {
     <button type="button" className="ghost-button" onClick={() => setRetry(value => value + 1)}>重试读取步骤</button></div>;
   if (!trace) return failure || <div className="space-y-2 py-2" role="status">
     <span className="sr-only">正在加载执行步骤…</span>
-    <Skeleton className="h-7 w-full rounded-lg" />
-    <Skeleton className="h-7 w-4/5 rounded-lg" />
-    <Skeleton className="h-7 w-3/5 rounded-lg" />
+    <Skeleton className="h-7 w-full rounded-md" />
+    <Skeleton className="h-7 w-4/5 rounded-md" />
+    <Skeleton className="h-7 w-3/5 rounded-md" />
   </div>;
   const steps = trace.run.steps || [];
   const children = trace.run.children || [];

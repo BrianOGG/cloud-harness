@@ -192,8 +192,8 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
     {notice && <p role="status" className="settings-notice">{notice}</p>}
     {loading && <div className="space-y-3 py-3" role="status">
       <span className="sr-only">正在加载模型服务…</span>
-      <Skeleton className="h-20 w-full rounded-xl" />
-      <Skeleton className="h-20 w-full rounded-xl" />
+      <Skeleton className="h-20 w-full rounded-lg" />
+      <Skeleton className="h-20 w-full rounded-lg" />
     </div>}
     {empty && <SettingsEmpty icon="provider" title="还没有自定义模型服务" description="接入服务并启用模型后，就能在对话中切换模型。">{add}</SettingsEmpty>}
     {!loading && providers.length > 0 && filtered.length === 0 && <p>没有匹配的模型服务。</p>}

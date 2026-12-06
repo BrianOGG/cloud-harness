@@ -176,14 +176,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           onBlur={handleBlur}
           className={`flex items-center gap-2 shadow-popover transition-all duration-200 ${toneClasses[tone]} ${
             hasControls
-              ? 'w-[calc(100vw-2rem)] max-w-md rounded-2xl px-3 py-2.5'
-              : 'w-max max-w-[calc(100vw-2rem)] rounded-full px-4 py-2 text-center text-[12.5px] font-medium'
+              ? 'w-[calc(100vw-2rem)] max-w-md rounded-lg px-3 py-2.5'
+              : 'w-max max-w-[calc(100vw-2rem)] rounded-full px-4 py-2 text-center text-sm font-medium'
           } ${
             visible ? 'pointer-events-auto translate-y-0 opacity-100' : 'pointer-events-none translate-y-3 opacity-0'
           }`}
         >
           {ToneIcon && <ToneIcon className="h-4 w-4 shrink-0" aria-hidden="true" />}
-          <span className={`min-w-0 flex-1 break-words ${hasControls ? 'text-left text-[13px] font-medium leading-snug' : ''}`}>
+          <span className={`min-w-0 flex-1 break-words ${hasControls ? 'text-left text-sm font-medium leading-snug' : ''}`}>
             {toast?.message ?? ''}
           </span>
           {toast?.action && (
@@ -193,7 +193,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               disabled={!visible || actionPending}
               aria-busy={actionPending || undefined}
               tabIndex={visible ? 0 : -1}
-              className="inline-flex min-h-11 shrink-0 items-center rounded-full bg-black/5 px-2.5 text-[12px] font-semibold text-current transition-colors hover:bg-black/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current disabled:cursor-wait disabled:opacity-60 dark:bg-white/10 dark:hover:bg-white/20 sm:min-h-7"
+              className="inline-flex min-h-11 shrink-0 items-center rounded-full bg-black/5 px-2.5 text-xs font-semibold text-current transition-colors hover:bg-black/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current disabled:cursor-wait disabled:opacity-60 dark:bg-white/10 dark:hover:bg-white/20 sm:min-h-7"
             >
               {toast.action.label}
             </button>

@@ -4,6 +4,20 @@ export default {
   darkMode: ['selector', '[data-theme="dark"]'],
   corePlugins: { preflight: false },
   theme: {
+    fontSize: {
+      '2xs': ['var(--fs-2xs)', { lineHeight: '1rem' }],
+      xs: ['var(--fs-xs)', { lineHeight: '1rem' }],
+      sm: ['var(--fs-sm)', { lineHeight: '1.25rem' }],
+      base: ['var(--fs-base)', { lineHeight: '1.5rem' }],
+      xl: ['var(--fs-xl)', { lineHeight: '1.75rem' }],
+    },
+    borderRadius: {
+      none: '0',
+      sm: 'var(--radius-sm)',
+      md: 'var(--radius-md)',
+      lg: 'var(--radius-lg)',
+      full: 'var(--radius-pill)',
+    },
     extend: {
       fontFamily: {
         sans: ['var(--font)'],
@@ -57,10 +71,6 @@ export default {
         island: 'var(--sh-island)',
         composer: 'var(--sh-comp)',
         popover: 'var(--sh-pop)',
-      },
-      borderRadius: {
-        sheet: '16px',
-        composer: '20px',
       },
     },
   },

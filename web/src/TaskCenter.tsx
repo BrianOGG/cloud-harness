@@ -71,7 +71,7 @@ function formatTaskTime(value: number) {
 function TaskSkeleton({ label }: { label: string }) {
   return <div className="space-y-3" role="status" aria-label={label}>
     <span className="sr-only">{label}</span>
-    {[0, 1].map((item) => <div key={item} className="rounded-lg border border-border bg-sheet p-4">
+    {[0, 1].map((item) => <div key={item} className="rounded-md border border-border bg-sheet p-4">
       <Skeleton className="h-4 w-40" />
       <Skeleton className="mt-3 h-3 w-full" />
       <Skeleton className="mt-2 h-3 w-2/3" />
@@ -81,7 +81,7 @@ function TaskSkeleton({ label }: { label: string }) {
 }
 
 function LoadError({ label, message, onRetry, retrying }: { label: string; message: string; onRetry: () => void; retrying: boolean }) {
-  return <div className="rounded-lg border border-border bg-sheet p-4" role="alert">
+  return <div className="rounded-md border border-border bg-sheet p-4" role="alert">
     <p className="m-0 text-sm font-medium text-destructive">{label}</p>
     <p className="mt-1 break-words text-sm text-secondary-foreground">{message}</p>
     <Button type="button" variant="ghost" size="small" className="mt-2" disabled={retrying} onClick={onRetry}>
@@ -215,14 +215,14 @@ export function TaskCenter({ onOpenRun, onOpenSkills }: { onOpenRun?: (runId: st
               <SettingsEmpty icon="goal" title="还没有定时任务" description="选择已安装的 Skill，设置固定间隔或 Cron 表达式与任务要求，创建第一个定时任务。">
                 <Button type="button" variant="primary" disabled={mutating} onClick={() => openEditor({ mode: 'new' })}><Icon name="plus" />新建定时任务</Button>
               </SettingsEmpty> : <ul className="m-0 list-none space-y-3 p-0" aria-label="定时 Skill 列表" aria-busy={schedules.loading}>
-                {schedules.rows?.map((schedule) => <li key={schedule.id} data-schedule-id={schedule.id} className="rounded-lg border border-border bg-sheet p-4">
+                {schedules.rows?.map((schedule) => <li key={schedule.id} data-schedule-id={schedule.id} className="rounded-md border border-border bg-sheet p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <strong className="min-w-0 break-words font-mono text-sm font-semibold">{schedule.skill}</strong>
                       <Badge variant={schedule.paused ? 'default' : 'ok'}>{schedule.paused ? '已停用' : '已启用'}</Badge>
                     </div>
                     <Tooltip>
-                      <TooltipTrigger asChild><code tabIndex={0} className="max-w-full break-all text-[11px] text-muted-foreground">{shortId(schedule.id)}</code></TooltipTrigger>
+                      <TooltipTrigger asChild><code tabIndex={0} className="max-w-full break-all text-2xs text-muted-foreground">{shortId(schedule.id)}</code></TooltipTrigger>
                       <TooltipContent className="break-all">{schedule.id}</TooltipContent>
                     </Tooltip>
                   </div>
@@ -233,10 +233,10 @@ export function TaskCenter({ onOpenRun, onOpenSkills }: { onOpenRun?: (runId: st
                     <TooltipContent className="whitespace-pre-wrap break-words">{schedule.prompt || '未填写任务要求'}</TooltipContent>
                   </Tooltip>
                   <dl className="m-0 mt-4 grid grid-cols-2 gap-x-4 gap-y-2">
-                    <div><dt className="text-[11px] text-muted-foreground">调度规则</dt><dd className="m-0 mt-0.5 break-words text-xs text-secondary-foreground">{schedule.cron ? <>Cron <code>{schedule.cron}</code></> : `每 ${schedule.minutes} 分钟`}</dd></div>
-                    <div><dt className="text-[11px] text-muted-foreground">时区</dt><dd className="m-0 mt-0.5 break-words text-xs text-secondary-foreground">{schedule.cron ? schedule.timezone : '不适用（固定间隔）'}</dd></div>
-                    <div><dt className="text-[11px] text-muted-foreground">下次运行</dt><dd className="m-0 mt-0.5 break-words text-xs text-secondary-foreground">{schedule.paused ? '已停用 · 恢复后重新计算' : formatTaskTime(schedule.next_at)}</dd></div>
-                    <div><dt className="text-[11px] text-muted-foreground">上次触发</dt><dd className="m-0 mt-0.5 break-words text-xs text-secondary-foreground">{schedule.last_at ? formatTaskTime(schedule.last_at) : '从未运行'}</dd></div>
+                    <div><dt className="text-2xs text-muted-foreground">调度规则</dt><dd className="m-0 mt-0.5 break-words text-xs text-secondary-foreground">{schedule.cron ? <>Cron <code>{schedule.cron}</code></> : `每 ${schedule.minutes} 分钟`}</dd></div>
+                    <div><dt className="text-2xs text-muted-foreground">时区</dt><dd className="m-0 mt-0.5 break-words text-xs text-secondary-foreground">{schedule.cron ? schedule.timezone : '不适用（固定间隔）'}</dd></div>
+                    <div><dt className="text-2xs text-muted-foreground">下次运行</dt><dd className="m-0 mt-0.5 break-words text-xs text-secondary-foreground">{schedule.paused ? '已停用 · 恢复后重新计算' : formatTaskTime(schedule.next_at)}</dd></div>
+                    <div><dt className="text-2xs text-muted-foreground">上次触发</dt><dd className="m-0 mt-0.5 break-words text-xs text-secondary-foreground">{schedule.last_at ? formatTaskTime(schedule.last_at) : '从未运行'}</dd></div>
                   </dl>
                   <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-3">
                     <Button type="button" size="small" disabled={mutating} aria-label={`编辑任务 ${schedule.skill}`} onClick={() => openEditor({ mode: 'edit', schedule })}><Icon name="compose" />编辑任务</Button>

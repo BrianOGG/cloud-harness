@@ -23,7 +23,7 @@ export function AlertDialogContent({ className, ...props }: ComponentProps<typeo
       <AlertDialogPrimitive.Content
         data-slot="alert-dialog-content"
         className={cn(
-          'fixed left-1/2 top-1/2 z-[80] flex w-[min(440px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-2xl bg-sheet p-6 text-foreground shadow-popover outline-none',
+          'fixed left-1/2 top-1/2 z-[80] flex w-[min(440px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-lg bg-sheet p-6 text-foreground shadow-popover outline-none',
           className,
         )}
         {...props}
@@ -44,7 +44,7 @@ export function AlertDialogTitle({ className, ...props }: ComponentProps<typeof 
   return (
     <AlertDialogPrimitive.Title
       data-slot="alert-dialog-title"
-      className={cn('m-0 text-[17px] font-semibold tracking-tight text-foreground', className)}
+      className={cn('m-0 text-base font-semibold tracking-tight text-foreground', className)}
       {...props}
     />
   );
@@ -54,7 +54,7 @@ export function AlertDialogDescription({ className, ...props }: ComponentProps<t
   return (
     <AlertDialogPrimitive.Description
       data-slot="alert-dialog-description"
-      className={cn('m-0 text-[13.5px] leading-relaxed text-secondary-foreground', className)}
+      className={cn('m-0 text-sm leading-relaxed text-secondary-foreground', className)}
       {...props}
     />
   );

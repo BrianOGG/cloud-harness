@@ -129,12 +129,12 @@ export function ModelRoleSettings() {
     </div>
     {loading && <div className="space-y-4" role="status">
       <span className="sr-only">正在加载角色路由与模型列表…</span>
-      {roleDefinitions.map(({ key }) => <div key={key} className="space-y-3 rounded-lg border border-border p-4">
+      {roleDefinitions.map(({ key }) => <div key={key} className="space-y-3 rounded-md border border-border p-4">
         <Skeleton className="h-4 w-32" />
         <div className="grid gap-3 md:grid-cols-2"><Skeleton className="h-9 w-full" /><Skeleton className="h-9 w-full" /></div>
       </div>)}
     </div>}
-    {!loading && loadError && <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-4" role="alert">
+    {!loading && loadError && <div className="rounded-md border border-destructive/40 bg-destructive/5 p-4" role="alert">
       <p className="mb-3 text-sm text-destructive">角色路由加载失败：{loadError}</p>
       <Button type="button" variant="outline" onClick={retry}><Icon name="retry" size={16} />重试</Button>
     </div>}
@@ -142,9 +142,9 @@ export function ModelRoleSettings() {
       <Button type="button" variant="outline" onClick={retry}><Icon name="refresh" size={16} />刷新模型列表</Button>
     </SettingsEmpty>}
     {!loading && !loadError && models.length > 0 && draft && <form aria-label="模型角色路由配置" onSubmit={(event) => void save(event)}>
-      {isUnconfigured(draft) && <p role="status" className="mb-4 rounded-lg bg-surface px-3 py-2 text-sm text-muted-foreground">尚未配置角色路由；留空表示不指定模型。</p>}
+      {isUnconfigured(draft) && <p role="status" className="mb-4 rounded-md bg-surface px-3 py-2 text-sm text-muted-foreground">尚未配置角色路由；留空表示不指定模型。</p>}
       <fieldset className="m-0 min-w-0 space-y-4 border-0 p-0" disabled={saving}>
-        {roleDefinitions.map(({ key, label, description }) => <div key={key} className="space-y-3 rounded-lg border border-border p-4" role="group" aria-label={`${label}（${key}）`}>
+        {roleDefinitions.map(({ key, label, description }) => <div key={key} className="space-y-3 rounded-md border border-border p-4" role="group" aria-label={`${label}（${key}）`}>
           <div>
             <h4 className="text-sm font-semibold">{label}<span className="ml-2 font-mono text-xs font-normal text-muted-foreground">{key}</span></h4>
             <p className="mt-1 text-xs text-muted-foreground">{description}</p>
@@ -161,7 +161,7 @@ export function ModelRoleSettings() {
           </div>
         </div>)}
       </fieldset>
-      {saveError && <div className="mt-4 rounded-lg border border-destructive/40 bg-destructive/5 p-4" role="alert">
+      {saveError && <div className="mt-4 rounded-md border border-destructive/40 bg-destructive/5 p-4" role="alert">
         <p className="mb-3 text-sm text-destructive">{saveError}</p>
         <Button type="button" variant="ghost" onClick={retry}><Icon name="retry" size={16} />重新加载配置</Button>
       </div>}

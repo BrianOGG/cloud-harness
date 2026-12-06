@@ -993,13 +993,13 @@ export function BrowserPanel({
       </div>)}
     </div>}
 
-    {openTabs.includes('files') && <div className="browser-dock-pane" hidden={activeMode !== 'files'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-xl" /><p>正在加载工作区文件…</p></div>}><WorkspaceFilesPanel
+    {openTabs.includes('files') && <div className="browser-dock-pane" hidden={activeMode !== 'files'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-lg" /><p>正在加载工作区文件…</p></div>}><WorkspaceFilesPanel
       sessionId={sessionId}
       requestedPath={requestedFile.path || undefined}
       requestNonce={requestedFile.nonce}
       resizing={resizing}
     /></Suspense></div>}
-    {openTabs.includes('terminal') && <div className="browser-dock-pane" hidden={activeMode !== 'terminal'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-xl" /><p>正在加载工作区终端…</p></div>}><WorkspaceTerminalPanel
+    {openTabs.includes('terminal') && <div className="browser-dock-pane" hidden={activeMode !== 'terminal'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-lg" /><p>正在加载工作区终端…</p></div>}><WorkspaceTerminalPanel
       sessionId={sessionId}
       onRunningChange={setTerminalRunning}
     /></Suspense></div>}
@@ -1087,7 +1087,7 @@ export function BrowserPanel({
       <div className="browser-port-viewport" data-resizing={resizing || undefined}>
         {portBusy ? <div className="browser-port-loading" role="status">
           <Skeleton className="h-5 w-40" />
-          <Skeleton className="h-44 w-full max-w-[420px] rounded-xl" />
+          <Skeleton className="h-44 w-full max-w-[420px] rounded-lg" />
           <p>正在建立端口映射…</p>
         </div> : activePort > 0 && previewURL ? <iframe
           key={`${activePort}:${previewURL}#${iframeReload}`}
