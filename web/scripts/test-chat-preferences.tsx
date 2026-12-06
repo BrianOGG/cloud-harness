@@ -222,7 +222,8 @@ try {
     await act(async () => submit.click());
     const request = seen.find(item => item.path === '/v1/sessions/ses_a/runs?wait=0')?.body;
     assert.equal(request?.message, 'add rollback steps');
-    assert.equal(request?.plan_run_id, 'run_done');
+    // The server rejects plan together with plan_run_id; a revision is a new planning turn.
+    assert.equal(request?.plan_run_id, undefined);
     assert.equal(request?.plan, true);
     assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '保留当前草稿');
   });

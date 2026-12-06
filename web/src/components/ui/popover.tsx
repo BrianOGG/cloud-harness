@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { cn } from '../../lib/cn';
+import { usePortalRoot } from '../../portalRoot';
 
 export const Popover = PopoverPrimitive.Root;
 export const PopoverTrigger = PopoverPrimitive.Trigger;
@@ -12,8 +13,9 @@ export function PopoverContent({
   sideOffset = 8,
   ...props
 }: ComponentProps<typeof PopoverPrimitive.Content>) {
+  const portalRoot = usePortalRoot();
   return (
-    <PopoverPrimitive.Portal>
+    <PopoverPrimitive.Portal container={portalRoot}>
       <PopoverPrimitive.Content
         data-slot="popover-content"
         align={align}

@@ -35,6 +35,7 @@ import type { SettingsSection } from './Settings';
 import { SegmentedControl } from './components/ui/segmented-control';
 import { CommandDialog, type CommandItem } from './components/ui/command';
 import { SessionDialogs } from './SessionDialogs';
+import { setPortalRoot } from './portalRoot';
 import { SessionRow, type SessionMeta } from './SessionRow';
 import { Skeleton } from './components/ui/skeleton';
 import { useToast } from './components/ui/toastContext';
@@ -583,6 +584,8 @@ export default function App() {
       dialog.close();
       openSidebarButton.current?.focus();
     }
+    setPortalRoot(dialog.open ? dialog : null);
+    return () => setPortalRoot(null);
   }, [narrow, sidebarOpen]);
 
   // Connection state and the session list. Hidden tabs do no network work;
@@ -897,7 +900,9 @@ export default function App() {
     try {
       const skill = skillInvocation(text);
       adopt(await withUploadedImages(target, context.images, ids => api.createRun(target, skill?.task ?? text, {
-        ...selectedPreferences, mcp_context: mcpInputs.length ? mcpInputs : undefined, skill: skill?.name, plan: context.plan || undefined, plan_run_id: planRunId,
+        ...selectedPreferences, mcp_context: mcpInputs.length ? mcpInputs : undefined, skill: skill?.name, plan: context.plan || undefined,
+        // A revision is a new read-only planning turn; only an approval carries the plan to implement.
+        plan_run_id: retryOptions?.planMode ? undefined : planRunId,
         files: context.files.length ? context.files : undefined, image_ids: ids.length ? ids : undefined,
       })));
       if (!preserveDraft) {

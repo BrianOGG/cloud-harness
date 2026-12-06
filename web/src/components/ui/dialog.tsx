@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { cn } from '../../lib/cn';
+import { usePortalRoot } from '../../portalRoot';
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
@@ -21,8 +22,9 @@ export function DialogOverlay({ className, ...props }: ComponentProps<typeof Dia
 }
 
 export function DialogContent({ className, children, ...props }: ComponentProps<typeof DialogPrimitive.Content>) {
+  const portalRoot = usePortalRoot();
   return (
-    <DialogPortal>
+    <DialogPortal container={portalRoot}>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"

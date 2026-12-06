@@ -28,6 +28,12 @@ const rules: [RegExp, (match: RegExpMatchArray) => DoctorText][] = [
   [/^AGENTS\.md: none$/, () => ({ text: '未发现 AGENTS.md' })],
   [/^schema version (\d+) \(current \d+\); WAL (\w+); foreign_key_check clean$/, m => ({ text: `数据库结构为最新版本 ${m[1]}，WAL ${m[2]}，外键检查通过` })],
   [/^schema version (\d+), expected (\d+)/, m => ({ text: `数据库结构版本为 ${m[1]}，需要 ${m[2]}；请重启服务完成迁移` })],
+  [/^0 server\(s\) configured$/, () => ({ text: '未配置 MCP 服务' })],
+  [/^(\d+) server\(s\) configured$/, m => ({ text: `已配置 ${m[1]} 个 MCP 服务` })],
+  [/^no retained worktrees$/, () => ({ text: '没有保留的隔离工作区' })],
+  [/^no failed runs recorded$/, () => ({ text: '没有失败的运行记录' })],
+  [/^(\d+) failed runs? recorded$/, m => ({ text: `有 ${m[1]} 次失败的运行记录` })],
+  [/^failed run records could not be read$/, () => ({ text: '无法读取失败运行记录' })],
   [/^consultations=(\d+) estimated_cost_usd=(\S+) budget_failures=(\d+)$/, m => ({ text: `咨询 ${m[1]} 次，预估费用 $${m[2]}，预算失败 ${m[3]} 次` })],
 ];
 

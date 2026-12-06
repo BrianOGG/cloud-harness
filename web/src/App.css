@@ -1478,9 +1478,10 @@
   min-width: 0;
   transition: background-color 110ms ease, color 110ms ease, padding-right 120ms ease;
 }
+/* Four 24px actions with 2px gaps sit over the row's right edge. */
 .session-row:hover > .session-item,
 .session-row:focus-within > .session-item {
-  padding-right: 58px;
+  padding-right: 110px;
 }
 .session-row[data-archived='true'] > .session-item {
   color: var(--ink-3);
@@ -1835,7 +1836,7 @@
     opacity: 1;
   }
   .session-row > .session-item {
-    padding-right: 58px;
+    padding-right: 110px;
   }
   .session-row-actions {
     opacity: 1;

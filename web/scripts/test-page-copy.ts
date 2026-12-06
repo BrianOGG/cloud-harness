@@ -9,6 +9,10 @@ test('doctor diagnostics are shown in Chinese with a way to fix them', () => {
   assert.deepEqual(doctorText('config', 'field provider: must be openai, openai-responses, or anthropic'), { text: '未配置模型服务', fix: { label: '去添加模型服务', hash: '#settings' } });
   assert.equal(doctorText('overall', '1 fail(s), 2 warning(s)').text, '1 项失败，2 项警告');
   assert.equal(doctorText('overall', '0 fail(s), 0 warning(s)').text, '全部检查通过');
+  assert.equal(doctorText('mcp', '0 server(s) configured').text, '未配置 MCP 服务');
+  assert.equal(doctorText('worktrees', 'no retained worktrees').text, '没有保留的隔离工作区');
+  assert.equal(doctorText('failed_runs', 'no failed runs recorded').text, '没有失败的运行记录');
+  assert.equal(doctorText('failed_runs', '2 failed runs recorded').text, '有 2 次失败的运行记录');
   assert.equal(doctorText('overall', '1 failure, 2 warnings').text, '1 项失败，2 项警告');
   assert.equal(doctorText('overall', '0 failures, 0 warnings').text, '全部检查通过');
   assert.equal(doctorText('provider', 'OPENAI_API_KEY is not set; OpenAI connectivity probe skipped').text, '未设置 OPENAI_API_KEY，已跳过连通性检查');
