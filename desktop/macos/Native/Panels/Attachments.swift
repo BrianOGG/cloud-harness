@@ -90,7 +90,8 @@ final class AttachmentsModel {
     /// Starts the run with the session's attachments, and clears them once the server has accepted it.
     func startRun(session: String, message: String) async throws -> RunView {
         // A first message is drafted before its session exists, under the empty key.
-        let source = drafts[session] != nil ? session : ""
+        let fresh = store.selection == session && store.messages.isEmpty && store.runs.isEmpty
+        let source = drafts[session] == nil && fresh ? "" : session
         let draft = drafts[source] ?? Draft()
         var extra: [String: Any] = [:]
         if !draft.files.isEmpty { extra["files"] = draft.files }
