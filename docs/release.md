@@ -29,7 +29,7 @@ The installer verifies every archive against the release `checksums.txt` before 
 
 Release versions use `<semver>+<12-character commit>` (for example `0.0.1+0123456789ab`). The leading `v` in a Git tag is not embedded.
 
-Installed Linux and macOS CLI programs update in place from the latest GitHub release:
+Installed Linux and macOS CLI programs update in place from the latest GitHub release (Windows archives are updated manually):
 
 ```bash
 cloud-harness update --check
