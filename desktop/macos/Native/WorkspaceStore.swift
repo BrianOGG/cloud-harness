@@ -123,7 +123,7 @@ final class WorkspaceStore {
         if let run = runningRun ?? activeRun { follow(run.id, in: id) }
     }
 
-    private func reloadConversation(_ id: String) async {
+    func reloadConversation(_ id: String) async {
         do {
             async let nextMessages = api.messages(id)
             async let nextRuns = api.runs(id)
@@ -203,7 +203,7 @@ final class WorkspaceStore {
     }
 
     /// Follows one run's event stream, reconnecting from the last durable event.
-    private func follow(_ run: String, in session: String) {
+    func follow(_ run: String, in session: String) {
         stream?.cancel()
         following = run
         stream = Task { [weak self] in
@@ -257,7 +257,7 @@ final class WorkspaceStore {
         }
     }
 
-    private func report(_ error: Error) {
+    func report(_ error: Error) {
         if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
         errorMessage = error.localizedDescription
     }

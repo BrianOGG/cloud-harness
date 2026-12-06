@@ -22,7 +22,7 @@ struct ComposerView: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(NativeRegistry.composerAccessories.enumerated()), id: \.offset) { _, item in item(store) }
             if let run = waitingApproval {
-                approval(run)
+                if let custom = NativeRegistry.approvalView { custom(store, run) } else { approval(run) }
             } else if let run = store.blockedRun, run.waitReason == "BUDGET" || run.waitReason == "RECONCILIATION" {
                 // A new message would start another turn and leave this run paused.
                 HStack(spacing: 10) {
@@ -132,6 +132,7 @@ struct ComposerView: View {
                 } message: {
                     Text("之后的对话将自动执行原本需要你确认的命令和文件写入；拒绝规则仍然生效。仅在你信任当前任务时使用。")
                 }
+                ForEach(Array(NativeRegistry.composerControls.enumerated()), id: \.offset) { _, item in item(store) }
                 Spacer()
                 if store.activeRun?.status == "RUNNING" {
                     Button("停止", systemImage: "stop.fill") { Task { await store.cancelActiveRun() } }

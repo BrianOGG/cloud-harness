@@ -25,6 +25,7 @@ final class NativeWorkspace: WorkspaceSurface {
     private var live = true
 
     init(origin: HelperOrigin, token: String, workspace: URL) {
+        RunsFeature.register()
         store = WorkspaceStore(api: APIClient(origin: origin.url, token: token), workspace: workspace)
         let host = NSHostingView(rootView: RootView(store: store))
         host.sceneBridgingOptions = [.toolbars, .title]

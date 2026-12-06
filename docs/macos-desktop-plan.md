@@ -49,6 +49,7 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 - `APIClient.swift`、`Models.swift`：通过回环地址和本次启动的 bearer 访问随包服务，含运行事件流。
 - `WorkspaceStore.swift`：一个工作区的全部界面状态；视图只读状态，只有 store 调接口。
 - `RootView.swift`：`NavigationSplitView` 窗口骨架和 `NativeRegistry` 扩展点（运行详情检查器、输入框上方的附加区、工具栏项、设置面板）。新功能以新文件注册到扩展点，避免改动骨架。
+- `Runs/`：计划评审、审批、待发消息、持久目标、回滚与运行详情检查器（轨迹、用量、文件更改、子任务、记忆召回）。`RunsFeature.register()` 通过 `NativeRegistry` 接入；`RunsStore` 依附于 `WorkspaceStore`，只保存这一区域需要的运行详情。
 - `SidebarView.swift`、`ChatView.swift`、`ComposerView.swift`、`MarkdownText.swift`：会话列表、流式对话、输入区和 Markdown 渲染。
 
 过渡期可用 `defaults write io.github.brianogg.cloud-harness desktopUI web` 切回 WKWebView 外壳；桌面 smoke 仍走该外壳，原生界面达到功能对齐后移除。
