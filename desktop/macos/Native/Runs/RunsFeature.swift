@@ -54,6 +54,7 @@ enum RunsFormat {
         if wan { compact.removeLast() }
         // Decimal keeps "1.13 万" exact; Double would land just below 11300.
         guard !compact.isEmpty, compact.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }),
+              compact.filter({ $0 == "." }).count <= 1, compact != ".",
               let number = Decimal(string: compact, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
         let value = NSDecimalNumber(decimal: number * (wan ? 10_000 : 1))
         guard value.doubleValue <= 1e15, value.decimalValue == Decimal(value.intValue) else { return nil }

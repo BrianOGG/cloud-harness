@@ -266,7 +266,7 @@ struct GoalEditorSheet: View {
         let result = checked
         guard result.errors.isEmpty else { return }
         var body = result.values
-        if mode == .edit {
+        if mode != .create {
             for (key, text) in ["max_turns": turns, "max_seconds": minutes, "max_tokens": tokens] where loaded[key] == text { body[key] = nil }
         }
         if mode != .limits {
