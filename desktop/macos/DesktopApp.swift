@@ -57,8 +57,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func application(_ application: NSApplication, open urls: [URL]) {
         guard urls.contains(where: { $0.scheme == "cloudharness" && $0.host == "mcp" }) else { return }
         NSApp.activate(ignoringOtherApps: true)
-        if let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) {
-            if window.isMiniaturized { window.deminiaturize(nil) }
+        // A minimised window is not visible, so match on the main-capable window only.
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
             window.makeKeyAndOrderFront(nil)
         }
         page?.activated()
