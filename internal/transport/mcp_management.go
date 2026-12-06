@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -12,10 +14,13 @@ import (
 )
 
 // Only public remote settings can cross the HTTP boundary. Existing stdio
-// commands/arguments and token-env destinations stay in operator control.
+// commands/arguments and token-env destinations stay in operator control,
+// except in the desktop app, whose single local user picks the executable.
 type mcpForm struct {
 	Name     string                 `json:"name"`
 	URL      string                 `json:"url,omitempty"`
+	Command  string                 `json:"command,omitempty"`
+	Args     []string               `json:"args,omitempty"`
 	Readonly bool                   `json:"readonly"`
 	OAuth    *config.MCPOAuthConfig `json:"oauth,omitempty"`
 }
@@ -40,11 +45,39 @@ func (s *Server) canManageMCP(r *http.Request) bool {
 	return s.LoopbackBind && err == nil && net.ParseIP(peer).IsLoopback() && (h == "localhost" || net.ParseIP(h).IsLoopback())
 }
 
+// The desktop helper is bound to loopback behind a per-launch bearer that only
+// the native window holds, so its user may choose a local stdio executable.
+func (s *Server) canEditLocalMCP() bool { return s.DesktopAddr != "" && s.token() != "" }
+
+func localCommand(c config.MCPServerConfig) bool {
+	return c.TransportName() == "stdio" && c.URL == "" && c.TokenEnv == "" && c.OAuth == nil
+}
+
+func validLocalCommand(command string, args []string) error {
+	info, err := os.Stat(command)
+	switch {
+	case !filepath.IsAbs(command) || filepath.Clean(command) != command:
+		return domain.E(domain.CodeInvalidArgument, "请选择可执行文件的绝对路径。")
+	case err != nil:
+		return domain.E(domain.CodeInvalidArgument, "找不到可执行文件："+command)
+	case !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0:
+		return domain.E(domain.CodeInvalidArgument, "所选文件不可执行："+command)
+	case len(args) > 64:
+		return domain.E(domain.CodeInvalidArgument, "参数最多 64 个。")
+	}
+	for _, arg := range args {
+		if len(arg) > 4096 || strings.ContainsRune(arg, 0) {
+			return domain.E(domain.CodeInvalidArgument, "参数过长或包含无效字符。")
+		}
+	}
+	return nil
+}
+
 func (s *Server) mcpManagementRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/mcp/management", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		ok := s.canManageMCP(r)
-		writeJSON(w, http.StatusOK, map[string]bool{"can_edit": ok, "can_edit_operator": ok && s.token() != ""})
+		writeJSON(w, http.StatusOK, map[string]bool{"can_edit": ok, "can_edit_operator": ok && s.token() != "", "can_edit_local": ok && s.canEditLocalMCP()})
 	})
 	mux.HandleFunc("GET /v1/mcp/servers/{name}", s.manageMCP)
 	mux.HandleFunc("POST /v1/mcp/servers", s.manageMCP)
@@ -68,6 +101,8 @@ func (s *Server) manageMCP(w http.ResponseWriter, r *http.Request) {
 		form := mcpForm{Name: cfg.Name, Readonly: cfg.Readonly}
 		if !operatorBound(cfg) && cfg.Validate() == nil {
 			form.URL, form.OAuth = cfg.URL, cfg.OAuth
+		} else if s.canEditLocalMCP() && localCommand(cfg) {
+			form.Command, form.Args = cfg.Command, cfg.Args
 		}
 		writeJSON(w, http.StatusOK, form)
 		return
@@ -98,7 +133,18 @@ func (s *Server) manageMCP(w http.ResponseWriter, r *http.Request) {
 		var next *config.MCPServerConfig
 		if r.Method != http.MethodDelete {
 			cfg := config.MCPServerConfig{Name: name, Transport: "streamable_http", URL: input.URL, OAuth: input.OAuth, Readonly: input.Readonly}
-			if old != nil && operatorBound(*old) {
+			if input.Command != "" || len(input.Args) != 0 {
+				if !s.canEditLocalMCP() || input.URL != "" || input.OAuth != nil || (old != nil && !localCommand(*old)) {
+					return nil, domain.E(domain.CodeInvalidArgument, "本地命令仅可在桌面应用或本地配置中修改。")
+				}
+				if err := validLocalCommand(input.Command, input.Args); err != nil {
+					return nil, err
+				}
+				cfg = config.MCPServerConfig{Name: name, Command: input.Command, Args: input.Args, Readonly: input.Readonly}
+				if cfg.Args == nil {
+					cfg.Args = []string{}
+				}
+			} else if old != nil && operatorBound(*old) {
 				if input.URL != "" || input.OAuth != nil {
 					return nil, domain.E(domain.CodeAuthDenied, "命令及令牌绑定地址仅可在本地配置中修改。")
 				}

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -270,7 +271,7 @@ func (s *StdioMCP) ensureProcessLocked() (*mcpConn, error) {
 	}
 
 	cmd := exec.CommandContext(s.ctx, s.command, s.args...)
-	cmd.Env = buildSafeEnv()
+	cmd.Env = commandDirOnPath(buildSafeEnv(), s.command)
 	applySysProc(cmd)
 	cmd.Cancel = func() error { return killGroup(cmd) }
 
@@ -625,6 +626,27 @@ func isSensitiveEnv(key string) bool {
 		return true
 	}
 	return false
+}
+
+// A server chosen by absolute path usually sits beside its interpreter
+// (npx beside node). A GUI-launched host has no shell PATH that includes it.
+func commandDirOnPath(env []string, command string) []string {
+	if !filepath.IsAbs(command) {
+		return env
+	}
+	dir := filepath.Dir(command)
+	for i, entry := range env {
+		if value, ok := strings.CutPrefix(entry, "PATH="); ok {
+			for _, existing := range filepath.SplitList(value) {
+				if existing == dir {
+					return env
+				}
+			}
+			env[i] = "PATH=" + dir + string(os.PathListSeparator) + value
+			return env
+		}
+	}
+	return append(env, "PATH="+dir)
 }
 
 func buildSafeEnv() []string {
