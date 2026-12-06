@@ -56,12 +56,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // carries no data: it only brings the window forward so the page rereads state.
     func application(_ application: NSApplication, open urls: [URL]) {
         guard urls.contains(where: { $0.scheme == "cloudharness" && $0.host == "mcp" }) else { return }
-        NSApp.activate(ignoringOtherApps: true)
-        // A minimised window is not visible, so match on the main-capable window only.
-        if let window = NSApp.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
-            if window.isMiniaturized {
-                window.deminiaturize(nil)
-            }
+        // Restore after the activation that delivered the link settles: a
+        // deminiaturize issued while the app is still inactive is dropped.
+        DispatchQueue.main.async { [window] in
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         }
         page?.activated()
