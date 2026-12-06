@@ -150,7 +150,7 @@ struct GoalEditorSheet: View {
     @State private var turns = ""
     @State private var minutes = ""
     @State private var tokens = ""
-    /// Limit fields as loaded; an untouched field is not sent back, so display rounding never rewrites a limit.
+    /// Limit fields as loaded, to tell an untouched field from an edited one.
     @State private var loaded: [String: String] = [:]
     @State private var attempted = false
     @State private var busy = false
@@ -175,19 +175,29 @@ struct GoalEditorSheet: View {
             let trimmed = text.trimmingCharacters(in: .whitespaces)
             return trimmed.allSatisfy(\.isNumber) ? Int(trimmed) : nil
         }
-        if !turns.trimmingCharacters(in: .whitespaces).isEmpty {
+        // An untouched field stands for the stored limit, which the form may show rounded: it is
+        // checked as stored and not sent back.
+        let goal = goal
+        func kept(_ key: String, _ text: String) -> Bool { goal != nil && loaded[key] == text }
+        if kept("max_turns", turns), let goal {
+            if above, goal.maxTurns <= goal.turnsUsed { result.errors["turns"] = "轮次上限必须高于已用 \(goal.turnsUsed)" }
+        } else if !turns.trimmingCharacters(in: .whitespaces).isEmpty {
             if let value = whole(turns), (1...200).contains(value) {
                 if above, let goal, value <= goal.turnsUsed { result.errors["turns"] = "轮次上限必须高于已用 \(goal.turnsUsed)" }
                 else { result.values["max_turns"] = value }
             } else { result.errors["turns"] = "轮次上限为 1–200" }
         }
-        if !minutes.trimmingCharacters(in: .whitespaces).isEmpty {
+        if kept("max_seconds", minutes), let goal {
+            if above, goal.maxSeconds <= goal.secondsUsed { result.errors["minutes"] = "时间上限必须高于已用 \(RunsFormat.seconds(goal.secondsUsed))" }
+        } else if !minutes.trimmingCharacters(in: .whitespaces).isEmpty {
             if let value = whole(minutes), (1...1440).contains(value) {
                 if above, let goal, value * 60 <= goal.secondsUsed { result.errors["minutes"] = "时间上限必须高于已用 \(RunsFormat.seconds(goal.secondsUsed))" }
                 else { result.values["max_seconds"] = value * 60 }
             } else { result.errors["minutes"] = "时间上限为 1–1440 分钟" }
         }
-        if !tokens.trimmingCharacters(in: .whitespaces).isEmpty {
+        if kept("max_tokens", tokens), let goal {
+            if above, goal.maxTokens <= goal.tokensUsed { result.errors["tokens"] = "tokens 上限必须高于已用 \(RunsFormat.tokens(goal.tokensUsed))" }
+        } else if !tokens.trimmingCharacters(in: .whitespaces).isEmpty {
             if let value = RunsFormat.parseTokens(tokens), (10_000...50_000_000).contains(value) {
                 if above, let goal, value <= goal.tokensUsed { result.errors["tokens"] = "tokens 上限必须高于已用 \(RunsFormat.tokens(goal.tokensUsed))" }
                 else { result.values["max_tokens"] = value }
@@ -266,9 +276,6 @@ struct GoalEditorSheet: View {
         let result = checked
         guard result.errors.isEmpty else { return }
         var body = result.values
-        if mode != .create {
-            for (key, text) in ["max_turns": turns, "max_seconds": minutes, "max_tokens": tokens] where loaded[key] == text { body[key] = nil }
-        }
         if mode != .limits {
             body["objective"] = objective.trimmingCharacters(in: .whitespacesAndNewlines)
             let standard = criteria.trimmingCharacters(in: .whitespacesAndNewlines)
