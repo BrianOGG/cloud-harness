@@ -71,11 +71,6 @@ struct PendingCall: Codable, Hashable {
     /// Identity of one approval request; a run can wait more than once.
     var key: String { invocationId ?? id ?? ordinal.map { "ordinal:\($0)" } ?? argsSummary ?? toolName }
 
-    /// The content a write would store, so it can be reviewed before approving.
-    var proposedContent: String? {
-        ["content", "new_string", "patch", "diff"].compactMap { arguments?[$0] }.first { !$0.isEmpty }
-    }
-
     var operation: String {
         if toolName == "run_command", let command = arguments?["command"].flatMap({ $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }) { return command }
         let target = ["path", "file_path", "directory", "url"].compactMap { arguments?[$0] }.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }

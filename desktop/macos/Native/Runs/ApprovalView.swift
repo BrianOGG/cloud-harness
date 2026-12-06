@@ -7,19 +7,18 @@ struct ApprovalRequestView: View {
     let run: RunView
     @State private var showArguments = false
 
-    private var detail: RunDetail? { runs.detail(run.id) }
-    private var pending: PendingCall? { detail?.pendingInvocation }
-    private var warnings: [String] { pending?.warnings ?? run.pendingInvocation?.warnings ?? [] }
-    private var operation: String { pending?.operation ?? run.pendingInvocation?.operation ?? "工具调用" }
-    private var content: String? { pending?.proposedContent ?? run.pendingInvocation?.proposedContent }
-    private var arguments: JSONValue? { pending?.arguments ?? run.pendingInvocation?.arguments }
-    private var key: String { "approval:" + run.id + ":" + (pending?.key ?? operation) }
-    private var busy: Bool { runs.busy.contains(key) }
+    /// Only the call on the run being answered is shown; a cached copy could be the previous call.
+    private var pending: PendingInvocation? { run.pendingInvocation }
+    private var warnings: [String] { pending?.warnings ?? [] }
+    private var operation: String { pending?.operation ?? "工具调用" }
+    private var content: String? { pending?.proposedContent }
+    private var arguments: JSONValue? { pending?.arguments }
+    @State private var busy = false
 
     /// The directory a command runs in, when it is not the workspace root.
     private var workingDirectory: String? {
         guard let cwd = arguments?["cwd"], !cwd.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        let workspace = detail?.workspace ?? store.workspace.path
+        let workspace = runs.detail(run.id)?.workspace ?? store.workspace.path
         let resolved = URL(fileURLWithPath: cwd, relativeTo: URL(fileURLWithPath: workspace)).standardizedFileURL.path
         return resolved == URL(fileURLWithPath: workspace).standardizedFileURL.path ? nil : resolved
     }
@@ -29,7 +28,7 @@ struct ApprovalRequestView: View {
             HStack(spacing: 8) {
                 Label(run.parentId == nil ? "需要你的批准" : "子任务需要你的批准", systemImage: "shield.lefthalf.filled")
                     .font(.callout.weight(.semibold)).foregroundStyle(.orange)
-                if let tool = pending?.tool ?? run.pendingInvocation?.tool {
+                if let tool = pending?.tool ?? pending?.name {
                     Text(tool).font(.system(.caption, design: .monospaced))
                         .padding(.horizontal, 6).padding(.vertical, 1).background(.quaternary, in: Capsule())
                 }
@@ -59,7 +58,7 @@ struct ApprovalRequestView: View {
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityLabel("将写入的内容")
             }
-            if let reason = pending?.reason ?? run.pendingInvocation?.reason, !reason.isEmpty {
+            if let reason = pending?.reason, !reason.isEmpty {
                 Text(reason).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if let arguments, arguments.isObject {
@@ -86,7 +85,11 @@ struct ApprovalRequestView: View {
     }
 
     private func decide(_ approve: Bool) {
-        let key = pending?.key ?? operation
-        Task { await runs.decide(run.id, session: run.sessionId, approve: approve, key: key) }
+        busy = true
+        Task {
+            await store.decide(run, approve: approve)
+            busy = false
+            await runs.refresh()
+        }
     }
 }
