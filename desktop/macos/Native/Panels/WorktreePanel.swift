@@ -1,0 +1,207 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+@Observable
+final class WorktreeModel {
+    let api: APIClient
+    let session: String
+    var status: SessionWorktreeStatus?
+    var diff: WorktreeDiff?
+    var error: String?
+    var busy = false
+
+    init(api: APIClient, session: String) {
+        self.api = api
+        self.session = session
+    }
+
+    var isolated: Bool { status?.mode == "worktree" }
+    var disabled: Bool { busy || status?.active == true || status?.closed == true }
+
+    func reload() async {
+        busy = true
+        defer { busy = false }
+        do {
+            let next = try await api.worktree(session)
+            status = next
+            error = nil
+            if next.mode == "worktree", !next.closed { diff = try await api.worktreeDiff(session) } else { diff = nil }
+        } catch { self.error = panelMessage(error) }
+    }
+
+    func apply(_ action: String) async {
+        busy = true
+        do {
+            status = try await api.changeWorktree(session, action: action)
+            error = nil
+        } catch { self.error = panelMessage(error) }
+        busy = false
+        await reload()
+    }
+}
+
+struct WorktreePanel: View {
+    let api: APIClient
+    let session: String?
+
+    var body: some View {
+        if let session {
+            WorktreeSessionView(model: WorktreeModel(api: api, session: session))
+        } else {
+            ContentUnavailableView("没有选中的对话", systemImage: "arrow.triangle.branch", description: Text("选择一个会话以查看它的工作树状态与差异。"))
+        }
+    }
+}
+
+private struct WorktreeSessionView: View {
+    @State var model: WorktreeModel
+    @State private var confirming: String?
+
+    private static let states = ["ready": "可继续使用", "retained": "已保留", "merged": "已合并", "discarded": "已丢弃"]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let error = model.error { PanelError(message: error) { Task { await model.reload() } } }
+            if let status = model.status, model.isolated {
+                summary(status)
+                Divider()
+                changes
+            } else if model.status != nil {
+                ContentUnavailableView("此对话直接使用工作区", systemImage: "folder", description: Text("没有隔离工作树；更改直接写入当前工作区。"))
+            } else if model.error == nil {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Spacer()
+            }
+        }
+        .task { await model.reload() }
+        .toolbar {
+            ToolbarItemGroup {
+                if model.busy { ProgressView().controlSize(.small) }
+                Button("刷新", systemImage: "arrow.clockwise") { Task { await model.reload() } }
+                    .keyboardShortcut("r", modifiers: .command).disabled(model.busy).help("刷新状态与差异（⌘R）")
+                if model.isolated {
+                    Button("保留", systemImage: "pin") { Task { await model.apply("retain") } }
+                        .disabled(model.disabled || model.status?.state == "retained").help("保留工作树，稍后再决定")
+                    Button("合并", systemImage: "arrow.triangle.merge") { confirming = "merge" }.disabled(model.disabled).help("合并到当前分支")
+                    Button("丢弃", systemImage: "trash") { confirming = "discard" }
+                        .disabled(model.busy || model.status?.active == true || (model.status?.closed == true && model.status?.cleanupPending != true))
+                        .help(model.status?.cleanupPending == true ? "清理剩余工作树" : "丢弃工作树")
+                }
+            }
+        }
+        .confirmationDialog(confirming == "merge" ? "合并此工作树？" : "丢弃此工作树？",
+                            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { action in
+            Button(action == "merge" ? "确认合并" : "确认丢弃", role: action == "merge" ? nil : .destructive) { Task { await model.apply(action) } }
+        } message: { action in
+            Text(action == "merge" ? "将提交工作树更改，在工作树和当前分支运行 go test ./...。通过后合并并移除工作树。" : "将删除此工作树及其分支，未合并的更改会丢失。")
+        }
+    }
+
+    private func summary(_ status: SessionWorktreeStatus) -> some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
+            GridRow {
+                Text("状态").foregroundStyle(.secondary)
+                Text(model.busy || status.active == true ? "运行中" : Self.states[status.state ?? ""] ?? "未知")
+            }
+            GridRow {
+                Text("分支").foregroundStyle(.secondary)
+                Text(status.branch ?? "—").font(.body.monospaced()).textSelection(.enabled)
+            }
+            GridRow {
+                Text("基线提交").foregroundStyle(.secondary)
+                Text(String((status.baseSha ?? "—").prefix(12))).font(.body.monospaced()).textSelection(.enabled).help(status.baseSha ?? "")
+            }
+            GridRow {
+                Text("位置").foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text(status.worktreePath ?? "—").lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    if let path = status.worktreePath, !status.closed {
+                        Button("在访达中显示", systemImage: "arrow.up.forward.app") {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path, isDirectory: true)])
+                        }
+                        .labelStyle(.iconOnly).buttonStyle(.borderless).help("在访达中显示")
+                    }
+                }
+            }
+            GridRow {
+                Text("测试").foregroundStyle(.secondary)
+                Text(status.testResult.flatMap { $0.isEmpty ? nil : $0 } ?? "暂无结果").lineLimit(4).textSelection(.enabled)
+            }
+            if status.closed {
+                GridRow { Text(""); Text("此工作树已结束。请新建对话继续。").foregroundStyle(.secondary) }
+            }
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+    }
+
+    @ViewBuilder
+    private var changes: some View {
+        if let diff = model.diff {
+            HSplitView {
+                List {
+                    Section("更改的文件（\(diff.files?.count ?? 0)）") {
+                        ForEach(diff.files ?? [], id: \.self) { path in
+                            Label(path, systemImage: "doc.text").lineLimit(1).truncationMode(.head).help(path)
+                        }
+                    }
+                }
+                .listStyle(.sidebar)
+                .frame(minWidth: 180, idealWidth: 240, maxWidth: 360)
+                VStack(spacing: 0) {
+                    ScrollView([.vertical, .horizontal]) {
+                        DiffText(diff: diff.diff ?? "")
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    }
+                    .background(Color(nsColor: .textBackgroundColor))
+                    if diff.truncated == true {
+                        Text("仅显示前 64 KiB。").font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 5).background(.bar)
+                    }
+                }
+                .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if model.status?.closed == true {
+            ContentUnavailableView("工作树已结束", systemImage: "checkmark.circle", description: Text("没有可审阅的差异。"))
+        } else {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// A unified diff with added and removed lines tinted.
+private struct DiffText: View {
+    let diff: String
+
+    var body: some View {
+        if diff.isEmpty {
+            Text("与基线一致").foregroundStyle(.secondary)
+        } else {
+            Text(Self.attributed(diff)).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                .fixedSize(horizontal: true, vertical: true)
+        }
+    }
+
+    private static func attributed(_ diff: String) -> AttributedString {
+        var result = AttributedString()
+        for line in diff.split(separator: "\n", omittingEmptySubsequences: false) {
+            var part = AttributedString(line + "\n")
+            if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("diff ") || line.hasPrefix("index ") {
+                part.foregroundColor = .secondary
+            } else if line.hasPrefix("@@") {
+                part.foregroundColor = Color(nsColor: .systemPurple)
+            } else if line.hasPrefix("+") {
+                part.foregroundColor = Color(nsColor: .systemGreen)
+                part.backgroundColor = Color(nsColor: .systemGreen).opacity(0.12)
+            } else if line.hasPrefix("-") {
+                part.foregroundColor = Color(nsColor: .systemRed)
+                part.backgroundColor = Color(nsColor: .systemRed).opacity(0.12)
+            }
+            result += part
+        }
+        return result
+    }
+}

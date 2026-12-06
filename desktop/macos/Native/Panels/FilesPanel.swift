@@ -1,0 +1,468 @@
+import AppKit
+import QuickLook
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+@Observable
+final class FilesModel {
+    enum Preview {
+        case none, loading
+        case text(WorkspaceFileContent)
+        case image(NSImage, WorkspaceFileEntry)
+        case other(WorkspaceFileEntry)
+        case failed(String)
+    }
+
+    struct Row: Identifiable {
+        let entry: WorkspaceFileEntry
+        let depth: Int
+        var id: String { entry.path }
+    }
+
+    let api: APIClient
+    let session: String?
+    var root = ""
+    var children: [String: [WorkspaceFileEntry]] = [:]
+    var expanded: Set<String> = []
+    var selection: String?
+    var search = ""
+    var showHidden = false
+    var preview = Preview.none
+    var error: String?
+    var progress: String?
+    var quickLook: URL?
+    @ObservationIgnored private var previewTask: Task<Void, Never>?
+    @ObservationIgnored private var matches: [WorkspaceFileEntry] = []
+
+    init(api: APIClient, session: String?) {
+        self.api = api
+        self.session = session
+    }
+
+    var searching: Bool { !search.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    var rows: [Row] {
+        if searching { return (children["?"] ?? []).map { Row(entry: $0, depth: 0) } }
+        var rows: [Row] = []
+        func walk(_ directory: String, _ depth: Int) {
+            for entry in children[directory] ?? [] {
+                rows.append(Row(entry: entry, depth: depth))
+                if entry.isDir, expanded.contains(entry.path) { walk(entry.path, depth + 1) }
+            }
+        }
+        walk("", 0)
+        return rows
+    }
+
+    func entry(_ path: String?) -> WorkspaceFileEntry? {
+        guard let path else { return nil }
+        for list in children.values { if let found = list.first(where: { $0.path == path }) { return found } }
+        return nil
+    }
+
+    /// Directory that new folders and uploads go into: the selected folder, or the selected file's folder.
+    var targetDirectory: String {
+        guard let entry = entry(selection) else { return "" }
+        return entry.isDir ? entry.path : Self.parent(entry.path)
+    }
+
+    static func parent(_ path: String) -> String {
+        path.contains("/") ? (path as NSString).deletingLastPathComponent : ""
+    }
+
+    static func join(_ directory: String, _ name: String) -> String {
+        directory.isEmpty ? name : directory + "/" + name
+    }
+
+    func reload() async {
+        do {
+            if searching {
+                children["?"] = try await api.fileTree(session: session, path: "", search: search, showHidden: showHidden).entries
+                return
+            }
+            for directory in [""] + expanded.sorted() {
+                do {
+                    let tree = try await api.fileTree(session: session, path: directory, showHidden: showHidden)
+                    if directory.isEmpty { root = tree.workspace }
+                    children[directory] = tree.entries
+                } catch where !directory.isEmpty {
+                    // The folder went away; forget it rather than failing the whole refresh.
+                    expanded.remove(directory)
+                    children[directory] = nil
+                }
+            }
+            error = nil
+        } catch { self.error = panelMessage(error) }
+    }
+
+    func toggle(_ entry: WorkspaceFileEntry) {
+        if expanded.remove(entry.path) != nil { return }
+        expanded.insert(entry.path)
+        Task { await load(entry.path) }
+    }
+
+    private func load(_ directory: String) async {
+        do { children[directory] = try await api.fileTree(session: session, path: directory, showHidden: showHidden).entries }
+        catch { self.error = panelMessage(error) }
+    }
+
+    func showPreview() {
+        previewTask?.cancel()
+        guard let entry = entry(selection), !entry.isDir else { preview = .none; return }
+        preview = .loading
+        previewTask = Task {
+            do {
+                let result: Preview
+                if entry.kind == "image" {
+                    let data = try await api.fileData(session: session, path: entry.path)
+                    result = NSImage(data: data).map { .image($0, entry) } ?? .other(entry)
+                } else {
+                    let file = try await api.fileContent(session: session, path: entry.path)
+                    result = file.content != nil && file.binary != true ? .text(file) : .other(entry)
+                }
+                if !Task.isCancelled { preview = result }
+            } catch {
+                if !Task.isCancelled { preview = .failed(panelMessage(error)) }
+            }
+        }
+    }
+
+    func localURL(_ entry: WorkspaceFileEntry) -> URL? {
+        root.isEmpty ? nil : URL(fileURLWithPath: root).appendingPathComponent(entry.path)
+    }
+
+    func reveal(_ entry: WorkspaceFileEntry?) {
+        guard !root.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([entry.flatMap(localURL) ?? URL(fileURLWithPath: root, isDirectory: true)])
+    }
+
+    /// Quick Look reads the file on disk; the helper runs on this Mac, so the workspace path is local.
+    func look(_ entry: WorkspaceFileEntry) {
+        if let url = localURL(entry), FileManager.default.isReadableFile(atPath: url.path) {
+            quickLook = url
+            return
+        }
+        Task {
+            do {
+                let data = try await api.fileData(session: session, path: entry.path)
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("CloudHarnessPreview-" + UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let url = folder.appendingPathComponent(entry.name)
+                try data.write(to: url)
+                quickLook = url
+            } catch { self.error = panelMessage(error) }
+        }
+    }
+
+    private func perform(_ work: () async throws -> Void) async {
+        do {
+            try await work()
+            error = nil
+        } catch { self.error = panelMessage(error) }
+        await reload()
+    }
+
+    func makeFolder(_ name: String) async {
+        let directory = targetDirectory
+        await perform {
+            try await api.makeDirectory(session: session, path: Self.join(directory, name))
+            if !directory.isEmpty { expanded.insert(directory) }
+        }
+    }
+
+    func rename(_ entry: WorkspaceFileEntry, to name: String) async {
+        let target = Self.join(Self.parent(entry.path), name)
+        guard target != entry.path else { return }
+        await perform {
+            try await api.renameFile(session: session, from: entry.path, to: target)
+            if selection == entry.path { selection = target }
+        }
+    }
+
+    func delete(_ entry: WorkspaceFileEntry) async {
+        await perform {
+            try await api.deleteFile(session: session, path: entry.path)
+            if selection == entry.path { selection = nil; preview = .none }
+            expanded = expanded.filter { $0 != entry.path && !$0.hasPrefix(entry.path + "/") }
+        }
+    }
+
+    func upload(_ urls: [URL], into directory: String? = nil) async {
+        let directory = directory ?? targetDirectory
+        var files: [(URL, String)] = []
+        for url in urls {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
+            if !isDirectory.boolValue { files.append((url, Self.join(directory, url.lastPathComponent))); continue }
+            let base = url.deletingLastPathComponent().standardizedFileURL.path
+            let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isRegularFileKey])
+            while let item = walker?.nextObject() as? URL {
+                guard (try? item.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
+                let relative = String(item.standardizedFileURL.path.dropFirst(base.count + 1))
+                files.append((item, Self.join(directory, relative)))
+            }
+        }
+        guard !files.isEmpty else { return }
+        await perform {
+            defer { progress = nil }
+            for (index, file) in files.enumerated() {
+                progress = "正在上传 \(index + 1)/\(files.count)：\(file.0.lastPathComponent)"
+                try await api.uploadFile(session: session, from: file.0, to: file.1)
+            }
+            if !directory.isEmpty { expanded.insert(directory) }
+        }
+    }
+
+    func chooseUploads() {
+        let panel = NSOpenPanel()
+        panel.prompt = "上传"
+        panel.message = "选择要上传到工作区的文件或文件夹"
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        guard panel.runModal() == .OK else { return }
+        let urls = panel.urls
+        Task { await upload(urls) }
+    }
+}
+
+struct FilesPanel: View {
+    @State private var model: FilesModel
+    let attachments: AttachmentsModel
+    @State private var naming: Naming?
+    @State private var name = ""
+    @State private var deleting: WorkspaceFileEntry?
+    @State private var dropTarget = false
+
+    private enum Naming: Identifiable {
+        case folder
+        case rename(WorkspaceFileEntry)
+        var id: String { if case .rename(let entry) = self { entry.path } else { "" } }
+    }
+
+    init(api: APIClient, session: String?, attachments: AttachmentsModel) {
+        _model = State(initialValue: FilesModel(api: api, session: session))
+        self.attachments = attachments
+    }
+
+    var body: some View {
+        @Bindable var model = model
+        VStack(spacing: 0) {
+            if let error = model.error { PanelError(message: error) { Task { await model.reload() } } }
+            HSplitView {
+                tree.frame(minWidth: 220, idealWidth: 280, maxWidth: 460)
+                preview.frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if let progress = model.progress {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(progress).font(.callout).lineLimit(1) ; Spacer() }
+                    .padding(.horizontal, 12).padding(.vertical, 6).background(.bar)
+            }
+        }
+        .task { await model.reload() }
+        .task(id: model.search) {
+            try? await Task.sleep(for: .milliseconds(200))
+            if !Task.isCancelled { await model.reload() }
+        }
+        .onChange(of: model.selection) { model.showPreview() }
+        .onChange(of: model.showHidden) { Task { await model.reload() } }
+        .searchable(text: $model.search, placement: .toolbar, prompt: "搜索文件")
+        .quickLookPreview($model.quickLook)
+        .toolbar {
+            ToolbarItemGroup {
+                Button("新建文件夹", systemImage: "folder.badge.plus") { name = ""; naming = .folder }
+                    .keyboardShortcut("n", modifiers: [.command, .shift]).help("新建文件夹（⇧⌘N）")
+                Button("上传", systemImage: "square.and.arrow.up") { model.chooseUploads() }.help("上传文件或文件夹")
+                Button("刷新", systemImage: "arrow.clockwise") { Task { await model.reload() } }
+                    .keyboardShortcut("r", modifiers: .command).help("刷新（⌘R）")
+                Toggle("显示隐藏文件", systemImage: "eye", isOn: $model.showHidden).help("显示隐藏文件")
+            }
+        }
+        .alert(namingTitle, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }), presenting: naming) { action in
+            TextField("名称", text: $name)
+            Button("取消", role: .cancel) {}
+            Button(namingConfirm) {
+                let value = name.trimmingCharacters(in: .whitespaces)
+                guard !value.isEmpty, !value.contains("/") else { return }
+                Task {
+                    switch action {
+                    case .folder: await model.makeFolder(value)
+                    case .rename(let entry): await model.rename(entry, to: value)
+                    }
+                }
+            }
+        }
+        .confirmationDialog("删除“\(deleting?.name ?? "")”？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { entry in
+            Button("删除", role: .destructive) { Task { await model.delete(entry) } }
+        } message: { entry in
+            Text(entry.isDir ? "文件夹及其全部内容将被删除，此操作无法撤销。" : "此操作无法撤销。")
+        }
+    }
+
+    private var namingTitle: String { if case .rename = naming { "重新命名" } else { "新建文件夹" } }
+    private var namingConfirm: String { if case .rename = naming { "重新命名" } else { "创建" } }
+
+    private var tree: some View {
+        @Bindable var model = model
+        return List(selection: $model.selection) {
+            ForEach(model.rows) { row in
+                FileRow(row: row, expanded: model.expanded.contains(row.entry.path), searching: model.searching) { model.toggle(row.entry) }
+                    .tag(row.entry.path)
+                    .contextMenu { menu(row.entry) }
+                    .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                        drop(providers, into: row.entry.isDir ? row.entry.path : FilesModel.parent(row.entry.path))
+                    }
+            }
+        }
+        .listStyle(.sidebar)
+        .overlay {
+            if model.rows.isEmpty, model.error == nil {
+                ContentUnavailableView(model.searching ? "没有匹配的文件" : "工作区为空", systemImage: "folder",
+                                       description: Text(model.searching ? "换个关键词试试。" : "把文件拖到这里即可上传。"))
+            }
+        }
+        .overlay { if dropTarget { RoundedRectangle(cornerRadius: 6).strokeBorder(.tint, lineWidth: 2).padding(2) } }
+        .onDrop(of: [.fileURL], isTargeted: $dropTarget) { drop($0, into: "") }
+        .contextMenu {
+            Button("新建文件夹…") { model.selection = nil; name = ""; naming = .folder }
+            Button("上传…") { model.selection = nil; model.chooseUploads() }
+            Button("在访达中显示工作区") { model.reveal(nil) }
+        }
+        .onDeleteCommand { deleting = model.entry(model.selection) }
+        .onKeyPress(.space) {
+            guard let entry = model.entry(model.selection), !entry.isDir else { return .ignored }
+            model.look(entry)
+            return .handled
+        }
+    }
+
+    @ViewBuilder
+    private func menu(_ entry: WorkspaceFileEntry) -> some View {
+        if !entry.isDir {
+            Button("快速查看") { model.look(entry) }
+            Button("附加到消息") { attachments.addReference(entry.path) }
+            Divider()
+        }
+        Button("在访达中显示") { model.reveal(entry) }
+        Button("拷贝路径") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(entry.path, forType: .string)
+        }
+        Divider()
+        Button("新建文件夹…") { model.selection = entry.path; name = ""; naming = .folder }
+        Button("上传到此处…") { model.selection = entry.path; model.chooseUploads() }
+        Button("重新命名…") { name = entry.name; naming = .rename(entry) }
+        Divider()
+        Button("删除…", role: .destructive) { deleting = entry }
+    }
+
+    private func drop(_ providers: [NSItemProvider], into directory: String) -> Bool {
+        let group = DispatchGroup()
+        let collected = DroppedURLs()
+        for provider in providers where provider.canLoadObject(ofClass: URL.self) {
+            group.enter()
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                if let url { collected.append(url) }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            let urls = collected.values
+            Task { @MainActor in await model.upload(urls, into: directory) }
+        }
+        return !providers.isEmpty
+    }
+
+    @ViewBuilder
+    private var preview: some View {
+        switch model.preview {
+        case .none:
+            ContentUnavailableView("选择文件以预览", systemImage: "doc.text.magnifyingglass", description: Text("按空格键可用“快速查看”打开所选文件。"))
+        case .loading:
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed(let message):
+            ContentUnavailableView("无法预览", systemImage: "exclamationmark.triangle", description: Text(message))
+        case .text(let file):
+            VStack(spacing: 0) {
+                header(file.name, detail: Self.size(file.size) + (file.truncated == true ? " · 仅显示开头部分" : ""), entry: model.entry(file.path))
+                ScrollView([.vertical, .horizontal]) {
+                    Text(file.content ?? "")
+                        .font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                }
+                .background(Color(nsColor: .textBackgroundColor))
+            }
+        case .image(let image, let entry):
+            VStack(spacing: 0) {
+                header(entry.name, detail: "\(Int(image.size.width)) × \(Int(image.size.height)) · " + Self.size(entry.size), entry: entry)
+                Image(nsImage: image).resizable().scaledToFit().padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(nsColor: .underPageBackgroundColor))
+            }
+        case .other(let entry):
+            ContentUnavailableView {
+                Label(entry.name, systemImage: "doc")
+            } description: {
+                Text(Self.size(entry.size) + " · 此类型不支持内联预览")
+            } actions: {
+                Button("快速查看") { model.look(entry) }
+                Button("在访达中显示") { model.reveal(entry) }
+            }
+        }
+    }
+
+    private func header(_ title: String, detail: String, entry: WorkspaceFileEntry?) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(.headline).lineLimit(1)
+            Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            Spacer()
+            if let entry {
+                Button("快速查看", systemImage: "eye") { model.look(entry) }.help("快速查看（空格）")
+                Button("在访达中显示", systemImage: "arrow.up.forward.app") { model.reveal(entry) }.help("在访达中显示")
+            }
+        }
+        .labelStyle(.iconOnly).buttonStyle(.borderless)
+        .padding(.horizontal, 12).padding(.vertical, 8).background(.bar)
+    }
+
+    static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+}
+
+private final class DroppedURLs: @unchecked Sendable {
+    private let lock = NSLock()
+    private var urls: [URL] = []
+    func append(_ url: URL) { lock.withLock { urls.append(url) } }
+    var values: [URL] { lock.withLock { urls } }
+}
+
+private struct FileRow: View {
+    let row: FilesModel.Row
+    let expanded: Bool
+    let searching: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if row.entry.isDir, !searching {
+                Button(action: toggle) {
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 14, height: 14).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Spacer().frame(width: 14)
+            }
+            Image(nsImage: icon).resizable().frame(width: 16, height: 16)
+            Text(searching ? row.entry.path : row.entry.name).lineLimit(1).truncationMode(.middle)
+        }
+        .padding(.leading, CGFloat(row.depth) * 14)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { if row.entry.isDir { toggle() } }
+    }
+
+    private var icon: NSImage {
+        if row.entry.isDir { return NSWorkspace.shared.icon(for: .folder) }
+        let type = UTType(filenameExtension: (row.entry.name as NSString).pathExtension) ?? .data
+        return NSWorkspace.shared.icon(for: type)
+    }
+}

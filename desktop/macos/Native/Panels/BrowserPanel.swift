@@ -1,0 +1,428 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+@Observable
+final class BrowserModel {
+    let api: APIClient
+    let session: String
+    var status: BrowserPanelStatus?
+    var address = ""
+    var error: String?
+    var navigating = false
+    var hasFrame = false
+    /// Present while this window holds control of the page.
+    var token: String?
+    @ObservationIgnored weak var view: BrowserFrameView?
+    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var queue: [[String: Any]] = []
+    @ObservationIgnored private var flushing = false
+    @ObservationIgnored private var editing = false
+
+    init(api: APIClient, session: String) {
+        self.api = api
+        self.session = session
+    }
+
+    var controlling: Bool { token != nil }
+
+    var message: String? {
+        guard let status else { return "正在连接浏览器。" }
+        if !status.enabled { return "此服务未启用内置浏览器。" }
+        if !status.available { return "主机未安装 Chromium 或 Chrome。" }
+        if status.starting == true { return "正在启动浏览器。" }
+        if !status.active { return "浏览器尚未打开页面。输入网址开始，或等待 Agent 打开页面。" }
+        if !status.ready { return "正在连接浏览器。" }
+        return hasFrame ? nil : "等待浏览器画面。"
+    }
+
+    func start() {
+        stop()
+        tasks = [
+            Task {
+                while !Task.isCancelled {
+                    await refresh()
+                    try? await Task.sleep(for: .seconds(2))
+                }
+            },
+            Task {
+                while !Task.isCancelled {
+                    if status?.active == true {
+                        do {
+                            for try await frame in api.browserFrames(session) {
+                                hasFrame = true
+                                view?.show(frame)
+                            }
+                        } catch {}
+                    }
+                    try? await Task.sleep(for: .milliseconds(800))
+                }
+            },
+            Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard let token, !Task.isCancelled else { continue }
+                    do { _ = try await api.browserHeartbeat(session, token: token) }
+                    catch { lost(error) }
+                }
+            },
+        ]
+    }
+
+    func stop() {
+        tasks.forEach { $0.cancel() }
+        tasks = []
+    }
+
+    /// Hands control back before the panel goes away so the agent is not blocked until the lease expires.
+    func leave() {
+        stop()
+        guard let token else { return }
+        self.token = nil
+        Task { [api, session] in _ = try? await api.browserRelease(session, token: token) }
+    }
+
+    func setEditing(_ editing: Bool) { self.editing = editing }
+
+    private func refresh() async {
+        do {
+            let next = try await api.browserStatus(session)
+            status = next
+            if !editing, !navigating, let url = next.url, url != "about:blank" { address = url }
+            if token != nil, next.control?.owner != "user" { token = nil }
+            if !next.active { hasFrame = false }
+        } catch {
+            if status == nil { self.error = panelMessage(error) }
+        }
+    }
+
+    func navigate() async {
+        var target = address.trimmingCharacters(in: .whitespaces)
+        guard !target.isEmpty else { return }
+        if !target.contains("://") { target = (target.hasPrefix("localhost") || target.hasPrefix("127.") ? "http://" : "https://") + target }
+        guard let url = URL(string: target), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.user == nil, url.password == nil else {
+            error = "请输入 HTTP 或 HTTPS 网址，地址中不能包含用户名或密码。"
+            return
+        }
+        navigating = true
+        defer { navigating = false }
+        do {
+            let page = try await api.browserNavigate(session, url: target, token: token)
+            address = page.url
+            error = nil
+            await refresh()
+        } catch { self.error = panelMessage(error) }
+    }
+
+    func takeControl() async {
+        do {
+            let control = try await api.browserAcquire(session)
+            guard let token = control.controlToken, !token.isEmpty else { throw APIError(status: 0, message: "浏览器控制权响应不完整。") }
+            self.token = token
+            error = nil
+            view?.window?.makeFirstResponder(view)
+        } catch { self.error = panelMessage(error) }
+    }
+
+    func releaseControl() async {
+        guard let token else { return }
+        self.token = nil
+        queue.removeAll()
+        do { _ = try await api.browserRelease(session, token: token) }
+        catch { self.error = "交还控制失败，控制权将在超时后自动释放。" }
+        await refresh()
+    }
+
+    private func lost(_ error: Error) {
+        token = nil
+        queue.removeAll()
+        self.error = (error as? APIError)?.message ?? "浏览器控制权已失效。"
+    }
+
+    func enqueue(_ event: [String: Any]) {
+        guard controlling else { return }
+        // Only the latest pointer position matters while a batch is in flight.
+        if event["type"] as? String == "mouse_move", queue.last?["type"] as? String == "mouse_move" { queue.removeLast() }
+        queue.append(event)
+        guard !flushing else { return }
+        flushing = true
+        Task {
+            defer { flushing = false }
+            while let token, !queue.isEmpty {
+                let batch = Array(queue.prefix(32))
+                queue.removeFirst(batch.count)
+                do { try await api.browserInput(session, token: token, events: batch) }
+                catch { lost(error); return }
+                // Pointer moves arrive far faster than the page needs them.
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+        }
+    }
+}
+
+struct BrowserPanel: View {
+    let api: APIClient
+    let session: String?
+
+    var body: some View {
+        if let session {
+            BrowserSessionView(model: BrowserModel(api: api, session: session))
+        } else {
+            ContentUnavailableView("没有选中的对话", systemImage: "globe", description: Text("选择一个会话后，才能使用会话浏览器。"))
+        }
+    }
+}
+
+private struct BrowserSessionView: View {
+    @State var model: BrowserModel
+    @FocusState private var addressFocused: Bool
+
+    var body: some View {
+        @Bindable var model = model
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button("重新载入", systemImage: "arrow.clockwise") { Task { await model.navigate() } }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(model.address.isEmpty || model.navigating)
+                    .keyboardShortcut("r", modifiers: .command).help("重新载入（⌘R）")
+                TextField("输入网址", text: $model.address)
+                    .textFieldStyle(.roundedBorder).focused($addressFocused)
+                    .onSubmit { Task { await model.navigate() } }
+                    .onChange(of: addressFocused) { model.setEditing(addressFocused) }
+                if model.navigating { ProgressView().controlSize(.small) }
+                if model.controlling {
+                    Button("交还控制", systemImage: "hand.raised.slash") { Task { await model.releaseControl() } }
+                        .help("把浏览器交还给 Agent")
+                } else {
+                    Button("接管控制", systemImage: "hand.point.up.left") { Task { await model.takeControl() } }
+                        .disabled(model.status?.ready != true).help("接管后可用鼠标和键盘直接操作页面")
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8).background(.bar)
+            .background { Button("") { addressFocused = true }.keyboardShortcut("l", modifiers: .command).hidden() }
+            if let error = model.error { PanelError(message: error) }
+            Divider()
+            ZStack {
+                Color(nsColor: .underPageBackgroundColor)
+                BrowserSurface(model: model)
+                if let message = model.message {
+                    ContentUnavailableView("会话浏览器", systemImage: "globe", description: Text(message)).background(.background)
+                }
+            }
+            HStack(spacing: 6) {
+                Image(systemName: model.controlling ? "person.fill" : "cpu").foregroundStyle(model.controlling ? Color.accentColor : .secondary)
+                Text(model.controlling ? "你正在控制浏览器，Agent 的浏览器操作会等待你交还。" : "Agent 控制中；画面实时同步。")
+                Spacer()
+                if let title = model.status?.title, !title.isEmpty { Text(title).lineLimit(1) }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            .padding(.horizontal, 12).padding(.vertical, 5).background(.bar)
+        }
+        .onAppear { model.start() }
+        .onDisappear { model.leave() }
+    }
+}
+
+private struct BrowserSurface: NSViewRepresentable {
+    let model: BrowserModel
+
+    func makeNSView(context: Context) -> BrowserFrameView {
+        let view = BrowserFrameView(model: model)
+        model.view = view
+        return view
+    }
+
+    func updateNSView(_ view: BrowserFrameView, context: Context) {}
+}
+
+/// Shows the latest frame and forwards mouse and keyboard events in viewport coordinates.
+final class BrowserFrameView: NSView {
+    private let model: BrowserModel
+    private var image: NSImage?
+    private var viewport = NSSize(width: 1280, height: 800)
+    private var buttons = 0
+    private var tracking: NSTrackingArea?
+
+    init(model: BrowserModel) {
+        self.model = model
+        super.init(frame: .zero)
+        setAccessibilityLabel("浏览器画面")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; return true }
+    override func resignFirstResponder() -> Bool { needsDisplay = true; return true }
+
+    func show(_ frame: BrowserFrame) {
+        guard let next = NSImage(data: frame.data) else { return }
+        image = next
+        if frame.viewportWidth > 0, frame.viewportHeight > 0 { viewport = NSSize(width: frame.viewportWidth, height: frame.viewportHeight) }
+        needsDisplay = true
+    }
+
+    private var content: NSRect {
+        guard bounds.width > 0, bounds.height > 0 else { return .zero }
+        let scale = min(bounds.width / viewport.width, bounds.height / viewport.height)
+        let size = NSSize(width: viewport.width * scale, height: viewport.height * scale)
+        return NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let image else { return }
+        let rect = content
+        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+        if controlling, window?.firstResponder === self {
+            NSColor.controlAccentColor.setStroke()
+            let ring = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1))
+            ring.lineWidth = 2
+            ring.stroke()
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    private var controlling: Bool { MainActor.assumeIsolated { model.controlling } }
+
+    private func send(_ event: [String: Any]) {
+        MainActor.assumeIsolated { model.enqueue(event) }
+    }
+
+    /// Clicks in the letterbox only focus the view; drags that leave the page are clamped to its edge.
+    private func point(_ event: NSEvent, clamp: Bool) -> NSPoint? {
+        let rect = content
+        guard rect.width > 0 else { return nil }
+        let location = convert(event.locationInWindow, from: nil)
+        guard clamp || rect.contains(location) else { return nil }
+        let x = min(rect.maxX, max(rect.minX, location.x)), y = min(rect.maxY, max(rect.minY, location.y))
+        return NSPoint(x: (x - rect.minX) / rect.width * viewport.width, y: (y - rect.minY) / rect.height * viewport.height)
+    }
+
+    // CDP modifier bits are Alt=1, Control=2, Meta=4, Shift=8.
+    private func modifiers(_ event: NSEvent) -> Int {
+        let flags = event.modifierFlags
+        return (flags.contains(.option) ? 1 : 0) | (flags.contains(.control) ? 2 : 0) | (flags.contains(.command) ? 4 : 0) | (flags.contains(.shift) ? 8 : 0)
+    }
+
+    private static func button(_ number: Int) -> (name: String, bit: Int) {
+        switch number {
+        case 0: ("left", 1)
+        case 1: ("right", 2)
+        case 2: ("middle", 4)
+        case 3: ("back", 8)
+        default: ("forward", 16)
+        }
+    }
+
+    private func mouse(_ type: String, _ event: NSEvent) {
+        guard controlling else { return }
+        let (name, bit) = Self.button(event.buttonNumber)
+        let pressed = type == "mouse_down"
+        if pressed { window?.makeFirstResponder(self) }
+        // A release is still delivered when the drag ended outside the page.
+        guard let point = point(event, clamp: !pressed) else { return }
+        if pressed { buttons |= bit } else { buttons &= ~bit }
+        send(["type": type, "x": point.x, "y": point.y, "button": name, "buttons": buttons,
+              "click_count": max(1, event.clickCount), "modifiers": modifiers(event)])
+    }
+
+    private func move(_ event: NSEvent) {
+        guard controlling, let point = point(event, clamp: buttons != 0) else { return }
+        send(["type": "mouse_move", "x": point.x, "y": point.y, "button": "none", "buttons": buttons, "modifiers": modifiers(event)])
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if controlling { mouse("mouse_down", event) } else { window?.makeFirstResponder(self) }
+    }
+    override func mouseUp(with event: NSEvent) { mouse("mouse_up", event) }
+    override func rightMouseDown(with event: NSEvent) { mouse("mouse_down", event) }
+    override func rightMouseUp(with event: NSEvent) { mouse("mouse_up", event) }
+    override func otherMouseDown(with event: NSEvent) { mouse("mouse_down", event) }
+    override func otherMouseUp(with event: NSEvent) { mouse("mouse_up", event) }
+    override func mouseMoved(with event: NSEvent) { move(event) }
+    override func mouseDragged(with event: NSEvent) { move(event) }
+    override func rightMouseDragged(with event: NSEvent) { move(event) }
+    override func otherMouseDragged(with event: NSEvent) { move(event) }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard controlling, let point = point(event, clamp: false) else { super.scrollWheel(with: event); return }
+        let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16
+        send(["type": "wheel", "x": point.x, "y": point.y, "delta_x": -event.scrollingDeltaX * scale, "delta_y": -event.scrollingDeltaY * scale,
+              "modifiers": modifiers(event)])
+    }
+
+    // MARK: Keyboard
+
+    /// macOS key code → DOM `key`, DOM `code`, Windows virtual key code.
+    private static let named: [UInt16: (String, String, Int)] = [
+        36: ("Enter", "Enter", 13), 76: ("Enter", "NumpadEnter", 13), 48: ("Tab", "Tab", 9), 51: ("Backspace", "Backspace", 8),
+        53: ("Escape", "Escape", 27), 117: ("Delete", "Delete", 46), 49: (" ", "Space", 32),
+        123: ("ArrowLeft", "ArrowLeft", 37), 126: ("ArrowUp", "ArrowUp", 38), 124: ("ArrowRight", "ArrowRight", 39), 125: ("ArrowDown", "ArrowDown", 40),
+        115: ("Home", "Home", 36), 119: ("End", "End", 35), 116: ("PageUp", "PageUp", 33), 121: ("PageDown", "PageDown", 34),
+        122: ("F1", "F1", 112), 120: ("F2", "F2", 113), 99: ("F3", "F3", 114), 118: ("F4", "F4", 115), 96: ("F5", "F5", 116), 97: ("F6", "F6", 117),
+        98: ("F7", "F7", 118), 100: ("F8", "F8", 119), 101: ("F9", "F9", 120), 109: ("F10", "F10", 121), 103: ("F11", "F11", 122), 111: ("F12", "F12", 123),
+    ]
+
+    private func keyEvent(_ type: String, _ event: NSEvent) -> [String: Any]? {
+        var payload: [String: Any] = ["type": type, "modifiers": modifiers(event)]
+        if let (key, code, virtual) = Self.named[event.keyCode] {
+            payload["key"] = key; payload["code"] = code; payload["windows_virtual_key_code"] = virtual
+            return payload
+        }
+        guard let key = event.characters, !key.isEmpty, key.utf8.count <= 64 else { return nil }
+        payload["key"] = key
+        if let scalar = event.charactersIgnoringModifiers?.uppercased().unicodeScalars.first, scalar.isASCII {
+            if scalar.properties.isAlphabetic { payload["code"] = "Key" + String(scalar); payload["windows_virtual_key_code"] = Int(scalar.value) }
+            else if ("0"..."9").contains(Character(scalar)) { payload["code"] = "Digit" + String(scalar); payload["windows_virtual_key_code"] = Int(scalar.value) }
+        }
+        return payload
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // While controlling, ⌘ shortcuts such as ⌘A/⌘C belong to the page; ⌘V pastes the Mac clipboard as text.
+        guard controlling, window?.firstResponder === self, event.modifierFlags.contains(.command),
+              let key = event.charactersIgnoringModifiers?.lowercased(), ["a", "c", "x", "z", "v"].contains(key) else { return super.performKeyEquivalent(with: event) }
+        if key == "v" {
+            if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty { send(["type": "text", "text": text]) }
+            return true
+        }
+        // Chromium on the host maps editing shortcuts to Control.
+        for type in ["key_down", "key_up"] {
+            send(["type": type, "key": key, "code": "Key" + key.uppercased(), "windows_virtual_key_code": Int(key.uppercased().unicodeScalars.first!.value), "modifiers": 2])
+        }
+        return true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard controlling else { super.keyDown(with: event); return }
+        let flags = event.modifierFlags
+        let printable = Self.named[event.keyCode] == nil && !flags.contains(.control) && !flags.contains(.command)
+        if printable {
+            // Text goes through the input method so composed characters arrive whole via insertText.
+            interpretKeyEvents([event])
+        } else if let payload = keyEvent("key_down", event) {
+            send(payload)
+        }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        guard controlling else { super.keyUp(with: event); return }
+        let flags = event.modifierFlags
+        guard Self.named[event.keyCode] != nil || flags.contains(.control) || flags.contains(.command), let payload = keyEvent("key_up", event) else { return }
+        send(payload)
+    }
+
+    override func insertText(_ insertString: Any) {
+        let text = (insertString as? NSAttributedString)?.string ?? insertString as? String ?? ""
+        if !text.isEmpty { send(["type": "text", "text": text]) }
+    }
+
+    override func doCommand(by selector: Selector) {}
+}
