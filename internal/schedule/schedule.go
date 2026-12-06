@@ -43,7 +43,30 @@ func Next(expr, timezone string, after time.Time) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, invalid()
 	}
-	next := spec.Next(after.In(loc))
+	after = after.In(loc)
+	next := spec.Next(after)
+	// The evaluator steps in whole hours, so a DST shift that is not a whole
+	// hour (Australia/Lord_Howe) makes it step over slots on that day. Check
+	// every minute of the day after such a shift.
+	for at := after; ; {
+		_, shift := at.ZoneBounds()
+		if shift.IsZero() || (!next.IsZero() && !shift.Before(next)) {
+			break
+		}
+		_, before := shift.Add(-time.Second).Zone()
+		if _, offset := shift.Zone(); (offset-before)%3600 != 0 {
+			m := shift.Truncate(time.Minute)
+			if !m.After(after) {
+				m = after.Truncate(time.Minute).Add(time.Minute)
+			}
+			for end := shift.Add(24 * time.Hour); m.Before(end) && (next.IsZero() || m.Before(next)); m = m.Add(time.Minute) {
+				if spec.Next(m.Add(-time.Second)).Equal(m) {
+					next = m
+				}
+			}
+		}
+		at = shift
+	}
 	if next.IsZero() {
 		// e.g. "0 0 31 2 *" parses but never fires.
 		return time.Time{}, domain.E(domain.CodeInvalidArgument, "Cron 表达式没有可触发的时间")

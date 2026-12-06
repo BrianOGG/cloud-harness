@@ -13,6 +13,9 @@ func TestNextHonoursTimezoneAndDST(t *testing.T) {
 		// Clocks move forward on 8 March; 09:00 local is an hour earlier in UTC.
 		{"0 9 8 3 *", "America/New_York", "2026-03-08T13:00:00Z"},
 		{"*/15 * * * *", "UTC", "2026-03-07T12:15:00Z"},
+		// Lord Howe moves forward 30 minutes at 02:00 on 4 October.
+		{"0 3 4 10 *", "Australia/Lord_Howe", "2026-10-03T16:00:00Z"},
+		{"0 3 5 10 *", "Australia/Lord_Howe", "2026-10-04T16:00:00Z"},
 	} {
 		got, err := Next(tc.expr, tc.zone, after)
 		if err != nil || got.UTC().Format(time.RFC3339) != tc.want {
