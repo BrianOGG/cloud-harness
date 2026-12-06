@@ -48,6 +48,9 @@ func (m *Manager) withRunDurationGuard(ctx context.Context, runID string) contex
 // completeRunModel is the single preflight for run-scoped provider calls. An
 // already-started call may return after the deadline; the next boundary waits.
 func (m *Manager) completeRunModel(ctx context.Context, runID string, model provider.Provider, req provider.Request) (domain.ModelResponse, error) {
+	if model == nil {
+		return domain.ModelResponse{}, domain.E(domain.CodeProviderConfig, "no provider configured")
+	}
 	if err := m.requireRunDuration(ctx, runID); err != nil {
 		return domain.ModelResponse{}, err
 	}

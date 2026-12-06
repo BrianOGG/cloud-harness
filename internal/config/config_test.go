@@ -564,3 +564,16 @@ func TestAnthropicConfigEnvAndRedacted(t *testing.T) {
 		t.Fatal("file anthropic api key was accepted")
 	}
 }
+
+func TestEnvironmentAPIKeySelectsProvider(t *testing.T) {
+	openaiEnv := map[string]string{"OPENAI_API_KEY": "fixture"}
+	cfg, err := Load("", func(k string) string { return openaiEnv[k] })
+	if err != nil || cfg.Provider != "openai" {
+		t.Fatalf("cfg=%+v err=%v", cfg, err)
+	}
+	anthropicEnv := map[string]string{"ANTHROPIC_API_KEY": "fixture"}
+	cfg, err = Load("", func(k string) string { return anthropicEnv[k] })
+	if err != nil || cfg.Provider != "anthropic" {
+		t.Fatalf("cfg=%+v err=%v", cfg, err)
+	}
+}

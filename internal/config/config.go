@@ -386,6 +386,14 @@ func Load(path string, env func(string) string) (Config, error) {
 		cfg.AnthropicModel = v
 	}
 	cfg.AnthropicAPIKey = env("ANTHROPIC_API_KEY")
+	if cfg.Provider == "" {
+		switch {
+		case cfg.OpenAIAPIKey != "":
+			cfg.Provider = "openai"
+		case cfg.AnthropicAPIKey != "":
+			cfg.Provider = "anthropic"
+		}
+	}
 	if v := env("CLOUD_HARNESS_HTTP_TOKEN"); v != "" {
 		cfg.HTTPToken = v
 	}

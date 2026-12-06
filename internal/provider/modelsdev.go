@@ -287,6 +287,30 @@ func (c *ModelsDev) match(base, id string) (modelsDevModel, bool) {
 	return best.model, true
 }
 
+// matchPrice is stricter than capability enrichment: a price may only come
+// from a provider whose API URL matches, or from a globally unique model id.
+func (c *ModelsDev) matchPrice(base, id string) (modelsDevModel, bool) {
+	key := modelID(id)
+	entries := c.index[key]
+	if len(entries) == 0 {
+		return builtinModelsDevModel(key)
+	}
+	best, score := entries[0], -1
+	matched := false
+	for _, e := range entries {
+		if s := apiMatch(base, e.api); s > 0 && s > score {
+			best, score, matched = e, s, true
+		}
+	}
+	if matched {
+		return best.model, true
+	}
+	if len(entries) == 1 {
+		return entries[0].model, true
+	}
+	return modelsDevModel{}, false
+}
+
 // builtinModelsDevModel is a minimal cold-cache snapshot for the StepFun
 // models used by the app. Cached or freshly fetched catalog data always wins.
 func builtinModelsDevModel(id string) (modelsDevModel, bool) {
@@ -456,7 +480,7 @@ func (c *ModelsDev) Price(base, model string) (input, output, cached float64, ok
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.load()
-	record, found := c.match(base, model)
+	record, found := c.matchPrice(base, model)
 	if !found || record.Cost == nil || record.Cost.Input < 0 || record.Cost.Output < 0 || record.Cost.Cached < 0 {
 		return 0, 0, 0, false
 	}

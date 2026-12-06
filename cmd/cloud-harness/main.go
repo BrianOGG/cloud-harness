@@ -284,6 +284,16 @@ func load(c *commonFlags) (config.Config, error) {
 }
 
 func openManager(ctx context.Context, cfg config.Config, workspace string) (*agent.Manager, *sqlite.DB, error) {
+	if workspace == "" {
+		workspace = "."
+	}
+	abs, err := filepath.Abs(workspace)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cfg.DBPath == config.DefaultDB {
+		cfg.DBPath = filepath.Join(abs, config.DefaultDB)
+	}
 	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o755); err != nil && filepath.Dir(cfg.DBPath) != "." {
 		return nil, nil, err
 	}
@@ -297,14 +307,6 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 		return nil, nil, err
 	}
 	notifier, err := notify.New(cfg.Notify)
-	if err != nil {
-		_ = db.Close()
-		return nil, nil, err
-	}
-	if workspace == "" {
-		workspace = "."
-	}
-	abs, err := filepath.Abs(workspace)
 	if err != nil {
 		_ = db.Close()
 		return nil, nil, err
@@ -330,6 +332,7 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 		return nil, nil, err
 	}
 	catalog := provider.NewModelsDev(providerStore.Directory)
+	catalog.Refresh(ctx)
 	provider.SetModelCatalog(prov, catalog)
 	providerResolver := func(id string) (provider.Provider, error) {
 		custom, err := providerStore.Get(id)
@@ -836,7 +839,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func stopRuns(mgr *agent.Manager, stderr io.Writer) {
 	ctx, cancel := context.WithTimeout(context.Background(), serveRunStopTimeout)
 	defer cancel()
-	if err := mgr.Shutdown(ctx); err != nil {
+	if err := mgr.Shutdown(ctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		_, _ = fmt.Fprintln(stderr, "stopping runs:", err)
 	}
 }
@@ -956,6 +959,10 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		view["plan"] = true
 	}
 	_ = enc.Encode(view)
+	if run.Status == domain.RunWaiting && run.WaitReason == domain.WaitApproval {
+		_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with: cloud-harness runs resume --decision approve --db %q %s\n", run.ID, cfg.DBPath, run.ID)
+		_, _ = fmt.Fprintln(stderr, "to allow similar edits automatically, configure .cloud-harness/policy.json (see docs/config.md)")
+	}
 	if run.Status == domain.RunFailed {
 		return 1
 	}
@@ -1536,6 +1543,7 @@ func runChat(ctx context.Context, mgr *agent.Manager, sessionID, initialMessage 
 			return 1
 		}
 		sessionID = ses.ID
+		_, _ = fmt.Fprintf(stderr, "session_id: %s\n", sessionID)
 	} else if _, err := mgr.Store.GetSession(ctx, sessionID); err != nil {
 		now := time.Now().UTC()
 		if cerr := mgr.Store.CreateSession(ctx, storage.Session{ID: sessionID, CreatedAt: now, UpdatedAt: now}); cerr != nil {

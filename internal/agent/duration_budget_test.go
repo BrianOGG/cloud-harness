@@ -249,3 +249,11 @@ func TestRunDurationWaitRacesCancelWithoutOverwritingTerminalState(t *testing.T)
 		t.Fatalf("stored=%+v requests=%d err=%v", stored, len(mock.Requests), err)
 	}
 }
+
+func TestCompleteRunModelNilProviderReturnsConfigError(t *testing.T) {
+	m := &Manager{}
+	_, err := m.completeRunModel(t.Context(), "run", nil, provider.Request{})
+	if !domain.IsCode(err, domain.CodeProviderConfig) {
+		t.Fatalf("err=%v", err)
+	}
+}

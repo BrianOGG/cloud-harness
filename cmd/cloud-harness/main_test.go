@@ -828,3 +828,19 @@ func TestRetainPruneRunsDays(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenManagerDefaultDBUsesWorkspace(t *testing.T) {
+	useTestProvider(t)
+	workspace := t.TempDir()
+	mgr, db, err := openManager(context.Background(), config.Config{DBPath: config.DefaultDB, Provider: "mock"}, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = mgr
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, config.DefaultDB)); err != nil {
+		t.Fatalf("workspace database was not created: %v", err)
+	}
+}
