@@ -62,7 +62,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	common := &commonFlags{db: *dbPath, provider: *providerFlag}
+	common := &commonFlags{db: *dbPath, provider: *providerFlag, workspace: *workspace}
 	cfg, configErr := load(common)
 	if configErr != nil {
 		cfg = config.Config{DBPath: config.DefaultDB, OpenAIBaseURL: config.DefaultOpenAI, OpenAIModel: config.DefaultModel}
