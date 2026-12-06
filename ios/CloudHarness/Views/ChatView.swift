@@ -339,17 +339,36 @@ private struct WaitCard: View {
             .disabled(model.busy)
         case "USER":
             if run.parentId != nil, let question = run.question { MarkdownView(text: question) }
-            Text("在下方输入回答。").font(.footnote).foregroundStyle(.secondary)
+            Text(run.id == model.questionRun?.id ? "在下方输入回答。" : "回答完前面的问题后，再回答这一个。")
+                .font(.footnote).foregroundStyle(.secondary)
         case "BUDGET":
             let duration = run.waitKind == "duration" || run.limitKind == "duration"
             Text(run.error?.message ?? (duration ? "已达到运行时长上限。" : "本次运行的预算已用尽。")).font(.footnote).foregroundStyle(.secondary)
-            Button(duration ? "增加 10 分钟并继续" : "增加 50 次模型调用并继续") { Task { await model.extendBudget(run) } }
+            if duration {
+                // The new deadline counts from the run's start, so a run that stopped long ago needs a longer extension.
+                Menu("增加运行时长并继续") {
+                    ForEach([(600, "10 分钟"), (3600, "1 小时"), (21600, "6 小时"), (86400, "24 小时")], id: \.0) { seconds, label in
+                        Button(label) { Task { await model.extendBudget(run, .init(extraDurationSeconds: seconds)) } }
+                    }
+                }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.busy)
+                Text("时长从运行开始时累计；如果提示延长不足，请选更长的时长。").font(.caption).foregroundStyle(.secondary)
+            } else if let budget = run.budget {
+                let ext = budget.raise
+                Button(ext.label) { Task { await model.extendBudget(run, ext.body) } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.busy)
+            }
         case "RECONCILIATION":
             Text("以下调用在中断时结果未知，请确认它们是否已经生效。").font(.footnote).foregroundStyle(.secondary)
             ForEach(run.unknownInvocations ?? [], id: \.self) { invocation in
-                Text(invocation.toolName + " " + (invocation.argsSummary ?? "")).font(.system(.footnote, design: .monospaced)).lineLimit(3)
+                Text(invocation.toolName).font(.system(.footnote, design: .monospaced).weight(.medium))
+                if let summary = invocation.argsSummary, !summary.isEmpty {
+                    Text(summary).font(.system(.footnote, design: .monospaced)).lineLimit(3)
+                } else if let arguments = invocation.arguments {
+                    CodeBlock(language: "json", text: arguments.pretty)
+                }
             }
             HStack(spacing: 12) {
                 Button("标记失败") { Task { await model.decide(run, "reconcile_fail") } }.buttonStyle(.bordered)

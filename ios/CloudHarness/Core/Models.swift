@@ -104,6 +104,34 @@ struct Budget: Decodable, Hashable {
     var maxModelCalls: Int?
     var usedModelCalls: Int?
     var maxDurationSec: Int?
+    var maxTokens: Int?
+    var usedInputTokens: Int?
+    var usedOutputTokens: Int?
+    var maxCostUsd: Double?
+    var usedCostUsd: Double?
+
+    /// Raises every limit the run has reached, as the Web UI does. A token or cost
+    /// limit goes to half of the limit above what is used, since the last call may have crossed it.
+    var raise: (label: String, body: APIClient.Response) {
+        var body = APIClient.Response()
+        var labels: [String] = []
+        let tokens = (usedInputTokens ?? 0) + (usedOutputTokens ?? 0)
+        if let limit = maxTokens, limit > 0, tokens >= limit {
+            let extra = tokens - limit + (limit + 1) / 2
+            body.extraTokens = extra
+            labels.append("\(Format.integer(extra)) 个 token")
+        }
+        if let limit = maxCostUsd, limit > 0, let cost = usedCostUsd, cost >= limit {
+            let extra = max(((cost - limit + limit / 2) * 100).rounded(.up) / 100, 0.01)
+            body.extraCostUsd = extra
+            labels.append(Format.cost(extra) + " 费用上限")
+        }
+        if labels.isEmpty || (usedModelCalls ?? 0) >= (maxModelCalls ?? 0) {
+            body.extraModelCalls = 10
+            labels.insert("10 次模型调用", at: 0)
+        }
+        return ("增加 " + labels.joined(separator: "、") + "并继续", body)
+    }
 }
 
 struct RunView: Decodable, Identifiable, Hashable {

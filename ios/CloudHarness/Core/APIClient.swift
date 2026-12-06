@@ -64,7 +64,11 @@ final class APIClient: Sendable {
     func makeRequest(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil) -> URLRequest {
         var components = URLComponents(url: config.baseURL, resolvingAgainstBaseURL: false)!
         components.percentEncodedPath += path
-        if !query.isEmpty { components.queryItems = query }
+        if !query.isEmpty {
+            components.queryItems = query
+            // URLComponents leaves "+" alone, and serve decodes it as a space.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
         var request = URLRequest(url: components.url!)
         request.httpMethod = method
         if !config.token.isEmpty { request.setValue("Bearer " + config.token, forHTTPHeaderField: "Authorization") }
@@ -217,6 +221,8 @@ final class APIClient: Sendable {
         var answer: String?
         var extraModelCalls: Int?
         var extraDurationSeconds: Int?
+        var extraTokens: Int?
+        var extraCostUsd: Double?
     }
 
     func respond(_ runID: String, _ body: Response) async throws -> RunView {

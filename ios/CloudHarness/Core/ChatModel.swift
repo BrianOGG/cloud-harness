@@ -33,7 +33,8 @@ final class ChatModel {
 
     var items: [ChatItem] { Timeline.build(messages: messages, runs: runs, traces: traces, liveText: liveText) }
     var activeRun: RunView? { runs.last { $0.parentId == nil && $0.isActive } }
-    var questionRun: RunView? { runs.last { $0.isWaiting && $0.waitReason == "USER" } }
+    /// The question the composer answers: the first one shown, which is the only one that says so.
+    var questionRun: RunView? { runs.first { $0.isWaiting && $0.waitReason == "USER" } }
     /// A new message can start a run, or answer a pending question.
     var canSend: Bool { loaded && !busy && (activeRun == nil || questionRun != nil) }
     var canStop: Bool { activeRun != nil }
@@ -49,11 +50,14 @@ final class ChatModel {
         models = await options ?? []
         await refresh()
         loaded = true
-        // Child-run waits are not announced on the parent's stream, so poll while active.
+        // Child-run waits are not announced on the parent's stream, and another client
+        // can start a run in this session, so poll: quickly while active, slowly while idle.
+        var idleTicks = 0
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(3))
             if Task.isCancelled { break }
-            if activeRun != nil || errorMessage != nil { await refresh() }
+            idleTicks = activeRun != nil || errorMessage != nil ? 0 : idleTicks + 1
+            if idleTicks % 3 == 0 { await refresh() }
         }
         followTask?.cancel()
         followTask = nil
@@ -87,14 +91,18 @@ final class ChatModel {
     }
 
     private func loadTraces(for runs: [RunView]) async -> [String: TraceRun] {
-        let wanted = runs.suffix(40).filter { $0.isActive || tracedStatus[$0.id] != $0.status }
+        let wanted = runs.filter { $0.isActive || tracedStatus[$0.id] != $0.status }
         let client = self.client
         var result: [String: TraceRun] = [:]
         await withTaskGroup(of: (RunView, TraceRun?).self) { group in
-            for run in wanted {
+            // A long session has many settled runs to read once; keep a few requests in flight.
+            var pending = wanted.reversed().makeIterator()
+            for _ in 0..<8 {
+                guard let run = pending.next() else { break }
                 group.addTask { (run, try? await client.trace(run.id).run) }
             }
             for await (run, trace) in group {
+                if let next = pending.next() { group.addTask { (next, try? await client.trace(next.id).run) } }
                 guard let trace else { continue }
                 result[run.id] = trace
                 tracedStatus[run.id] = run.status
@@ -184,13 +192,8 @@ final class ChatModel {
         await perform { _ = try await client.respond(run.id, .init(decision: decision)) }
     }
 
-    func extendBudget(_ run: RunView) async {
-        await perform {
-            let body: APIClient.Response = run.waitKind == "duration" || run.limitKind == "duration"
-                ? .init(extraDurationSeconds: 600)
-                : .init(extraModelCalls: 50)
-            _ = try await client.respond(run.id, body)
-        }
+    func extendBudget(_ run: RunView, _ body: APIClient.Response) async {
+        await perform { _ = try await client.respond(run.id, body) }
     }
 
     func stop() async {

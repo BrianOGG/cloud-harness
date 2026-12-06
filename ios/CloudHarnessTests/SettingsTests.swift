@@ -140,3 +140,28 @@ final class SettingsDecodingTests: XCTestCase {
         XCTAssertEqual(models[1].label, "b-model")
     }
 }
+
+final class ReviewFixTests: XCTestCase {
+    private func budget(_ json: String) throws -> Budget { try APIClient.decode(Budget.self, from: Data(json.utf8)) }
+
+    func testBudgetExtensionRaisesEveryReachedLimit() throws {
+        let calls = try budget(#"{"max_model_calls":100,"used_model_calls":100,"max_tokens":0,"max_cost_usd":0}"#).raise
+        XCTAssertEqual(calls.body.extraModelCalls, 10)
+        XCTAssertNil(calls.body.extraTokens)
+
+        let spend = try budget("""
+        {"max_model_calls":100,"used_model_calls":5,"max_tokens":1000,"used_input_tokens":900,"used_output_tokens":300,
+         "max_cost_usd":2,"used_cost_usd":2.5}
+        """).raise
+        XCTAssertNil(spend.body.extraModelCalls)
+        XCTAssertEqual(spend.body.extraTokens, 700)
+        XCTAssertEqual(spend.body.extraCostUsd, 1.5)
+        XCTAssertEqual(spend.label, "增加 700 个 token、$1.50 费用上限并继续")
+    }
+
+    func testQueryEscapesPlus() {
+        let client = APIClient(config: HostConfig(baseURL: URL(string: "http://h:1/p")!, token: ""))
+        let request = client.makeRequest("GET", "/v1/workspace-dirs", query: [URLQueryItem(name: "path", value: "/a+b c/d&e")])
+        XCTAssertEqual(request.url?.absoluteString, "http://h:1/p/v1/workspace-dirs?path=/a%2Bb%20c/d%26e")
+    }
+}
