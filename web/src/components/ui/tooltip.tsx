@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { cn } from '../../lib/cn';
+import { usePortalRoot } from '../../portalRoot';
 
 export const TooltipProvider = TooltipPrimitive.Provider;
 export const Tooltip = TooltipPrimitive.Root;
@@ -11,8 +12,9 @@ export function TooltipContent({
   sideOffset = 6,
   ...props
 }: ComponentProps<typeof TooltipPrimitive.Content>) {
+  const portalRoot = usePortalRoot();
   return (
-    <TooltipPrimitive.Portal>
+    <TooltipPrimitive.Portal container={portalRoot}>
       <TooltipPrimitive.Content
         data-slot="tooltip-content"
         sideOffset={sideOffset}

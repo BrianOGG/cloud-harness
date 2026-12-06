@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { usePortalRoot } from './portalRoot'
 import { Icon } from './Icon'
 import { useToast } from './components/ui/toastContext'
 import { cn } from './lib/cn'
@@ -113,6 +114,7 @@ export function ContextMenuRegistryProvider({
 }
 
 function ContextMenuSurface({ registry }: { registry: ContextMenuRegistry }) {
+  const portalRoot = usePortalRoot()
   const snapshot = useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot)
   const request = snapshot.request
   const { show } = useToast()
@@ -129,7 +131,7 @@ function ContextMenuSurface({ registry }: { registry: ContextMenuRegistry }) {
   }, [request, show])
 
   if (!request || typeof document === 'undefined') return null
-  return createPortal(<ContextMenuRoot key={request.id} request={request} registry={registry} />, document.body)
+  return createPortal(<ContextMenuRoot key={request.id} request={request} registry={registry} />, portalRoot ?? document.body)
 }
 
 function requestLabel(request: ContextMenuRequest): string {
@@ -524,6 +526,7 @@ function Submenu({
   onCloseSelf: () => void
   onPointerEnter: () => void
 }) {
+  const portalRoot = usePortalRoot()
   const source = item.children!
   const menuRef = useRef<HTMLDivElement>(null)
   const { show } = useToast()
@@ -644,7 +647,7 @@ function Submenu({
         />
       )}
     </div>,
-    document.body,
+    portalRoot ?? document.body,
   )
 }
 

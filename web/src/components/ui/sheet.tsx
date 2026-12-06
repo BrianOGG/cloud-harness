@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { cn } from '../../lib/cn';
+import { usePortalRoot } from '../../portalRoot';
 
 export const Sheet = DialogPrimitive.Root;
 export const SheetTrigger = DialogPrimitive.Trigger;
@@ -14,8 +15,9 @@ export function SheetContent({
   children,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Content> & { side?: 'left' | 'right' }) {
+  const portalRoot = usePortalRoot();
   return (
-    <DialogPrimitive.Portal>
+    <DialogPrimitive.Portal container={portalRoot}>
       <DialogPrimitive.Overlay className="fixed inset-0 z-[70] bg-black/35 backdrop-blur-sm" />
       <DialogPrimitive.Content
         data-slot="sheet-content"

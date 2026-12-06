@@ -11,7 +11,7 @@
 
 | 视图 Key | Hash / 路径 | 入口位置（单一入口） | 核心组件 | 职责 |
 | :--- | :--- | :--- | :--- | :--- |
-| `chat` | `/ui/`（无 hash） | 左侧栏「新对话」/ 会话列表 / ⌘K | `App.tsx`, `Chat.tsx`, `SessionHistory.tsx` | 欢迎页、多轮对话转录、内联审批/提问/补预算（含增加运行时长）/对账、Goal 灵动岛、单层 Codex 风格底部输入框与顶栏单一「压缩上下文」入口（状态轮询、失败重试、409 冲突提示、摘要查看） |
+| `chat` | `/ui/`（无 hash） | 左侧栏「新对话」/ 会话列表 / ⌘K | `App.tsx`（编排）, `sessionState.ts`, `SessionRow.tsx`, `SessionDialogs.tsx`, `RunDrawerPanels.tsx`, `Chat.tsx`, `SessionHistory.tsx` | 欢迎页、多轮对话转录、内联审批/提问/补预算（含增加运行时长）/对账、Goal 灵动岛、单层 Codex 风格底部输入框与顶栏单一「压缩上下文」入口（状态轮询、失败重试、409 冲突提示、摘要查看） |
 | `settings`（模型服务） | `#settings` | 左侧栏页脚「设置（含服务连接状态）」/ ⌘K | `Settings.tsx`, `ModelRoleSettings.tsx` | 自定义模型服务（Providers）与模型发现配置；executor / fast / planner 角色路由主模型及 fallback 模型选择、同 provider fallback 过滤、未配置状态、版本化保存与冲突重试 |
 | `settings`（模型用量） | `#usage` | 设置 → 核心配置 → 模型用量 / ⌘K | `ModelUsage.tsx`, `usageHeatmap.ts` | Codex/Magpie 风格日历活动热力图、Token 消耗总览、缓存命中率、平均输出速度与按模型筛选分布 |
 | `settings`（记忆中心） | `#memory` | 设置 → 记忆中心 / ⌘K | `ProjectMemory.tsx` | 统一管理跨项目的全局偏好/约束与当前项目记忆，支持全部/全局/当前项目筛选、手动添加、置顶优先注入、自动学习/命中次数展示、一键项目↔全局升降级、编辑与删除；「AI 整理记忆」单一入口支持范围选择、后台任务轮询、可审计 before/after 预览、勾选应用、applied 结果、409 冲突刷新与失败重试；有效/归档列表切换，归档展示原因并支持恢复 |

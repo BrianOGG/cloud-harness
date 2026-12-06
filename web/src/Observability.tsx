@@ -13,7 +13,7 @@ const timestamps = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeSt
 const checkLabels: Record<string, string> = {
   config: '配置', mcp: 'MCP 服务', database: '数据库', workspace: '工作区', project_rules: '项目规则',
   policy: '策略', git: 'Git', shadow_repository: '快照仓库', worktrees: '隔离工作区', provider: '模型服务',
-  failed_runs: '失败运行', oracle: 'Oracle 咨询', overall: '总览',
+  failed_runs: '失败运行', workspace_trust: '工作区信任', oracle: 'Oracle 咨询', overall: '总览',
 };
 const checkStates: Record<string, { label: string; order: number }> = {
   fail: { label: '失败', order: 0 }, warn: { label: '警告', order: 1 }, ok: { label: '通过', order: 2 },

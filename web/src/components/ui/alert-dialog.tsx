@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import * as AlertDialogPrimitive from '@radix-ui/react-alert-dialog';
 import { cn } from '../../lib/cn';
+import { usePortalRoot } from '../../portalRoot';
 
 export const AlertDialog = AlertDialogPrimitive.Root;
 export const AlertDialogTrigger = AlertDialogPrimitive.Trigger;
@@ -17,8 +18,9 @@ export function AlertDialogOverlay({ className, ...props }: ComponentProps<typeo
 }
 
 export function AlertDialogContent({ className, ...props }: ComponentProps<typeof AlertDialogPrimitive.Content>) {
+  const portalRoot = usePortalRoot();
   return (
-    <AlertDialogPortal>
+    <AlertDialogPortal container={portalRoot}>
       <AlertDialogOverlay />
       <AlertDialogPrimitive.Content
         data-slot="alert-dialog-content"

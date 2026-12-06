@@ -566,6 +566,8 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) prepareRunRequest(ctx context.Context, sessionID string, body runRequest) (string, agent.RunOptions, error) {
+	// Runs started off the HTTP path (goal, follow-up, schedule) must not race the lazy hub wiring.
+	s.stream()
 	if stringsTrim(body.Message) == "" && body.Skill == "" && len(body.ImageIDs) == 0 && len(body.Files) == 0 && len(body.MCPContext) == 0 && body.PlanRunID == "" {
 		return "", agent.RunOptions{}, domain.E(domain.CodeInvalidArgument, "message is required")
 	}

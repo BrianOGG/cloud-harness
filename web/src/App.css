@@ -234,6 +234,8 @@
   background: var(--surface); border: 1px solid var(--line);
   display: flex; flex-direction: column; gap: 10px;
 }
+.wait-card-docked { padding: 9px 12px; }
+.wait-docked-hint { margin-left: auto; color: var(--ink-3); font-size: var(--fs-xs); }
 .wait-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--ink); }
 .wait-head .icon { color: var(--warn); }
 .wait-head code { padding: 1px 7px; border-radius: var(--radius-sm); background: var(--sheet); font-size: var(--fs-xs); }
@@ -1170,6 +1172,9 @@
 }
 
 .provider-list { display: grid; gap: 0; margin: 12px 0; padding: 0; list-style: none; }
+.provider-list:empty { display: none; }
+.model-role-settings { border-top: 1px solid var(--line); }
+.model-role-settings [role='group'] { border: 1px solid var(--line); }
 .provider-card, .provider-form { min-width: 0; padding-block: 16px; border-top: 1px solid var(--line); }
 .provider-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .provider-card p { margin: 6px 0; color: var(--ink-2); font-size: var(--fs-sm); }
@@ -1478,9 +1483,10 @@
   min-width: 0;
   transition: background-color 110ms ease, color 110ms ease, padding-right 120ms ease;
 }
+/* Four 24px actions with 2px gaps sit over the row's right edge. */
 .session-row:hover > .session-item,
 .session-row:focus-within > .session-item {
-  padding-right: 58px;
+  padding-right: 110px;
 }
 .session-row[data-archived='true'] > .session-item {
   color: var(--ink-3);
@@ -1835,7 +1841,7 @@
     opacity: 1;
   }
   .session-row > .session-item {
-    padding-right: 58px;
+    padding-right: 110px;
   }
   .session-row-actions {
     opacity: 1;
@@ -2204,6 +2210,9 @@ button.usage-model-row.selected {
     width: 100%; flex-direction: row; align-items: center; gap: 8px;
     padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line);
     overflow-x: auto; scrollbar-width: none;
+    /* Fade the trailing edge so the row reads as scrollable. */
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
   }
   .settings-nav { flex-direction: row; gap: 4px; flex: 1; min-width: max-content; }
   .settings-nav-group { flex-direction: row; gap: 4px; }
@@ -2253,9 +2262,10 @@ button.usage-model-row.selected {
   background: var(--surface); color: var(--ink);
 }
 .plan-review-head { display: flex; align-items: center; justify-content: space-between; gap: 10px;  margin-bottom: 10px; }
+.plan-review-head .badge { display: inline-flex; align-items: center; gap: 6px; }
 .plan-review-hint { color: var(--ink-3); font-size: var(--fs-xs); }
 .plan-review-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.plan-review-dialog { width: min(760px, calc(100vw - 32px)); max-height: min(860px, calc(100dvh - 40px)); }
+.plan-review-dialog { display: grid; gap: 12px; width: min(760px, calc(100vw - 32px)); max-height: min(860px, calc(100dvh - 40px)); padding: 18px; overflow-y: auto; }
 .plan-review-document {
   min-height: 120px; max-height: 42dvh; overflow: auto; padding: 14px; border: 1px solid var(--line);
   border-radius: var(--radius-lg); background: var(--surface); overscroll-behavior: contain;

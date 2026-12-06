@@ -2,6 +2,7 @@ import * as SelectPrimitive from '@radix-ui/react-select';
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
 import { Icon } from '../../Icon';
+import { usePortalRoot } from '../../portalRoot';
 
 export interface SelectOption {
   value: string;
@@ -37,6 +38,7 @@ export function Select({ value, options, onChange, disabled, required, id, name,
   align?: 'start' | 'center' | 'end';
   ref?: Ref<HTMLButtonElement>;
 }) {
+  const portalRoot = usePortalRoot();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [invalid, setInvalid] = useState(false);
   const showInvalid = invalid && value === '' && !disabled;
@@ -82,7 +84,7 @@ export function Select({ value, options, onChange, disabled, required, id, name,
       {triggerContent && <span className="sr-only"><SelectPrimitive.Value placeholder={placeholder} /></span>}
       {!hideChevron && <SelectPrimitive.Icon className="select-chevron"><Icon name="down" /></SelectPrimitive.Icon>}
     </SelectPrimitive.Trigger>
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={portalRoot}>
       <SelectPrimitive.Content position="popper" side={side} align={align} sideOffset={6} collisionPadding={8} avoidCollisions
         className={`select-popover${popoverClassName ? ' ' + popoverClassName : ''}`} aria-label={menuLabel || ariaLabel || title || '选项列表'}
         onKeyDown={navigate} onEscapeKeyDown={(event) => event.stopPropagation()}>

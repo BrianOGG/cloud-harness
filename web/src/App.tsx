@@ -2,13 +2,13 @@ import { MCPContextPicker } from './MCPContextPicker';
 import { useMCPDraft, mcpTrigger } from './mcpDraft';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { ApiError, api, isNotFound } from './api';
-import type { ModelOption, SessionPreferences, BudgetExtension, HarnessEvent, RunView, SessionMessage, SessionView, TraceView } from './api';
+import type { ModelOption, SessionPreferences, BudgetExtension, HarnessEvent, RunView, SessionView } from './api';
 import { emptyContext, hasReferences, withUploadedImages, type DraftContext } from './composerAttachments';
 import { CompactionControl, Composer, PendingTurn } from './Chat';
 import { RewindDialog, type RewindModalState } from './RewindDialog';
 import { skillInvocation } from './skills';
 import type { TurnActions } from './Chat';
-import { actionLabels, callSummary, dayGroup, errorText, isActive, shortId, statusName, statusTone, waitLabels } from './format';
+import { dayGroup, errorText, isActive, shortId, statusName, statusTone, waitLabels } from './format';
 import { Icon, type IconName } from './Icon';
 import { BrowserEntry, BrowserPanel, type DockIntent } from './BrowserEntry';
 import { extractLocalPortTarget } from './browserInput';
@@ -30,21 +30,13 @@ import { RunEventStatus } from './RunEventStatus';
 import { EventReads, type EventRead } from './eventReads';
 import { RunInspector } from './RunInspector'
 import { SubagentBoard } from './SubagentBoard';
-import { syncSessionMessages, type TranscriptSnapshot } from './history';
 import { SessionHistory } from './SessionHistory';
 import type { SettingsSection } from './Settings';
 import { SegmentedControl } from './components/ui/segmented-control';
 import { CommandDialog, type CommandItem } from './components/ui/command';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from './components/ui/alert-dialog';
+import { SessionDialogs } from './SessionDialogs';
+import { setPortalRoot } from './portalRoot';
+import { SessionRow, type SessionMeta } from './SessionRow';
 import { Skeleton } from './components/ui/skeleton';
 import { useToast } from './components/ui/toastContext';
 import { approvalModeLabel, findPendingApproval } from './approval';
@@ -89,7 +81,6 @@ function currentRoute(): { view: View; settingsSection: SettingsSection } {
 }
 const TITLES_KEY = 'cloud-harness.web-titles';
 const SESSION_META_KEY = 'cloud-harness.web-session-meta';
-interface SessionMeta { title?: string; pinned?: boolean; readAt?: string }
 const SESSION_KEY = 'cloud-harness.web-session';
 // ids chosen from server-backed UI during this page lifetime are already known
 // to exist. External URL targets still require the session-list preflight.
@@ -101,108 +92,8 @@ const DRAFT_PREFERENCES_KEY = 'cloud-harness.web-draft-preferences';
 const DEFAULT_PREFERENCES: SessionPreferences = { model_id: '', approval_mode: 'ask' };
 const NARROW = '(max-width: 860px)';
 
-function sessionTitle(session: SessionView | undefined, fallback?: string) {
-  return session?.title || fallback || '未命名对话';
-}
-
-function readStored<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-// State that is also written to localStorage as JSON.
-function useStored<T>(key: string, fallback: T) {
-  const [value, setValue] = useState<T>(() => readStored(key, fallback));
-  useEffect(() => {
-    localStorage.setItem(key, JSON.stringify(value));
-  }, [key, value]);
-  return [value, setValue] as const;
-}
-
-const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
-
-function createSessionError(reason: unknown) {
-  const message = errorText(reason);
-  if (reason instanceof ApiError) {
-    if (reason.status === 400) return message.includes('路径') ? message : `工作区路径无效：${message}`;
-    if (reason.status === 403) return message.includes('允许') ? message : `此目录不在允许范围内，不能作为工作区：${message}`;
-    if (reason.status === 404) return message.includes('不存在') ? message : `工作区目录不存在或不是目录：${message}`;
-    if (reason.status === 409) return message.includes('工作区') || message.includes('工作树') ? message : `此目录当前不能作为工作区：${message}`;
-  }
-  return message;
-}
-
-function sendRunError(reason: unknown) {
-  const message = errorText(reason);
-  if (reason instanceof ApiError && reason.status === 409 && message.includes('工作区目录不存在')) {
-    return `${message}。请新建对话并选择其他文件夹`;
-  }
-  return `发送失败：${message}`;
-}
-
-// Coalesce updates while a sync is in flight. Each selected session owns its cursor.
-function useSessionMessages(sessionId: string | null, revision: string, onMissing: (sessionId: string) => void) {
-  const [state, setState] = useState<{ sessionId: string | null; messages: SessionMessage[]; loading: boolean; error: string }>({ sessionId: null, messages: [], loading: false, error: '' });
-  const current = useRef<{ sync: () => Promise<void> } | null>(null);
-  const refresh = useCallback(() => current.current?.sync() ?? Promise.resolve(), []);
-
-  useEffect(() => {
-    if (!sessionId) return;
-    const controller = new AbortController();
-    let snapshot: TranscriptSnapshot = { cursor: '0.0', messages: [] };
-    const request = {
-      syncing: false,
-      again: false,
-      sync: async () => {
-        if (controller.signal.aborted || current.current !== request) return;
-        if (request.syncing) {
-          request.again = true;
-          return;
-        }
-        request.syncing = true;
-        do {
-          request.again = false;
-          setState((previous) => ({ sessionId, messages: previous.sessionId === sessionId ? previous.messages : [], loading: true, error: '' }));
-          try {
-            const next = await syncSessionMessages(sessionId, snapshot, controller.signal);
-            if (controller.signal.aborted || current.current !== request) return;
-            snapshot = next;
-            setState({ sessionId, messages: next.messages, loading: request.again, error: '' });
-          } catch (reason) {
-            if (controller.signal.aborted || current.current !== request) return;
-            if (isNotFound(reason)) {
-              onMissing(sessionId);
-              return;
-            }
-            setState((previous) => ({ ...previous, loading: request.again, error: errorText(reason) }));
-          }
-        } while (request.again && !controller.signal.aborted);
-        request.syncing = false;
-      },
-    };
-    current.current = request;
-    const onFocus = () => { void request.sync(); };
-    const onVisible = () => { if (document.visibilityState === 'visible') onFocus(); };
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      controller.abort();
-      if (current.current === request) current.current = null;
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [sessionId, onMissing]);
-
-  useEffect(() => { void refresh(); }, [sessionId, revision, refresh]);
-
-  // Mask the previous session during the render before effect cleanup, too.
-  const matches = state.sessionId === sessionId;
-  return { messages: matches ? state.messages : [], loading: Boolean(sessionId) && (!matches || state.loading), error: matches ? state.error : '', refresh };
-}
+import { EventPanel, TracePanel } from './RunDrawerPanels';
+import { createSessionError, sendRunError, sessionTitle, sleep, useSessionMessages, useStored } from './sessionState';
 
 export default function App() {
   const appearanceControl = useWorkspaceAppearance();
@@ -238,12 +129,11 @@ export default function App() {
   const [sessionBusy, setSessionBusy] = useState<Record<string, boolean>>({});
   const [pendingDelete, setPendingDelete] = useState<SessionView | null>(null)
   const [pendingArchive, setPendingArchive] = useState<SessionView | null>(null)
-  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null)
-  const [renameValue, setRenameValue] = useState('');
   const [rewindModal, setRewindModal] = useState<RewindModalState | null>(null);
   const [rewindPreviewing, setRewindPreviewing] = useState(false);
   const [runs, setRuns] = useState<Record<string, RunView[]>>({});
   const [titles, setTitles] = useStored<Record<string, string>>(TITLES_KEY, {});
+  const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null);
   const [sessionMeta, setSessionMeta] = useStored<Record<string, SessionMeta>>(SESSION_META_KEY, {});
   const sessionLabel = useCallback((session: SessionView | undefined) => sessionMeta[session?.id || '']?.title || sessionTitle(session, session ? titles[session.id] : undefined), [sessionMeta, titles]);
   const [linkedRun, setLinkedRun] = useState(() => new URLSearchParams(window.location.search).get('run'));
@@ -694,6 +584,8 @@ export default function App() {
       dialog.close();
       openSidebarButton.current?.focus();
     }
+    setPortalRoot(dialog.open ? dialog : null);
+    return () => setPortalRoot(null);
   }, [narrow, sidebarOpen]);
 
   // Connection state and the session list. Hidden tabs do no network work;
@@ -1008,7 +900,9 @@ export default function App() {
     try {
       const skill = skillInvocation(text);
       adopt(await withUploadedImages(target, context.images, ids => api.createRun(target, skill?.task ?? text, {
-        ...selectedPreferences, mcp_context: mcpInputs.length ? mcpInputs : undefined, skill: skill?.name, plan: context.plan || undefined, plan_run_id: planRunId,
+        ...selectedPreferences, mcp_context: mcpInputs.length ? mcpInputs : undefined, skill: skill?.name, plan: context.plan || undefined,
+        // A revision is a new read-only planning turn; only an approval carries the plan to implement.
+        plan_run_id: retryOptions?.planMode ? undefined : planRunId,
         files: context.files.length ? context.files : undefined, image_ids: ids.length ? ids : undefined,
       })));
       if (!preserveDraft) {
@@ -1309,7 +1203,11 @@ export default function App() {
         if (run.session_id === activeSession && run.plan_mode && run.status === 'COMPLETED') void send('开始实施', run.id);
       },
       revisePlan: busy || modelBlocked || answering ? undefined : (run, feedback) => {
-        if (run.session_id === activeSession && run.plan_mode && run.status === 'COMPLETED') void send(feedback, run.id, { keepDraft: true, planMode: true });
+        if (run.session_id !== activeSession || !run.plan_mode || run.status !== 'COMPLETED') return;
+        // The planner reads recent history, so feedback on an older plan must quote the plan it means.
+        const latest = activeRuns.filter(item => !item.parent_id).at(-1)?.id === run.id;
+        const message = latest || !run.final_answer ? feedback : `请修改下面这份较早的计划，而不是最近一份。\n\n修改意见：${feedback}\n\n原计划：\n${run.final_answer}`;
+        void send(message, run.id, { keepDraft: true, planMode: true });
       },
       rewind: canRewindSession ? (run) => { void openRewind(run, 'rewind'); } : undefined,
       retry: canRewindSession && !modelBlocked ? (run) => { void openRewind(run, 'retry'); } : undefined,
@@ -1407,7 +1305,7 @@ export default function App() {
     if (!session) return []
     return [
       { id: 'open', label: '打开对话', icon: 'compose', onSelect: () => openSession(session.id) },
-      { id: 'rename', label: '重命名…', icon: 'compose', onSelect: () => { setRenamingSessionId(session.id); setRenameValue(sessionLabel(session)); } },
+      { id: 'rename', label: '重命名…', icon: 'compose', onSelect: () => setRenaming({ id: session.id, draft: sessionLabel(session) }) },
       { id: 'pin', label: sessionMeta[session.id]?.pinned ? '取消置顶' : '置顶对话', icon: 'bookmark', onSelect: () => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], pinned: !previous[session.id]?.pinned } })) },
       { id: 'unread', label: '标记为未读', icon: 'eye', onSelect: () => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], readAt: '' } })) },
       { id: 'archive', label: session.archived_at ? '取消归档' : '归档对话', icon: session.archived_at ? 'archive-restore' : 'archive', onSelect: () => archiveSessionRef.current(session, !session.archived_at) },
@@ -1501,71 +1399,16 @@ export default function App() {
     }
   };
 
-  const beginSessionRename = (session: SessionView) => { setRenamingSessionId(session.id); setRenameValue(sessionLabel(session)); };
-  const commitSessionRename = () => {
-    if (!renamingSessionId) return;
-    const title = renameValue.trim();
-    if (title) setSessionMeta(previous => ({ ...previous, [renamingSessionId]: { ...previous[renamingSessionId], title } }));
-    setRenamingSessionId(null);
-    setRenameValue('');
-  };
-  const toggleSessionPin = (session: SessionView) => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], pinned: !previous[session.id]?.pinned } }));
-
-  const renderSessionRow = (session: SessionView) => {
-    const title = sessionLabel(session);
-    const isCurrent = view === 'chat' && session.id === activeSession;
-    const isSessionActive = session.latest_run_status === 'RUNNING' || session.latest_run_status === 'WAITING';
-    const rowBusy = Boolean(sessionBusy[session.id]);
-    const archived = Boolean(session.archived_at);
-    const meta = sessionMeta[session.id];
-    const unread = !isCurrent && Boolean(session.latest_run_at && (!meta?.readAt || session.latest_run_at > meta.readAt));
-    const renaming = renamingSessionId === session.id;
-    return (
-      <div key={session.id} className="session-row" data-archived={archived} data-context-menu-target="session" data-context-session-id={session.id} data-context-menu-label={maskUserText(sessionLabel(session))}>
-        {renaming ? <form className="session-rename" onSubmit={event => { event.preventDefault(); commitSessionRename(); }}>
-          <input autoFocus aria-label="对话名称" value={renameValue} onChange={event => setRenameValue(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { setRenamingSessionId(null); setRenameValue(''); } }} />
-          <button type="submit" className="session-action" aria-label="保存对话名称" disabled={!renameValue.trim()}><Icon name="check" size={14} /></button>
-        </form> : <button
-          type="button"
-          data-session-id={session.id}
-          aria-current={isCurrent ? 'page' : undefined}
-          className={`row task session-item ${isCurrent ? 'current' : ''}`}
-          onClick={() => openSession(session.id)}
-          title={title}
-        >
-          {session.latest_run_status === 'RUNNING' && <Icon name="loading" size={14} label="运行中" />}
-          {session.latest_run_status === 'WAITING' && <span className="dot tone-wait" aria-label="等待处理" />}
-          {session.latest_run_status === 'FAILED' && <span className="dot tone-fail" aria-label="失败" />}
-          {unread && <span className="dot tone-run session-unread" aria-label="未读" />}
-          <span className="label session-title"><SecretText text={title} /></span>
-        </button>}
-        <div className="session-row-actions">
-          <button type="button" className="session-action" data-active={meta?.pinned || undefined} aria-label={meta?.pinned ? `取消置顶对话 ${title}` : `置顶对话 ${title}`} title={meta?.pinned ? '取消置顶' : '置顶'} onClick={() => toggleSessionPin(session)}><Icon name="bookmark" size={14} /></button>
-          <button type="button" className="session-action" aria-label={`重命名对话 ${title}`} title="重命名" onClick={() => beginSessionRename(session)}><Icon name="compose" size={14} /></button>
-          <button
-            type="button"
-            className="session-action"
-            aria-label={archived ? `取消归档对话 ${title}` : `归档对话 ${title}`}
-            title={archived ? '取消归档' : '归档'}
-            disabled={rowBusy}
-            onClick={() => void archiveSession(session, !archived)}
-          >
-            <Icon name={archived ? 'archive-restore' : 'archive'} size={14} />
-          </button>
-          <button
-            type="button"
-            className="session-action danger"
-            aria-label={`删除对话 ${title}`}
-            title={isSessionActive ? '请先停止当前运行后再删除' : '删除对话'}
-            disabled={rowBusy || isSessionActive}
-            onClick={() => setPendingDelete(session)}
-          >
-            <Icon name="trash" size={14} />
-          </button>
-        </div>
-      </div>
-    );
-  };
+  const renderSessionRow = (session: SessionView) => (
+    <SessionRow key={session.id} session={session} title={sessionLabel(session)} meta={sessionMeta[session.id]}
+      isCurrent={view === 'chat' && session.id === activeSession} busy={Boolean(sessionBusy[session.id])}
+      renameDraft={renaming?.id === session.id ? renaming.draft : undefined} onRenameDraft={draft => setRenaming(draft === undefined ? null : { id: session.id, draft })}
+      onOpen={() => openSession(session.id)}
+      onRename={title => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], title } }))}
+      onTogglePin={() => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], pinned: !previous[session.id]?.pinned } }))}
+      onArchive={archived => void archiveSession(session, archived)}
+      onDelete={() => setPendingDelete(session)} />
+  );
 
   const refreshHistory = () => {
     history.refresh();
@@ -1924,7 +1767,7 @@ export default function App() {
             setAwayFromBottom(!stickToBottom.current);
           }}>
             <div className="thread-inner">
-              <SessionHistory messages={history.messages} runs={activeRuns} goalRuns={sessionGoal.runs} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} canRewind={canRewindSession} canRetry={canRewindSession && !modelBlocked} canImplementPlan={!busy && !modelBlocked && !answering} loading={history.loading} error={history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />
+              <SessionHistory messages={history.messages} runs={activeRuns} goalRuns={sessionGoal.runs} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} canRewind={canRewindSession} canRetry={canRewindSession && !modelBlocked} canImplementPlan={!busy && !modelBlocked && !answering} dockedApprovalRunId={workMode === 'goal' && !openGoal ? undefined : pendingApproval?.run.id} loading={history.loading} error={history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />
               {optimistic && <PendingTurn text={optimistic.text} />}
             </div>
           </div>
@@ -2085,122 +1928,16 @@ export default function App() {
         onClose={() => setRewindModal(null)}
         onConfirm={() => void confirmRewind()}
       />
-      <AlertDialog open={Boolean(pendingArchive)} onOpenChange={(open) => { if (!open) setPendingArchive(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>停止运行并归档？</AlertDialogTitle>
-            <AlertDialogDescription>
-              该对话仍有 {pendingArchive ? (runs[pendingArchive.id] || []).filter(isActive).length : 0} 个运行中的任务。归档前会请求停止这些任务；已经完成的历史记录会保留。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void stopAndArchiveSession()}>停止并归档</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog open={Boolean(pendingDelete)} onOpenChange={(open) => { if (!open && !(pendingDelete && sessionBusy[pendingDelete.id])) setPendingDelete(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>删除对话？</AlertDialogTitle>
-            <AlertDialogDescription>
-              将永久删除「{pendingDelete ? maskUserText(sessionLabel(pendingDelete)) : ''}」及其全部消息、运行记录和上下文，此操作无法撤销。如果只是想整理列表，建议先归档。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel asChild>
-              <button type="button" className="ghost-button" disabled={Boolean(pendingDelete && sessionBusy[pendingDelete.id])}>取消</button>
-            </AlertDialogCancel>
-            <AlertDialogAction asChild>
-              <button
-                type="button"
-                className="alert-danger-btn"
-                disabled={Boolean(pendingDelete && sessionBusy[pendingDelete.id])}
-                onClick={(event) => {
-                  event.preventDefault();
-                  void confirmDeleteSession();
-                }}
-              >
-                {pendingDelete && sessionBusy[pendingDelete.id] ? '删除中…' : '永久删除'}
-              </button>
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <SessionDialogs
+        archiveOpen={Boolean(pendingArchive)}
+        activeRunCount={pendingArchive ? (runs[pendingArchive.id] || []).filter(isActive).length : 0}
+        onArchiveClose={() => setPendingArchive(null)}
+        onArchiveConfirm={() => void stopAndArchiveSession()}
+        deleteOpen={Boolean(pendingDelete)}
+        deleteTitle={pendingDelete ? maskUserText(sessionLabel(pendingDelete)) : ''}
+        deleting={Boolean(pendingDelete && sessionBusy[pendingDelete.id])}
+        onDeleteClose={() => setPendingDelete(null)}
+        onDeleteConfirm={() => void confirmDeleteSession()} />
     </div></WorkspaceLinkContext.Provider></EventReads.Provider>
-  );
-}
-
-function TracePanel({ runId, version }: { runId: string; version: number }) {
-  const [trace, setTrace] = useState<TraceView>();
-  const [failed, setFailed] = useState<{ version: number; retry: number; message: string }>();
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getTrace(runId, controller.signal).then(data => {
-      if (data?.run?.id !== runId) throw new Error('运行轨迹不匹配');
-      if (!controller.signal.aborted) setTrace(data);
-    }).catch(reason => {
-      if (!controller.signal.aborted) setFailed({ version, retry, message: errorText(reason) });
-    });
-    return () => controller.abort();
-  }, [runId, version, retry]);
-  const failure = failed?.version === version && failed?.retry === retry && <div className="audit-notice" role="alert">轨迹加载失败：{failed.message} {trace && '以下是上次读取的步骤。'}
-    <button type="button" className="ghost-button" onClick={() => setRetry(value => value + 1)}>重试读取步骤</button></div>;
-  if (!trace) return failure || <div className="space-y-2 py-2" role="status">
-    <span className="sr-only">正在加载执行步骤…</span>
-    <Skeleton className="h-7 w-full rounded-md" />
-    <Skeleton className="h-7 w-4/5 rounded-md" />
-    <Skeleton className="h-7 w-3/5 rounded-md" />
-  </div>;
-  const steps = trace.run.steps || [];
-  const children = trace.run.children || [];
-  if (!steps.length && !children.length && !trace.run.plan_mode && !trace.run.plan_source_run_id) return failure || <p className="panel-empty">还没有执行步骤。</p>;
-  return (
-    <>{failure}
-      {trace.run.plan_mode && <p className="process-note">只读计划</p>}
-      {trace.run.plan_source_run_id && <p className="process-note">实施已确认的计划 · <code>{shortId(trace.run.plan_source_run_id)}</code></p>}
-      <ol className="trace">
-      {steps.map((step, index) => {
-        const action = step.action?.trim() || (step.batches || []).find((batch) => batch.action?.trim())?.action || '';
-        return (
-          <li key={step.id}>
-            <div className="trace-title"><span className="trace-index">{index + 1}</span><strong>{actionLabels[action] || action || `步骤 ${index + 1}`}</strong></div>
-            {(step.batches || []).flatMap((batch) => (batch.calls || []).map((call) => (
-              <div className="trace-call" key={call.id}><span className="trace-call-summary" title={call.name}>{callSummary(call.name, call.arguments)}</span><span className={`chip tone-${statusTone(call.status)}`}>{statusName(call.status)}</span></div>
-            )))}
-          </li>
-        );
-      })}
-      {children.map((child) => (
-        <li key={child.id}>
-          <div className="trace-title"><span className="trace-index"><Icon name="branch" /></span><strong>子任务</strong><code>{shortId(child.id)}</code><span className={`chip tone-${statusTone(child.status)}`}>{statusName(child.status)}</span></div>
-        </li>
-      ))}
-    </ol></>
-  );
-}
-
-function prettyData(data: string) {
-  try {
-    return JSON.stringify(JSON.parse(data), null, 2);
-  } catch {
-    return data || '—';
-  }
-}
-
-function EventPanel({ events }: { events: HarnessEvent[] }) {
-  if (!events.length) return null;
-  return (
-    <ol className="events">
-      {events.map((event) => (
-        <li key={event.seq}>
-          <details>
-            <summary><span className="event-seq">#{event.seq}</span><strong>{event.type}</strong></summary>
-            <pre>{prettyData(event.data)}</pre>
-          </details>
-        </li>
-      ))}
-    </ol>
   );
 }

@@ -13,7 +13,7 @@ const EMPTY_LIVE: Record<string, LiveReply> = {};
 const EMPTY_ACTING: Record<string, boolean> = {};
 const EMPTY_ACTIONS: TurnActions = { respond() {}, addBudget() {}, cancel() {}, inspect() {}, focusAnswer() {}, loadEvents() {} };
 
-export function SessionHistory({ messages, runs = EMPTY_RUNS, goalRuns = EMPTY_GOAL_RUNS, events = EMPTY_EVENTS, live = EMPTY_LIVE, acting = EMPTY_ACTING, actions, approvalMode, canRewind, canRetry, canImplementPlan, loading, error, onRefresh, onInspect }: {
+export function SessionHistory({ messages, runs = EMPTY_RUNS, goalRuns = EMPTY_GOAL_RUNS, events = EMPTY_EVENTS, live = EMPTY_LIVE, acting = EMPTY_ACTING, actions, approvalMode, canRewind, canRetry, canImplementPlan, dockedApprovalRunId, loading, error, onRefresh, onInspect }: {
   messages: readonly SessionMessage[];
   runs?: readonly RunView[];
   goalRuns?: readonly GoalRunLink[];
@@ -25,6 +25,7 @@ export function SessionHistory({ messages, runs = EMPTY_RUNS, goalRuns = EMPTY_G
   canRewind?: boolean;
   canRetry?: boolean;
   canImplementPlan?: boolean;
+  dockedApprovalRunId?: string;
   loading: boolean;
   error: string;
   onRefresh: () => void;
@@ -41,7 +42,7 @@ export function SessionHistory({ messages, runs = EMPTY_RUNS, goalRuns = EMPTY_G
       </div>}
       {error && <div className="history-error" role="alert"><span>历史加载失败：{error}</span><button type="button" className="button" onClick={onRefresh}>重试</button></div>}
       {!loading && !error && turns.length === 0 && <p className="history-empty">这个会话还没有已保存的消息。</p>}
-      {turns.map((turn) => <Turn key={turn.id} turn={turn} goalRuns={goalRuns} events={events} live={live} acting={acting} actions={turnActions} approvalMode={approvalMode} canRewind={canRewind} canRetry={canRetry} canImplementPlan={canImplementPlan} />)}
+      {turns.map((turn) => <Turn key={turn.id} turn={turn} goalRuns={goalRuns} events={events} live={live} acting={acting} actions={turnActions} approvalMode={approvalMode} canRewind={canRewind} canRetry={canRetry} canImplementPlan={canImplementPlan} dockedApprovalRunId={dockedApprovalRunId} />)}
     </section>
   );
 }

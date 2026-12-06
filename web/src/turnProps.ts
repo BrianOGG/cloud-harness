@@ -14,6 +14,8 @@ export interface TurnProps {
   canRewind?: boolean;
   canRetry?: boolean;
   canImplementPlan?: boolean;
+  // The run whose approval the composer area is presenting.
+  dockedApprovalRunId?: string;
 }
 
 // A stream frame changes one run's live reply. Other turns keep their exact
@@ -22,7 +24,8 @@ export interface TurnProps {
 export function sameTurnProps(previous: TurnProps, next: TurnProps): boolean {
   if (previous.turn !== next.turn || previous.goalRuns !== next.goalRuns || previous.actions !== next.actions
     || previous.approvalMode !== next.approvalMode || previous.canRewind !== next.canRewind
-    || previous.canRetry !== next.canRetry || previous.canImplementPlan !== next.canImplementPlan) return false;
+    || previous.canRetry !== next.canRetry || previous.canImplementPlan !== next.canImplementPlan
+    || previous.dockedApprovalRunId !== next.dockedApprovalRunId) return false;
   const rootId = previous.turn.root?.id;
   if ((rootId ? previous.live[rootId] : undefined) !== (rootId ? next.live[rootId] : undefined)) return false;
   for (const run of previous.turn.runs) {
