@@ -19,9 +19,9 @@ struct ChatView: View {
                         if let row = NativeRegistry.transcriptRow { row(store, message) } else { MessageRow(message: message) }
                     }
                     if !store.liveText.isEmpty {
-                        MarkdownText(store.liveText).id("live")
+                        MarkdownText(store.liveText)
                     } else if store.activeRun?.status == "RUNNING" {
-                        HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在处理…").foregroundStyle(.secondary) }.id("live")
+                        HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在处理…").foregroundStyle(.secondary) }
                     }
                     if let run = store.latestRun, run.status == "FAILED", let reason = run.error?.message {
                         Label(reason, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout)

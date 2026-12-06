@@ -489,7 +489,8 @@ private struct FileRow: View {
         }
         .padding(.leading, CGFloat(row.depth) * 14)
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { if row.entry.isDir { toggle() } }
+        // A plain double-tap gesture would swallow the single click that selects the row.
+        .simultaneousGesture(TapGesture(count: 2).onEnded { if row.entry.isDir { toggle() } })
     }
 
     private var icon: NSImage {

@@ -9,6 +9,7 @@ struct MarkdownText: View {
         case quote(String)
         case code(String, String)
         case rule
+        case table([[String]])
     }
 
     let blocks: [Block]
@@ -36,6 +37,21 @@ struct MarkdownText: View {
                     CodeBlock(language: language, text: text)
                 case .rule:
                     Divider()
+                case .table(let rows):
+                    ScrollView(.horizontal) {
+                        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                            ForEach(Array(rows.enumerated()), id: \.offset) { index, cells in
+                                GridRow {
+                                    ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
+                                        inline(cell).fontWeight(index == 0 ? .semibold : .regular)
+                                    }
+                                }
+                                if index == 0 { Divider() }
+                            }
+                        }
+                        .padding(10)
+                    }
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
                 }
             }
         }
@@ -52,6 +68,13 @@ struct MarkdownText: View {
         var blocks: [Block] = []
         var paragraph: [String] = []
         var fence: (language: String, lines: [String])?
+        var tableOpen = false
+        func cells(_ row: String) -> [String] {
+            var parts = row.replacingOccurrences(of: "\\|", with: "\u{1}").components(separatedBy: "|")
+            if parts.first?.isEmpty == true { parts.removeFirst() }
+            if parts.last?.isEmpty == true { parts.removeLast() }
+            return parts.map { $0.replacingOccurrences(of: "\u{1}", with: "|").trimmingCharacters(in: .whitespaces) }
+        }
         func flush() {
             if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))); paragraph = [] }
         }
@@ -62,6 +85,8 @@ struct MarkdownText: View {
                 else { open.lines.append(line); fence = open }
                 continue
             }
+            let inTable = tableOpen
+            tableOpen = false
             if trimmed.hasPrefix("```") {
                 flush()
                 fence = (String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces), [])
@@ -71,6 +96,16 @@ struct MarkdownText: View {
                       trimmed[..<space].allSatisfy({ $0 == "#" }), trimmed[..<space].count <= 6 {
                 flush()
                 blocks.append(.heading(trimmed[..<space].count, String(trimmed[trimmed.index(after: space)...])))
+            } else if trimmed.contains("-"), trimmed.contains("|"), trimmed.allSatisfy({ "|-: ".contains($0) }),
+                      let header = paragraph.last, header.contains("|") {
+                // A delimiter row turns the line above it into a table header.
+                paragraph.removeLast()
+                flush()
+                blocks.append(.table([cells(header.trimmingCharacters(in: .whitespaces))]))
+                tableOpen = true
+            } else if inTable, trimmed.contains("|"), case .table(let rows)? = blocks.last {
+                blocks[blocks.count - 1] = .table(rows + [cells(trimmed)])
+                tableOpen = true
             } else if ["---", "***", "___"].contains(trimmed) {
                 flush(); blocks.append(.rule)
             } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
