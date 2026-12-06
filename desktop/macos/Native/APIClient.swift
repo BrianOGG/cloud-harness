@@ -86,8 +86,16 @@ final class APIClient: Sendable {
     }
 
     func messages(_ id: String) async throws -> [SessionMessage] {
-        let page: MessagesPage = try await get("/v1/sessions/" + Self.escape(id) + "/messages?limit=200")
-        return page.messages
+        var all: [SessionMessage] = []
+        var cursor = ""
+        repeat {
+            var path = "/v1/sessions/" + Self.escape(id) + "/messages?limit=200"
+            if !cursor.isEmpty { path += "&cursor=" + Self.escape(cursor) }
+            let page: MessagesPage = try await get(path)
+            all += page.messages
+            cursor = page.messages.isEmpty ? "" : page.nextCursor ?? ""
+        } while !cursor.isEmpty
+        return all
     }
 
     func runs(_ id: String) async throws -> [RunView] { try await get("/v1/sessions/" + Self.escape(id) + "/runs") }
