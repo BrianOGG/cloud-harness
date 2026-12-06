@@ -2,7 +2,7 @@ import AppKit
 import WebKit
 
 @MainActor
-final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     let view: WKWebView
     private let origin: HelperOrigin
     private let failed: (String) -> Void
@@ -50,6 +50,7 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         super.init()
         scripts.add(self, name: "workspaceTheme")
         scripts.add(self, name: "workspaceBrowser")
+        scripts.addScriptMessageHandler(self, contentWorld: .page, name: "workspaceExecutable")
         view.navigationDelegate = self
         view.uiDelegate = self
         view.allowsLinkPreview = false
@@ -61,6 +62,7 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         live = false
         view.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceTheme")
         view.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceBrowser")
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "workspaceExecutable", contentWorld: .page)
         view.configuration.userContentController.removeAllUserScripts()
         view.stopLoading()
         view.navigationDelegate = nil
@@ -104,6 +106,41 @@ final class WorkspacePage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             self.initialThemeScript = nil
         }
         onTheme(value)
+    }
+
+    // The MCP form asks for a local server executable. Only the path the
+    // user picked goes back to the page; nothing is read or run here.
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard live, running(), message.name == "workspaceExecutable", trusted(message.frameInfo),
+              isWorkspaceUI(message.frameInfo.request.url), let window = view.window,
+              window.attachedSheet == nil else { replyHandler(nil, nil); return }
+        let panel = NSOpenPanel()
+        panel.title = "选择 MCP 服务的可执行文件"
+        panel.message = "选择本地 MCP 服务的可执行文件，例如 npx、uvx 或服务自带的程序。"
+        panel.prompt = "选择"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.resolvesAliases = true
+        panel.showsHiddenFiles = true
+        panel.treatsFilePackagesAsDirectories = true
+        // Finder hides /opt and /usr; start where the current choice or Homebrew lives.
+        let current = (message.body as? String).flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
+        let start = [current?.deletingLastPathComponent().path, "/opt/homebrew/bin", "/usr/local/bin"]
+            .compactMap { $0 }.first { FileManager.default.fileExists(atPath: $0) }
+        if let start { panel.directoryURL = URL(fileURLWithPath: start, isDirectory: true) }
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, self.live, response == .OK, let url = panel.url else { replyHandler(nil, nil); return }
+            guard FileManager.default.isExecutableFile(atPath: url.path) else {
+                let alert = NSAlert()
+                alert.messageText = "所选文件不可执行"
+                alert.informativeText = "「\(url.lastPathComponent)」没有执行权限，不能作为 MCP 服务启动。"
+                alert.beginSheetModal(for: window) { _ in replyHandler(nil, nil) }
+                return
+            }
+            replyHandler(url.path, nil)
+        }
     }
 
     private func trusted(_ frame: WKFrameInfo) -> Bool {

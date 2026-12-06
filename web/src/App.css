@@ -1365,6 +1365,10 @@
 .mcp-settings summary { width: fit-content; padding: 5px 0; color: var(--ink-2); cursor: pointer; }
 .mcp-inventory { max-height: 14rem; margin: 8px 0; padding-inline-start: 1.25rem; overflow: auto; color: var(--ink-2); font: var(--fs-xs)/1.7 var(--mono); user-select: text; }
 .mcp-settings .mcp-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.mcp-settings .mcp-form .mcp-command-row { display: flex; align-items: center; gap: 8px; }
+.mcp-settings .mcp-form .mcp-command-row input { flex: 1; min-width: 0; font-family: var(--font-mono, ui-monospace, monospace); }
+.mcp-settings .mcp-form .mcp-command-row button { flex: none; }
+.mcp-settings .mcp-form textarea[name='args'] { font-family: var(--font-mono, ui-monospace, monospace); resize: vertical; }
 .mcp-settings .mcp-form .mcp-readonly { display: flex; align-items: center; gap: 8px; }
 .mcp-settings .mcp-form input[type='checkbox'] { width: 14px; height: 14px; margin: 0; }
 .mcp-operator pre { max-height: 18rem; margin: 8px 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--code-bg); font: var(--fs-xs)/1.65 var(--mono); }

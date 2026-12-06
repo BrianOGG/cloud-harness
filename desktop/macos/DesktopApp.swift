@@ -52,6 +52,18 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationDidBecomeActive(_ notification: Notification) { page?.activated() }
 
+    // The system browser returns here after MCP authorization. The link
+    // carries no data: it only brings the window forward so the page rereads state.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard urls.contains(where: { $0.scheme == "cloudharness" && $0.host == "mcp" }) else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        }
+        page?.activated()
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows { window.makeKeyAndOrderFront(nil) }
         return true

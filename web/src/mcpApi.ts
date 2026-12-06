@@ -16,10 +16,12 @@ export type MCPServer = {
 export type MCPForm = {
   name: string;
   url?: string;
+  command?: string;
+  args?: string[];
   readonly: boolean;
   oauth?: { issuer: string; client_id: string; redirect_uri: string; scopes?: string[] };
 };
-export type MCPManagement = { can_edit: boolean; can_edit_operator: boolean };
+export type MCPManagement = { can_edit: boolean; can_edit_operator: boolean; can_edit_local?: boolean };
 
 const endpoint = (name: string) => '/v1/mcp/servers/' + encodeURIComponent(name);
 export const mcpApi = {

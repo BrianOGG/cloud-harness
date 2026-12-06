@@ -171,7 +171,7 @@ func testMCPOAuthSettingsRoundTrip(t *testing.T, desktop bool, savedHost string)
 	if completion.Code != 200 || exchanges.Load() != 1 || refreshes.Load() != 1 {
 		t.Fatal("OAuth callback or refresh failed")
 	}
-	if strings.Contains(completion.Body.String(), "切回 Cloud Harness 桌面窗口") != desktop ||
+	if strings.Contains(completion.Body.String(), `href="cloudharness://mcp"`) != desktop ||
 		strings.Contains(completion.Body.String(), `href="/ui/#mcp"`) == desktop {
 		t.Fatal("callback instructions did not match the initiating client")
 	}

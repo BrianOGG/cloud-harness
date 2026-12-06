@@ -85,7 +85,7 @@ export function MCPSettings() {
     {listError && <p role="alert" className="settings-error">{listError}</p>}
     {notice && <p className="muted" role="status">{notice}</p>}
     {!busy && !error && !listError && !access.can_edit && <p className="muted">请从本机回环地址打开，或启用 HTTP 令牌后管理服务。</p>}
-    {editor && <MCPConnectorForm key={editor.editing ? 'edit:' + editor.initial.name : 'create'} {...editor} busy={busy} onCancel={() => setEditor(undefined)}
+    {editor && <MCPConnectorForm key={editor.editing ? 'edit:' + editor.initial.name : 'create'} {...editor} localEdit={access.can_edit_local} busy={busy} onCancel={() => setEditor(undefined)}
       onSave={(value) => void update(async () => {
         await (editor.editing ? mcpApi.edit(value) : mcpApi.create(value));
         setEditor(undefined); setNotice('已保存配置。点击连接以读取工具列表。');
@@ -97,6 +97,7 @@ export function MCPSettings() {
       const matches = s.tools?.filter((name) => name.toLowerCase().includes(query.trim().toLowerCase())) || [];
       const operator = s.transport === 'stdio' || s.auth === 'token_env';
       const editable = access.can_edit && (!operator || access.can_edit_operator);
+      const relocate = editable && access.can_edit_local && s.transport === 'stdio' && s.state === 'failed';
       return <li className="provider-card" key={s.name + index}>
         <div className="provider-heading"><strong>{s.name}</strong><span className="chip">{states[s.state] || s.state}</span></div>
         <p className="muted">{s.transport === 'stdio' ? '本地 stdio' : 'Streamable HTTP'} · {s.readonly ? '只读' : '可写'}{s.auth === 'oauth' ? ' · OAuth' : s.auth === 'token_env' ? ' · 环境令牌' : ''}</p>
@@ -110,7 +111,7 @@ export function MCPSettings() {
           {s.auth === 'oauth' && <Button disabled={busy} onClick={() => void update(async () => {
             const { url } = await mcpApi.authorize(s.name); window.location.assign(url);
           })}>{s.state === 'running' ? '重新授权' : '授权'}</Button>}
-          <Button disabled={busy || !editable} onClick={() => void edit(s)}>编辑配置</Button>
+          <Button disabled={busy || !editable} variant={relocate ? 'primary' : undefined} onClick={() => void edit(s)}>{relocate ? '重新选择可执行文件' : '编辑配置'}</Button>
           <Button disabled={busy || !editable} onClick={() => { setDeleting(s.name); setEditor(undefined); setNotice(''); }}>删除</Button>
         </div>
         {operator && !editable && <p className="muted">此服务由本地配置管理。启用 HTTP 令牌后可修改只读设置或删除服务。</p>}

@@ -10,7 +10,7 @@ declare global {
     readonly __cloudHarnessTheme?: Appearance;
     readonly webkit?: { messageHandlers?: {
       workspaceTheme?: { postMessage: (value: Appearance) => void };
-      workspaceBrowser?: { postMessage: (value: 'open') => void };
+      workspaceBrowser?: { postMessage: (value: 'open') => void }; workspaceExecutable?: { postMessage: (current: string) => Promise<string | null> };
     } };
   }
 }

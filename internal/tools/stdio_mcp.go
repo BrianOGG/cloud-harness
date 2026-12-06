@@ -287,7 +287,13 @@ func (s *StdioMCP) ensureProcessLocked() (*mcpConn, error) {
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
-		return nil, domain.E(domain.CodeToolError, "failed to start mcp server process: "+err.Error())
+		detail := err.Error()
+		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+			detail = "executable not found (" + s.command + "); set its absolute path"
+		} else if errors.Is(err, os.ErrPermission) {
+			detail = "the file is not executable (" + s.command + ")"
+		}
+		return nil, domain.E(domain.CodeToolError, "failed to start mcp server process: "+detail)
 	}
 
 	conn := &mcpConn{cmd: cmd, stdin: stdin, stdout: stdout}
