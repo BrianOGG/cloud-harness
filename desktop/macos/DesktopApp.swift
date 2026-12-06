@@ -354,13 +354,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func installAvailableUpdate() {
         guard !checkingUpdates, !quitting else { return }
         checkingUpdates = true
-        status("正在安装更新…", retry: false)
         runHelperUpdate(arguments: ["update", "--yes", "--json"]) { [weak self] code, stdout, stderr in
             guard let self else { return }
             self.checkingUpdates = false
             guard !self.quitting else { return }
             guard code == 0, let result = self.decodeUpdateStatus(stdout), result.updated else {
-                self.status("更新失败", retry: true)
                 self.notify("无法安装更新：" + self.updateErrorText(stdout: stdout, stderr: stderr))
                 return
             }
