@@ -43,17 +43,38 @@ struct ComposerView: View {
     }
 
     private func approval(_ run: RunView) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "shield.lefthalf.filled").foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("需要你的批准").font(.callout.weight(.medium))
-                Text(run.pendingInvocation?.operation ?? "工具调用").font(.system(.callout, design: .monospaced))
-                    .foregroundStyle(.secondary).lineLimit(2)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(run.pendingInvocation?.warnings ?? [], id: \.self) { warning in
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            Button("拒绝") { Task { await store.decide(run, approve: false) } }.keyboardShortcut(.cancelAction)
-            Button("批准并继续") { Task { await store.decide(run, approve: true) } }
-                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            if let content = run.pendingInvocation?.proposedContent {
+                ScrollView {
+                    Text(content).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                }
+                .frame(maxHeight: 180)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityLabel("将写入的内容")
+            }
+            HStack(spacing: 10) {
+                Image(systemName: "shield.lefthalf.filled").foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(run.parentId == nil ? "需要你的批准" : "子任务需要你的批准").font(.callout.weight(.medium))
+                    Text(run.pendingInvocation?.operation ?? "工具调用").font(.system(.callout, design: .monospaced))
+                        .foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
+                }
+                Spacer()
+                Button("拒绝") { Task { await store.decide(run, approve: false) } }.keyboardShortcut(.cancelAction)
+                // A call with lasting effects must be approved deliberately, not with Return.
+                if run.pendingInvocation?.warnings?.isEmpty == false {
+                    Button("批准并继续") { Task { await store.decide(run, approve: true) } }
+                } else {
+                    Button("批准并继续") { Task { await store.decide(run, approve: true) } }
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                }
+            }
         }
     }
 
