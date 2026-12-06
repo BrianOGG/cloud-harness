@@ -15,7 +15,9 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(store.messages) { MessageRow(message: $0) }
+                    ForEach(store.messages) { message in
+                        if let row = NativeRegistry.transcriptRow { row(store, message) } else { MessageRow(message: message) }
+                    }
                     if !store.liveText.isEmpty {
                         MarkdownText(store.liveText).id("live")
                     } else if store.activeRun?.status == "RUNNING" {

@@ -91,7 +91,7 @@ extension APIClient {
     func setSchedulePaused(_ id: String, _ paused: Bool) async throws { try await run("PUT", Self.schedule(id), json: ["paused": paused]) }
     func runScheduleNow(_ id: String) async throws { try await run("POST", Self.schedule(id) + "/run") }
     func deleteSchedule(_ id: String) async throws { try await run("DELETE", Self.schedule(id)) }
-    func runDetail(_ id: String) async throws -> RunView { try await get("/v1/runs/" + Self.segment(id)) }
+    func taskRun(_ id: String) async throws -> RunView { try await get("/v1/runs/" + Self.segment(id)) }
 }
 
 enum TaskTime {
@@ -195,7 +195,7 @@ final class TasksModel {
     func loadFailure(_ occurrence: SkillOccurrence) async {
         guard occurrence.status == "FAILED", let run = occurrence.runId, failureReasons[occurrence.id] == nil else { return }
         do {
-            let message = try await api.runDetail(run).error?.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let message = try await api.taskRun(run).error?.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             failureReasons[occurrence.id] = "失败原因：" + (message.isEmpty ? "运行失败，服务端未返回详细原因。" : message)
         } catch { if !isCancellation(error) { failureReasons[occurrence.id] = "失败原因读取失败：" + settingsErrorText(error) } }
     }

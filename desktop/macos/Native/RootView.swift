@@ -54,6 +54,7 @@ struct RootView: View {
             case "new-chat": store.newChat()
             case "sidebar": withAnimation { columns = columns == .detailOnly ? .all : .detailOnly }
             case "settings": NativeSettings.show(store)
+            case "inspector": showInspector = true
             default: break
             }
         }
