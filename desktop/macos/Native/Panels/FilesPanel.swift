@@ -17,7 +17,9 @@ final class FilesModel {
     struct Row: Identifiable {
         let entry: WorkspaceFileEntry
         let depth: Int
-        var id: String { entry.path }
+        /// The folder this row is listed under; a linked folder repeats its target's paths.
+        let parent: String
+        var id: String { parent + "\u{0}" + entry.path }
     }
 
     let api: APIClient
@@ -43,13 +45,15 @@ final class FilesModel {
     var searching: Bool { !search.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var rows: [Row] {
-        if searching { return (children["?"] ?? []).map { Row(entry: $0, depth: 0) } }
+        if searching { return (children["?"] ?? []).map { Row(entry: $0, depth: 0, parent: "?") } }
         var rows: [Row] = []
         // A symlinked folder lists its target's entries, so a path can come back as its own descendant.
-        var seen: Set<String> = []
+        var open: Set<String> = []
         func walk(_ directory: String, _ depth: Int) {
-            for entry in children[directory] ?? [] where seen.insert(entry.path).inserted {
-                rows.append(Row(entry: entry, depth: depth))
+            guard open.insert(directory).inserted else { return }
+            defer { open.remove(directory) }
+            for entry in children[directory] ?? [] {
+                rows.append(Row(entry: entry, depth: depth, parent: directory))
                 if entry.isDir, expanded.contains(entry.path) { walk(entry.path, depth + 1) }
             }
         }
