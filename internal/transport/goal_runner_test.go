@@ -61,6 +61,8 @@ func newGoalRunnerFixture(t *testing.T, mock provider.Provider) goalRunnerFixtur
 	}
 	m := &agent.Manager{Store: db, Provider: mock, Broker: broker, Workspace: ws, OwnerID: "goal-test", SkipPlanner: true, DisableRepoMap: true, DisableSnapshots: true}
 	srv := &Server{Manager: m}
+	// Connect the stream before any run starts: runs read Manager.Stream as they finish.
+	srv.stream()
 	ses, err := m.CreateSession(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -314,7 +316,7 @@ func TestGoalRunnerBlockerStreakAndFreshResume(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/sessions/"+fx.ses.ID+"/goal/resume", strings.NewReader(`{"version":`+goalJSONNumber(goal.Version)+`}`))
 	req.Header.Set("Content-Type", "application/json")
-	(&Server{Manager: fx.mgr}).Handler().ServeHTTP(rec, req)
+	fx.srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != 200 {
 		t.Fatalf("resume %d %s", rec.Code, rec.Body)
 	}
@@ -401,7 +403,7 @@ func TestGoalRunnerUserRunLinkedCountedAndPlanRejected(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/sessions/"+fx.ses.ID+"/runs", strings.NewReader(`{"message":"plan this","plan":true}`))
 	req.Header.Set("Content-Type", "application/json")
-	(&Server{Manager: fx.mgr}).Handler().ServeHTTP(rec, req)
+	fx.srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != 409 || !strings.Contains(rec.Body.String(), "目标进行中") {
 		t.Fatalf("plan rejection %d %s", rec.Code, rec.Body)
 	}
@@ -501,7 +503,7 @@ func TestGoalRunnerContinuationFreezesCurrentApprovalMode(t *testing.T) {
 	goalTick(t, fx)
 	runs = goalRuns(t, fx.db, fx.ses.ID)
 	waitTerminalRun(t, fx.db, runs[1].RunID)
-	h := (&Server{Manager: fx.mgr}).Handler()
+	h := fx.srv.Handler()
 	modes := make([]string, 0, 2)
 	for _, link := range runs[:2] {
 		rec := httptest.NewRecorder()
