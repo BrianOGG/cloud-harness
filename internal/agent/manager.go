@@ -1034,6 +1034,7 @@ func (m *Manager) untrackCancel(id string) {
 	m.cancelMu.Lock()
 	delete(m.cancels, id)
 	m.cancelMu.Unlock()
+	m.notifyStopped(id)
 	// An execution that stopped may have freed its session for queued work.
 	m.WakeQueues()
 }
@@ -1098,10 +1099,19 @@ func (m *Manager) beginCancel(id string) func() {
 	m.cancelling[id]++
 	return func() {
 		m.cancelMu.Lock()
-		defer m.cancelMu.Unlock()
 		if m.cancelling[id]--; m.cancelling[id] <= 0 {
 			delete(m.cancelling, id)
 		}
+		m.cancelMu.Unlock()
+		m.notifyStopped(id)
+	}
+}
+
+// notifyStopped lets an event stream that saw the run's last event while the
+// run still counted as executing look again, instead of waiting for its poll.
+func (m *Manager) notifyStopped(id string) {
+	if stream, ok := m.Stream.(interface{ Notify(runID string) }); ok {
+		stream.Notify(id)
 	}
 }
 
