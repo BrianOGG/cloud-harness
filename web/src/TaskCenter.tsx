@@ -204,8 +204,8 @@ export function TaskCenter({ onOpenRun, onOpenSkills }: { onOpenRun?: (runId: st
 
       <Tabs value={tab} onValueChange={(value) => setTab(value as 'schedules' | 'inbox')}>
         <TabsList aria-label="任务中心视图">
-          <TabsTrigger value="schedules">定时任务 <span className="tabular-nums">{schedules.rows?.length ?? (schedules.loading ? '…' : '—')}</span></TabsTrigger>
-          <TabsTrigger value="inbox">运行记录 <span className="tabular-nums">{inbox.rows?.length ?? (inbox.loading ? '…' : '—')}</span></TabsTrigger>
+          <TabsTrigger value="schedules">定时任务<span className="ml-1.5 tabular-nums text-muted-foreground">{schedules.rows?.length ?? (schedules.loading ? '…' : '—')}</span></TabsTrigger>
+          <TabsTrigger value="inbox">运行记录<span className="ml-1.5 tabular-nums text-muted-foreground">{inbox.rows?.length ?? (inbox.loading ? '…' : '—')}</span></TabsTrigger>
         </TabsList>
 
         <TabsContent value="schedules" className="mt-4">

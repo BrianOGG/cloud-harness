@@ -122,7 +122,7 @@ export function ModelRoleSettings() {
     return options;
   };
 
-  return <section className="model-role-settings mt-8 max-w-2xl border-t border-border pt-6" aria-label="模型角色路由" aria-busy={loading || saving}>
+  return <section className="model-role-settings mt-6 max-w-2xl pt-5" aria-label="模型角色路由" aria-busy={loading || saving}>
     <div className="mb-4 space-y-1">
       <h3 className="text-base font-semibold">角色路由</h3>
       <p className="text-sm text-muted-foreground">为不同任务角色指定主模型与 fallback 模型，留空表示不配置；fallback 需与主模型来自同一 provider。保存后不会改变当前会话的模型选择。</p>

@@ -39,7 +39,7 @@ export function TracePanel({ runId, version }: { runId: string; version: number 
         const action = step.action?.trim() || (step.batches || []).find((batch) => batch.action?.trim())?.action || '';
         return (
           <li key={step.id}>
-            <div className="trace-title"><span className="trace-index">{index + 1}</span><strong>{actionLabels[action] || action || `步骤 ${index + 1}`}</strong></div>
+            <div className="trace-title"><span className="trace-index">{index + 1}</span><strong>{actionLabels[action] || action || ((step.batches || []).length ? '工具调用' : '模型回复')}</strong></div>
             {(step.batches || []).flatMap((batch) => (batch.calls || []).map((call) => (
               <div className="trace-call" key={call.id}><span className="trace-call-summary" title={call.name}>{callSummary(call.name, call.arguments)}</span><span className={`chip tone-${statusTone(call.status)}`}>{statusName(call.status)}</span></div>
             )))}
