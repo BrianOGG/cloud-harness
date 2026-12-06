@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,7 +22,7 @@ import (
 func policyCLIDatabase(t *testing.T) (string, string, *sqlite.DB) {
 	t.Helper()
 	setDiagnosticEnv(t, "", "")
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testenv.ConfigHome(t)
 	workspace := t.TempDir()
 	path := filepath.Join(workspace, "audit.db")
 	db, err := sqlite.Open(t.Context(), path)

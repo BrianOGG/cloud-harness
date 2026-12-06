@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
@@ -369,6 +370,9 @@ func TestPolicyDenyAppliesToNestedPollAndProgram(t *testing.T) {
 		{"program", domain.ToolExecuteProgram, `{"script":"def main():\n  return broker.invoke(\"read_file\", {\"path\": \".env\"})\n","allow":["read_file"]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.tool == domain.ToolExecuteProgram {
+				testenv.RequireProgramIsolation(t)
+			}
 			isolatedPolicyConfig(t)
 			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 				toolResp(domain.ToolCall{ProviderCallID: "outer", Name: tc.tool, Arguments: json.RawMessage(tc.args)}), textOnly("denied"),

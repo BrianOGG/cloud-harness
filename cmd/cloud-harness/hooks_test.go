@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,9 +38,9 @@ func TestCLIValidatesBothHookLayersAtStartup(t *testing.T) {
 
 func TestCLIUserPromptHookReturnsRejection(t *testing.T) {
 	useTestProvider(t)
-	workspace, global := t.TempDir(), t.TempDir()
+	workspace := t.TempDir()
 	t.Setenv("CLOUD_HARNESS_CONFIG", "")
-	t.Setenv("XDG_CONFIG_HOME", global)
+	testenv.ConfigHome(t)
 	if err := os.Mkdir(filepath.Join(workspace, ".cloud-harness"), 0o700); err != nil {
 		t.Fatal(err)
 	}

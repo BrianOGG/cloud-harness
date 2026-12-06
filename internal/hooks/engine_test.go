@@ -3,6 +3,7 @@ package hooks
 import (
 	"context"
 	"errors"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,6 +97,7 @@ func TestOutputHasCombinedFourKiBLimit(t *testing.T) {
 }
 
 func TestStarlarkUsesIsolatedWorkerAndInputBridge(t *testing.T) {
+	testenv.RequireProgramIsolation(t)
 	for _, code := range []int{0, 2} {
 		script := `def main():
     input = broker.invoke("hook.input", {})["data"]

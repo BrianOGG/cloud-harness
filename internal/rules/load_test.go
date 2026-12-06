@@ -2,6 +2,7 @@ package rules
 
 import (
 	"errors"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	"io"
 	"io/fs"
 	"os"
@@ -129,7 +130,8 @@ func TestRulesExactLimitAndMarkerAccounting(t *testing.T) {
 	// Many small files can exceed the cap through source markers alone.
 	workspace := t.TempDir()
 	for i := 0; i < 250; i++ {
-		name := strings.Repeat("directory", 20) + string(rune(0x400+i))
+		// Names differ by more than letter case: macOS volumes fold case.
+		name := strings.Repeat("directory", 20) + string(rune(0x4e00+i))
 		writeRule(t, workspace, filepath.Join(name, "AGENTS.md"), "")
 	}
 	loaded := load(workspace, "", openRule)
@@ -190,8 +192,7 @@ func TestNoRulesIsEmpty(t *testing.T) {
 }
 
 func TestConfigDirectory(t *testing.T) {
-	base := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", base)
+	base := testenv.ConfigHome(t)
 	t.Setenv("CLOUD_HARNESS_CONFIG", "")
 	directory, err := ConfigDir()
 	if err != nil || directory != filepath.Join(base, "cloud-harness") {

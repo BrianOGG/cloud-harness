@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"net/http/httptest"
 	"os"
@@ -46,7 +47,7 @@ func toolResponse(callID, name, args string) domain.ModelResponse {
 func newGoalRunnerFixture(t *testing.T, mock provider.Provider) goalRunnerFixture {
 	t.Helper()
 	t.Setenv("CLOUD_HARNESS_CONFIG", "")
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testenv.ConfigHome(t)
 	ctx := context.Background()
 	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "h.db"))
 	if err != nil {

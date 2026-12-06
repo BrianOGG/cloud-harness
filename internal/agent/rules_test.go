@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
@@ -21,8 +22,7 @@ import (
 func isolateRuleConfig(t *testing.T) string {
 	t.Helper()
 	t.Setenv("CLOUD_HARNESS_CONFIG", "")
-	base := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", base)
+	base := testenv.ConfigHome(t)
 	return filepath.Join(base, "cloud-harness")
 }
 

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
@@ -245,6 +246,7 @@ func TestHooksSnapshotAndApprovalResume(t *testing.T) {
 }
 
 func TestUserReplyHookRejectsBeforeResuming(t *testing.T) {
+	testenv.RequireProgramIsolation(t)
 	isolatedPolicyConfig(t)
 	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "ask", Name: domain.ToolAskUser, Arguments: json.RawMessage(`{"question":"answer?"}`)}), textOnly("done"),
@@ -610,6 +612,7 @@ func TestHooksDoNotBypassBudget(t *testing.T) {
 }
 
 func TestNestedProgramAndPollCannotBypassHooksOrPolicy(t *testing.T) {
+	testenv.RequireProgramIsolation(t)
 	for _, tc := range []struct{ name, tool, args string }{
 		{"program", domain.ToolExecuteProgram, `{"script":"def main():\n  return broker.invoke(\"read_file\", {\"path\": \"notes.txt\"})\n","allow":["read_file"]}`},
 		{"poll", domain.ToolPoll, `{"target_tool":"read_file","target_args":{"path":"notes.txt"},"until":{},"max_attempts":2}`},

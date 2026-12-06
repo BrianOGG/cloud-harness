@@ -43,6 +43,12 @@ func List(ctx context.Context, workspace string) ([]Entry, error) {
 		raw = []byte(strings.ReplaceAll(string(raw), "\n", "\x00"))
 	}
 	parent := filepath.Join(root, ".cloud-harness", "worktrees")
+	// Git reports physical paths, which differ from parent when the workspace
+	// is reached through a symlink (e.g. /var on macOS).
+	physicalParent := parent
+	if resolved, err := filepath.EvalSymlinks(parent); err == nil {
+		physicalParent = resolved
+	}
 	entries := map[string]Entry{}
 	current := ""
 	for _, field := range strings.Split(string(raw), "\x00") {
@@ -56,9 +62,9 @@ func List(ctx context.Context, workspace string) ([]Entry, error) {
 				path = decoded
 			}
 			current = ""
-			if filepath.Dir(path) == parent && runIDPattern.MatchString(filepath.Base(path)) {
+			if dir := filepath.Dir(path); (dir == parent || dir == physicalParent) && runIDPattern.MatchString(filepath.Base(path)) {
 				current = filepath.Base(path)
-				entries[current] = Entry{Info: Info{RunID: current, Path: path, Branch: "cloud-harness/" + current}, Registered: true}
+				entries[current] = Entry{Info: Info{RunID: current, Path: filepath.Join(parent, current), Branch: "cloud-harness/" + current}, Registered: true}
 			}
 		} else if current != "" && strings.HasPrefix(field, "branch refs/heads/") {
 			e := entries[current]

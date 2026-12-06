@@ -2,6 +2,7 @@ package security
 
 import (
 	"encoding/json"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,7 +140,7 @@ func TestPolicyMissingFilesAndConfigDirectory(t *testing.T) {
 		t.Fatalf("configuration directory = %q, %v", got, err)
 	}
 	t.Setenv("CLOUD_HARNESS_CONFIG", "")
-	t.Setenv("XDG_CONFIG_HOME", global)
+	testenv.ConfigHome(t)
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		t.Fatal(err)

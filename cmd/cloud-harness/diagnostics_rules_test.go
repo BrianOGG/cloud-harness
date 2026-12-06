@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,7 +76,7 @@ func TestDoctorProjectRules(t *testing.T) {
 	for _, populated := range []bool{false, true} {
 		t.Run(fmt.Sprint(populated), func(t *testing.T) {
 			setDiagnosticEnv(t, "", "")
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			testenv.ConfigHome(t)
 			workspace := t.TempDir()
 			var expected []string
 			if populated {
@@ -139,7 +140,7 @@ func TestDoctorProjectRules(t *testing.T) {
 
 func TestDoctorProjectRulesTruncationAndReadFailure(t *testing.T) {
 	setDiagnosticEnv(t, "", "")
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testenv.ConfigHome(t)
 	workspace := t.TempDir()
 	path := filepath.Join(workspace, "AGENTS.md")
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", 40*1024)), 0o644); err != nil {

@@ -88,3 +88,22 @@ func TestGoCheckDoesNotFollowSymlinksOutsideWorkspace(t *testing.T) {
 		t.Fatalf("Go scan followed external symlink: %+v %v", snapshot, err)
 	}
 }
+
+func TestGoCheckSkipsDependencyDirectories(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"pkg", "node_modules/dep", "vendor/example.com/dep", "web/node_modules/dep"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, dir, "a.go"), []byte("package a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := New(&Config{Workspace: root}).SnapshotGo(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := snapshot[filepath.Join("pkg", "a.go")]; !ok || len(snapshot) != 1 {
+		t.Fatalf("snapshot = %v, want only pkg/a.go", snapshot)
+	}
+}

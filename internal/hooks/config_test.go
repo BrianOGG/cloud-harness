@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -96,7 +97,7 @@ func TestLoadConfigDirectoryMatchesPolicy(t *testing.T) {
 		t.Fatalf("explicit config directory: %+v, %v", cfg, err)
 	}
 	t.Setenv("CLOUD_HARNESS_CONFIG", "")
-	t.Setenv("XDG_CONFIG_HOME", global)
+	global = testenv.ConfigHome(t)
 	putFile(t, filepath.Join(global, "cloud-harness", "hooks.json"), `{"go_check":false}`)
 	cfg, err = Load(workspace)
 	if err != nil || New(cfg).GoCheckEnabled() {

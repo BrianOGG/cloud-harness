@@ -92,7 +92,7 @@ func TestReasoningContentStaysOutOfDurableReplies(t *testing.T) {
 			for _, path := range []string{"/v1/runs/" + run.ID, "/v1/sessions/" + session.ID + "/messages"} {
 				rec := httptest.NewRecorder()
 				h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-				if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "private") || strings.Contains(rec.Body.String(), "think") {
+				if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "draft") || strings.Contains(rec.Body.String(), "think") {
 					t.Fatalf("unsafe public reply at %s: status=%d body=%s", path, rec.Code, rec.Body)
 				}
 			}

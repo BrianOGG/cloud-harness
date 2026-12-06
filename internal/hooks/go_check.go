@@ -44,8 +44,13 @@ func (e *Engine) SnapshotGo(ctx context.Context) (GoSnapshot, error) {
 			return err
 		}
 		if d.IsDir() {
-			if d.Name() == ".git" || d.Name() == ".cloud-harness" {
-				return filepath.SkipDir
+			// Dependency trees are not the agent's own Go code, and walking
+			// them can exhaust the inspection timeout on large workspaces.
+			switch d.Name() {
+			case ".git", ".cloud-harness", "node_modules", "vendor":
+				if path != root {
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}

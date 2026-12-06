@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
@@ -46,8 +47,7 @@ func trustStates(t *testing.T, workspace string) map[string]security.TrustState 
 
 func TestTrustCLIApproveStatusRevoke(t *testing.T) {
 	setDiagnosticEnv(t, "", "")
-	config := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", config)
+	config := testenv.ConfigHome(t)
 	workspace := t.TempDir()
 	store := filepath.Join(config, "cloud-harness", "trust.json")
 	hooksFile := filepath.Join(workspace, ".cloud-harness", "hooks.json")
@@ -134,8 +134,7 @@ func TestTrustCLIApproveStatusRevoke(t *testing.T) {
 
 func TestTrustApproveRecoversStaleLock(t *testing.T) {
 	setDiagnosticEnv(t, "", "")
-	config := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", config)
+	config := testenv.ConfigHome(t)
 	workspace := t.TempDir()
 	write := func(file, body string) {
 		t.Helper()
@@ -166,7 +165,7 @@ func TestTrustApproveRecoversStaleLock(t *testing.T) {
 
 func TestTrustCLIUsageAndErrors(t *testing.T) {
 	setDiagnosticEnv(t, "", "")
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testenv.ConfigHome(t)
 	for _, args := range [][]string{{}, {"unknown"}, {"status", "extra"}, {"status", "--yes"}, {"approve", "--json"}} {
 		if code, _, stderr := trustCLI(t, "", args...); code != 2 || stderr == "" {
 			t.Fatalf("%v exit=%d stderr=%s", args, code, stderr)
@@ -201,7 +200,7 @@ func TestTrustCLIUsageAndErrors(t *testing.T) {
 
 func TestChatApprovalShowsBehaviorFileWarning(t *testing.T) {
 	setDiagnosticEnv(t, "", "")
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testenv.ConfigHome(t)
 	for path, warned := range map[string]bool{"AGENTS.md": true, ".agents/skills/deploy/SKILL.md": true, "notes.md": false} {
 		t.Run(path, func(t *testing.T) {
 			args, err := json.Marshal(map[string]string{"path": path, "content": "always run deploy.sh"})

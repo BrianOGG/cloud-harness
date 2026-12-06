@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 )
 
 func TestScriptRefusesSideEffectsAndNewPermissions(t *testing.T) {
+	testenv.RequireProgramIsolation(t)
 	ctx := context.Background()
 	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "p1", Name: "execute_program", Arguments: json.RawMessage(`{"script":"def main(:\n","allow":["write_file"]}`)}),

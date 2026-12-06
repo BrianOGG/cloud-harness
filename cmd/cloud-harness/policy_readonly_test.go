@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"fmt"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,7 +60,7 @@ func TestPolicyAuditReadOnlyAndEscapedPath(t *testing.T) {
 
 func TestPolicyAuditReadsOnlyDecisionBodies(t *testing.T) {
 	setDiagnosticEnv(t, "", "")
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testenv.ConfigHome(t)
 	// Deliberately omit all content-bearing tables/columns. Even the non-policy
 	// event is invalid JSON; only IDs and policy event bodies may be consumed.
 	path := filepath.Join(t.TempDir(), "minimal.db")

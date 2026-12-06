@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"os/exec"
@@ -462,6 +463,7 @@ func TestWorkspaceSnapshotsUseBrokerSideEffectFacts(t *testing.T) {
 }
 
 func TestWorkspaceSnapshotsScriptWrites(t *testing.T) {
+	testenv.RequireProgramIsolation(t)
 	m, db, root := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(domain.ToolCall{ProviderCallID: "script", Name: domain.ToolExecuteProgram, Arguments: json.RawMessage(`{"script":"def main():\n  return broker.invoke(\"write_file\", {\"path\": \"script.txt\", \"content\": \"written\"})\n","allow":["write_file"],"confirm_side_effects":["write_file"]}`)}),
 		textOnly("done"),

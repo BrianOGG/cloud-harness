@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
@@ -151,6 +152,7 @@ func (s changeBeforeSteeringCommit) ConsumeSteering(ctx context.Context, run sto
 }
 
 func TestFollowUpSteeringUsesPinnedPromptHookOnExactRevision(t *testing.T) {
+	testenv.RequireProgramIsolation(t)
 	ctx := t.Context()
 	p := &followUpProvider{entered: make(chan struct{}), release: make(chan struct{})}
 	m, session := backgroundManager(t, p)

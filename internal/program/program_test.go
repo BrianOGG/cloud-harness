@@ -3,6 +3,7 @@ package program
 import (
 	"context"
 	"encoding/json"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	"os"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestScriptCannotTouchTheSystem(t *testing.T) {
+	testenv.RequireProgramIsolation(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	res, err := Execute(ctx, Request{Script: "def main():\n  return open('/etc/passwd')\n"}, nil)
@@ -90,6 +92,7 @@ func rejectBeforeStart(req Request) (Result, error) {
 }
 
 func TestWorkerBrokerSyntaxAndLimits(t *testing.T) {
+	testenv.RequireProgramIsolation(t)
 	if starlarkEntries != 0 {
 		t.Fatal("parent entered starlark before the test")
 	}
@@ -180,6 +183,7 @@ def main():
 }
 
 func TestCPULimitStopsWorker(t *testing.T) {
+	testenv.RequireProgramIsolation(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	if err := ProveCPULimit(ctx); err != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/BrianOGG/cloud-harness/internal/testenv"
 	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,7 @@ import (
 
 func TestRunContextIncludesBoundedRepoMapAfterRules(t *testing.T) {
 	setDiagnosticEnv(t, "", "")
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testenv.ConfigHome(t)
 	root := t.TempDir()
 	writeRepoMapTestFile(t, root, "AGENTS.md", "Follow project conventions.\n")
 	writeRepoMapTestFile(t, root, "main.go", "package main\n\ntype App struct{}\nfunc NewApp() *App { return &App{} }\n")
@@ -76,7 +77,7 @@ func TestRunContextIncludesBoundedRepoMapAfterRules(t *testing.T) {
 func TestRunNoRepoMapFlag(t *testing.T) {
 	useTestProvider(t)
 	setDiagnosticEnv(t, "", "")
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	testenv.ConfigHome(t)
 	workspace := t.TempDir()
 	writeRepoMapTestFile(t, workspace, "main.go", "package main\nfunc Main() {}\n")
 	var out, stderr bytes.Buffer
