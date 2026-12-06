@@ -1767,7 +1767,7 @@ export default function App() {
             setAwayFromBottom(!stickToBottom.current);
           }}>
             <div className="thread-inner">
-              <SessionHistory messages={history.messages} runs={activeRuns} goalRuns={sessionGoal.runs} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} canRewind={canRewindSession} canRetry={canRewindSession && !modelBlocked} canImplementPlan={!busy && !modelBlocked && !answering} dockedApprovalRunId={pendingApproval?.run.id} loading={history.loading} error={history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />
+              <SessionHistory messages={history.messages} runs={activeRuns} goalRuns={sessionGoal.runs} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} canRewind={canRewindSession} canRetry={canRewindSession && !modelBlocked} canImplementPlan={!busy && !modelBlocked && !answering} dockedApprovalRunId={workMode === 'goal' && !openGoal ? undefined : pendingApproval?.run.id} loading={history.loading} error={history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />
               {optimistic && <PendingTurn text={optimistic.text} />}
             </div>
           </div>
