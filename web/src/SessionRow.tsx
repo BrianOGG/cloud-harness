@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type { SessionView } from './api';
 import { Icon } from './Icon';
 import { SecretText } from './SecretText';
@@ -12,8 +11,9 @@ type Props = {
   meta?: SessionMeta;
   isCurrent: boolean;
   busy: boolean;
-  renaming: boolean;
-  onRenaming: (renaming: boolean) => void;
+  /** The unsaved name while this row is being renamed. The parent holds it so it survives the row moving between groups. */
+  renameDraft?: string;
+  onRenameDraft: (draft: string | undefined) => void;
   onOpen: () => void;
   onRename: (title: string) => void;
   onTogglePin: () => void;
@@ -21,13 +21,16 @@ type Props = {
   onDelete: () => void;
 };
 
-export function SessionRow({ session, title, meta, isCurrent, busy: rowBusy, renaming, onRenaming, onOpen, onRename, onTogglePin, onArchive, onDelete }: Props) {
+export function SessionRow({ session, title, meta, isCurrent, busy: rowBusy, renameDraft, onRenameDraft, onOpen, onRename, onTogglePin, onArchive, onDelete }: Props) {
   const isSessionActive = session.latest_run_status === 'RUNNING' || session.latest_run_status === 'WAITING';
   const archived = Boolean(session.archived_at);
   const unread = !isCurrent && Boolean(session.latest_run_at && (!meta?.readAt || session.latest_run_at > meta.readAt));
   return (
     <div className="session-row" data-archived={archived} data-context-menu-target="session" data-context-session-id={session.id} data-context-menu-label={maskUserText(title)}>
-      {renaming ? <RenameForm title={title} onSave={onRename} onClose={() => onRenaming(false)} /> : <button
+      {renameDraft !== undefined ? <form className="session-rename" onSubmit={event => { event.preventDefault(); if (renameDraft.trim()) onRename(renameDraft.trim()); onRenameDraft(undefined); }}>
+        <input autoFocus aria-label="对话名称" value={renameDraft} onChange={event => onRenameDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') onRenameDraft(undefined); }} />
+        <button type="submit" className="session-action" aria-label="保存对话名称" disabled={!renameDraft.trim()}><Icon name="check" size={14} /></button>
+      </form> : <button
         type="button"
         data-session-id={session.id}
         aria-current={isCurrent ? 'page' : undefined}
@@ -43,7 +46,7 @@ export function SessionRow({ session, title, meta, isCurrent, busy: rowBusy, ren
       </button>}
       <div className="session-row-actions">
         <button type="button" className="session-action" data-active={meta?.pinned || undefined} aria-label={meta?.pinned ? `取消置顶对话 ${title}` : `置顶对话 ${title}`} title={meta?.pinned ? '取消置顶' : '置顶'} onClick={() => onTogglePin()}><Icon name="bookmark" size={14} /></button>
-        <button type="button" className="session-action" aria-label={`重命名对话 ${title}`} title="重命名" onClick={() => onRenaming(true)}><Icon name="compose" size={14} /></button>
+        <button type="button" className="session-action" aria-label={`重命名对话 ${title}`} title="重命名" onClick={() => onRenameDraft(title)}><Icon name="compose" size={14} /></button>
         <button
           type="button"
           className="session-action"
@@ -67,14 +70,4 @@ export function SessionRow({ session, title, meta, isCurrent, busy: rowBusy, ren
       </div>
     </div>
   )
-}
-
-function RenameForm({ title, onSave, onClose }: { title: string; onSave: (title: string) => void; onClose: () => void }) {
-  const [draft, setDraft] = useState(title);
-  return (
-    <form className="session-rename" onSubmit={event => { event.preventDefault(); if (draft.trim()) onSave(draft.trim()); onClose(); }}>
-      <input autoFocus aria-label="对话名称" value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') onClose(); }} />
-      <button type="submit" className="session-action" aria-label="保存对话名称" disabled={!draft.trim()}><Icon name="check" size={14} /></button>
-    </form>
-  );
 }

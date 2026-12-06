@@ -132,7 +132,7 @@ export default function App() {
   const [rewindPreviewing, setRewindPreviewing] = useState(false);
   const [runs, setRuns] = useState<Record<string, RunView[]>>({});
   const [titles, setTitles] = useStored<Record<string, string>>(TITLES_KEY, {});
-  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null);
   const [sessionMeta, setSessionMeta] = useStored<Record<string, SessionMeta>>(SESSION_META_KEY, {});
   const sessionLabel = useCallback((session: SessionView | undefined) => sessionMeta[session?.id || '']?.title || sessionTitle(session, session ? titles[session.id] : undefined), [sessionMeta, titles]);
   const [linkedRun, setLinkedRun] = useState(() => new URLSearchParams(window.location.search).get('run'));
@@ -1296,7 +1296,7 @@ export default function App() {
     if (!session) return []
     return [
       { id: 'open', label: '打开对话', icon: 'compose', onSelect: () => openSession(session.id) },
-      { id: 'rename', label: '重命名…', icon: 'compose', onSelect: () => setRenamingSessionId(session.id) },
+      { id: 'rename', label: '重命名…', icon: 'compose', onSelect: () => setRenaming({ id: session.id, draft: sessionLabel(session) }) },
       { id: 'pin', label: sessionMeta[session.id]?.pinned ? '取消置顶' : '置顶对话', icon: 'bookmark', onSelect: () => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], pinned: !previous[session.id]?.pinned } })) },
       { id: 'unread', label: '标记为未读', icon: 'eye', onSelect: () => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], readAt: '' } })) },
       { id: 'archive', label: session.archived_at ? '取消归档' : '归档对话', icon: session.archived_at ? 'archive-restore' : 'archive', onSelect: () => archiveSessionRef.current(session, !session.archived_at) },
@@ -1393,7 +1393,7 @@ export default function App() {
   const renderSessionRow = (session: SessionView) => (
     <SessionRow key={session.id} session={session} title={sessionLabel(session)} meta={sessionMeta[session.id]}
       isCurrent={view === 'chat' && session.id === activeSession} busy={Boolean(sessionBusy[session.id])}
-      renaming={renamingSessionId === session.id} onRenaming={renaming => setRenamingSessionId(renaming ? session.id : null)}
+      renameDraft={renaming?.id === session.id ? renaming.draft : undefined} onRenameDraft={draft => setRenaming(draft === undefined ? null : { id: session.id, draft })}
       onOpen={() => openSession(session.id)}
       onRename={title => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], title } }))}
       onTogglePin={() => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], pinned: !previous[session.id]?.pinned } }))}
