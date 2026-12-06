@@ -1,3 +1,5 @@
+<img src="docs/assets/cloud-harness-logo.svg" width="64" alt="Cloud Harness logo" />
+
 # Cloud Harness
 
 Cloud Harness is a standalone Go agent runtime. One run manager, one tool broker, and one permission check sit in front of one SQLite record of what happened.
