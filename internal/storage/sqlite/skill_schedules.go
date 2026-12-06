@@ -208,7 +208,9 @@ func (db *DB) RunScheduleNow(ctx context.Context, workspace, id string, now time
 	if err != nil {
 		return nil, "", err
 	}
-	runID, err := reserveOccurrence(ctx, tx, &s, n, n)
+	// due_at is unique per schedule; a negative key cannot collide with the
+	// regular slot when a manual run lands on that slot's exact millisecond.
+	runID, err := reserveOccurrence(ctx, tx, &s, -n, n)
 	if err != nil {
 		return nil, "", err
 	}

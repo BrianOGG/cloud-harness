@@ -236,6 +236,20 @@ func TestCronScheduleSlotsPauseEditAndRunNow(t *testing.T) {
 		t.Fatalf("inbox: %+v %v", inbox, err)
 	}
 
+	// A manual run on the slot's exact millisecond must not block that slot.
+	if _, manualID, err = db.RunScheduleNow(ctx, "workspace", created.ID, at("2026-03-11T01:00:00Z")); err != nil {
+		t.Fatalf("run now on slot: %v", err)
+	}
+	if err = db.SetOccurrenceState(ctx, manualID, "START_FAILED"); err != nil {
+		t.Fatal(err)
+	}
+	if task, runID, err = db.ClaimSchedule(ctx, "workspace", at("2026-03-11T01:00:00Z")); err != nil || task == nil {
+		t.Fatalf("claim after manual run on slot: %+v %v", task, err)
+	}
+	if err = db.SetOccurrenceState(ctx, runID, "START_FAILED"); err != nil {
+		t.Fatal(err)
+	}
+
 	// Resuming aims at the next slot after the resume instant; resuming a
 	// running schedule again leaves it alone.
 	if err = db.SetSchedulePaused(ctx, "workspace", created.ID, true, at("2026-03-10T07:00:00Z")); err != nil {
