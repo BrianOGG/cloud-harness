@@ -22,7 +22,8 @@ extension APIClient {
         var components = URLComponents()
         components.queryItems = items.compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
         guard let text = components.percentEncodedQuery, !text.isEmpty else { return "" }
-        return "?" + text
+        // URLComponents leaves "+" alone, which the server reads as a space.
+        return "?" + text.replacingOccurrences(of: "+", with: "%2B")
     }
 
     private func data(_ method: String, _ path: String, body: Data?) async throws -> Data {
