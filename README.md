@@ -226,7 +226,7 @@ Web 会话按 `turn_id` / `run_id` 投影为一轮：用户输入与根运行终
 
 长期记忆整理通过 `POST /v1/project-memories/consolidations/preview` 异步生成可审计建议（语义合并、长条目压缩、跨项目共性提升、零命中/过时软归档），预览不会修改正式记忆。确认操作 ID 后调用 `POST /v1/project-memories/consolidations/{id}/apply` 原子应用，支持 before-content 乐观并发校验与重复应用幂等；任务状态在 `GET /v1/project-memories/jobs/{id}`，归档记忆可用 `POST /v1/project-memories/{id}/restore` 恢复。自动整理只创建预览任务（默认活跃记忆超过 32 条，可用 `memory_consolidation_threshold` / `disable_memory_consolidation` 配置），不会自动应用。详见 [记忆 API](docs/api.md#project-memories-and-long-term-consolidation) 与 [配置](docs/config.md#long-term-memory-recall-and-consolidation)。
 
-对话页右侧可拖拽工作区侧边栏集成四类实时工具：**文件**（工作区目录浏览、HTML/SVG 独立源预览与上传下载管理）、**端口**（当前工作区本地端口自动发现与隔离代理预览）、**浏览器**（服务端 Chromium 实时画面与人工接管）与**终端**（真实 Linux PTY 交互式 Shell）。
+对话页右侧可拖拽工作区侧边栏集成四类实时工具：**文件**（工作区目录浏览、HTML/SVG 独立源预览与上传下载管理）、**端口**（当前工作区本地端口自动发现与隔离代理预览）、**浏览器**（服务端 Chromium 实时画面与人工接管）与**终端**（真实 PTY（Linux 与 macOS） 交互式 Shell）。
 
 Composer 的审批选择明确作用于**下一轮**；进行中的回合展示自己的运行快照，
 切换偏好不会放行或重放当前调用。模式 ID 与后端权限不变：`ask` 显示“按策略确认”，
