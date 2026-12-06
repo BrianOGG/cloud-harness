@@ -201,14 +201,15 @@ func releaseTagFromURL(final *url.URL) (string, error) {
 	if final == nil {
 		return "", errors.New("GitHub release lookup did not produce a final URL")
 	}
+	escapedPath := final.EscapedPath()
 	marker := "/releases/tag/"
-	at := strings.Index(final.Path, marker)
+	at := strings.Index(escapedPath, marker)
 	if at < 0 {
-		return "", fmt.Errorf("GitHub release lookup ended at %s instead of a release tag", final.Path)
+		return "", fmt.Errorf("GitHub release lookup ended at %s instead of a release tag", escapedPath)
 	}
-	escaped := strings.Trim(strings.TrimPrefix(final.Path[at:], marker), "/")
-	if escaped == "" || strings.Contains(escaped, "/") {
-		return "", fmt.Errorf("GitHub release tag path %q is invalid", final.Path)
+	escaped := strings.Trim(strings.TrimPrefix(escapedPath[at:], marker), "/")
+	if escaped == "" {
+		return "", fmt.Errorf("GitHub release tag path %q is invalid", escapedPath)
 	}
 	tag, err := url.PathUnescape(escaped)
 	if err != nil {

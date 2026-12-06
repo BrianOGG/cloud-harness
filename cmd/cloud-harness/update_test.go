@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -122,6 +123,26 @@ func TestInstallMacAppUpdateReplacesBundle(t *testing.T) {
 	matches, err := filepath.Glob(target + ".backup-*")
 	if err != nil || len(matches) != 0 {
 		t.Fatalf("backup leftovers=%v err=%v", matches, err)
+	}
+}
+
+func TestReleaseTagFromURLDecodesOnce(t *testing.T) {
+	for _, test := range []struct {
+		raw  string
+		want string
+	}{
+		{"https://github.com/BrianOGG/cloud-harness/releases/tag/v0.0.1", "v0.0.1"},
+		{"https://github.com/BrianOGG/cloud-harness/releases/tag/release%2F0.0.1", "release/0.0.1"},
+		{"https://github.com/BrianOGG/cloud-harness/releases/tag/v0.0.1%25beta", "v0.0.1%beta"},
+	} {
+		parsed, err := url.Parse(test.raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := releaseTagFromURL(parsed)
+		if err != nil || got != test.want {
+			t.Errorf("releaseTagFromURL(%q)=%q,%v; want %q", test.raw, got, err, test.want)
+		}
 	}
 }
 
