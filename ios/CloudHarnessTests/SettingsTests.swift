@@ -148,6 +148,8 @@ final class ProviderDraftEndpointTests: XCTestCase {
         draft.key = "secret"
         draft.catalog = [CatalogModel(id: "m")]
         draft.fetchedAt = "t"
+        draft.baseURL = "https://a.example/v1/ "
+        XCTAssertEqual(draft.catalog.map(\.id), ["m"])
         draft.baseURL = "https://a.example/v2"
         XCTAssertEqual(draft.key, "secret")
         XCTAssertTrue(draft.catalog.isEmpty)
@@ -165,7 +167,10 @@ final class ProviderDraftEndpointTests: XCTestCase {
         draft.catalog = [custom, unused]
         draft.setEnabled("custom", true)
         draft.apply(ModelDetection(protocol: "openai", models: [CatalogModel(id: "listed")], fetchedAt: "t", alternatives: nil))
-        XCTAssertEqual(draft.catalog.map(\.id), ["listed", "custom"])
+        XCTAssertEqual(draft.catalog.map(\.id), ["custom", "listed"])
+        draft.apply(ModelDetection(protocol: "openai", models: (0..<1000).map { CatalogModel(id: "m\($0)") }, fetchedAt: "t", alternatives: nil))
+        XCTAssertEqual(draft.catalog.count, 1000)
+        XCTAssertEqual(draft.catalog.first?.id, "custom")
     }
 }
 

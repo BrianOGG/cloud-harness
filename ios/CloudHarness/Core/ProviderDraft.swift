@@ -8,7 +8,7 @@ struct ProviderDraft: Identifiable {
     /// A key typed for one service must not reach another, and the catalog describes the old endpoint.
     var baseURL: String {
         didSet {
-            guard baseURL != oldValue else { return }
+            guard Self.endpoint(baseURL) != Self.endpoint(oldValue) else { return }
             if let old = Self.origin(oldValue), old != origin { key = "" }
             catalog = []
             fetchedAt = nil
@@ -33,6 +33,13 @@ struct ProviderDraft: Identifiable {
         catalog = provider?.catalog ?? []
         fetchedAt = provider?.catalogFetchedAt
         enabled = provider?.enabled ?? []
+    }
+
+    /// The address as serve stores it: without surrounding spaces or trailing slashes.
+    static func endpoint(_ text: String) -> String {
+        var text = text.trimmingCharacters(in: .whitespaces)
+        while text.hasSuffix("/") { text.removeLast() }
+        return text
     }
 
     /// Scheme, host and effective port; serve keeps a saved key only for the same origin.
@@ -87,7 +94,8 @@ struct ProviderDraft: Identifiable {
         let listed = Set(result.models.map(\.id))
         // A model the service no longer lists but that stays enabled keeps its hand-set specs.
         let kept = catalog.filter { $0.specSource == "manual" && !listed.contains($0.id) && isEnabled($0.id) }
-        catalog = result.models.map { manual[$0.id] ?? $0 } + kept
+        // serve accepts at most 1000 catalog entries; the kept ones go first so they survive the cut.
+        catalog = Array((kept + result.models.map { manual[$0.id] ?? $0 }).prefix(1000))
         fetchedAt = result.fetchedAt
         if model.isEmpty, let first = result.models.first(where: \.isChat) { setEnabled(first.id, true) }
     }
