@@ -32,6 +32,44 @@ struct SessionMessage: Codable, Identifiable, Hashable {
 
 struct MessagesPage: Codable {
     let messages: [SessionMessage]
+    var nextCursor: String?
+
+    enum CodingKeys: String, CodingKey {
+        case messages
+        case nextCursor = "next_cursor"
+    }
+}
+
+/// Arbitrary JSON, kept so approval surfaces can show tool arguments verbatim.
+enum JSONValue: Codable, Hashable {
+    case null, bool(Bool), number(Double), string(String), array([JSONValue]), object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() { self = .null }
+        else if let bool = try? value.decode(Bool.self) { self = .bool(bool) }
+        else if let number = try? value.decode(Double.self) { self = .number(number) }
+        else if let string = try? value.decode(String.self) { self = .string(string) }
+        else if let array = try? value.decode([JSONValue].self) { self = .array(array) }
+        else { self = .object(try value.decode([String: JSONValue].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .null: try value.encodeNil()
+        case .bool(let bool): try value.encode(bool)
+        case .number(let number): try value.encode(number)
+        case .string(let string): try value.encode(string)
+        case .array(let array): try value.encode(array)
+        case .object(let object): try value.encode(object)
+        }
+    }
+
+    subscript(key: String) -> String? {
+        if case .object(let object) = self, case .string(let text)? = object[key] { return text }
+        return nil
+    }
 }
 
 struct PendingInvocation: Codable, Hashable {
@@ -39,14 +77,27 @@ struct PendingInvocation: Codable, Hashable {
     var tool: String?
     var argsSummary: String?
     var resources: [String]?
+    var arguments: JSONValue?
+    var reason: String?
+    /// Effects that outlast the call, such as a write to AGENTS.md. Every approval surface must show them.
+    var warnings: [String]?
 
     enum CodingKeys: String, CodingKey {
-        case name, tool, resources
+        case name, tool, resources, arguments, reason, warnings
         case argsSummary = "args_summary"
+    }
+
+    /// The content a write would store, so it can be reviewed before approving.
+    var proposedContent: String? {
+        for key in ["content", "new_string", "patch", "diff"] {
+            if let text = arguments?[key], !text.isEmpty { return text }
+        }
+        return nil
     }
 
     var operation: String {
         let label = name ?? tool ?? "工具调用"
+        if label == "run_command", let command = arguments?["command"], !command.isEmpty { return command }
         if let target = resources?.first, !target.isEmpty { return label + " · " + target }
         if let summary = argsSummary, !summary.isEmpty { return label + " · " + summary }
         return label
