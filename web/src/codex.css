@@ -215,6 +215,9 @@
   display: block;
   flex: none;
 }
+.brand-logo-dark { display: none; }
+[data-theme="dark"] .brand-logo-light { display: none; }
+[data-theme="dark"] .brand-logo-dark { display: block; }
 .grow { flex: 1; }
 
 .icon-btn {
