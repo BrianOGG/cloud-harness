@@ -47,6 +47,8 @@ enum NativeSettings {
             controller = SettingsWindowController(store: store)
         }
         if let pane { controller?.navigation.pane = pane }
+        // Settings opens from the workspace window, which is where run links lead back to.
+        if let origin = NSApp.keyWindow ?? NSApp.mainWindow, origin !== controller?.window { controller?.workspaceWindow = origin }
         controller?.present()
     }
 
@@ -68,7 +70,8 @@ enum NativeSettings {
             guard let target, !target.isEmpty else { store.errorMessage = "找不到运行 " + run + " 所在的会话。"; return }
             await store.reloadSessions()
             store.selection = target
-            let main = NSApp.windows.first { $0 !== controller?.window && $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }
+            let main = controller?.workspaceWindow
+                ?? NSApp.windows.first { $0 !== controller?.window && $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }
             if main?.isMiniaturized == true { main?.deminiaturize(nil) }
             main?.makeKeyAndOrderFront(nil)
         }
@@ -86,6 +89,7 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
     let store: WorkspaceStore
     let navigation = SettingsNavigation()
     let window: NSWindow
+    weak var workspaceWindow: NSWindow?
 
     init(store: WorkspaceStore) {
         self.store = store
