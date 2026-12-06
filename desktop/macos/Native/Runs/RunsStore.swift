@@ -319,9 +319,10 @@ final class RunsStore {
             let next = try await api.startRun(run.sessionId, message: prompt, preferences: store.preferences, plan: run.planMode == true, planRun: source)
             await started(next)
         } else {
-            let unsent = (store.drafts[run.sessionId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !prompt.isEmpty { store.drafts[run.sessionId] = unsent.isEmpty || unsent == prompt ? prompt : prompt + "\n\n" + unsent }
-            let placement = unsent.isEmpty || prompt.isEmpty ? "原消息已放回输入框" : "原消息已放回输入框，排在未发送的草稿之前"
+            let draft = store.drafts[run.sessionId] ?? ""
+            let unsent = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft != prompt
+            if !prompt.isEmpty { store.drafts[run.sessionId] = unsent ? prompt + "\n\n" + draft : prompt }
+            let placement = !unsent || prompt.isEmpty ? "原消息已放回输入框" : "原消息已放回输入框，排在未发送的草稿之前"
             show(restored > 0 ? "已回滚并还原 \(restored) 个文件，" + placement : "已回滚到此轮，" + placement)
         }
     }
