@@ -1,0 +1,162 @@
+package main
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestUpdateInstallsCLIAsset(t *testing.T) {
+	assetName := "cloud-harness-" + runtime.GOOS + "-" + runtime.GOARCH + ".tar.gz"
+	updatedBinary := []byte("updated cloud-harness binary\n")
+	archive := updateTestTarGz(t, "cloud-harness", updatedBinary)
+	sum := sha256.Sum256(archive)
+	checksums := hex.EncodeToString(sum[:]) + "  " + assetName + "\n"
+
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"tag_name":"v0.0.1","assets":[{"name":%q,"browser_download_url":%q},{"name":"checksums.txt","browser_download_url":%q}]}`,
+				assetName, server.URL+"/assets/"+assetName, server.URL+"/assets/checksums.txt")
+		case r.URL.Path == "/assets/"+assetName:
+			_, _ = w.Write(archive)
+		case r.URL.Path == "/assets/checksums.txt":
+			_, _ = io.WriteString(w, checksums)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("CLOUD_HARNESS_UPDATE_API", server.URL+"/api")
+
+	target := filepath.Join(t.TempDir(), "cloud-harness")
+	if err := os.WriteFile(target, []byte("old\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := MainWithIO([]string{"update", "--yes", "--json", "--target", target}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("update code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	var status updateStatus
+	if err := json.Unmarshal(stdout.Bytes(), &status); err != nil {
+		t.Fatalf("status json: %v\n%s", err, stdout.String())
+	}
+	if !status.UpdateAvailable || !status.Updated || status.RestartRequired || status.LatestVersion != "0.0.1" || status.AssetName != assetName {
+		t.Fatalf("status=%+v", status)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, updatedBinary) {
+		t.Fatalf("updated binary=%q, want %q", got, updatedBinary)
+	}
+	if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("target mode=%v err=%v", info.Mode(), err)
+	}
+}
+
+func TestInstallMacAppUpdateReplacesBundle(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "Cloud Harness.app")
+	helper := filepath.Join(target, "Contents", "Helpers", "cloud-harness")
+	if err := os.MkdirAll(filepath.Dir(helper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(helper, []byte("old helper"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var archive bytes.Buffer
+	zipWriter := zip.NewWriter(&archive)
+	for name, body := range map[string]string{
+		"Cloud Harness.app/Contents/Helpers/cloud-harness": "new helper",
+		"Cloud Harness.app/Contents/MacOS/CloudHarness":    "new app",
+	} {
+		entry, err := zipWriter.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zipWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(root, "update.zip")
+	if err := os.WriteFile(archivePath, archive.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := appBundlePath(helper); got != target {
+		t.Fatalf("appBundlePath=%q, want %q", got, target)
+	}
+	if err := installMacAppUpdate(archivePath, helper); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(helper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "new helper" {
+		t.Fatalf("helper=%q", body)
+	}
+	matches, err := filepath.Glob(target + ".backup-*")
+	if err != nil || len(matches) != 0 {
+		t.Fatalf("backup leftovers=%v err=%v", matches, err)
+	}
+}
+
+func TestCompareReleaseVersions(t *testing.T) {
+	for _, test := range []struct {
+		current, latest string
+		want            int
+	}{
+		{"0.0.1-dev", "0.0.1", -1},
+		{"0.0.1+abc123", "0.0.1", 0},
+		{"0.0.1", "0.0.2", -1},
+		{"0.0.2", "0.0.1", 1},
+		{"v0.1.0", "0.0.9", 1},
+	} {
+		if got := compareReleaseVersions(test.current, test.latest); got != test.want {
+			t.Errorf("compareReleaseVersions(%q,%q)=%d, want %d", test.current, test.latest, got, test.want)
+		}
+	}
+}
+
+func updateTestTarGz(t *testing.T, name string, body []byte) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	gzipWriter := gzip.NewWriter(&out)
+	tarWriter := tar.NewWriter(gzipWriter)
+	if err := tarWriter.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tarWriter.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tarWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gzipWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}

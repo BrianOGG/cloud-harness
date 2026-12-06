@@ -95,7 +95,7 @@ func TestOpenManagerSnapshotConfig(t *testing.T) {
 func TestVersionAndMockRun(t *testing.T) {
 	useTestProvider(t)
 	var out, err bytes.Buffer
-	if code := Main([]string{"version"}, &out, &err); code != 0 || !strings.Contains(out.String(), "0.5.0-m5") {
+	if code := Main([]string{"version"}, &out, &err); code != 0 || !strings.Contains(out.String(), "0.0.1-dev") {
 		t.Fatalf("version %d %s %s", code, out.String(), err.String())
 	}
 	out.Reset()

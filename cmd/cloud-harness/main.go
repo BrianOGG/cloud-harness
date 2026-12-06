@@ -40,7 +40,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/workspaceroot"
 )
 
-var version = "0.5.0-m5"
+var version = "0.0.1-dev"
 
 // StateNew connections can keep net/http.Shutdown waiting even when every
 // handler has finished. Bound draining so connection and SQLite cleanup still
@@ -118,15 +118,18 @@ func MainWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdPolicy(args[1:], stdout, stderr)
 	case "trust":
 		return cmdTrust(args[1:], stdin, stdout, stderr)
+	case "update":
+		return cmdUpdate(args[1:], stdin, stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown command %q\n%s\n", args[0], usage)
 		return 2
 	}
 }
 
-const usage = `Cloud Harness M5
+const usage = `Cloud Harness
 
   cloud-harness version
+  cloud-harness update [--check] [--yes] [--json]
   cloud-harness serve [--worktree] [--addr 127.0.0.1:19421] [--preview-addr 127.0.0.1:19448] [--preview-public-url URL] [--http-token TOKEN] [--http-allowed-hosts HOST[,HOST]] [--db path] [--workspace dir] [--workspace-root DIR]... [--provider openai|openai-responses|anthropic]
   cloud-harness run --message TEXT [--plan] [--stream] [--worktree] [--no-repomap] [--db path] [--workspace dir] [--provider openai|openai-responses|anthropic]
   cloud-harness chat [--message TEXT] [--session ID] [--stream=false] [--worktree] [--db path] [--workspace dir] [--provider openai|openai-responses|anthropic]

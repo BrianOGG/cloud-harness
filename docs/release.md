@@ -1,6 +1,52 @@
 # Release artifacts
 
-Cloud Harness releases provide Go binaries and a container image.
+Cloud Harness releases provide Linux and macOS command-line programs, a universal macOS desktop app, Windows CLI archives, and a container image.
+
+## Installing
+
+Linux installs the CLI. macOS installs the CLI and `Cloud Harness.app` by default:
+
+```bash
+curl -fsSL https://github.com/BrianOGG/cloud-harness/releases/latest/download/install.sh | sh
+```
+
+Useful variants:
+
+```bash
+# CLI only
+curl -fsSL https://github.com/BrianOGG/cloud-harness/releases/latest/download/install.sh | sh -s -- --cli
+
+# macOS app only
+curl -fsSL https://github.com/BrianOGG/cloud-harness/releases/latest/download/install.sh | sh -s -- --app-only
+
+# Custom CLI directory
+curl -fsSL https://github.com/BrianOGG/cloud-harness/releases/latest/download/install.sh | sh -s -- --dir "$HOME/bin"
+```
+
+The installer verifies every archive against the release `checksums.txt` before installing it. The CLI is installed to `~/.local/bin/cloud-harness` unless `--dir` or `CLOUD_HARNESS_INSTALL_DIR` chooses another directory. On macOS the universal app supports both Apple silicon and Intel Macs and is installed in `/Applications` when writable, otherwise `~/Applications`.
+
+## OTA updates
+
+Release versions use `<semver>+<12-character commit>` (for example `0.0.1+0123456789ab`). The leading `v` in a Git tag is not embedded.
+
+Installed Linux and macOS CLI programs update in place from the latest GitHub release:
+
+```bash
+cloud-harness update --check
+cloud-harness update
+```
+
+Use `cloud-harness update --yes` for a non-interactive update and `--json` for machine-readable output. The updater selects the asset for the current OS and CPU architecture, downloads `checksums.txt`, verifies the archive SHA-256 before installation, and atomically replaces the installed executable.
+
+The macOS desktop app includes the same updater in its bundled helper. Choose **Cloud Harness → 检查更新…** in the app menu. The app asks before installing, verifies the signed release archive checksum, replaces `Cloud Harness.app`, and offers to restart into the new version.
+
+Downgrading or replacing release assets is not treated as an update. Checksum verification protects the transport and release asset integrity, but users should install only releases published in the `BrianOGG/cloud-harness` repository.
+
+## Dev-based release cadence
+
+After a push to `dev` passes the complete CI workflow, the `dev-release-tag` job creates the next patch tag and starts the release workflow. The first dev release is `v0.0.1`; subsequent validated dev updates become `v0.0.2`, `v0.0.3`, and so on. If a commit already has a release tag, no duplicate release is created.
+
+The `release` workflow also runs on manually pushed `v*` tags and through `workflow_dispatch` for validation. Only tag refs publish GitHub release assets or push container images.
 
 ## Binaries
 
@@ -10,24 +56,30 @@ Build the current platform binary:
 go build -o cloud-harness ./cmd/cloud-harness
 ```
 
-Release versions use `<semver>+<12-character commit>` (for example `1.2.3+0123456789ab`). The leading `v` in a Git tag is not embedded. The GitHub release workflow applies the same format to binaries and the container image, and the Dockerfile applies the same normalization for local image builds.
+Cross-build release targets with `CGO_ENABLED=0` because SQLite is pure Go. The release workflow uses stable asset names consumed by the installer and updater:
 
-Cross-build release targets with `CGO_ENABLED=0` because SQLite is pure Go:
+- `cloud-harness-linux-amd64.tar.gz`
+- `cloud-harness-linux-arm64.tar.gz`
+- `cloud-harness-darwin-amd64.tar.gz`
+- `cloud-harness-darwin-arm64.tar.gz`
+- `cloud-harness-windows-amd64.zip`
+- `Cloud-Harness-macOS-universal.zip`
+- `install.sh`
+- `checksums.txt`
+
+Build the macOS app locally on a Mac:
 
 ```bash
-version="$(git describe --tags --always)"
-version="${version#v}"
-commit="$(git rev-parse --short=12 HEAD)"
-for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
-  goos=${target%/*}; goarch=${target#*/}; ext=""
-  if [ "$goos" = windows ]; then ext=".exe"; fi
-  GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 go build -trimpath \
-    -ldflags="-s -w -X main.version=${version}+${commit}" \
-    -o "dist/cloud-harness_${version}_${goos}_${goarch}${ext}" ./cmd/cloud-harness
-done
+scripts/build-macos.sh
 ```
 
-The GitHub `release` workflow runs on `v*` tags, builds archives for Linux, macOS, and Windows, writes `checksums.txt`, and attaches the archives to the GitHub release.
+For a universal release build:
+
+```bash
+CLOUD_HARNESS_UNIVERSAL=1 CLOUD_HARNESS_VERSION=0.0.1 scripts/build-macos.sh
+```
+
+The build embeds the version in both the CLI helper and `Info.plist`, verifies the minimum macOS version, ad-hoc signs the app, validates the signature, and creates the zip archive. Ad-hoc signing keeps the app locally runnable but is not Apple notarization; users may need to approve the app in macOS privacy and security settings on first launch.
 
 ## Container image
 

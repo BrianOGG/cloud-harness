@@ -6,6 +6,16 @@ This tree runs the tool loop, resumes a waiting run, retrieves history, polls, r
 
 Set `agent` in a `delegate_task` call to select `explorer`, `reviewer`, or a definition from `.agents/agents/*.md`. The definition can narrow the child's tools, cap its budget, and set its model and system instructions. A child that needs approval, user input, budget, or reconciliation keeps its run id and checkpoint; resume it through the existing run endpoints and the parent resumes automatically with the child result. Independent auto-authorized delegates in one response can run concurrently up to `max_child_concurrency` (default 4), with atomic parent/child budgets; mixed or approval-gated batches stay serial. [Child agent reference](docs/cli.md#select-an-agent-with-delegate_task)
 
+## Install and update
+
+Linux installs the command-line program; macOS installs both the CLI and the universal desktop app:
+
+```bash
+curl -fsSL https://github.com/BrianOGG/cloud-harness/releases/latest/download/install.sh | sh
+```
+
+The installer verifies release checksums. After installation, CLI builds update over the air with `cloud-harness update`; the macOS app also has **Cloud Harness → 检查更新…**. Releases from validated `dev` commits start at `v0.0.1` and increment patch versions automatically. See [release artifacts](docs/release.md).
+
 ## Requirements
 
 - Go 1.27.4, pinned by the `go 1.27.4` line in `go.mod`. `go mod tidy` on this release deletes a redundant `toolchain go1.27.4` line, and `go test` then refuses the file until that line is gone. The `go` line is the pin that stays tidy. Go 1.27.3 has a `net/http` server vulnerability ([GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859)) that `govulncheck` reports for `serve`.

@@ -200,3 +200,59 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Build and test on an iOS simulator
         run: scripts/test-ios.sh
+
+  dev-release-tag:
+    name: release / tag dev patch release
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: [go-test, go-lint, go-test-macos, go-cross-build, web, ios]
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Create next patch tag
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git fetch origin --tags
+          if git tag --points-at "$RELEASE_SHA" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "This dev commit already has a release tag; skipping."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3 4 5; do
+            latest="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1 || true)"
+            if [ -z "$latest" ]; then
+              next="v0.0.1"
+            else
+              major_minor="${latest%.*}"
+              patch="${latest##*.}"
+              next="${major_minor}.$((patch + 1))"
+            fi
+            if git rev-parse -q --verify "refs/tags/$next" >/dev/null; then
+              echo "$next already exists locally; recomputing"
+              sleep 2
+              git fetch origin --tags
+              continue
+            fi
+            git tag -a "$next" -m "Cloud Harness $next" "$RELEASE_SHA"
+            if git push origin "refs/tags/$next"; then
+              echo "Tagged $RELEASE_SHA as $next"
+              sleep 2
+              gh workflow run release.yml --ref "$next"
+              echo "Started release workflow for $next"
+              exit 0
+            fi
+            git tag -d "$next" >/dev/null
+            echo "Could not push $next; refreshing tags and retrying"
+            sleep 3
+            git fetch origin --tags
+          done
+          echo "Could not create a unique release tag after five attempts" >&2
+          exit 1
