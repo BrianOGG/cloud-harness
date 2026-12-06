@@ -103,9 +103,6 @@ struct MarkdownText: View {
                 flush()
                 blocks.append(.table([cells(header.trimmingCharacters(in: .whitespaces))]))
                 tableOpen = true
-            } else if inTable, trimmed.contains("|"), case .table(let rows)? = blocks.last {
-                blocks[blocks.count - 1] = .table(rows + [cells(trimmed)])
-                tableOpen = true
             } else if ["---", "***", "___"].contains(trimmed) {
                 flush(); blocks.append(.rule)
             } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
@@ -115,6 +112,10 @@ struct MarkdownText: View {
                 flush(); blocks.append(.bullet(trimmed[..<dot] + ".", String(trimmed[dot...].dropFirst(2))))
             } else if trimmed.hasPrefix(">") {
                 flush(); blocks.append(.quote(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)))
+            } else if inTable, trimmed.contains("|"), case .table(let rows)? = blocks.last {
+                // Reached only by a line that starts no other block, so a list or quote ends the table.
+                blocks[blocks.count - 1] = .table(rows + [cells(trimmed)])
+                tableOpen = true
             } else {
                 paragraph.append(line)
             }
