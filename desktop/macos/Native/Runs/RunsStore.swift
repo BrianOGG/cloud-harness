@@ -39,6 +39,7 @@ final class RunsStore {
     var editingGoal = false
 
     @ObservationIgnored private var loadingTraces: Set<String> = []
+    @ObservationIgnored private var tracing: Set<String> = []
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
 
     private init(_ store: WorkspaceStore) { self.store = store }
@@ -87,6 +88,7 @@ final class RunsStore {
         compaction = nil
         rewind = nil
         loadingTraces = []
+        tracing = []
     }
 
     func refresh() async {
@@ -103,12 +105,17 @@ final class RunsStore {
         }
         if let queue, queue != followUps { followUps = queue }
         // A goal or a queued follow-up starts runs on its own; hand them to the shell's event stream.
-        if let active = activeRoot, !store.sending, store.selection == id, store.runs.first(where: { $0.id == active.id }) == nil {
+        // A turn may also start and finish between two polls, so any unknown root reloads the transcript.
+        let known = Set(store.runs.map(\.id))
+        if !store.sending, store.selection == id, roots.contains(where: { !known.contains($0.id) }) {
             await store.reloadConversation(id)
-            if store.selection == id { store.follow(active.id, in: id) }
+            if let active = activeRoot, store.selection == id { store.follow(active.id, in: id) }
         }
-        var wanted = Set(roots.filter(\.active).map(\.id))
-        if let inspectedRun, inspectedRun.active { wanted.insert(inspectedRun.id) }
+        var active = Set(roots.filter(\.active).map(\.id))
+        if let inspectedRun, inspectedRun.active { active.insert(inspectedRun.id) }
+        // A run that just finished is read once more for its final tool results.
+        let wanted = active.union(tracing)
+        tracing = active
         for run in wanted { await loadTrace(run, force: true) }
         if let job = compaction, job.status == "pending" || job.status == "running", let next = try? await api.compaction(job.id) {
             compaction = next
@@ -191,15 +198,6 @@ final class RunsStore {
     }
 
     // MARK: Waiting runs
-
-    func decide(_ run: String, session: String, approve: Bool, key: String) async {
-        await perform("approval:" + run + ":" + key) {
-            _ = try await api.respond(run, decision: approve ? "approve" : "deny")
-            await store.reloadConversation(session)
-            if let root = store.activeRun { store.follow(root.id, in: session) }
-            await refresh()
-        }
-    }
 
     func reconcile(_ run: String, session: String, decision: String) async {
         await perform("approval:" + run + ":reconcile") {
@@ -317,11 +315,14 @@ final class RunsStore {
         if request.retry {
             show(restored > 0 ? "已还原 \(restored) 个文件并重新生成" : "正在重试本轮")
             guard !prompt.isEmpty, store.selection == run.sessionId else { return }
-            let next = try await api.startRun(run.sessionId, message: prompt, preferences: store.preferences, plan: run.planMode == true)
+            let source = run.planSourceRunId.flatMap { $0.isEmpty ? nil : $0 }
+            let next = try await api.startRun(run.sessionId, message: prompt, preferences: store.preferences, plan: run.planMode == true, planRun: source)
             await started(next)
         } else {
-            if !prompt.isEmpty { store.drafts[run.sessionId] = prompt }
-            show(restored > 0 ? "已回滚并还原 \(restored) 个文件，原消息已放回输入框" : "已回滚到此轮，原消息已放回输入框")
+            let unsent = (store.drafts[run.sessionId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !prompt.isEmpty { store.drafts[run.sessionId] = unsent.isEmpty || unsent == prompt ? prompt : prompt + "\n\n" + unsent }
+            let placement = unsent.isEmpty || prompt.isEmpty ? "原消息已放回输入框" : "原消息已放回输入框，排在未发送的草稿之前"
+            show(restored > 0 ? "已回滚并还原 \(restored) 个文件，" + placement : "已回滚到此轮，" + placement)
         }
     }
 
