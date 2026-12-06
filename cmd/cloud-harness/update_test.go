@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,21 +27,23 @@ func TestUpdateInstallsCLIAsset(t *testing.T) {
 
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tagPath := "/BrianOGG/cloud-harness/releases/tag/v0.0.1"
+		downloadPrefix := "/BrianOGG/cloud-harness/releases/download/v0.0.1/"
 		switch {
-		case r.URL.Path == "/api":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"tag_name":"v0.0.1","assets":[{"name":%q,"browser_download_url":%q},{"name":"checksums.txt","browser_download_url":%q}]}`,
-				assetName, server.URL+"/assets/"+assetName, server.URL+"/assets/checksums.txt")
-		case r.URL.Path == "/assets/"+assetName:
+		case r.URL.Path == "/latest":
+			http.Redirect(w, r, server.URL+tagPath, http.StatusFound)
+		case r.URL.Path == tagPath:
+			_, _ = io.WriteString(w, "<html>release</html>")
+		case r.URL.Path == downloadPrefix+assetName:
 			_, _ = w.Write(archive)
-		case r.URL.Path == "/assets/checksums.txt":
+		case r.URL.Path == downloadPrefix+"checksums.txt":
 			_, _ = io.WriteString(w, checksums)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
-	t.Setenv("CLOUD_HARNESS_UPDATE_API", server.URL+"/api")
+	t.Setenv("CLOUD_HARNESS_UPDATE_LATEST_URL", server.URL+"/latest")
 
 	target := filepath.Join(t.TempDir(), "cloud-harness")
 	if err := os.WriteFile(target, []byte("old\n"), 0o755); err != nil {

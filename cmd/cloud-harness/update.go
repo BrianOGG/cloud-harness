@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,14 +22,6 @@ import (
 )
 
 const defaultUpdateRepo = "BrianOGG/cloud-harness"
-
-type updateRelease struct {
-	TagName string `json:"tag_name"`
-	Assets  []struct {
-		Name               string `json:"name"`
-		BrowserDownloadURL string `json:"browser_download_url"`
-	} `json:"assets"`
-}
 
 type updateStatus struct {
 	CurrentVersion  string `json:"current_version"`
@@ -41,8 +34,9 @@ type updateStatus struct {
 }
 
 type updateAsset struct {
-	name string
-	url  string
+	name        string
+	url         string
+	checksumURL string
 }
 
 func cmdUpdate(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -108,7 +102,7 @@ func cmdUpdate(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 0
 		}
 	}
-	if err := installUpdate(*repo, asset, targetPath, kind); err != nil {
+	if err := installUpdate(asset, targetPath, kind); err != nil {
 		_, _ = fmt.Fprintf(stderr, "install update: %v\n", err)
 		return 1
 	}
@@ -144,61 +138,91 @@ func updateTargetPath(flagValue string) (string, error) {
 	return abs, nil
 }
 
-func updateAPIEndpoint(repo string) string {
-	if override := strings.TrimSpace(os.Getenv("CLOUD_HARNESS_UPDATE_API")); override != "" {
+func updateLatestEndpoint(repo string) string {
+	if override := strings.TrimSpace(os.Getenv("CLOUD_HARNESS_UPDATE_LATEST_URL")); override != "" {
 		return override
 	}
-	return "https://api.github.com/repos/" + repo + "/releases/latest"
+	return "https://github.com/" + repo + "/releases/latest"
 }
 
 func updateHTTPClient() *http.Client {
 	return &http.Client{
 		Timeout: 90 * time.Second,
 		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
-			if req.URL.Scheme != "https" {
-				return errors.New("update download redirected to a non-HTTPS URL")
+			if req.URL.Scheme == "https" {
+				return nil
 			}
-			return nil
+			if req.URL.Scheme == "http" && isLoopbackUpdateHost(req.URL.Hostname()) {
+				return nil
+			}
+			return errors.New("update download redirected to a non-HTTPS URL")
 		},
 	}
 }
 
 func checkForUpdate(repo, targetPath, kind string) (updateStatus, updateAsset, error) {
 	status := updateStatus{CurrentVersion: version, InstallKind: kind}
-	endpoint := updateAPIEndpoint(repo)
+	endpoint := updateLatestEndpoint(repo)
 	client := updateHTTPClient()
 	response, err := client.Get(endpoint)
 	if err != nil {
 		return status, updateAsset{}, err
 	}
-	defer func() { _ = response.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+	_ = response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		return status, updateAsset{}, fmt.Errorf("GitHub release lookup returned %s", response.Status)
 	}
-	var release updateRelease
-	if err := json.NewDecoder(response.Body).Decode(&release); err != nil {
+	tag, err := releaseTagFromURL(response.Request.URL)
+	if err != nil {
 		return status, updateAsset{}, err
 	}
-	latest := strings.TrimPrefix(strings.TrimSpace(release.TagName), "v")
+	latest := strings.TrimPrefix(strings.TrimSpace(tag), "v")
 	if latest == "" {
-		return status, updateAsset{}, errors.New("GitHub release has no tag_name")
+		return status, updateAsset{}, errors.New("GitHub release tag is empty")
 	}
 	status.LatestVersion = latest
 	if compareReleaseVersions(version, latest) >= 0 {
 		return status, updateAsset{}, nil
 	}
 	assetName := wantedUpdateAsset(kind)
-	assets := make(map[string]string)
-	for _, item := range release.Assets {
-		assets[item.Name] = item.BrowserDownloadURL
-	}
-	url := assets[assetName]
-	if url == "" {
-		return status, updateAsset{}, fmt.Errorf("release %s has no asset %s", release.TagName, assetName)
-	}
+	assetURL := updateAssetURL(repo, endpoint, tag, assetName)
+	checksumURL := updateAssetURL(repo, endpoint, tag, "checksums.txt")
 	status.UpdateAvailable = true
 	status.AssetName = assetName
-	return status, updateAsset{name: assetName, url: url}, nil
+	return status, updateAsset{name: assetName, url: assetURL, checksumURL: checksumURL}, nil
+}
+
+func releaseTagFromURL(final *url.URL) (string, error) {
+	if final == nil {
+		return "", errors.New("GitHub release lookup did not produce a final URL")
+	}
+	marker := "/releases/tag/"
+	at := strings.Index(final.Path, marker)
+	if at < 0 {
+		return "", fmt.Errorf("GitHub release lookup ended at %s instead of a release tag", final.Path)
+	}
+	escaped := strings.Trim(strings.TrimPrefix(final.Path[at:], marker), "/")
+	if escaped == "" || strings.Contains(escaped, "/") {
+		return "", fmt.Errorf("GitHub release tag path %q is invalid", final.Path)
+	}
+	tag, err := url.PathUnescape(escaped)
+	if err != nil {
+		return "", fmt.Errorf("decode release tag: %w", err)
+	}
+	return tag, nil
+}
+
+func updateAssetURL(repo, endpoint, tag, name string) string {
+	origin := "https://github.com"
+	if parsed, err := url.Parse(endpoint); err == nil && parsed.Scheme != "" && parsed.Host != "" {
+		origin = parsed.Scheme + "://" + parsed.Host
+	}
+	return origin + "/" + repo + "/releases/download/" + url.PathEscape(tag) + "/" + url.PathEscape(name)
+}
+
+func isLoopbackUpdateHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 func wantedUpdateAsset(kind string) string {
@@ -208,32 +232,9 @@ func wantedUpdateAsset(kind string) string {
 	return "cloud-harness-" + runtime.GOOS + "-" + runtime.GOARCH + ".tar.gz"
 }
 
-func installUpdate(repo string, asset updateAsset, targetPath, kind string) error {
-	endpoint := updateAPIEndpoint(repo)
+func installUpdate(asset updateAsset, targetPath, kind string) error {
 	client := updateHTTPClient()
-	releaseResponse, err := client.Get(endpoint)
-	if err != nil {
-		return err
-	}
-	if releaseResponse.StatusCode != http.StatusOK {
-		_ = releaseResponse.Body.Close()
-		return fmt.Errorf("GitHub release lookup returned %s", releaseResponse.Status)
-	}
-	var release updateRelease
-	if err := json.NewDecoder(releaseResponse.Body).Decode(&release); err != nil {
-		_ = releaseResponse.Body.Close()
-		return err
-	}
-	_ = releaseResponse.Body.Close()
-	assets := make(map[string]string)
-	for _, item := range release.Assets {
-		assets[item.Name] = item.BrowserDownloadURL
-	}
-	checksumURL := assets["checksums.txt"]
-	if checksumURL == "" {
-		return errors.New("release has no checksums.txt asset")
-	}
-	checksumBody, err := downloadToMemory(client, checksumURL)
+	checksumBody, err := downloadToMemory(client, asset.checksumURL)
 	if err != nil {
 		return fmt.Errorf("download checksums: %w", err)
 	}
