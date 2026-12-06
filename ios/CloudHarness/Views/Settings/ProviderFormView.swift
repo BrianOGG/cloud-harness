@@ -132,12 +132,15 @@ struct ProviderFormView: View {
         detecting = true
         defer { detecting = false }
         do {
-            let result = try await client.detectProvider(draft.detectInput)
+            let input = draft.detectInput
+            let result = try await client.detectProvider(input)
+            guard draft.detectInput == input else { return }
             draft.apply(result)
             let others = (result.alternatives ?? []).map { ProviderProtocol.label($0) }
             detectNote = "已识别：\(draft.proto.label)，\(result.models.count) 个模型"
                 + (others.isEmpty ? "" : "；也兼容 " + others.joined(separator: "、"))
         } catch {
+            guard !Task.isCancelled else { return }
             detectNote = "获取模型列表失败，可手填模型 ID 并保存。" + errorText(error)
         }
     }

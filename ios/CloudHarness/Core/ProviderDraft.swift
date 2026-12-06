@@ -5,7 +5,15 @@ struct ProviderDraft: Identifiable {
     let id: String
     let saved: CustomProvider?
     var name: String
-    var baseURL: String
+    /// A key typed for one service must not reach another, and the catalog describes the old endpoint.
+    var baseURL: String {
+        didSet {
+            guard baseURL != oldValue else { return }
+            if let old = Self.origin(oldValue), old != origin { key = "" }
+            catalog = []
+            fetchedAt = nil
+        }
+    }
     var key = ""
     var model: String
     var proto: ProviderProtocol
@@ -76,7 +84,10 @@ struct ProviderDraft: Identifiable {
         let manual = Dictionary(
             catalog.filter { $0.specSource == "manual" }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
         )
-        catalog = result.models.map { manual[$0.id] ?? $0 }
+        let listed = Set(result.models.map(\.id))
+        // A model the service no longer lists but that stays enabled keeps its hand-set specs.
+        let kept = catalog.filter { $0.specSource == "manual" && !listed.contains($0.id) && isEnabled($0.id) }
+        catalog = result.models.map { manual[$0.id] ?? $0 } + kept
         fetchedAt = result.fetchedAt
         if model.isEmpty, let first = result.models.first(where: \.isChat) { setEnabled(first.id, true) }
     }

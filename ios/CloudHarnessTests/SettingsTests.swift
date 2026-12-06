@@ -141,6 +141,34 @@ final class SettingsDecodingTests: XCTestCase {
     }
 }
 
+final class ProviderDraftEndpointTests: XCTestCase {
+    func testChangingOriginDropsKeyAndCatalog() {
+        var draft = ProviderDraft(nil)
+        draft.baseURL = "https://a.example/v1"
+        draft.key = "secret"
+        draft.catalog = [CatalogModel(id: "m")]
+        draft.fetchedAt = "t"
+        draft.baseURL = "https://a.example/v2"
+        XCTAssertEqual(draft.key, "secret")
+        XCTAssertTrue(draft.catalog.isEmpty)
+        XCTAssertNil(draft.fetchedAt)
+        draft.baseURL = "https://b.example/v2"
+        XCTAssertEqual(draft.key, "")
+    }
+
+    func testDetectionKeepsManualSpecsOfEnabledUnlistedModel() {
+        var draft = ProviderDraft(nil)
+        var custom = CatalogModel(id: "custom")
+        custom.specSource = "manual"
+        var unused = CatalogModel(id: "unused")
+        unused.specSource = "manual"
+        draft.catalog = [custom, unused]
+        draft.setEnabled("custom", true)
+        draft.apply(ModelDetection(protocol: "openai", models: [CatalogModel(id: "listed")], fetchedAt: "t", alternatives: nil))
+        XCTAssertEqual(draft.catalog.map(\.id), ["listed", "custom"])
+    }
+}
+
 final class ReviewFixTests: XCTestCase {
     private func budget(_ json: String) throws -> Budget { try APIClient.decode(Budget.self, from: Data(json.utf8)) }
 

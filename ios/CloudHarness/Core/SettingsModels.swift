@@ -83,7 +83,7 @@ struct ProviderInput: Encodable {
     var catalogFetchedAt: String?
 }
 
-struct DetectInput: Encodable {
+struct DetectInput: Encodable, Equatable {
     var baseUrl: String
     var apiKey: String?
     var providerId: String?
