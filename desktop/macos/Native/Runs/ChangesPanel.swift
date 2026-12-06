@@ -76,6 +76,10 @@ struct ChangesPanel: View {
             .padding(8)
             Divider()
             if let patch {
+                if !failure.isEmpty {
+                    Label(failure, systemImage: "xmark.octagon").font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                }
                 if patch.truncated == true {
                     Text("差异仅展示前 64 KiB").font(.caption).foregroundStyle(.secondary).padding(4)
                 }
@@ -119,6 +123,7 @@ struct ChangesPanel: View {
 
     private func restore(_ file: ReviewedPath) async {
         saving = true
+        failure = ""
         defer { saving = false }
         do {
             let snapshot = try await store.api.restore(run.id, file)
@@ -167,20 +172,24 @@ struct UnifiedDiffView: NSViewRepresentable {
         let font = NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         let result = NSMutableAttributedString()
         var old = 0, new = 0
+        // Inside a hunk "---" and "+++" are changed lines (a Markdown rule, say), not file headers.
+        var inHunk = false
         for line in diff.components(separatedBy: "\n") {
             var color = NSColor.labelColor
             var background: NSColor?
             var gutter = "          "
             if line.hasPrefix("@@") {
                 color = .systemPurple
+                inHunk = true
                 // "@@ -12,5 +14,6 @@" starts the next hunk's numbering.
                 let parts = line.split(separator: " ")
                 if parts.count > 2 {
                     old = Int(parts[1].dropFirst().split(separator: ",").first ?? "") ?? 0
                     new = Int(parts[2].dropFirst().split(separator: ",").first ?? "") ?? 0
                 }
-            } else if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("diff ") || line.hasPrefix("index ") {
+            } else if line.hasPrefix("diff ") || !inHunk {
                 color = .secondaryLabelColor
+                inHunk = false
             } else if line.hasPrefix("+") {
                 color = .systemGreen
                 background = NSColor.systemGreen.withAlphaComponent(0.12)
