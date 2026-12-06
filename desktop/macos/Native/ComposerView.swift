@@ -1,0 +1,117 @@
+import SwiftUI
+
+struct ComposerView: View {
+    @Bindable var store: WorkspaceStore
+    @FocusState private var focused: Bool
+
+    private var key: String { store.selection ?? "" }
+    private var draft: Binding<String> {
+        Binding(get: { store.drafts[key] ?? "" }, set: { store.drafts[key] = $0 })
+    }
+    private var waitingApproval: RunView? {
+        guard let run = store.activeRun, run.status == "WAITING", run.waitReason == "APPROVAL" else { return nil }
+        return run
+    }
+    private var reviewablePlan: RunView? {
+        guard let run = store.latestRun, run.planMode == true, run.status == "COMPLETED" else { return nil }
+        return run
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(NativeRegistry.composerAccessories.enumerated()), id: \.offset) { _, item in item(store) }
+            if let run = waitingApproval {
+                approval(run)
+            } else {
+                if let plan = reviewablePlan, NativeRegistry.composerAccessories.isEmpty {
+                    HStack {
+                        Label("计划待评审", systemImage: "list.bullet.clipboard").font(.callout.weight(.medium))
+                        Spacer()
+                        Button("批准并实施") { Task { await store.implement(plan) } }.buttonStyle(.borderedProminent)
+                    }
+                }
+                editor
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: 820)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .onAppear { focused = true }
+        .onChange(of: store.selection) { focused = true }
+    }
+
+    private func approval(_ run: RunView) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "shield.lefthalf.filled").foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("需要你的批准").font(.callout.weight(.medium))
+                Text(run.pendingInvocation?.operation ?? "工具调用").font(.system(.callout, design: .monospaced))
+                    .foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer()
+            Button("拒绝") { Task { await store.decide(run, approve: false) } }.keyboardShortcut(.cancelAction)
+            Button("批准并继续") { Task { await store.decide(run, approve: true) } }
+                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+        }
+    }
+
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField(placeholder, text: draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(1...10)
+                .focused($focused)
+                .onSubmit(submit)
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(focused ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator)) }
+            HStack(spacing: 10) {
+                Toggle("计划", systemImage: "list.bullet.clipboard", isOn: $store.planMode)
+                    .toggleStyle(.button).controlSize(.small).help("先形成只读计划，批准后再实施")
+                if !store.models.isEmpty {
+                    Picker("模型", selection: Binding(get: { store.preferences?.modelId ?? "" }, set: { id in
+                        var next = store.preferences ?? SessionPreferences(approvalMode: "ask", modelId: "", reasoningEffort: nil)
+                        next.modelId = id
+                        store.savePreferences(next)
+                    })) {
+                        Text("默认模型").tag("")
+                        ForEach(store.models) { Text($0.label).tag($0.id) }
+                    }
+                    .labelsHidden().controlSize(.small).fixedSize()
+                }
+                Picker("审批", selection: Binding(get: { store.preferences?.approvalMode ?? "ask" }, set: { mode in
+                    var next = store.preferences ?? SessionPreferences(approvalMode: "ask", modelId: "", reasoningEffort: nil)
+                    next.approvalMode = mode
+                    store.savePreferences(next)
+                })) {
+                    ForEach(ApprovalMode.all) { Text($0.label).tag($0.id).help($0.detail) }
+                }
+                .labelsHidden().controlSize(.small).fixedSize()
+                Spacer()
+                if store.activeRun?.status == "RUNNING" {
+                    Button("停止", systemImage: "stop.fill") { Task { await store.cancelActiveRun() } }
+                        .controlSize(.small).keyboardShortcut(".", modifiers: .command).help("停止当前运行（⌘.）")
+                } else {
+                    Button("发送", systemImage: "arrow.up") { submit() }
+                        .buttonStyle(.borderedProminent).controlSize(.small)
+                        .disabled(draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.sending)
+                        .keyboardShortcut(.return, modifiers: .command).help("发送（⌘↩）")
+                }
+            }
+        }
+    }
+
+    private var placeholder: String {
+        if store.activeRun?.waitReason == "USER" { return store.activeRun?.question ?? "回答问题…" }
+        return store.planMode ? "描述要规划的任务…" : "给 Cloud Harness 发送消息…"
+    }
+
+    private func submit() {
+        let text = draft.wrappedValue
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, store.activeRun?.status != "RUNNING" else { return }
+        draft.wrappedValue = ""
+        Task { await store.send(text) }
+    }
+}

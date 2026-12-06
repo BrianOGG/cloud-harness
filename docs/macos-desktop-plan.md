@@ -9,7 +9,7 @@ scripts/build-macos.sh
 open "bin/macos/Cloud Harness.app"
 ```
 
-打包脚本构建当前架构的应用和 ZIP。应用包含 Go 服务和已提交的 Web 生产构建，运行时只需要 macOS 13.3 或更新系统。修改 Web 源码后，先在 `web/` 运行 `npm ci && npm run build`。CI 在 macOS runner 上通过打包后的原生窗口加载 Web 工作区，并将 ZIP 上传到 **Cloud-Harness-macOS** 构建产物。开发版使用 ad-hoc 签名，公开下载分发还需 Developer ID 和 Apple 公证。
+打包脚本构建当前架构的应用和 ZIP。应用包含 Go 服务和已提交的 Web 生产构建，运行时只需要 macOS 14 或更新系统。修改 Web 源码后，先在 `web/` 运行 `npm ci && npm run build`。CI 在 macOS runner 上通过打包后的原生窗口加载 Web 工作区，并将 ZIP 上传到 **Cloud-Harness-macOS** 构建产物。开发版使用 ad-hoc 签名，公开下载分发还需 Developer ID 和 Apple 公证。
 
 ## 窗口与运行时
 
@@ -28,7 +28,7 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 
 **M2 现状（已实现）。** 桌面应用中新填写的模型服务 API key 写入登录钥匙串（服务名 `com.cloudharness.provider-key`），`compatible-providers.json` 只保留 `key_storage: keychain` 引用；已有的文件密钥可在设置页“移入钥匙串”，钥匙串不可用时回退到 0600 文件。远程 MCP 授权在系统浏览器完成后，通过 `cloudharness://mcp` 回到应用并刷新连接状态；该链接不携带任何数据。本地 MCP 的可执行文件在桌面应用中用原生面板选择并保存绝对路径，所在目录自动加入子进程 PATH；Web 部署仍只能由运维在配置文件中修改命令。签名、公证与 DMG 属于 M3。
 
-从零到可分发内测版的原估计为 **11–18 个工程日**。最低系统版本定为 macOS 13.3。Apple Silicon 和 Intel 的分发包需分别构建并验收。Apple 开发者账号、签名证书和公证权限在 M3 前准备；M0–M2 可使用本地开发签名推进。首个公开版先做手动升级，后续根据分发范围决定是否加入签名自动更新。
+从零到可分发内测版的原估计为 **11–18 个工程日**。最低系统版本定为 macOS 14。Apple Silicon 和 Intel 的分发包需分别构建并验收。Apple 开发者账号、签名证书和公证权限在 M3 前准备；M0–M2 可使用本地开发签名推进。首个公开版先做手动升级，后续根据分发范围决定是否加入签名自动更新。
 
 ## 三个需要先跑通的边界
 
@@ -41,3 +41,14 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 - 在独立 Mac 下载 ZIP，选择带空格的路径，开两个不同的项目并重启，检查会话和本地技能作用域。
 - 使用真实模型运行一轮文件修改，批准及拒绝各一次。覆盖系统浏览器 OAuth、端口被占用、休眠唤醒和中文输入。
 - 如需公开发布，先签 helper 再签应用，启用 hardened runtime，用 `notarytool` 提交并装订票据，最后在未安装开发工具的设备验收 Gatekeeper。[Apple 公证流程](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+
+## 原生界面（进行中）
+
+桌面端正在从 WKWebView 外壳改写为 SwiftUI/AppKit 原生界面，只支持 Apple 芯片，最低系统版本为 macOS 14。源码在 `desktop/macos/Native/`：
+
+- `APIClient.swift`、`Models.swift`：通过回环地址和本次启动的 bearer 访问随包服务，含运行事件流。
+- `WorkspaceStore.swift`：一个工作区的全部界面状态；视图只读状态，只有 store 调接口。
+- `RootView.swift`：`NavigationSplitView` 窗口骨架和 `NativeRegistry` 扩展点（运行详情检查器、输入框上方的附加区、工具栏项、设置面板）。新功能以新文件注册到扩展点，避免改动骨架。
+- `SidebarView.swift`、`ChatView.swift`、`ComposerView.swift`、`MarkdownText.swift`：会话列表、流式对话、输入区和 Markdown 渲染。
+
+过渡期可用 `defaults write com.cloudharness.desktop desktopUI web` 切回 WKWebView 外壳；桌面 smoke 仍走该外壳，原生界面达到功能对齐后移除。

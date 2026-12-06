@@ -1,0 +1,121 @@
+import SwiftUI
+
+/// Block-level Markdown: paragraphs, headings, lists, quotes and fenced code.
+struct MarkdownText: View {
+    enum Block: Hashable {
+        case paragraph(String)
+        case heading(Int, String)
+        case bullet(String, String)
+        case quote(String)
+        case code(String, String)
+        case rule
+    }
+
+    let blocks: [Block]
+
+    init(_ source: String) { blocks = Self.parse(source) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                switch block {
+                case .paragraph(let text):
+                    inline(text)
+                case .heading(let level, let text):
+                    inline(text).font(level <= 1 ? .title2.weight(.semibold) : level == 2 ? .title3.weight(.semibold) : .headline)
+                        .padding(.top, 4)
+                case .bullet(let marker, let text):
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(marker).foregroundStyle(.secondary).monospacedDigit()
+                        inline(text)
+                    }
+                case .quote(let text):
+                    inline(text).foregroundStyle(.secondary).padding(.leading, 10)
+                        .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 3) }
+                case .code(let language, let text):
+                    CodeBlock(language: language, text: text)
+                case .rule:
+                    Divider()
+                }
+            }
+        }
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func inline(_ text: String) -> Text {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return Text((try? AttributedString(markdown: text, options: options)) ?? AttributedString(text))
+    }
+
+    static func parse(_ source: String) -> [Block] {
+        var blocks: [Block] = []
+        var paragraph: [String] = []
+        var fence: (language: String, lines: [String])?
+        func flush() {
+            if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))); paragraph = [] }
+        }
+        for line in source.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if var open = fence {
+                if trimmed.hasPrefix("```") { blocks.append(.code(open.language, open.lines.joined(separator: "\n"))); fence = nil }
+                else { open.lines.append(line); fence = open }
+                continue
+            }
+            if trimmed.hasPrefix("```") {
+                flush()
+                fence = (String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces), [])
+            } else if trimmed.isEmpty {
+                flush()
+            } else if trimmed.hasPrefix("#"), let space = trimmed.firstIndex(of: " "),
+                      trimmed[..<space].allSatisfy({ $0 == "#" }), trimmed[..<space].count <= 6 {
+                flush()
+                blocks.append(.heading(trimmed[..<space].count, String(trimmed[trimmed.index(after: space)...])))
+            } else if ["---", "***", "___"].contains(trimmed) {
+                flush(); blocks.append(.rule)
+            } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
+                flush(); blocks.append(.bullet("•", String(trimmed.dropFirst(2))))
+            } else if let dot = trimmed.firstIndex(of: "."), dot != trimmed.startIndex,
+                      trimmed[..<dot].allSatisfy(\.isNumber), trimmed[dot...].hasPrefix(". ") {
+                flush(); blocks.append(.bullet(trimmed[..<dot] + ".", String(trimmed[dot...].dropFirst(2))))
+            } else if trimmed.hasPrefix(">") {
+                flush(); blocks.append(.quote(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)))
+            } else {
+                paragraph.append(line)
+            }
+        }
+        // A reply still streaming may end inside an open fence.
+        if let open = fence { blocks.append(.code(open.language, open.lines.joined(separator: "\n"))) }
+        flush()
+        return blocks
+    }
+}
+
+struct CodeBlock: View {
+    let language: String
+    let text: String
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(language.isEmpty ? "代码" : language).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    copied = true
+                    Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                }
+                .buttonStyle(.borderless).labelStyle(.iconOnly).controlSize(.small).help("复制代码")
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            Divider()
+            ScrollView(.horizontal) {
+                Text(text).font(.system(.callout, design: .monospaced)).padding(10)
+            }
+        }
+        .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
+    }
+}

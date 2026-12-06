@@ -4,14 +4,14 @@ import Darwin
 @MainActor
 final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
-                                  styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                                  styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
     private let recentMenu = NSMenu(title: "最近工作区")
     private let defaults = UserDefaults.standard
     private let smokeWorkspace: URL?
     private var workspace: URL?
     private var helper: Helper?
-    private var page: WorkspacePage?
+    private var page: WorkspaceSurface?
     private var browser: BrowserWindow?
     private var generation = 0
     private var quitting = false
@@ -235,22 +235,29 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 return
             }
             self.remember(folder, port: origin.port)
-            let success: (() -> Void)? = self.smokeWorkspace == nil ? nil : { [weak self] in
-                self?.finishSmoke(true, "Web 界面及认证请求已验证。")
-            }
-            let theme = self.smokeWorkspace == nil ? self.defaults.string(forKey: "desktopTheme") : DesktopSmoke.requestedTheme
-            let page = WorkspacePage(origin: origin, token: token, theme: theme, onTheme: { [weak self] value in
-                guard let self, current(), self.smokeWorkspace == nil else { return }
-                self.defaults.set(value, forKey: "desktopTheme")
-                self.applyTheme(value)
-            }, openBrowser: { [weak self] in self?.showBrowser() },
-               running: { current() && child?.process.isRunning == true }, smokeSuccess: success) { [weak self] error in
-                if current() { self?.showFailure(error) }
+            // The WKWebView shell stays reachable until the native panes reach parity.
+            let page: WorkspaceSurface
+            if self.smokeWorkspace == nil, self.defaults.string(forKey: "desktopUI") != "web" {
+                page = NativeWorkspace(origin: origin, token: token, workspace: folder)
+            } else {
+                let success: (() -> Void)? = self.smokeWorkspace == nil ? nil : { [weak self] in
+                    self?.finishSmoke(true, "Web 界面及认证请求已验证。")
+                }
+                let theme = self.smokeWorkspace == nil ? self.defaults.string(forKey: "desktopTheme") : DesktopSmoke.requestedTheme
+                page = WorkspacePage(origin: origin, token: token, theme: theme, onTheme: { [weak self] value in
+                    guard let self, current(), self.smokeWorkspace == nil else { return }
+                    self.defaults.set(value, forKey: "desktopTheme")
+                    self.applyTheme(value)
+                }, openBrowser: { [weak self] in self?.showBrowser() },
+                   running: { current() && child?.process.isRunning == true }, smokeSuccess: success) { [weak self] error in
+                    if current() { self?.showFailure(error) }
+                }
             }
             self.page = page
             self.openingWorkspace = false
-            self.window.contentView = page.view
-            self.window.makeFirstResponder(page.view)
+            self.window.toolbar = nil
+            self.window.contentView = page.contentView
+            self.window.makeFirstResponder(page.contentView)
         } onFailure: { [weak self] reason, retryPort in
             guard let self, current() else { return }
             if retryPort && port != 0 && retries > 0 { retryWithNewPort() } else { self.showFailure(reason) }
