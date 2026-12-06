@@ -35,11 +35,12 @@ build_helper() {
   fi
   (
     cd "$root"
-    local tags_args=()
     if [[ -n "${CLOUD_HARNESS_BUILD_TAGS:-}" ]]; then
-      tags_args=(-tags "$CLOUD_HARNESS_BUILD_TAGS")
+      set -- -tags "$CLOUD_HARNESS_BUILD_TAGS"
+    else
+      set --
     fi
-    GOOS=darwin GOARCH="$goarch" CGO_ENABLED=0 go build "${tags_args[@]}" -trimpath \
+    GOOS=darwin GOARCH="$goarch" CGO_ENABLED=0 go build "$@" -trimpath \
       -ldflags="-s -w -X main.version=$build_version" \
       -o "$output" ./cmd/cloud-harness
   )
