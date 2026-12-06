@@ -76,15 +76,17 @@ func terminateShellProcess(cmd *exec.Cmd) {
 		return
 	}
 	pid := cmd.Process.Pid
-	// A shell that was already reaped has given up its pid, which may now name another group.
-	if syscall.Kill(pid, 0) != nil {
+	// A reaped shell has given up its pid, which may now name another group. The kernel cannot
+	// tell the two apart, so ask the runtime, which records the Wait.
+	alive := func() bool { return cmd.Process.Signal(syscall.Signal(0)) == nil }
+	if !alive() {
 		return
 	}
 	// Setsid makes the shell's pgid equal its pid. The shell passes the hangup on to its
 	// background jobs, which sit in their own groups, so it gets a moment before the kill.
 	_ = syscall.Kill(-pid, syscall.SIGHUP)
 	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if syscall.Kill(pid, 0) != nil {
+		if !alive() {
 			return
 		}
 	}
