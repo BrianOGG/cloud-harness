@@ -376,6 +376,10 @@ final class BrowserFrameView: NSView {
             payload["key"] = key; payload["code"] = code; payload["windows_virtual_key_code"] = virtual
             return payload
         }
+        if event.keyCode == 49 {
+            payload["key"] = " "; payload["code"] = "Space"; payload["windows_virtual_key_code"] = 32
+            return payload
+        }
         guard let key = event.characters, !key.isEmpty, key.utf8.count <= 64 else { return nil }
         payload["key"] = key
         if let scalar = event.charactersIgnoringModifiers?.uppercased().unicodeScalars.first, scalar.isASCII {
@@ -408,6 +412,7 @@ final class BrowserFrameView: NSView {
             // Text goes through the input method so composed characters arrive whole via insertText.
             interpretKeyEvents([event])
         } else if let payload = keyEvent("key_down", event) {
+            if event.keyCode == 49 { spaceDown = true }
             send(payload)
         }
     }
@@ -416,7 +421,7 @@ final class BrowserFrameView: NSView {
         guard controlling else { super.keyUp(with: event); return }
         let flags = event.modifierFlags
         if event.keyCode == 49 {
-            if spaceDown { send(Self.space("key_up")) }
+            if spaceDown, let payload = keyEvent("key_up", event) { send(payload) }
             spaceDown = false
             return
         }
@@ -429,9 +434,9 @@ final class BrowserFrameView: NSView {
         guard !text.isEmpty else { return }
         // A plain space also activates the focused control, so the page needs the key as well as the text.
         // Whatever else the input method or layout produced for the Space key is sent as text only.
-        if text == " ", NSApp.currentEvent?.type == .keyDown, NSApp.currentEvent?.keyCode == 49 {
+        if text == " ", let event = NSApp.currentEvent, event.type == .keyDown, event.keyCode == 49, let payload = keyEvent("key_down", event) {
             spaceDown = true
-            send(Self.space("key_down"))
+            send(payload)
         }
         send(["type": "text", "text": text])
     }
@@ -439,8 +444,4 @@ final class BrowserFrameView: NSView {
     override func doCommand(by selector: Selector) {}
 
     private var spaceDown = false
-
-    private static func space(_ type: String) -> [String: Any] {
-        ["type": type, "key": " ", "code": "Space", "windows_virtual_key_code": 32, "modifiers": 0]
-    }
 }
