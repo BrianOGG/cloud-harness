@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
-	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 )
 
 func TestWorkModePreferencesAPI(t *testing.T) {
@@ -66,7 +66,7 @@ func TestPersistedPlanModeRunsAndImplementReset(t *testing.T) {
 		t.Fatalf("implementation did not reset work mode: %+v %v", prefs, err)
 	}
 	modelConfigRequest(t, h, "POST", base, map[string]any{"plan": true, "plan_run_id": plain.ID}, 400, "")
-	if len(m.Provider.(*provider.Mock).Requests) == 0 {
+	if len(m.Provider.(*mockprovider.Mock).Requests) == 0 {
 		t.Fatal("mock provider saw no requests")
 	}
 }
