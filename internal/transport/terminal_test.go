@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,8 +16,8 @@ import (
 )
 
 func TestTerminalSessionPTYStreamInputResizeAndReattach(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("PTY test runs on linux")
+	if !ptySupported {
+		t.Skip("no PTY on this platform")
 	}
 	ws := canonicalWorkspacePath(t.TempDir())
 	terminals := NewTerminalManager()
