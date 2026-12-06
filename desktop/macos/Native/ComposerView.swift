@@ -3,6 +3,7 @@ import SwiftUI
 struct ComposerView: View {
     @Bindable var store: WorkspaceStore
     @FocusState private var focused: Bool
+    @State private var confirmingFullAuto = false
 
     private var key: String { store.selection ?? "" }
     private var draft: Binding<String> {
@@ -103,13 +104,21 @@ struct ComposerView: View {
                     .labelsHidden().controlSize(.small).fixedSize()
                 }
                 Picker("审批", selection: Binding(get: { store.preferences?.approvalMode ?? "ask" }, set: { mode in
-                    var next = store.preferences ?? SessionPreferences(approvalMode: "ask", modelId: "", reasoningEffort: nil)
-                    next.approvalMode = mode
-                    store.savePreferences(next)
+                    if mode == "full-auto", store.preferences?.approvalMode != "full-auto" {
+                        confirmingFullAuto = true
+                    } else {
+                        setApprovalMode(mode)
+                    }
                 })) {
                     ForEach(ApprovalMode.all) { Text($0.label).tag($0.id).help($0.detail) }
                 }
                 .labelsHidden().controlSize(.small).fixedSize()
+                .confirmationDialog("启用完全自主？", isPresented: $confirmingFullAuto) {
+                    Button("我了解风险，启用", role: .destructive) { setApprovalMode("full-auto") }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("之后的对话将自动执行原本需要你确认的命令和文件写入；拒绝规则仍然生效。仅在你信任当前任务时使用。")
+                }
                 Spacer()
                 if store.activeRun?.status == "RUNNING" {
                     Button("停止", systemImage: "stop.fill") { Task { await store.cancelActiveRun() } }
@@ -122,6 +131,12 @@ struct ComposerView: View {
                 }
             }
         }
+    }
+
+    private func setApprovalMode(_ mode: String) {
+        var next = store.preferences ?? SessionPreferences(approvalMode: "ask", modelId: "", reasoningEffort: nil)
+        next.approvalMode = mode
+        store.savePreferences(next)
     }
 
     private var placeholder: String {
