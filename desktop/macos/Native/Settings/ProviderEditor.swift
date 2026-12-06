@@ -207,7 +207,10 @@ struct ProviderEditor: View {
             proto = result.protocol
             let manual = Dictionary(catalog.filter { $0.specSource == "manual" }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let models = result.models ?? []
+            // Manual overrides of enabled models survive even when the provider no longer lists them.
+            let listed = Set(models.map(\.id))
             catalog = models.map { manual[$0.id] ?? $0 }
+                + catalog.filter { $0.specSource == "manual" && !listed.contains($0.id) && (enabled.contains($0.id) || $0.id == defaultModel) }
             fetchedAt = result.fetchedAt
             detected = true
             alternatives = result.alternatives ?? []
