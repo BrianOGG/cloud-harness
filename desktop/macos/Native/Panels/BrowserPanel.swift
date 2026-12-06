@@ -404,11 +404,7 @@ final class BrowserFrameView: NSView {
         guard controlling else { super.keyDown(with: event); return }
         let flags = event.modifierFlags
         let printable = Self.named[event.keyCode] == nil && !flags.contains(.control) && !flags.contains(.command)
-        if event.keyCode == 49, printable {
-            // Space both types a character and activates the focused control, so the page needs the key and the text.
-            send(["type": "key_down", "key": " ", "code": "Space", "windows_virtual_key_code": 32, "modifiers": modifiers(event)])
-            send(["type": "text", "text": " "])
-        } else if printable {
+        if printable {
             // Text goes through the input method so composed characters arrive whole via insertText.
             interpretKeyEvents([event])
         } else if let payload = keyEvent("key_down", event) {
@@ -420,7 +416,8 @@ final class BrowserFrameView: NSView {
         guard controlling else { super.keyUp(with: event); return }
         let flags = event.modifierFlags
         if event.keyCode == 49 {
-            send(["type": "key_up", "key": " ", "code": "Space", "windows_virtual_key_code": 32, "modifiers": modifiers(event)])
+            if spaceDown { send(Self.space("key_up")) }
+            spaceDown = false
             return
         }
         guard Self.named[event.keyCode] != nil || flags.contains(.control) || flags.contains(.command), let payload = keyEvent("key_up", event) else { return }
@@ -429,8 +426,21 @@ final class BrowserFrameView: NSView {
 
     override func insertText(_ insertString: Any) {
         let text = (insertString as? NSAttributedString)?.string ?? insertString as? String ?? ""
-        if !text.isEmpty { send(["type": "text", "text": text]) }
+        guard !text.isEmpty else { return }
+        // A plain space also activates the focused control, so the page needs the key as well as the text.
+        // Whatever else the input method or layout produced for the Space key is sent as text only.
+        if text == " ", NSApp.currentEvent?.type == .keyDown, NSApp.currentEvent?.keyCode == 49 {
+            spaceDown = true
+            send(Self.space("key_down"))
+        }
+        send(["type": "text", "text": text])
     }
 
     override func doCommand(by selector: Selector) {}
+
+    private var spaceDown = false
+
+    private static func space(_ type: String) -> [String: Any] {
+        ["type": type, "key": " ", "code": "Space", "windows_virtual_key_code": 32, "modifiers": 0]
+    }
 }
