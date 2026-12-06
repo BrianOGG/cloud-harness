@@ -192,3 +192,11 @@ jobs:
       - run: npm test
       - name: Build and compare with checked-in web/dist
         run: npm run check:dist
+
+  ios:
+    name: ios / build and unit tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Build and test on an iOS simulator
+        run: scripts/test-ios.sh
