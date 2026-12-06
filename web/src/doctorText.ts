@@ -60,7 +60,7 @@ function trustText(raw: string): DoctorText | undefined {
   const files = [...raw.matchAll(/(?:^|; )([\w.-]+\.json): (\w+) \(/g)];
   if (!files.length) return undefined;
   const untrusted = files.some(([, , state]) => state !== 'missing' && state !== 'trusted');
-  const text = files.map(([, file, state]) => `${file} ${state === 'missing' ? '不存在' : state === 'trusted' ? '已信任' : '未信任，其规则未生效'}`).join('；');
+  const text = files.map(([, file, state]) => `${file} ${state === 'missing' ? '不存在' : state === 'trusted' ? '已信任' : file === 'hooks.json' ? '未信任，其钩子不会运行' : '未信任，其允许和询问规则未生效（拒绝规则仍生效）'}`).join('；');
   return { text: untrusted ? `${text}。请检查文件后运行 cloud-harness trust approve` : text };
 }
 

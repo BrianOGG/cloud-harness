@@ -6,7 +6,8 @@ test('workspace trust lines are translated without paths or hashes', () => {
   assert.equal(doctorText('workspace_trust', 'hooks.json: missing (/w/.cloud-harness/hooks.json); policy.json: missing (/w/.cloud-harness/policy.json)').text,
     'hooks.json 不存在；policy.json 不存在');
   const changed = doctorText('workspace_trust', 'hooks.json: changed (/w/hooks.json) sha256=ab; its hooks are not run; policy.json: trusted (/w/policy.json) sha256=cd; review the files, then run `cloud-harness trust approve`');
-  assert.equal(changed.text, 'hooks.json 未信任，其规则未生效；policy.json 已信任。请检查文件后运行 cloud-harness trust approve');
+  assert.equal(changed.text, 'hooks.json 未信任，其钩子不会运行；policy.json 已信任。请检查文件后运行 cloud-harness trust approve');
+  assert.match(doctorText('workspace_trust', 'policy.json: untrusted (/w/policy.json) sha256=cd; its allow and ask rules are not applied').text, /^policy\.json 未信任，其允许和询问规则未生效（拒绝规则仍生效）/);
 });
 
 test('MCP server summaries are translated per server', () => {
