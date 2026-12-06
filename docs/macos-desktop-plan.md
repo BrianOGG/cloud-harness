@@ -50,5 +50,6 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 - `WorkspaceStore.swift`：一个工作区的全部界面状态；视图只读状态，只有 store 调接口。
 - `RootView.swift`：`NavigationSplitView` 窗口骨架和 `NativeRegistry` 扩展点（运行详情检查器、输入框上方的附加区、工具栏项、设置面板）。新功能以新文件注册到扩展点，避免改动骨架。
 - `SidebarView.swift`、`ChatView.swift`、`ComposerView.swift`、`MarkdownText.swift`：会话列表、流式对话、输入区和 Markdown 渲染。
+- `Settings/`：独立的原生设置窗口（⌘, 打开，侧栏分组导航），通过 `NativeRegistry.settingsPanes` 注册模型服务与角色路由、模型用量（Swift Charts）、记忆中心、Skills、MCP 服务、任务中心、观测和外观面板。各面板的接口调用以 `extension APIClient` 写在本目录内；MCP 授权在系统浏览器完成后经 `cloudharness://mcp` 返回，本地 stdio 可执行文件用 `NSOpenPanel` 选择。
 
 过渡期可用 `defaults write io.github.brianogg.cloud-harness desktopUI web` 切回 WKWebView 外壳；桌面 smoke 仍走该外壳，原生界面达到功能对齐后移除。

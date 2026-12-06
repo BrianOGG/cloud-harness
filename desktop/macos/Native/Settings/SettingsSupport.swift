@@ -248,7 +248,7 @@ struct SettingsStatGrid<Content: View>: View {
 }
 
 /// Wrapping row of small items (chips, tags).
-struct FlowLayout: Layout {
+struct SettingsFlowLayout: Layout {
     var spacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

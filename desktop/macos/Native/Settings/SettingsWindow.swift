@@ -5,14 +5,14 @@ import SwiftUI
 /// Entry points of the native Settings window: pane registration, presentation and navigation.
 @MainActor
 enum NativeSettings {
-    static let providers = "settings.providers"
-    static let usage = "settings.usage"
-    static let memory = "settings.memory"
-    static let skills = "settings.skills"
-    static let mcp = "settings.mcp"
-    static let tasks = "settings.tasks"
-    static let observability = "settings.observability"
-    static let appearance = "settings.appearance"
+    nonisolated static let providers = "settings.providers"
+    nonisolated static let usage = "settings.usage"
+    nonisolated static let memory = "settings.memory"
+    nonisolated static let skills = "settings.skills"
+    nonisolated static let mcp = "settings.mcp"
+    nonisolated static let tasks = "settings.tasks"
+    nonisolated static let observability = "settings.observability"
+    nonisolated static let appearance = "settings.appearance"
 
     /// Sidebar grouping; panes other areas register land in the last group.
     static let groups: [(title: String, panes: [String])] = [
@@ -62,7 +62,7 @@ enum NativeSettings {
         Task {
             var target = session
             if target == nil || target?.isEmpty == true {
-                let view: RunView? = try? await store.api.fetch("/v1/runs/" + APIClient.segment(run))
+                let view: RunView? = try? await store.api.get("/v1/runs/" + APIClient.segment(run))
                 target = view?.sessionId
             }
             guard let target, !target.isEmpty else { store.errorMessage = "找不到运行 " + run + " 所在的会话。"; return }
