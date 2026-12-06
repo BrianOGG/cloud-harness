@@ -108,7 +108,7 @@ struct MarkdownText: View {
             } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
                 flush(); blocks.append(.bullet("•", String(trimmed.dropFirst(2))))
             } else if let dot = trimmed.firstIndex(of: "."), dot != trimmed.startIndex,
-                      trimmed[..<dot].allSatisfy(\.isNumber), trimmed[dot...].hasPrefix(". ") {
+                      trimmed[..<dot].allSatisfy({ ("0"..."9").contains($0) }), trimmed[dot...].hasPrefix(". ") {
                 flush(); blocks.append(.bullet(trimmed[..<dot] + ".", String(trimmed[dot...].dropFirst(2))))
             } else if trimmed.hasPrefix(">") {
                 flush(); blocks.append(.quote(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)))
