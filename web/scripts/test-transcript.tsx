@@ -742,7 +742,7 @@ try {
       assert.match(container.querySelector('.inspector [role="alert"]')!.textContent!, /fixture trace unavailable/);
       failTrace = false;
       await click('.inspector .audit-notice button');
-      assert.match(container.querySelector('.trace')!.textContent!, /run_command/);
+      assert.match(container.querySelector('.trace')!.textContent!, /执行 uname -a/);
       await click('.inspector [value="events"]');
       assert.match(container.querySelector('.inspector [role="alert"]')!.textContent!, /已读取 1 条/);
       assert.equal(container.querySelectorAll('.events li').length, 1);

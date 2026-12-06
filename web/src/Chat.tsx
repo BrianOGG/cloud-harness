@@ -154,20 +154,19 @@ export function CompactionControl({ sessionId, onCompleted }: { sessionId: strin
     <>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            aria-label="压缩上下文"
-            title={title}
-            disabled={disabled}
-            onClick={() => { if (!job && !requestError && !pollError && !requesting) void start(); }}
-          >
-            <Icon name={disabled && (requesting || compacting) ? 'loading' : 'archive'} size={14} />
-            <span>{label}</span>
+          <Button type="button" variant="ghost" size="icon" aria-label="更多操作" title={requesting || compacting ? title : '更多操作'}>
+            <Icon name={requesting || compacting ? 'loading' : 'more'} size={16} />
           </Button>
         </PopoverTrigger>
         <PopoverContent align="end" className="w-[min(360px,calc(100vw-24px))] rounded-md p-0">
-          <section className="p-4" aria-label="上下文压缩状态">
+          <div className="topbar-menu" role="menu" aria-label="更多操作">
+            <button type="button" role="menuitem" className="topbar-menu-item" aria-label="压缩上下文" title={title} disabled={disabled}
+              onClick={() => { if (!job && !requestError && !pollError && !requesting) void start(); }}>
+              <Icon name={disabled || compacting ? 'loading' : 'archive'} size={14} />
+              <span>{label}</span>
+            </button>
+          </div>
+          {(job || requesting || requestError || pollError) && <section className="border-t border-border p-4" aria-label="上下文压缩状态">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
                 <div className="flex items-center gap-2">
@@ -209,7 +208,7 @@ export function CompactionControl({ sessionId, onCompleted }: { sessionId: strin
                 <Button type="button" variant="secondary" onClick={() => { setPollError(''); setPollAttempt(value => value + 1); }}>重新读取状态</Button>
               </div>}
             </div>
-          </section>
+          </section>}
         </PopoverContent>
       </Popover>
       <Dialog open={summaryOpen} onOpenChange={setSummaryOpen}>

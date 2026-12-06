@@ -32,6 +32,30 @@ export const actionLabels: Record<string, string> = {
   ANSWER: '生成回复', RETRIEVE: '检索上下文', EXECUTE: '决定调用工具', PLAN: '制定计划', ASK_USER: '向你提问',
 };
 
+const toolVerbs: Record<string, string> = {
+  read_file: '读取', write_file: '写入', edit_file: '编辑', list_dir: '列出', list_files: '列出', grep: '搜索',
+  run_command: '执行', execute_program: '运行脚本', git_status: '查看 Git 状态', git_diff: '查看 Git 差异', git_log: '查看 Git 历史',
+  delegate_task: '委派子任务', update_plan: '更新计划', save_memory: '保存记忆', retrieve_history: '检索历史',
+  browser_navigate: '打开', browser_click: '点击', browser_type: '输入', browser_scroll: '滚动', browser_read_dom: '读取页面',
+};
+const objectKeys = ['path', 'file_path', 'command', 'url', 'pattern', 'query', 'selector', 'task', 'text'];
+
+// "动词 + 对象" for a tool call, e.g. "读取 src/App.tsx"; unknown tools keep their name.
+export function callSummary(name: string | undefined, args: unknown): string {
+  const tool = name?.trim() || '未知工具';
+  const verb = toolVerbs[tool] || tool;
+  let record: unknown = args;
+  if (typeof record === 'string') {
+    try { record = JSON.parse(record); } catch { record = undefined; }
+  }
+  if (!record || typeof record !== 'object') return verb;
+  const fields = record as Record<string, unknown>;
+  const key = objectKeys.find(candidate => typeof fields[candidate] === 'string' && (fields[candidate] as string).trim());
+  if (!key) return verb;
+  const target = (fields[key] as string).replace(/\s+/g, ' ').trim();
+  return `${verb} ${target.length > 72 ? `${target.slice(0, 71)}…` : target}`;
+}
+
 export function errorText(error: unknown) {
   return error instanceof Error ? error.message : '请求失败，请检查 serve 连接后重试。';
 }

@@ -42,6 +42,8 @@ async function mount() {
   completed = 0;
   root = createRoot(container);
   await act(async () => root!.render(<StrictMode><ToastProvider><CompactionControl sessionId="ses_a" onCompleted={() => { completed += 1; }} /></ToastProvider></StrictMode>));
+  // Compaction lives in the top bar's overflow menu.
+  await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click(); });
 }
 const trigger = () => document.querySelector<HTMLButtonElement>('button[aria-label="压缩上下文"]')!;
 const panel = () => document.querySelector<HTMLElement>('[aria-label="上下文压缩状态"]');

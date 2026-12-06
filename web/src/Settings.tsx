@@ -195,7 +195,7 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
       <Skeleton className="h-20 w-full rounded-lg" />
       <Skeleton className="h-20 w-full rounded-lg" />
     </div>}
-    {empty && <SettingsEmpty icon="provider" title="还没有自定义模型服务" description="接入服务并启用模型后，就能在对话中切换模型。">{add}</SettingsEmpty>}
+    {empty && <SettingsEmpty compact icon="provider" title="还没有自定义模型服务" description="接入服务并启用模型后，就能在对话中切换模型。">{add}</SettingsEmpty>}
     {!loading && providers.length > 0 && filtered.length === 0 && <p>没有匹配的模型服务。</p>}
     {editing && <ProviderForm key={editing === 'new' ? 'new' : editing.id} provider={editing === 'new' ? undefined : editing} saving={mutating} onCancel={() => setEditing(null)} onSave={async (value) => {
       setSaving(true);

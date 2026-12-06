@@ -31,8 +31,9 @@ try {
   await test('completed plan exposes a persistent review card and full-plan dialog', async () => {
     await mount()
     assert.match(container.textContent || '', /计划待评审/)
-    assert.match(container.textContent || '', /Inspect/)
-    assert.match(container.textContent || '', /Implement/)
+    // The plan is the reply right above the card; the card must not repeat it.
+    assert.doesNotMatch(container.textContent || '', /Inspect|Implement/)
+    assert.doesNotMatch(container.textContent || '', new RegExp(run.id))
     await click('.plan-review-actions button')
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')
     assert.ok(dialog)

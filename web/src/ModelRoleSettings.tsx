@@ -138,7 +138,7 @@ export function ModelRoleSettings() {
       <p className="mb-3 text-sm text-destructive">角色路由加载失败：{loadError}</p>
       <Button type="button" variant="outline" onClick={retry}><Icon name="retry" size={16} />重试</Button>
     </div>}
-    {!loading && !loadError && models.length === 0 && <SettingsEmpty icon="provider" title="还没有可分配的模型" description="请先在模型服务中启用模型，再为角色配置主模型与 fallback 模型。">
+    {!loading && !loadError && models.length === 0 && <SettingsEmpty compact icon="provider" title="还没有可分配的模型" description="请先在模型服务中启用模型，再为角色配置主模型与 fallback 模型。">
       <Button type="button" variant="outline" onClick={retry}><Icon name="refresh" size={16} />刷新模型列表</Button>
     </SettingsEmpty>}
     {!loading && !loadError && models.length > 0 && draft && <form aria-label="模型角色路由配置" onSubmit={(event) => void save(event)}>
