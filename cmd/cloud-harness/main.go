@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -1014,13 +1015,33 @@ func localHTTPURL(addr, path string) string {
 	return "http://" + net.JoinHostPort(host, port) + path
 }
 
+func approvalShellQuote(value string) string {
+	return approvalShellQuoteForOS(value, runtime.GOOS)
+}
+
+func approvalShellQuoteForOS(value, goos string) string {
+	if goos == "windows" {
+		return powerShellQuote(value)
+	}
+	return shellQuote(value)
+}
+
 func printApprovalGuidance(stderr io.Writer, run storage.Run, cfg config.Config, workspace string) {
 	if run.Status != domain.RunWaiting || run.WaitReason != domain.WaitApproval {
 		return
 	}
-	_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with: cloud-harness runs resume --decision approve --db %q --workspace %q", run.ID, cfg.DBPath, workspace)
+	if run.WorkspacePath != "" {
+		workspace = run.WorkspacePath
+	} else if abs, err := filepath.Abs(workspace); err == nil {
+		workspace = abs
+	}
+	shellName := "shell"
+	if runtime.GOOS == "windows" {
+		shellName = "PowerShell"
+	}
+	_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with this %s command: cloud-harness runs resume --decision approve --db %s --workspace %s", run.ID, shellName, approvalShellQuote(cfg.DBPath), approvalShellQuote(workspace))
 	if cfg.Provider != "" {
-		_, _ = fmt.Fprintf(stderr, " --provider %q", cfg.Provider)
+		_, _ = fmt.Fprintf(stderr, " --provider %s", approvalShellQuote(cfg.Provider))
 	}
 	_, _ = fmt.Fprintf(stderr, " %s\n", run.ID)
 	_, _ = fmt.Fprintln(stderr, "to allow similar edits automatically, configure .cloud-harness/policy.json (see docs/config.md)")
