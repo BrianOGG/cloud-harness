@@ -36,12 +36,10 @@ func openReadOnly(ctx context.Context, path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	uri := url.URL{Scheme: "file", Path: abs}
 	query := url.Values{}
 	query.Set("mode", "ro")
 	query.Add("_pragma", "busy_timeout(1000)")
-	uri.RawQuery = query.Encode()
-	db, err := sql.Open("sqlite", uri.String())
+	db, err := sql.Open("sqlite", sqliteFileURI(abs, query))
 	if err != nil {
 		return nil, err
 	}
