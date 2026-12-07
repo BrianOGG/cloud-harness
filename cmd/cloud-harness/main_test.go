@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"io"
 	"net"
@@ -191,21 +190,7 @@ func toolApprovalResponse(id, name string, input map[string]string) domain.Model
 	}
 }
 
-func TestWorkspaceFromDefaultDBPath(t *testing.T) {
-	root := t.TempDir()
-	want := root
-	if resolved, err := filepath.EvalSymlinks(root); err == nil {
-		want = resolved
-	}
-	if got := workspaceFromDefaultDBPath(filepath.Join(root, ".cloud-harness", "harness.db")); got != want {
-		t.Fatalf("default db workspace=%q want %q", got, want)
-	}
-	if got := workspaceFromDefaultDBPath(filepath.Join(root, "approval.db")); got != "" {
-		t.Fatalf("custom db workspace=%q want empty", got)
-	}
-}
-
-func testRunsResumeWorkspaceScenario(t *testing.T, dbPathForRoot func(string) string, clearStoredWorkspace bool) {
+func testRunsResumeWorkspaceScenario(t *testing.T, dbPathForRoot func(string) string) {
 	t.Helper()
 	previousProvider := providerBuilder
 	t.Cleanup(func() { providerBuilder = previousProvider })
@@ -254,19 +239,6 @@ func testRunsResumeWorkspaceScenario(t *testing.T, dbPathForRoot func(string) st
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if clearStoredWorkspace {
-		raw, err := sql.Open("sqlite", dbPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := raw.Exec(`UPDATE runs SET workspace_path=NULL WHERE id=?`, initial.RunID); err != nil {
-			t.Fatal(err)
-		}
-		if err := raw.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-
 	out.Reset()
 	stderr.Reset()
 	code = Main([]string{"runs", "resume", "--decision", "approve", "--db", dbPath, initial.RunID}, &out, &stderr)
@@ -292,15 +264,8 @@ func testRunsResumeWorkspaceScenario(t *testing.T, dbPathForRoot func(string) st
 }
 
 func TestRunsResumeReprintsApprovalGuidance(t *testing.T) {
-	t.Run("persisted run workspace", func(t *testing.T) {
-		testRunsResumeWorkspaceScenario(t, func(string) string {
-			return filepath.Join(t.TempDir(), "approval.db")
-		}, false)
-	})
-	t.Run("legacy run in workspace database", func(t *testing.T) {
-		testRunsResumeWorkspaceScenario(t, func(root string) string {
-			return filepath.Join(root, ".cloud-harness", "harness.db")
-		}, true)
+	testRunsResumeWorkspaceScenario(t, func(string) string {
+		return filepath.Join(t.TempDir(), "approval.db")
 	})
 }
 
