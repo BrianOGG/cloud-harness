@@ -99,21 +99,26 @@ func migrateDatabase(sourcePath, destinationPath string, force bool) (string, er
 }
 
 func installMigratedDatabase(stage, destination string, destinationFiles []string) (string, error) {
+	backupDir := ""
 	if len(destinationFiles) == 0 {
 		if err := renameMigrationFile(stage, destination); err != nil {
 			return "", fmt.Errorf("install migrated database: %w", err)
 		}
-		return "", nil
+	} else {
+		var err error
+		backupDir, err = backupDatabaseFiles(destination, destinationFiles)
+		if err != nil {
+			return "", err
+		}
+		if err := removeDatabaseFiles(destinationFiles); err != nil {
+			return backupDir, recoveredMigrationError(backupDir, destinationFiles, fmt.Errorf("remove existing destination database: %w", err))
+		}
+		if err := renameMigrationFile(stage, destination); err != nil {
+			return backupDir, recoveredMigrationError(backupDir, destinationFiles, fmt.Errorf("install migrated database: %w", err))
+		}
 	}
-	backupDir, err := backupDatabaseFiles(destination, destinationFiles)
-	if err != nil {
-		return "", err
-	}
-	if err := removeDatabaseFiles(destinationFiles); err != nil {
-		return backupDir, recoveredMigrationError(backupDir, destinationFiles, fmt.Errorf("remove existing destination database: %w", err))
-	}
-	if err := renameMigrationFile(stage, destination); err != nil {
-		return backupDir, recoveredMigrationError(backupDir, destinationFiles, fmt.Errorf("install migrated database: %w", err))
+	if err := syncDirectory(filepath.Dir(destination)); err != nil {
+		return backupDir, fmt.Errorf("migrated database installed, but sync destination directory: %w", err)
 	}
 	return backupDir, nil
 }
@@ -197,6 +202,12 @@ func backupDatabaseFiles(databasePath string, files []string) (backupDir string,
 	if !equalDatabaseSnapshot(before, copied) || !equalDatabaseSnapshot(before, after) {
 		return "", fmt.Errorf("destination database changed while backing up; stop cloud-harness processes and retry")
 	}
+	if err := syncDirectory(backupPath); err != nil {
+		return "", fmt.Errorf("sync database backup directory: %w", err)
+	}
+	if err := syncDirectory(filepath.Dir(backupPath)); err != nil {
+		return "", fmt.Errorf("sync database backup parent directory: %w", err)
+	}
 	complete = true
 	return backupDir, nil
 }
@@ -228,7 +239,26 @@ func copyFileAtomicallyStable(sourcePath, destinationPath string) (databaseSnaps
 		return databaseSnapshotFile{}, err
 	}
 	removeTemporary = false
+	if err := syncCopiedDatabaseFile(destinationPath); err != nil {
+		return databaseSnapshotFile{}, err
+	}
 	return snapshot, nil
+}
+
+func syncCopiedDatabaseFile(path string) error {
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return fmt.Errorf("open copied database file for sync: %w", err)
+	}
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if syncErr != nil {
+		return fmt.Errorf("sync copied database file: %w", syncErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close synced database file: %w", closeErr)
+	}
+	return nil
 }
 
 func removeDatabaseFiles(files []string) error {

@@ -97,6 +97,15 @@ func TestMigrateDatabaseMovesDestinationSetAside(t *testing.T) {
 	if info.SchemaVersion == 0 || len(info.ForeignKeyViolations) != 0 {
 		t.Fatalf("invalid migrated database: %+v", info)
 	}
+	if runtime.GOOS != "windows" {
+		stat, err := os.Stat(destination)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := stat.Mode().Perm(); got != 0o600 {
+			t.Fatalf("migrated database permissions=%o, want 600", got)
+		}
+	}
 	for _, path := range []string{destination + "-wal", destination + "-shm", destination + "-journal"} {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			t.Fatalf("stale destination sidecar survived at %s", path)
@@ -159,6 +168,34 @@ func TestMigrateDatabaseSymlinkIncludesCommittedWAL(t *testing.T) {
 	}
 }
 
+func TestMigrateDatabaseReadOnlyArchive(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod read-only archive semantics differ on Windows")
+	}
+	root := t.TempDir()
+	source := filepath.Join(root, "archive", "harness.db")
+	destination := filepath.Join(root, "new", "harness.db")
+	createMigrationSourceDB(t, source)
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		_ = os.Remove(source + suffix)
+	}
+	sourceDir := filepath.Dir(source)
+	if err := os.Chmod(source, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sourceDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(sourceDir, 0o755) }()
+
+	if _, err := migrateDatabase(source, destination, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := harnessqlite.InspectReadOnly(context.Background(), destination); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMigrateDatabaseRejectsInvalidSourceAndLeavesDestinationUntouched(t *testing.T) {
 	root := t.TempDir()
 	source := filepath.Join(root, "old", "harness.db")
@@ -199,6 +236,34 @@ func TestMigrateDatabaseRejectsValidSQLiteWithoutHarnessSchema(t *testing.T) {
 	_, err = migrateDatabase(source, destination, true)
 	if err == nil || !strings.Contains(err.Error(), "schema_migrations") {
 		t.Fatalf("expected harness schema error, got %v", err)
+	}
+	if got := readMigrationFile(t, destination); got != "working-destination" {
+		t.Fatalf("destination changed despite rejection: %q", got)
+	}
+}
+
+func TestMigrateDatabaseRejectsForgedMigrationsWithoutHarnessTables(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "old", "harness.db")
+	destination := filepath.Join(root, "new", "harness.db")
+	if err := os.MkdirAll(filepath.Dir(source), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL); INSERT INTO schema_migrations(version, name, applied_at) VALUES(1, '001_init.sql', '2026-12-07T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeMigrationFile(t, destination, "working-destination")
+
+	_, err = migrateDatabase(source, destination, true)
+	if err == nil || !strings.Contains(err.Error(), "missing required table") {
+		t.Fatalf("expected required table error, got %v", err)
 	}
 	if got := readMigrationFile(t, destination); got != "working-destination" {
 		t.Fatalf("destination changed despite rejection: %q", got)
