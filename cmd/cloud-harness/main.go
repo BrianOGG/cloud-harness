@@ -1023,9 +1023,9 @@ func printApprovalGuidance(stderr io.Writer, run storage.Run, cfg config.Config,
 	} else if abs, err := filepath.Abs(workspace); err == nil {
 		workspace = abs
 	}
-	_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with: cloud-harness runs resume --decision approve --db %q --workspace %q", run.ID, cfg.DBPath, workspace)
+	_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with: cloud-harness runs resume --decision approve --db %s --workspace %s", run.ID, shellQuote(cfg.DBPath), shellQuote(workspace))
 	if cfg.Provider != "" {
-		_, _ = fmt.Fprintf(stderr, " --provider %q", cfg.Provider)
+		_, _ = fmt.Fprintf(stderr, " --provider %s", shellQuote(cfg.Provider))
 	}
 	_, _ = fmt.Fprintf(stderr, " %s\n", run.ID)
 	_, _ = fmt.Fprintln(stderr, "to allow similar edits automatically, configure .cloud-harness/policy.json (see docs/config.md)")
