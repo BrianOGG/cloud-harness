@@ -953,7 +953,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		printCLIError(stderr, err)
 		return 1
 	}
-	ses, err := mgr.CreateSessionInWorkspace(ctx, mgr.Workspace)
+	ses, err := mgr.CreateSession(ctx)
 	if err != nil {
 		printCLIError(stderr, err)
 		return 1
@@ -1601,7 +1601,7 @@ func runChat(ctx context.Context, mgr *agent.Manager, sessionID, initialMessage 
 	}
 	reader := bufio.NewReader(stdin)
 	if sessionID == "" {
-		ses, err := mgr.CreateSessionInWorkspace(ctx, mgr.Workspace)
+		ses, err := mgr.CreateSession(ctx)
 		if err != nil {
 			printCLIError(stderr, err)
 			return 1
@@ -1610,7 +1610,7 @@ func runChat(ctx context.Context, mgr *agent.Manager, sessionID, initialMessage 
 		_, _ = fmt.Fprintf(stderr, "session_id: %s\n", sessionID)
 	} else if _, err := mgr.Store.GetSession(ctx, sessionID); err != nil {
 		now := time.Now().UTC()
-		if cerr := mgr.Store.CreateSession(ctx, storage.Session{ID: sessionID, WorkspacePath: mgr.Workspace, CreatedAt: now, UpdatedAt: now}); cerr != nil {
+		if cerr := mgr.Store.CreateSession(ctx, storage.Session{ID: sessionID, CreatedAt: now, UpdatedAt: now}); cerr != nil {
 			printCLIError(stderr, err)
 			return 1
 		}
