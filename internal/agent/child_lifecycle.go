@@ -187,7 +187,7 @@ func (m *Manager) wakeParent(ctx context.Context, parentID string, wait bool) er
 	if err != nil || !ready {
 		return err
 	}
-	execution, err := m.StartResume(context.WithoutCancel(ctx), parentID, ResumeInput{Decision: "child_done"})
+	execution, err := m.summaryOwner().StartResume(context.WithoutCancel(ctx), parentID, ResumeInput{Decision: "child_done"})
 	if err != nil {
 		if domain.IsCode(err, domain.CodeNotWaiting) || domain.IsCode(err, domain.CodeLease) {
 			return nil
