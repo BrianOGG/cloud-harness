@@ -208,11 +208,31 @@ func mapErr(err error, id string, path ...string) error {
 		return nil
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		message := "record not found"
+		base := domain.E(domain.CodeNotFound, "record not found").WithRef(id)
 		if len(path) > 0 && path[0] != "" {
-			message += " in database " + path[0]
+			return &notFoundError{err: base, path: path[0]}
 		}
-		return domain.E(domain.CodeNotFound, message).WithRef(id)
+		return base
 	}
 	return err
+}
+
+type notFoundError struct {
+	err  error
+	path string
+}
+
+func (e *notFoundError) Error() string { return e.err.Error() }
+func (e *notFoundError) Unwrap() error { return e.err }
+
+// DatabasePath returns the database path carried by a SQLite not-found error.
+// The path is metadata for CLI operators rather than part of Error(): storage
+// errors can be returned to model providers as tool results, where local paths
+// must not be exposed.
+func DatabasePath(err error) string {
+	var nf *notFoundError
+	if errors.As(err, &nf) {
+		return nf.path
+	}
+	return ""
 }

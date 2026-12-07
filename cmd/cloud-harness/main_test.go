@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -237,6 +238,20 @@ func TestRunsResumeReprintsApprovalGuidance(t *testing.T) {
 	}
 }
 
+func TestServeDisplayAddrUsesEphemeralListenerPort(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	if got := serveDisplayAddr("127.0.0.1:0", listener); got != listener.Addr().String() {
+		t.Fatalf("ephemeral addr=%q want %q", got, listener.Addr().String())
+	}
+	if got := serveDisplayAddr("127.0.0.1:7860", listener); got != "127.0.0.1:7860" {
+		t.Fatalf("fixed addr=%q", got)
+	}
+}
+
 func TestLocalHTTPURLUsesLoopbackForWildcardHost(t *testing.T) {
 	if got := localHTTPURL(":7860", "/ui"); got != "http://127.0.0.1:7860/ui" {
 		t.Fatalf("hostless addr: %q", got)
@@ -262,6 +277,15 @@ func TestPrintApprovalGuidance(t *testing.T) {
 	printApprovalGuidance(&stderr, storage.Run{ID: "run_done", Status: domain.RunCompleted, WaitReason: domain.WaitApproval}, config.Config{}, ".")
 	if stderr.Len() != 0 {
 		t.Fatalf("unexpected guidance for completed run: %q", stderr.String())
+	}
+}
+
+func TestRunsInspectNotFoundPrintsDatabasePath(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "harness.db")
+	var out, stderr bytes.Buffer
+	code := Main([]string{"runs", "inspect", "run_missing", "--db", dbPath}, &out, &stderr)
+	if code == 0 || !strings.Contains(stderr.String(), "record not found") || !strings.Contains(stderr.String(), dbPath) {
+		t.Fatalf("inspect code=%d out=%q stderr=%q", code, out.String(), stderr.String())
 	}
 }
 

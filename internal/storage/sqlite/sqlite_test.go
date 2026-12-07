@@ -32,8 +32,8 @@ func TestNotFoundErrorIncludesDatabasePath(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	_, err = db.GetRun(context.Background(), "run_missing")
-	if err == nil || !strings.Contains(err.Error(), "record not found") || !strings.Contains(err.Error(), path) {
-		t.Fatalf("not-found error missing database path: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "record not found") || strings.Contains(err.Error(), path) || DatabasePath(err) != path {
+		t.Fatalf("not-found error path metadata mismatch: %v path=%q", err, DatabasePath(err))
 	}
 }
 
