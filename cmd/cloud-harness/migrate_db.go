@@ -197,6 +197,12 @@ func backupDatabaseFiles(databasePath string, files []string) (backupDir string,
 	if !equalDatabaseSnapshot(before, copied) || !equalDatabaseSnapshot(before, after) {
 		return "", fmt.Errorf("destination database changed while backing up; stop cloud-harness processes and retry")
 	}
+	if err := syncDirectory(backupPath); err != nil {
+		return "", fmt.Errorf("sync database backup directory: %w", err)
+	}
+	if err := syncDirectory(filepath.Dir(backupPath)); err != nil {
+		return "", fmt.Errorf("sync database backup parent directory: %w", err)
+	}
 	complete = true
 	return backupDir, nil
 }
@@ -228,7 +234,26 @@ func copyFileAtomicallyStable(sourcePath, destinationPath string) (databaseSnaps
 		return databaseSnapshotFile{}, err
 	}
 	removeTemporary = false
+	if err := syncCopiedDatabaseFile(destinationPath); err != nil {
+		return databaseSnapshotFile{}, err
+	}
 	return snapshot, nil
+}
+
+func syncCopiedDatabaseFile(path string) error {
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return fmt.Errorf("open copied database file for sync: %w", err)
+	}
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if syncErr != nil {
+		return fmt.Errorf("sync copied database file: %w", syncErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close synced database file: %w", closeErr)
+	}
+	return nil
 }
 
 func removeDatabaseFiles(files []string) error {
