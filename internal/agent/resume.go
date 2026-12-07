@@ -233,19 +233,19 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 	if err != nil {
 		return storage.Run{}, err
 	}
-	if m.cancelOwner == nil {
-		unlock, err := m.resumeWorkspace(ctx, run)
-		if err != nil {
-			return run, err
-		}
-		defer unlock()
-	}
 	executor, err := m.workspaceManagerForRun(run)
 	if err != nil {
 		return run, err
 	}
 	if executor != m {
 		return executor.Resume(ctx, runID, in)
+	}
+	// The execution manager owns the checkout lock for the rest of this
+	// resume. Intermediate managers only delegate, so they must not hold a
+	// shared lock while a child completion tries to wake its parent.
+	unlock, err := m.summaryOwner().resumeWorkspace(ctx, run)
+	if err != nil {
+		return run, err
 	}
 	_, backgroundExecution := ctx.Value(startedKey).(func(context.Context, storage.Run))
 	defer func() {
@@ -273,6 +273,9 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 			_ = m.maybeWakeParentAndWait(persist, run.ParentRunID)
 		}
 	}()
+	// Release this run's checkout before completion handling wakes its parent;
+	// the parent may need an exclusive lock on the same session worktree.
+	defer unlock()
 	if run.Status != domain.RunWaiting {
 		return run, domain.E(domain.CodeNotWaiting, "run is not waiting").WithRef(runID)
 	}
