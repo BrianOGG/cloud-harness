@@ -222,22 +222,33 @@ jobs:
         run: |
           set -euo pipefail
           release_relevant=1
-          if git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            release_relevant=0
-            while IFS= read -r path; do
-              [ -n "$path" ] || continue
-              case "$path" in
-                README|README.*|CHANGELOG|CHANGELOG.*|LICENSE|LICENSE.*|NOTICE|NOTICE.*|CONTRIBUTING|CONTRIBUTING.*|SECURITY|SECURITY.*|docs/*|*.md|*.mdx|*.rst)
-                  ;;
-                *)
-                  release_relevant=1
-                  echo "release-relevant change: $path"
-                  break
-                  ;;
-              esac
-            done < <(git diff --name-only --no-renames "$BEFORE_SHA" "$RELEASE_SHA")
+          git fetch origin --tags
+          existing="$(git tag --points-at "$RELEASE_SHA" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)"
+          if [ -n "$existing" ]; then
+            echo "commit already has release tag $existing; keeping release recovery behavior"
           else
-            echo "push base $BEFORE_SHA is unavailable; treating the push as release-relevant"
+            base="$(git tag --merged "$RELEASE_SHA" -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)"
+            if [ -z "$base" ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+              base="$BEFORE_SHA"
+            fi
+            if [ -n "$base" ]; then
+              echo "comparing release-relevant paths since $base"
+              release_relevant=0
+              while IFS= read -r -d '' path; do
+                [ -n "$path" ] || continue
+                case "$path" in
+                  README|README.*|CHANGELOG|CHANGELOG.*|LICENSE|LICENSE.*|NOTICE|NOTICE.*|CONTRIBUTING|CONTRIBUTING.*|SECURITY|SECURITY.*|docs/*|*.md|*.mdx|*.rst)
+                    ;;
+                  *)
+                    release_relevant=1
+                    echo "release-relevant change: $path"
+                    break
+                    ;;
+                esac
+              done < <(git diff --name-only -z --no-renames "$base" "$RELEASE_SHA")
+            else
+              echo "no release tag or push base is available; treating the push as release-relevant"
+            fi
           fi
           if [ "$release_relevant" = 0 ]; then
             echo "documentation-only push; skipping dev release tag"
