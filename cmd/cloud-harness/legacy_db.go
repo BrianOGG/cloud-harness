@@ -41,7 +41,7 @@ func warnLegacyDefaultDB(stderr io.Writer, workspaceAbs string) {
     --db %s
   To migrate it manually, first stop every cloud-harness process using either database, then run:
     cloud-harness migrate-db --from %s --to %s --force
-  If the destination exists, --force moves the complete destination database set aside into a timestamped backup before installing the verified candidate.
+  If the destination exists, --force copies the complete destination database set into a timestamped backup before installing the verified candidate. Migration validates the candidate as a Cloud Harness SQLite database and consolidates committed WAL data into one file.
 `, legacyDB, newDB, quote(legacyDB), quote(legacyDB), quote(newDB))
 }
 
