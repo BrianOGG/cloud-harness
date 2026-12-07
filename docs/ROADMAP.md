@@ -162,7 +162,7 @@
 
 ## 四、开发里程碑编号（M1–M8）
 
-> 详细任务、API 建议与验收门禁见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)。M0 为开发前基线工作包，不占用路线图里程碑编号。
+> 详细任务、API 建议与验收门禁见 [archive/development-plan-2026-12-05.md](archive/development-plan-2026-12-05.md)。M0 为开发前基线工作包，不占用路线图里程碑编号。
 
 | 里程碑 | 范围 | 对应规划 | 依赖 / 并行关系 |
 | --- | --- | --- | --- |

@@ -1,6 +1,6 @@
 # Live Model Eval Baseline & Parameter Calibration (M8-3)
 
-This document records the live-model baseline measurement across all 13 tasks in [`docs/eval/tasks.json`](tasks.json), the root-cause breakdown of failures, the harness live-mode authorization fix, and the empirical calibration review for runtime budget and context parameters.
+This document records the live-model baseline measurement across all 13 tasks in [`docs/eval/tasks.json`](../eval/tasks.json), the root-cause breakdown of failures, the harness live-mode authorization fix, and the empirical calibration review for runtime budget and context parameters.
 
 ---
 
@@ -70,7 +70,7 @@ After reviewing the live-model empirical data against the three placeholder cons
 
 ## 4. Baseline Persistence & Regression Comparison Workflow
 
-- **Deterministic scripted baseline**: Stored at [`docs/eval/baseline.json`](baseline.json), generated via:
+- **Deterministic scripted baseline**: Stored at [`docs/eval/baseline.json`](../eval/baseline.json), generated via:
   ```bash
   cloud-harness eval suite --out docs/eval/baseline.json
   ```
