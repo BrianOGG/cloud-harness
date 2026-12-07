@@ -8,6 +8,8 @@ cloud-harness run --message TEXT [--workspace dir] [--no-repomap]
 
 `run` and `chat` require a configured provider. No provider is selected by default; configure a real API first.
 
+Unless `--db` or `CLOUD_HARNESS_DB` selects another path, the SQLite store is `<workspace>/.cloud-harness/harness.db`. Versions before v0.0.3 interpreted the default relative to the process launch directory instead. Those old databases are not copied automatically; inspect, resume, export, or retain their runs by passing the old absolute path explicitly, for example `--db /path/to/launch-dir/.cloud-harness/harness.db`.
+
 Each model request includes a Repo-Map when the workspace contains parseable
 source files. The map follows project rules and is regenerated from the workspace
 for each request, with an 8 KiB output limit. Use `--no-repomap` to disable it

@@ -25,6 +25,10 @@ curl -fsSL https://github.com/BrianOGG/cloud-harness/releases/latest/download/in
 
 The installer verifies every archive against the release `checksums.txt` before installing it. The CLI is installed to `~/.local/bin/cloud-harness` unless `--dir` or `CLOUD_HARNESS_INSTALL_DIR` chooses another directory. On macOS the universal app supports both Apple silicon and Intel Macs and is installed in `/Applications` when writable, otherwise `~/Applications`.
 
+### Database location in v0.0.3+
+
+Starting with v0.0.3, the default SQLite store is `<workspace>/.cloud-harness/harness.db`. Earlier releases interpreted `.cloud-harness/harness.db` relative to the process launch directory. Old databases are deliberately not migrated automatically; use `--db /path/to/launch-dir/.cloud-harness/harness.db` when you need to inspect or resume runs recorded there.
+
 ## OTA updates
 
 Release versions use `<semver>+<12-character commit>` (for example `0.0.1+0123456789ab`). The leading `v` in a Git tag is not embedded.
