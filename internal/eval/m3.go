@@ -159,6 +159,7 @@ type armReport struct {
 	InputTokens  int     `json:"input_tokens"`
 	CachedTokens int     `json:"cached_input_tokens"`
 	Answer       string  `json:"answer"`
+	Status       string  `json:"status"`
 }
 
 func comparePlanner(ctx context.Context, base *agent.Manager, db *sqlite.DB, useScripted bool) (Result, error) {
@@ -316,6 +317,12 @@ func compareCache(ctx context.Context, db *sqlite.DB, workspace string, base *ag
 	if stable.InputTokens <= 0 || baseline.InputTokens <= 0 {
 		failures = append(failures, "missing input tokens")
 	}
+	if stable.Status != string(domain.RunCompleted) {
+		failures = append(failures, "stable prefix run did not complete")
+	}
+	if baseline.Status != string(domain.RunCompleted) {
+		failures = append(failures, "baseline run did not complete")
+	}
 	raw, err := json.Marshal(map[string]any{
 		"stable": stable, "baseline": baseline,
 		"hit_rate_delta": stable.HitRate - baseline.HitRate,
@@ -388,7 +395,7 @@ func cacheArm(ctx context.Context, db *sqlite.DB, workspace string, base *agent.
 		Name: name, Quality: 1, CostTokens: usage.InputTokens + usage.OutputTokens,
 		LatencyMS: usage.LatencyMS, WallMS: wall, ModelCalls: run.Budget.UsedModelCalls,
 		ToolCalls: toolsN, HitRate: rate, InputTokens: usage.InputTokens, CachedTokens: usage.CachedInputTokens,
-		Answer: run.FinalAnswer,
+		Answer: run.FinalAnswer, Status: string(run.Status),
 	}, nil
 }
 

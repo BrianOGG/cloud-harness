@@ -196,6 +196,33 @@ func TestEvalRunChargesCatalogPricedModelCall(t *testing.T) {
 	}
 }
 
+func TestEvalCacheComparisonFailsWhenBudgetStopsArm(t *testing.T) {
+	root := t.TempDir()
+	stub := &fakeOpenAIProvider{step: func(n int32, _ provider.Request) (domain.ModelResponse, error) {
+		if n <= 2 {
+			return toolCalls(call("c"+string(rune('0'+n)), "read_file", `{"path":"alpha.txt"}`)), nil
+		}
+		return textResp("alpha-one"), nil
+	}}
+	result, err := Run(context.Background(), Options{
+		Task:      "cache-baseline",
+		Config:    config.Config{DBPath: filepath.Join(root, "eval.db"), Provider: "openai", MaxRunTokens: 100},
+		Workspace: root,
+		Provider:  stub,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("pass=%v failures=%v metrics=%s", result.Pass, result.Failures, result.Metrics)
+	if result.Pass {
+		t.Fatalf("budget-paused cache comparison passed: metrics=%s", result.Metrics)
+	}
+	joined := strings.Join(result.Failures, "\n")
+	if !strings.Contains(joined, "did not complete") {
+		t.Fatalf("missing incomplete-arm failure: %#v metrics=%s", result.Failures, result.Metrics)
+	}
+}
+
 func TestEvalPlannerComparisonHonorsConfiguredTokenBudget(t *testing.T) {
 	root := t.TempDir()
 	result, err := Run(context.Background(), Options{
