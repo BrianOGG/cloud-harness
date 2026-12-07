@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/BrianOGG/cloud-harness/migrations"
@@ -178,21 +177,13 @@ func writeConsolidatedSnapshot(ctx context.Context, sourceAbs, destinationAbs, m
 }
 
 func sqliteFileURI(path string, query url.Values) string {
+	// Keep a leading "//" in the path instead of using URI authority: SQLite
+	// rejects non-localhost authorities, while file:////host/share preserves UNC paths.
 	slash := filepath.ToSlash(path)
-	host := ""
-	if runtime.GOOS == "windows" && strings.HasPrefix(slash, "//") {
-		remainder := strings.TrimPrefix(slash, "//")
-		if separator := strings.IndexByte(remainder, '/'); separator >= 0 {
-			host = remainder[:separator]
-			slash = remainder[separator:]
-		} else {
-			host = remainder
-			slash = "/"
-		}
-	} else if !strings.HasPrefix(slash, "/") {
+	if !strings.HasPrefix(slash, "/") {
 		slash = "/" + slash
 	}
-	uri := url.URL{Scheme: "file", Host: host, Path: slash, RawQuery: query.Encode()}
+	uri := url.URL{Scheme: "file", Path: slash, RawQuery: query.Encode()}
 	return uri.String()
 }
 
