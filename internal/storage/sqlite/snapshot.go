@@ -52,7 +52,9 @@ func writeSnapshotWithFallbacks(ctx context.Context, sourceAbs, destinationAbs s
 	for _, mode := range []string{"rw", "ro"} {
 		if err := writeConsolidatedSnapshot(ctx, sourceAbs, destinationAbs, mode); err != nil {
 			attemptErrors = append(attemptErrors, fmt.Errorf("%s mode: %w", mode, err))
-			canCopySource = canCopySource || isReadOnlySnapshotOpenError(err)
+			if mode == "rw" {
+				canCopySource = isReadOnlySnapshotOpenError(err)
+			}
 			_ = os.Remove(destinationAbs)
 			continue
 		}
