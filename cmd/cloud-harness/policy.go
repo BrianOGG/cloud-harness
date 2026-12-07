@@ -64,7 +64,7 @@ func cmdPolicy(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	cfg, err := load(&commonFlags{db: *dbPath})
+	cfg, err := load(&commonFlags{db: *dbPath, workspace: *workspace}, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1

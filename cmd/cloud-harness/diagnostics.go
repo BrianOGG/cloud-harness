@@ -63,7 +63,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 
 	common := &commonFlags{db: *dbPath, provider: *providerFlag, workspace: *workspace}
-	cfg, configErr := load(common)
+	cfg, configErr := load(common, stderr)
 	if configErr != nil {
 		cfg = config.Config{DBPath: config.DefaultDB, OpenAIBaseURL: config.DefaultOpenAI, OpenAIModel: config.DefaultModel}
 		if *dbPath != "" {
@@ -536,7 +536,7 @@ func cmdStats(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	common := &commonFlags{db: *dbPath}
-	cfg, err := load(common)
+	cfg, err := load(common, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, scrubDoctor(configErrorDetail(err)))
 		return 1

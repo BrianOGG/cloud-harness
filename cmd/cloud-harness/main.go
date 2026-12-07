@@ -210,7 +210,7 @@ func cmdCompact(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "--session is required")
 		return 2
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -251,7 +251,7 @@ func addCommon(fs *flag.FlagSet) *commonFlags {
 	return c
 }
 
-func load(c *commonFlags) (config.Config, error) {
+func load(c *commonFlags, stderrs ...io.Writer) (config.Config, error) {
 	cfg, err := config.Load("", nil)
 	if err == nil && os.Getenv("CLOUD_HARNESS_CONFIG") == "" {
 		cfg.Servers, err = config.LoadDefaultMCPServers()
@@ -284,6 +284,10 @@ func load(c *commonFlags) (config.Config, error) {
 		}
 		if abs, err := filepath.Abs(workspace); err == nil {
 			cfg.DBPath = filepath.Join(abs, config.DefaultDB)
+			implicitDefault := c.db == "" && os.Getenv("CLOUD_HARNESS_DB") == ""
+			if implicitDefault && len(stderrs) > 0 {
+				warnLegacyDefaultDB(stderrs[0], abs)
+			}
 		}
 	}
 	if err := config.ValidateHTTPToken(cfg.HTTPToken); err != nil {
@@ -447,7 +451,7 @@ func cmdEvalSuite(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -634,7 +638,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if *desktop && c.addr == "" {
 		c.addr = "127.0.0.1:0"
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -917,7 +921,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "--message is required")
 		return 2
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -1011,7 +1015,7 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 	if leadingID != "" {
 		posArgs = append([]string{leadingID}, posArgs...)
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -1107,7 +1111,7 @@ func cmdTrace(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "run id required")
 		return 2
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -1177,7 +1181,7 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "classified retention days must be non-negative")
 		return 2
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -1475,7 +1479,7 @@ func cmdEval(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "--task is required")
 		return 2
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -1519,7 +1523,7 @@ func cmdChat(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if initMsg == "" && fs.NArg() > 0 {
 		initMsg = strings.TrimSpace(strings.Join(fs.Args(), " "))
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1

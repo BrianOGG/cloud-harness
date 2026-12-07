@@ -169,7 +169,7 @@ func cmdWorktrees(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "test command must not be empty")
 		return 2
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1

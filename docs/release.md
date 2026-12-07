@@ -27,7 +27,7 @@ The installer verifies every archive against the release `checksums.txt` before 
 
 ### Database location in v0.0.3+
 
-Starting with v0.0.3, the default SQLite store is `<workspace>/.cloud-harness/harness.db`. Earlier releases interpreted `.cloud-harness/harness.db` relative to the process launch directory. Old databases are deliberately not migrated automatically; use `--db /path/to/launch-dir/.cloud-harness/harness.db` when you need to inspect or resume runs recorded there.
+Starting with v0.0.3, the default SQLite store is `<workspace>/.cloud-harness/harness.db`. Earlier releases interpreted `.cloud-harness/harness.db` relative to the process launch directory. Old databases are deliberately not migrated automatically. When a different launch-directory database exists, commands print the old and new paths, the consequence of not migrating, and a copyable manual migration command. Use `--db /path/to/launch-dir/.cloud-harness/harness.db` when you need to inspect or resume runs recorded there without migrating.
 
 ## OTA updates
 
