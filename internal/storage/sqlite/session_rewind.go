@@ -23,10 +23,10 @@ func (db *DB) PreviewSessionRewind(ctx context.Context, sessionID, runID string)
 func (db *DB) computeSessionRewindPlan(ctx context.Context, tx *sql.Tx, sessionID, runID string) (storage.SessionRewindPlan, error) {
 	var exists int
 	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ?`, sessionID).Scan(&exists); err != nil {
-		return storage.SessionRewindPlan{}, mapErr(err, sessionID)
+		return storage.SessionRewindPlan{}, mapErr(err, sessionID, db.path)
 	}
 
-	targetRun, err := loadRunTx(ctx, tx, runID)
+	targetRun, err := loadRunTx(ctx, tx, runID, db.path)
 	if err != nil {
 		return storage.SessionRewindPlan{}, err
 	}
@@ -35,7 +35,7 @@ func (db *DB) computeSessionRewindPlan(ctx context.Context, tx *sql.Tx, sessionI
 	}
 	// Resolve child runs up to their root run so rewind boundaries always align on whole user turns.
 	for targetRun.ParentRunID != "" {
-		parent, pErr := loadRunTx(ctx, tx, targetRun.ParentRunID)
+		parent, pErr := loadRunTx(ctx, tx, targetRun.ParentRunID, db.path)
 		if pErr != nil {
 			break
 		}
@@ -227,7 +227,7 @@ func snapshotRunOwner(rec storage.WorkspaceSnapshot) string {
 	return ""
 }
 
-func loadRunTx(ctx context.Context, tx *sql.Tx, id string) (storage.Run, error) {
+func loadRunTx(ctx context.Context, tx *sql.Tx, id string, path ...string) (storage.Run, error) {
 	var r storage.Run
 	var budgetJSON, errJSON, created, updated string
 	var status, waitReason string
@@ -243,7 +243,7 @@ func loadRunTx(ctx context.Context, tx *sql.Tx, id string) (storage.Run, error) 
 		&planMode, &r.PlanSourceRunID, &status, &waitReason, &budgetJSON, &r.Version, &r.FinalAnswer, &errJSON, &created, &updated,
 	)
 	if err != nil {
-		return storage.Run{}, mapErr(err, id)
+		return storage.Run{}, mapErr(err, id, path...)
 	}
 	if workspacePath.Valid {
 		r.WorkspacePath = workspacePath.String

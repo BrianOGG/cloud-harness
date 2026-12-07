@@ -18,7 +18,7 @@ func scanWork(row interface{ Scan(...any) error }) (w storage.GitHubWork, err er
 }
 func (db *DB) GetGitHubWork(ctx context.Context, scope, id string) (storage.GitHubWork, error) {
 	w, err := scanWork(db.sql.QueryRowContext(ctx, workQuery+" WHERE w.workspace=? AND w.id=?", scope, id))
-	return w, mapErr(err, id)
+	return w, mapErr(err, id, db.path)
 }
 func (db *DB) ListGitHubWork(ctx context.Context, scope string) ([]storage.GitHubWork, error) {
 	rows, err := db.sql.QueryContext(ctx, workQuery+" WHERE w.workspace=? ORDER BY w.rowid DESC", scope)

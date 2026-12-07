@@ -168,7 +168,7 @@ func (db *DB) LoadContinuation(ctx context.Context, responseID string) ([]byte, 
 	var blob []byte
 	err := db.sql.QueryRowContext(ctx, `SELECT opaque_payload FROM provider_continuations WHERE response_id = ?`, responseID).Scan(&blob)
 	if err != nil {
-		return nil, mapErr(err, responseID)
+		return nil, mapErr(err, responseID, db.path)
 	}
 	return blob, nil
 }
@@ -318,7 +318,7 @@ func (db *DB) GetTurnSummary(ctx context.Context, turnID string) (string, error)
 	var summary string
 	err := db.sql.QueryRowContext(ctx, `SELECT summary FROM turn_summaries WHERE turn_id = ?`, turnID).Scan(&summary)
 	if err != nil {
-		return "", mapErr(err, turnID)
+		return "", mapErr(err, turnID, db.path)
 	}
 	return summary, nil
 }

@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -25,8 +26,9 @@ var _ storage.Store = (*DB)(nil)
 
 // DB is the SQLite store. One connection keeps writers serialized.
 type DB struct {
-	sql *sql.DB
-	now func() time.Time
+	sql  *sql.DB
+	path string
+	now  func() time.Time
 
 	toolImageMu   sync.Mutex
 	toolImageRoot string
@@ -63,7 +65,13 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	imageRoot, imageErr := defaultToolImageRoot()
-	db := &DB{sql: sqlDB, now: time.Now, toolImageRoot: imageRoot, toolImageErr: imageErr}
+	displayPath := path
+	if path != "" && path != ":memory:" {
+		if abs, err := filepath.Abs(path); err == nil {
+			displayPath = abs
+		}
+	}
+	db := &DB{sql: sqlDB, path: displayPath, now: time.Now, toolImageRoot: imageRoot, toolImageErr: imageErr}
 	if err := db.configure(ctx); err != nil {
 		_ = sqlDB.Close()
 		return nil, err
@@ -195,12 +203,36 @@ func parseTime(s string) (time.Time, error) {
 	return time.Parse(time.RFC3339Nano, s)
 }
 
-func mapErr(err error, id string) error {
+func mapErr(err error, id string, path ...string) error {
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return domain.E(domain.CodeNotFound, "record not found").WithRef(id)
+		base := domain.E(domain.CodeNotFound, "record not found").WithRef(id)
+		if len(path) > 0 && path[0] != "" {
+			return &notFoundError{err: base, path: path[0]}
+		}
+		return base
 	}
 	return err
+}
+
+type notFoundError struct {
+	err  error
+	path string
+}
+
+func (e *notFoundError) Error() string { return e.err.Error() }
+func (e *notFoundError) Unwrap() error { return e.err }
+
+// DatabasePath returns the database path carried by a SQLite not-found error.
+// The path is metadata for CLI operators rather than part of Error(): storage
+// errors can be returned to model providers as tool results, where local paths
+// must not be exposed.
+func DatabasePath(err error) string {
+	var nf *notFoundError
+	if errors.As(err, &nf) {
+		return nf.path
+	}
+	return ""
 }

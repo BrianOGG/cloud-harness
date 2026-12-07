@@ -71,7 +71,7 @@ func (db *DB) GetSession(ctx context.Context, id string) (storage.Session, error
 	err := db.sql.QueryRowContext(ctx, `SELECT s.id,s.created_at,s.updated_at,s.workspace_path,s.archived_at,w.base_sha,w.branch,w.path,w.state,w.test_result
 		FROM sessions s LEFT JOIN session_worktrees w ON w.session_id = s.id WHERE s.id = ?`, id).Scan(&s.ID, &created, &updated, &workspacePath, &archivedAt, &base, &branch, &path, &state, &result)
 	if err != nil {
-		return s, mapErr(err, id)
+		return s, mapErr(err, id, db.path)
 	}
 	if workspacePath.Valid {
 		s.WorkspacePath = workspacePath.String

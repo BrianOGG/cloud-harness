@@ -198,13 +198,13 @@ func (db *DB) RemoveStagedToolImage(_ context.Context, artifact storage.ToolImag
 	return nil
 }
 
-func scanToolImage(row *sql.Row, ref string) (storage.ToolImageArtifact, error) {
+func scanToolImage(row *sql.Row, ref string, path ...string) (storage.ToolImageArtifact, error) {
 	var artifact storage.ToolImageArtifact
 	var created string
 	err := row.Scan(&artifact.ID, &artifact.RunID, &artifact.InvocationID, &artifact.SHA256, &artifact.MediaType,
 		&artifact.Width, &artifact.Height, &artifact.SizeBytes, &artifact.StorageKey, &created)
 	if err != nil {
-		return storage.ToolImageArtifact{}, mapErr(err, ref)
+		return storage.ToolImageArtifact{}, mapErr(err, ref, path...)
 	}
 	artifact.CreatedAt, _ = parseTime(created)
 	return artifact, nil
@@ -221,7 +221,7 @@ func (db *DB) ReadToolImage(ctx context.Context, runID, artifactRef string) (sto
 		FROM tool_image_artifacts
 		WHERE run_id = ? AND (id = ? OR sha256 = ?)
 		ORDER BY created_at ASC, id ASC LIMIT 1`, runID, artifactRef, artifactRef)
-	artifact, err := scanToolImage(row, artifactRef)
+	artifact, err := scanToolImage(row, artifactRef, db.path)
 	if err != nil {
 		return storage.ToolImageArtifact{}, nil, err
 	}

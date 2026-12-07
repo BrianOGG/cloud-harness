@@ -3,7 +3,9 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,12 +13,23 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 )
+
+func freshTestCatalog(t *testing.T) *provider.ModelsDev {
+	t.Helper()
+	dir := t.TempDir()
+	cache := fmt.Sprintf(`{"schema_version":2,"fetched_at":%q,"providers":{"eval-fixture":{"api":"https://eval-catalog.example/v1","models":{"eval-fixture-model":{"id":"eval-fixture-model","cost":{"input":0,"output":0,"cache_read":0}}}}}}`, time.Now().UTC().Format(time.RFC3339))
+	if err := os.WriteFile(filepath.Join(dir, "models-dev-cache.json"), []byte(cache), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return provider.NewModelsDev(dir)
+}
 
 func TestApprovalSkipAndCrashRecovery(t *testing.T) {
 	ctx := context.Background()
@@ -120,6 +133,119 @@ func TestBatchThreeReadsStreamingOpenAI(t *testing.T) {
 	}
 	if m := result.Measurements; m.ChoiceCorrect == nil || !*m.ChoiceCorrect || m.Input != nil || m.Output != nil || m.Total != nil {
 		t.Fatalf("stream returned tool choices but no usage: %+v", m)
+	}
+}
+
+func TestEvalRunChargesCatalogPricedModelCall(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"chatcmpl_priced","choices":[{"message":{"role":"assistant","content":"done"}}],"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":40}}}`)
+	}))
+	defer srv.Close()
+
+	catalogDir := t.TempDir()
+	catalogCache := fmt.Sprintf(`{
+		"schema_version": 2,
+		"fetched_at": %q,
+		"providers": {
+			"eval-catalog": {
+				"api": "https://eval-catalog.example/v1",
+				"models": {
+					"eval-priced-model": {"id": "eval-priced-model", "cost": {"input": 2, "output": 4, "cache_read": 0.5}}
+				}
+			}
+		}
+	}`, time.Now().UTC().Format(time.RFC3339))
+	if err := os.WriteFile(filepath.Join(catalogDir, "models-dev-cache.json"), []byte(catalogCache), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catalog := provider.NewModelsDev(catalogDir)
+
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "eval.db")
+	result, err := Run(context.Background(), Options{
+		Task: "dev-explain-call-site",
+		Config: config.Config{
+			DBPath:   dbPath,
+			Provider: "openai",
+		},
+		Workspace: root,
+		Provider: &provider.OpenAICompatible{
+			BaseURL: srv.URL, APIKey: "eval-test-key", Model: "eval-priced-model", Client: srv.Client(),
+		},
+		modelCatalog: catalog,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RunID == "" {
+		t.Fatalf("missing run id: %+v", result)
+	}
+	db, err := sqlite.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	run, err := db.GetRun(context.Background(), result.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := (60*2 + 20*4 + 40*0.5) / 1_000_000
+	if run.Budget.PricedModelCalls != 1 || math.Abs(run.Budget.UsedCostUSD-want) > 1e-12 {
+		t.Fatalf("budget cost=%v priced_calls=%d want cost=%v", run.Budget.UsedCostUSD, run.Budget.PricedModelCalls, want)
+	}
+}
+
+func TestEvalCacheComparisonFailsWhenBudgetStopsArm(t *testing.T) {
+	root := t.TempDir()
+	stub := &fakeOpenAIProvider{step: func(n int32, _ provider.Request) (domain.ModelResponse, error) {
+		if n <= 2 {
+			return toolCalls(call("c"+string(rune('0'+n)), "read_file", `{"path":"alpha.txt"}`)), nil
+		}
+		return textResp("alpha-one"), nil
+	}}
+	result, err := Run(context.Background(), Options{
+		Task:      "cache-baseline",
+		Config:    config.Config{DBPath: filepath.Join(root, "eval.db"), Provider: "openai", MaxRunTokens: 100},
+		Workspace: root,
+		Provider:  stub,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("pass=%v failures=%v metrics=%s", result.Pass, result.Failures, result.Metrics)
+	if result.Pass {
+		t.Fatalf("budget-paused cache comparison passed: metrics=%s", result.Metrics)
+	}
+	joined := strings.Join(result.Failures, "\n")
+	if !strings.Contains(joined, "did not complete") {
+		t.Fatalf("missing incomplete-arm failure: %#v metrics=%s", result.Failures, result.Metrics)
+	}
+}
+
+func TestEvalPlannerComparisonHonorsConfiguredTokenBudget(t *testing.T) {
+	root := t.TempDir()
+	result, err := Run(context.Background(), Options{
+		Task:      "planner-compare",
+		Config:    config.Config{DBPath: filepath.Join(root, "eval.db"), Provider: "", MaxRunTokens: 25},
+		Workspace: root,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metrics struct {
+		Arms []struct {
+			Name       string `json:"name"`
+			ModelCalls int    `json:"model_calls"`
+		} `json:"arms"`
+	}
+	if err := json.Unmarshal(result.Metrics, &metrics); err != nil {
+		t.Fatal(err)
+	}
+	for _, arm := range metrics.Arms {
+		if arm.Name == "planner_on" && arm.ModelCalls != 1 {
+			t.Fatalf("planner_on model calls=%d, want budget to stop after the first 30-token call; metrics=%s", arm.ModelCalls, result.Metrics)
+		}
 	}
 }
 
@@ -241,6 +367,37 @@ func (f *fakeOpenAIProvider) Complete(_ context.Context, req provider.Request) (
 	}, nil
 }
 
+func TestEvalRunChargesConfiguredModelPrice(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "eval.db")
+	result, err := Run(context.Background(), Options{
+		Task: "dev-explain-call-site",
+		Config: config.Config{
+			DBPath:      dbPath,
+			Provider:    "openai",
+			ModelPrices: map[string]config.ModelPrice{"openai": {Input: 1, Output: 2, Cached: 0}},
+		},
+		Workspace: root,
+		Provider:  &fakeOpenAIProvider{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sqlite.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	run, err := db.GetRun(context.Background(), result.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := (10*1 + 5*2) / 1_000_000.0
+	if run.Budget.PricedModelCalls != 1 || math.Abs(run.Budget.UsedCostUSD-want) > 1e-12 {
+		t.Fatalf("budget cost=%v priced_calls=%d want cost=%v", run.Budget.UsedCostUSD, run.Budget.PricedModelCalls, want)
+	}
+}
+
 func TestEvalOpenAIProviderNeverScripted(t *testing.T) {
 	ctx := context.Background()
 
@@ -295,7 +452,8 @@ func TestEvalOpenAIProviderNeverScripted(t *testing.T) {
 				OpenAIAPIKey:  apiKey,
 				OpenAIModel:   "gpt-4.1-mini",
 			},
-			Workspace: root,
+			Workspace:    root,
+			modelCatalog: freshTestCatalog(t),
 		})
 		if err != nil {
 			t.Fatal(err)

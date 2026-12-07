@@ -114,7 +114,7 @@ func (db *DB) CurrentGoal(ctx context.Context, sessionID string) (storage.Goal, 
 	g, err := readGoal(ctx, db.sql, "SELECT "+goalColumns+` FROM session_goals WHERE session_id=?
  ORDER BY CASE WHEN status IN ('complete','cleared') THEN 1 ELSE 0 END, updated_at DESC, created_at DESC, rowid DESC LIMIT 1`, sessionID)
 	if err != nil {
-		return storage.Goal{}, mapErr(err, sessionID)
+		return storage.Goal{}, mapErr(err, sessionID, db.path)
 	}
 	return g, nil
 }
@@ -139,7 +139,7 @@ func (db *DB) UpdateGoal(ctx context.Context, g storage.Goal, expectedVersion in
 	defer func() { _ = tx.Rollback() }()
 	current, err := readGoal(ctx, tx, "SELECT "+goalColumns+" FROM session_goals WHERE id=?", g.ID)
 	if err != nil {
-		return storage.Goal{}, mapErr(err, g.ID)
+		return storage.Goal{}, mapErr(err, g.ID, db.path)
 	}
 	if current.Version != expectedVersion {
 		return storage.Goal{}, domain.E(domain.CodeConflict, "目标已被修改，请刷新后重试")
@@ -293,7 +293,7 @@ func (db *DB) ReserveGoalTurn(ctx context.Context, in storage.GoalTurnReservatio
 	defer func() { _ = tx.Rollback() }()
 	goal, err := readGoal(ctx, tx, "SELECT "+goalColumns+" FROM session_goals WHERE id=?", in.GoalID)
 	if err != nil {
-		return storage.GoalTurnReservation{}, mapErr(err, in.GoalID)
+		return storage.GoalTurnReservation{}, mapErr(err, in.GoalID, db.path)
 	}
 	eligible := goal.Version == in.ExpectedVersion &&
 		((goal.Status == storage.GoalStatusActive && (in.Trigger == storage.GoalTriggerStart || in.Trigger == storage.GoalTriggerContinue)) ||
@@ -467,7 +467,7 @@ func (db *DB) RecordGoalReport(ctx context.Context, runID, status, summary, bloc
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", runID); err != nil {
-		return storage.GoalRun{}, mapErr(err, runID)
+		return storage.GoalRun{}, mapErr(err, runID, db.path)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE goal_runs SET report_status=?,report_summary=?,report_blocker=?,report_evidence=? WHERE run_id=?`, status, summary, blocker, evidenceJSON, runID); err != nil {
 		return storage.GoalRun{}, err
@@ -498,7 +498,7 @@ func (db *DB) BeginGoalVerification(ctx context.Context, runID string) (storage.
 	defer func() { _ = tx.Rollback() }()
 	gr, err := readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", runID)
 	if err != nil {
-		return storage.GoalRun{}, false, mapErr(err, runID)
+		return storage.GoalRun{}, false, mapErr(err, runID, db.path)
 	}
 	if gr.Verdict != "" {
 		return gr, false, tx.Commit()
@@ -543,7 +543,7 @@ func (db *DB) RecordGoalVerdict(ctx context.Context, runID string, verdict stora
 	defer func() { _ = tx.Rollback() }()
 	gr, err := readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", runID)
 	if err != nil {
-		return storage.GoalRun{}, mapErr(err, runID)
+		return storage.GoalRun{}, mapErr(err, runID, db.path)
 	}
 	if validGoalVerdict(gr.Verdict) {
 		return gr, tx.Commit()
@@ -560,14 +560,14 @@ func (db *DB) RecordGoalVerdict(ctx context.Context, runID string, verdict stora
 	if n == 1 && (verdict.VerifierUsage.InputTokens != 0 || verdict.VerifierUsage.OutputTokens != 0 || verdict.VerifierUsage.CostUSD != 0) {
 		var parentID string
 		if err := tx.QueryRowContext(ctx, `SELECT parent_run_id FROM runs WHERE id=?`, runID).Scan(&parentID); err != nil {
-			return storage.GoalRun{}, mapErr(err, runID)
+			return storage.GoalRun{}, mapErr(err, runID, db.path)
 		}
 		when := formatTime(db.now())
 		for _, id := range []string{runID, parentID} {
 			if id == "" {
 				continue
 			}
-			budget, err := loadBudget(ctx, tx, id)
+			budget, err := loadBudget(ctx, tx, id, db.path)
 			if err != nil {
 				return storage.GoalRun{}, err
 			}
@@ -594,7 +594,7 @@ func (db *DB) ApplyGoalRunOutcome(ctx context.Context, patch storage.GoalRunOutc
 	defer func() { _ = tx.Rollback() }()
 	gr, err := readGoalRun(ctx, tx, "SELECT "+goalRunColumns+" FROM goal_runs WHERE run_id=?", patch.RunID)
 	if err != nil {
-		return storage.GoalRunAccounting{}, mapErr(err, patch.RunID)
+		return storage.GoalRunAccounting{}, mapErr(err, patch.RunID, db.path)
 	}
 	goal, err := readGoal(ctx, tx, "SELECT "+goalColumns+" FROM session_goals WHERE id=?", gr.GoalID)
 	if err != nil {
@@ -603,7 +603,7 @@ func (db *DB) ApplyGoalRunOutcome(ctx context.Context, patch storage.GoalRunOutc
 	if gr.Accounted {
 		return storage.GoalRunAccounting{Goal: goal, Run: gr, Applied: false}, nil
 	}
-	run, err := scanRun(tx.QueryRowContext(ctx, `SELECT id, parent_run_id, parent_invocation_id, session_id, turn_id, workspace_id, workspace_path, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, plan_mode, plan_source_run_id, worktree_state FROM runs WHERE id=?`, patch.RunID), patch.RunID)
+	run, err := scanRun(tx.QueryRowContext(ctx, `SELECT id, parent_run_id, parent_invocation_id, session_id, turn_id, workspace_id, workspace_path, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, plan_mode, plan_source_run_id, worktree_state FROM runs WHERE id=?`, patch.RunID), patch.RunID, db.path)
 	if err != nil {
 		return storage.GoalRunAccounting{}, err
 	}

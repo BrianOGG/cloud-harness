@@ -215,12 +215,12 @@ func cmdCompact(args []string, stdout, stderr io.Writer) int {
 	}
 	cfg, err := load(c, stderr)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	mgr, db, err := openManager(context.Background(), cfg, c.workspaceOrDot())
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	defer func() { _ = db.Close() }()
@@ -231,12 +231,12 @@ func cmdCompact(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if err := ensureDefaultCustomProvider(mgr, providerStore); err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	summary, err := mgr.CompactSessionWithJob(context.Background(), *session)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	_ = writeJSON(stdout, map[string]any{"session_id": *session, "summary": summary})
@@ -456,14 +456,14 @@ func cmdEvalSuite(args []string, stdout, stderr io.Writer) int {
 	}
 	cfg, err := load(c, stderr)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	var prov provider.Provider
 	if strings.TrimSpace(*customProvider) != "" {
 		prov, err = resolveEvalCustomProvider(&cfg, strings.TrimSpace(*customProvider), strings.TrimSpace(*modelOverride))
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 	} else if strings.TrimSpace(*modelOverride) != "" {
@@ -487,7 +487,7 @@ func cmdEvalSuite(args []string, stdout, stderr io.Writer) int {
 	if hasCompare {
 		baseline, err = eval.LoadSuiteReport(*comparePath)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 	}
@@ -505,7 +505,7 @@ func cmdEvalSuite(args []string, stdout, stderr io.Writer) int {
 		if report.Tasks > 0 {
 			_ = writeJSON(stdout, report)
 		}
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	var cmp eval.SuiteComparison
@@ -643,12 +643,12 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	cfg, err := load(c, stderr)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	if *allowedHosts != "" {
 		if cfg.HTTPAllowedHosts, err = config.ParseHTTPAllowedHosts(strings.Split(*allowedHosts, ",")); err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 	}
@@ -660,14 +660,14 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// The desktop app has no terminal environment to carry keys.
 		config.NewKeysInKeychain = true
 		if err := configureDesktopHost(&cfg, stdin); err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 		desktopReady = make(chan func() bool, 1)
 		go watchDesktopParent(stdin, stdout, desktopReady, stop)
 	}
 	if err := cfg.ValidateBind(); err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	configuredRoots, useConfiguredRoots := workspaceRootConfiguration(workspaceRootFlags, os.Getenv("CLOUD_HARNESS_WORKSPACE_ROOTS"))
@@ -678,7 +678,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	configDir, err := security.ConfigDirectory()
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	workspaceInput := c.workspaceOrDot()
@@ -696,7 +696,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Configured: configuredRoots, UseConfigured: useConfiguredRoots,
 	})
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	for _, warning := range workspaceRootWarnings {
@@ -704,12 +704,12 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	loopback, err := config.IsLoopback(cfg.ListenAddr)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	listener, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	defer func() { _ = listener.Close() }()
@@ -746,7 +746,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	mgr, db, err := openRunManager(ctx, cfg, c.workspace, *useWorktree)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	mgr.EnableAutoMemory = true
@@ -758,12 +758,12 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	mcpSet := startMCP(ctx, cfg, mgr, stderr)
 	defer func() { _ = mcpSet.Close() }()
 	if err := db.BackfillWorkspacePaths(ctx, workspaceRoots.Default); err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	pausedGoals, err := mgr.PauseGoalsOnStart(ctx)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	if pausedGoals > 0 {
@@ -775,7 +775,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	diagnostics := serveDiagnostics{cfg: cfg, workspace: mgr.Workspace, mcp: mcpSet, doctorCache: &doctorCache{}}
 	providerStore, err := config.NewCustomProviderStore()
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	catalog := provider.ModelCatalog(mgr.Provider)
@@ -806,7 +806,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		LoopbackBind: loopback, AllowedHosts: cfg.HTTPAllowedHosts,
 	}
 	if err := apiServer.RecoverExpired(ctx); err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	srv := apiServer.NewHTTPServer(cfg.ListenAddr)
@@ -820,7 +820,9 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	} else {
 		safe, _ := json.Marshal(cfg.Redacted())
-		_, _ = fmt.Fprintf(stdout, "listening on http://%s %s\n", cfg.ListenAddr, safe)
+		displayAddr := serveDisplayAddr(cfg.ListenAddr, listener)
+		_, _ = fmt.Fprintf(stdout, "listening on http://%s %s\n", displayAddr, safe)
+		_, _ = fmt.Fprintf(stdout, "web ui: %s\n", localHTTPURL(displayAddr, "/ui"))
 		if previewListener != nil {
 			_, _ = fmt.Fprintf(stdout, "preview proxy listening on http://%s\n", previewListener.Addr().String())
 		}
@@ -842,7 +844,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		stopRuns(mgr, stderr)
 		shutdownServeAll(srv, previewSrv)
 		if err != nil && err != http.ErrServerClosed {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 		return 0
@@ -926,14 +928,14 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 	cfg, err := load(c, stderr)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	ctx, stop := runWorktreeContext(*useWorktree)
 	defer stop()
 	mgr, db, err := openRunManager(ctx, cfg, c.workspaceOrDot(), *useWorktree)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	defer func() { _ = db.Close() }()
@@ -948,17 +950,17 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 	userText, images, err := imageinput.ParseAndLoad(*message, mgr.Workspace)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	ses, err := mgr.CreateSession(ctx)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	run, err := mgr.RunMessageWithOptions(ctx, ses.ID, userText, agent.RunOptions{Images: images, Plan: *planMode})
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	enc := json.NewEncoder(stdout)
@@ -975,18 +977,53 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		view["plan"] = true
 	}
 	_ = enc.Encode(view)
-	if run.Status == domain.RunWaiting && run.WaitReason == domain.WaitApproval {
-		_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with: cloud-harness runs resume --decision approve --db %q --workspace %q", run.ID, cfg.DBPath, c.workspaceOrDot())
-		if cfg.Provider != "" {
-			_, _ = fmt.Fprintf(stderr, " --provider %q", cfg.Provider)
-		}
-		_, _ = fmt.Fprintf(stderr, " %s\n", run.ID)
-		_, _ = fmt.Fprintln(stderr, "to allow similar edits automatically, configure .cloud-harness/policy.json (see docs/config.md)")
-	}
+	printApprovalGuidance(stderr, run, cfg, c.workspaceOrDot())
 	if run.Status == domain.RunFailed {
 		return 1
 	}
 	return 0
+}
+
+func printCLIError(stderr io.Writer, err error) {
+	_, _ = fmt.Fprint(stderr, err)
+	if path := sqlite.DatabasePath(err); path != "" {
+		_, _ = fmt.Fprintf(stderr, " (db: %s)", path)
+	}
+	_, _ = fmt.Fprintln(stderr)
+}
+
+func serveDisplayAddr(configured string, listener net.Listener) string {
+	if listener == nil {
+		return configured
+	}
+	_, port, err := net.SplitHostPort(configured)
+	if err == nil && port == "0" {
+		return listener.Addr().String()
+	}
+	return configured
+}
+
+func localHTTPURL(addr, path string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "http://" + addr + path
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + path
+}
+
+func printApprovalGuidance(stderr io.Writer, run storage.Run, cfg config.Config, workspace string) {
+	if run.Status != domain.RunWaiting || run.WaitReason != domain.WaitApproval {
+		return
+	}
+	_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with: cloud-harness runs resume --decision approve --db %q --workspace %q", run.ID, cfg.DBPath, workspace)
+	if cfg.Provider != "" {
+		_, _ = fmt.Fprintf(stderr, " --provider %q", cfg.Provider)
+	}
+	_, _ = fmt.Fprintf(stderr, " %s\n", run.ID)
+	_, _ = fmt.Fprintln(stderr, "to allow similar edits automatically, configure .cloud-harness/policy.json (see docs/config.md)")
 }
 
 func cmdRuns(args []string, stdout, stderr io.Writer) int {
@@ -1020,13 +1057,13 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 	}
 	cfg, err := load(c, stderr)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	ctx := context.Background()
 	mgr, db, err := openManager(ctx, cfg, c.workspace)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	defer func() { _ = db.Close() }()
@@ -1040,7 +1077,7 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 	case "list":
 		runs, err := db.ListRuns(ctx, *session)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 		return writeJSON(stdout, runs)
@@ -1052,7 +1089,7 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 			}
 			runs, err := mgr.RecoverExpiredIncludingLegacy(ctx)
 			if err != nil {
-				_, _ = fmt.Fprintln(stderr, err)
+				printCLIError(stderr, err)
 				return 1
 			}
 			return writeJSON(stdout, runs)
@@ -1063,7 +1100,7 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 		}
 		run, err := mgr.Recover(ctx, posArgs[0])
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 		return writeJSON(stdout, run)
@@ -1077,25 +1114,27 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 		case "inspect":
 			run, err := db.GetRun(ctx, id)
 			if err != nil {
-				_, _ = fmt.Fprintln(stderr, err)
+				printCLIError(stderr, err)
 				return 1
 			}
 			return writeJSON(stdout, run)
 		case "cancel":
 			run, err := mgr.Cancel(ctx, id)
 			if err != nil {
-				_, _ = fmt.Fprintln(stderr, err)
+				printCLIError(stderr, err)
 				return 1
 			}
 			return writeJSON(stdout, run)
 		default:
 			run, err := mgr.Resume(ctx, id, agent.ResumeInput{Decision: *decision, Answer: *answer, ExtraModelCalls: *extra, ExtraTokens: *extraTokens, ExtraCostUSD: *extraCost, ExtraDurationSec: *extraSeconds})
 			if err != nil {
-				_, _ = fmt.Fprintln(stderr, err)
+				printCLIError(stderr, err)
 				_ = writeJSON(stdout, run)
 				return 1
 			}
-			return writeJSON(stdout, run)
+			code := writeJSON(stdout, run)
+			printApprovalGuidance(stderr, run, cfg, c.workspaceOrDot())
+			return code
 		}
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown runs subcommand %q\n", args[0])
@@ -1116,35 +1155,35 @@ func cmdTrace(args []string, stdout, stderr io.Writer) int {
 	}
 	cfg, err := load(c, stderr)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	ctx := context.Background()
 	_, db, err := openManager(ctx, cfg, c.workspace)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	defer func() { _ = db.Close() }()
 	id := fs.Arg(0)
 	run, err := db.GetRun(ctx, id)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	responses, err := db.ListVisibleResponses(ctx, id)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	batches, err := db.LoadBatches(ctx, id)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	siblings, err := db.ListRuns(ctx, run.SessionID)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	var children []trace.Node
@@ -1186,7 +1225,7 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 	}
 	cfg, err := load(c, stderr)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	if root, pathErr := filepath.Abs(c.workspaceOrDot()); pathErr == nil {
@@ -1213,7 +1252,7 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 	ctx := context.Background()
 	_, db, err := openManager(ctx, cfg, c.workspace)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	defer func() { _ = db.Close() }()
@@ -1236,7 +1275,7 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 		cutHistory = now.AddDate(0, 0, -n)
 		pruned, err := db.PruneHistory(ctx, cutHistory)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 		prunedHistory = pruned
@@ -1244,7 +1283,7 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 		cutHistory = now.AddDate(0, 0, -n)
 		prunedHistory, err = db.PreviewPruneHistory(ctx, cutHistory)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 	}
@@ -1265,7 +1304,7 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 			count, err = db.PruneEventsByClassification(ctx, class, cutoff)
 		}
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 		prunedEvents[string(class)] = count
@@ -1295,7 +1334,7 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 		pruneRes, err = db.PruneRuns(ctx, cutRuns)
 	}
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 
@@ -1407,7 +1446,7 @@ func cmdIsolation(stdout, stderr io.Writer) int {
 	_ = writeJSON(stdout, probe)
 	if err != nil || !probe.ProgrammaticEnabled {
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 		}
 		return 1
 	}
@@ -1451,7 +1490,7 @@ def main():
 	_ = writeJSON(stdout, map[string]any{"ok": res.OK, "data": json.RawMessage(res.Data), "error": res.Error, "hash": res.Hash, "probe": res.Probe})
 	if err != nil || !res.OK {
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 		}
 		return 1
 	}
@@ -1484,14 +1523,14 @@ func cmdEval(args []string, stdout, stderr io.Writer) int {
 	}
 	cfg, err := load(c, stderr)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	var prov provider.Provider
 	if strings.TrimSpace(*customProvider) != "" {
 		prov, err = resolveEvalCustomProvider(&cfg, strings.TrimSpace(*customProvider), strings.TrimSpace(*modelOverride))
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 	}
@@ -1502,7 +1541,7 @@ func cmdEval(args []string, stdout, stderr io.Writer) int {
 	result, err := eval.Run(ctx, eval.Options{Task: *task, Config: cfg, Workspace: c.workspace, Provider: prov})
 	_ = writeJSON(stdout, result)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	if !result.Pass {
@@ -1528,14 +1567,14 @@ func cmdChat(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	cfg, err := load(c, stderr)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	ctx, stop := runWorktreeContext(*useWorktree)
 	defer stop()
 	mgr, db, err := openRunManager(ctx, cfg, c.workspaceOrDot(), *useWorktree)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	mgr.EnableAutoMemory = true
@@ -1559,7 +1598,7 @@ func runChat(ctx context.Context, mgr *agent.Manager, sessionID, initialMessage 
 	if sessionID == "" {
 		ses, err := mgr.CreateSession(ctx)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 		sessionID = ses.ID
@@ -1567,7 +1606,7 @@ func runChat(ctx context.Context, mgr *agent.Manager, sessionID, initialMessage 
 	} else if _, err := mgr.Store.GetSession(ctx, sessionID); err != nil {
 		now := time.Now().UTC()
 		if cerr := mgr.Store.CreateSession(ctx, storage.Session{ID: sessionID, CreatedAt: now, UpdatedAt: now}); cerr != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 	}
@@ -1586,7 +1625,7 @@ func runChat(ctx context.Context, mgr *agent.Manager, sessionID, initialMessage 
 	for {
 		line, eof, err := readChatLine(reader)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return 1
 		}
 		msg := strings.TrimSpace(line)
@@ -1615,7 +1654,7 @@ func runChat(ctx context.Context, mgr *agent.Manager, sessionID, initialMessage 
 func runChatCompact(ctx context.Context, mgr *agent.Manager, sessionID string, stdout, stderr io.Writer) int {
 	summary, err := mgr.CompactSessionWithJob(ctx, sessionID)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return 1
 	}
 	if summary != "" {
@@ -1627,18 +1666,18 @@ func runChatCompact(ctx context.Context, mgr *agent.Manager, sessionID string, s
 func runChatTurn(ctx context.Context, mgr *agent.Manager, sessionID, message string, reader *bufio.Reader, stdout, stderr io.Writer) (storage.Run, int, bool) {
 	userText, images, err := imageinput.ParseAndLoad(message, mgr.Workspace)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return storage.Run{}, 1, false
 	}
 	run, err := mgr.RunMessageWithImages(ctx, sessionID, userText, images)
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
+		printCLIError(stderr, err)
 		return run, 1, false
 	}
 	for {
 		run, err = pollRunState(ctx, mgr, run.ID, 5*time.Millisecond)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return run, 1, false
 		}
 		if domain.TerminalRun(run.Status) {
@@ -1658,7 +1697,7 @@ func runChatTurn(ctx context.Context, mgr *agent.Manager, sessionID, message str
 		}
 		info, err := mgr.WaitInfo(ctx, run)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			printCLIError(stderr, err)
 			return run, 1, false
 		}
 		switch run.WaitReason {
@@ -1689,12 +1728,12 @@ func runChatTurn(ctx context.Context, mgr *agent.Manager, sessionID, message str
 			}
 			answerText, answerImages, err := imageinput.ParseAndLoad(answer, workspace)
 			if err != nil {
-				_, _ = fmt.Fprintln(stderr, err)
+				printCLIError(stderr, err)
 				return run, 1, false
 			}
 			run, err = mgr.Resume(ctx, run.ID, agent.ResumeInput{Answer: answerText, Images: answerImages})
 			if err != nil {
-				_, _ = fmt.Fprintln(stderr, err)
+				printCLIError(stderr, err)
 				return run, 1, false
 			}
 		case domain.WaitApproval:
@@ -1736,7 +1775,7 @@ func runChatTurn(ctx context.Context, mgr *agent.Manager, sessionID, message str
 			}
 			run, err = mgr.Resume(ctx, run.ID, agent.ResumeInput{Decision: decision})
 			if err != nil {
-				_, _ = fmt.Fprintln(stderr, err)
+				printCLIError(stderr, err)
 				return run, 1, false
 			}
 		default:

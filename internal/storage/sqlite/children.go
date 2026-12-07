@@ -33,7 +33,7 @@ func (db *DB) CompleteChildInvocation(ctx context.Context, childRunID string, in
 	var parentID, parentInvocationID, childStatus string
 	if err := tx.QueryRowContext(ctx, `SELECT parent_run_id, parent_invocation_id, status FROM runs WHERE id = ?`, childRunID).
 		Scan(&parentID, &parentInvocationID, &childStatus); err != nil {
-		return mapErr(err, childRunID)
+		return mapErr(err, childRunID, db.path)
 	}
 	if parentID == "" || parentInvocationID == "" || parentInvocationID != inv.ID {
 		return domain.E(domain.CodeConflict, "child completion does not match its parent invocation").WithRef(childRunID)
@@ -46,7 +46,7 @@ func (db *DB) CompleteChildInvocation(ctx context.Context, childRunID string, in
 	var version int64
 	if err := tx.QueryRowContext(ctx, `SELECT status, version, batch_id FROM tool_invocations WHERE id = ? AND run_id = ?`, inv.ID, parentID).
 		Scan(&currentStatus, &version, &batchID); err != nil {
-		return mapErr(err, inv.ID)
+		return mapErr(err, inv.ID, db.path)
 	}
 	if domain.TerminalInvocation(domain.InvStatus(currentStatus)) {
 		return nil

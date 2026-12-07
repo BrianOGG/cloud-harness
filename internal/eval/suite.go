@@ -247,13 +247,17 @@ func suiteWithOptions(ctx context.Context, opt SuiteOptions) (SuiteReport, error
 		TaskPass: map[string]bool{}, TaskMetrics: map[string]TaskMetrics{},
 		Benchmark: benchmark(cfg),
 	}
+	var catalog *provider.ModelsDev
+	if (opt.Provider != nil && supportsEvalModelCatalog(opt.Provider)) || (opt.Provider == nil && cfg.Provider != "") {
+		catalog = newEvalCatalog(ctx)
+	}
 	var planner any
 	for _, task := range tasks {
 		taskWS := ""
 		if workspace != "" {
 			taskWS = filepath.Join(workspace, task)
 		}
-		result, err := Run(ctx, Options{Task: task, Config: cfg, Workspace: taskWS, Provider: opt.Provider})
+		result, err := Run(ctx, Options{Task: task, Config: cfg, Workspace: taskWS, Provider: opt.Provider, modelCatalog: catalog})
 		report.TaskMetrics[task] = result.Measurements
 		report.Tasks++
 		report.WallMS += result.Measurements.LatencyMS

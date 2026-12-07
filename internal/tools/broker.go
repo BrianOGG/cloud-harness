@@ -623,7 +623,8 @@ func asDomain(err error) *domain.Error {
 	if err == nil {
 		return nil
 	}
-	if de, ok := err.(*domain.Error); ok {
+	var de *domain.Error
+	if errors.As(err, &de) {
 		return de
 	}
 	if domain.IsCode(err, domain.CodeBudget) {

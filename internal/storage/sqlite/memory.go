@@ -18,7 +18,7 @@ func (db *DB) GetHistory(ctx context.Context, sourceID string) (storage.HistoryD
 		SELECT source_id, session_id, raw_text, metadata_json, created_at
 		FROM history_docs WHERE source_id = ?`, sourceID).Scan(&doc.SourceID, &doc.SessionID, &doc.RawText, &meta, &created)
 	if err != nil {
-		return storage.HistoryDoc{}, mapErr(err, sourceID)
+		return storage.HistoryDoc{}, mapErr(err, sourceID, db.path)
 	}
 	if meta != "" && meta != "null" {
 		doc.Metadata = json.RawMessage(meta)
@@ -223,7 +223,7 @@ func (db *DB) GetSummaryJob(ctx context.Context, id string) (storage.SummaryJob,
 		FROM summary_jobs WHERE id = ?`, id).Scan(
 		&job.ID, &job.SessionID, &job.TurnID, &job.RunID, &job.Kind, &job.Status, &job.Attempts, &job.LastError, &job.Result, &created, &updated)
 	if err != nil {
-		return storage.SummaryJob{}, mapErr(err, id)
+		return storage.SummaryJob{}, mapErr(err, id, db.path)
 	}
 	job.CreatedAt, _ = parseTime(created)
 	job.UpdatedAt, _ = parseTime(updated)
@@ -267,7 +267,7 @@ func (db *DB) UpdateSummaryJob(ctx context.Context, job storage.SummaryJob) erro
 		return err
 	}
 	if n != 1 {
-		return mapErr(sql.ErrNoRows, job.ID)
+		return mapErr(sql.ErrNoRows, job.ID, db.path)
 	}
 	return nil
 }

@@ -159,6 +159,7 @@ type armReport struct {
 	InputTokens  int     `json:"input_tokens"`
 	CachedTokens int     `json:"cached_input_tokens"`
 	Answer       string  `json:"answer"`
+	Status       string  `json:"status"`
 }
 
 func comparePlanner(ctx context.Context, base *agent.Manager, db *sqlite.DB, useScripted bool) (Result, error) {
@@ -199,7 +200,8 @@ func comparePlanner(ctx context.Context, base *agent.Manager, db *sqlite.DB, use
 		mgr := &agent.Manager{
 			Store: base.Store, OwnerID: base.OwnerID, Broker: base.Broker, Workspace: base.Workspace,
 			DisableSnapshots: base.DisableSnapshots,
-			System:           base.System, ToolDigest: base.ToolDigest, Grants: base.Grants,
+			MaxRunTokens:     base.MaxRunTokens, MaxRunCostUSD: base.MaxRunCostUSD, ModelPrices: base.ModelPrices,
+			System: base.System, ToolDigest: base.ToolDigest, Grants: base.Grants,
 			ForcePlanner: arm.force, SkipPlanner: arm.skip,
 		}
 		ses, err := mgr.CreateSession(ctx)
@@ -295,13 +297,13 @@ func comparePlanner(ctx context.Context, base *agent.Manager, db *sqlite.DB, use
 	return out, nil
 }
 
-func compareCache(ctx context.Context, db *sqlite.DB, workspace string, liveProv provider.Provider, useScripted bool) (Result, error) {
+func compareCache(ctx context.Context, db *sqlite.DB, workspace string, base *agent.Manager, useScripted bool) (Result, error) {
 	out := Result{Task: "cache-baseline", Status: "COMPLETED"}
-	stable, err := cacheArm(ctx, db, workspace, liveProv, useScripted, true, &out)
+	stable, err := cacheArm(ctx, db, workspace, base, useScripted, true, &out)
 	if err != nil {
 		return out, err
 	}
-	base, err := cacheArm(ctx, db, workspace, liveProv, useScripted, false, &out)
+	baseline, err := cacheArm(ctx, db, workspace, base, useScripted, false, &out)
 	if err != nil {
 		return out, err
 	}
@@ -309,15 +311,21 @@ func compareCache(ctx context.Context, db *sqlite.DB, workspace string, liveProv
 	if stable.CachedTokens <= 0 || stable.HitRate <= 0 {
 		failures = append(failures, "stable prefix recorded no cache hit")
 	}
-	if base.CachedTokens != 0 || base.HitRate != 0 {
+	if baseline.CachedTokens != 0 || baseline.HitRate != 0 {
 		failures = append(failures, "baseline reported a cache hit")
 	}
-	if stable.InputTokens <= 0 || base.InputTokens <= 0 {
+	if stable.InputTokens <= 0 || baseline.InputTokens <= 0 {
 		failures = append(failures, "missing input tokens")
 	}
+	if stable.Status != string(domain.RunCompleted) {
+		failures = append(failures, "stable prefix run did not complete")
+	}
+	if baseline.Status != string(domain.RunCompleted) {
+		failures = append(failures, "baseline run did not complete")
+	}
 	raw, err := json.Marshal(map[string]any{
-		"stable": stable, "baseline": base,
-		"hit_rate_delta": stable.HitRate - base.HitRate,
+		"stable": stable, "baseline": baseline,
+		"hit_rate_delta": stable.HitRate - baseline.HitRate,
 	})
 	if err != nil {
 		return out, err
@@ -329,8 +337,8 @@ func compareCache(ctx context.Context, db *sqlite.DB, workspace string, liveProv
 	return out, nil
 }
 
-func cacheArm(ctx context.Context, db *sqlite.DB, workspace string, liveProv provider.Provider, useScripted, hits bool, out *Result) (armReport, error) {
-	var inner provider.Provider = liveProv
+func cacheArm(ctx context.Context, db *sqlite.DB, workspace string, base *agent.Manager, useScripted, hits bool, out *Result) (armReport, error) {
+	var inner provider.Provider = base.Provider
 	if useScripted || inner == nil {
 		inner = newScriptedProvider([]domain.ModelResponse{
 			toolCalls(call("c1", "read_file", `{"path":"alpha.txt"}`)),
@@ -351,6 +359,7 @@ func cacheArm(ctx context.Context, db *sqlite.DB, workspace string, liveProv pro
 	mgr := &agent.Manager{
 		Store: db, Provider: &provider.PrefixCache{Inner: inner, ReportHits: hits},
 		OwnerID: "eval", Broker: broker, Workspace: workspace, SkipPlanner: true,
+		MaxRunTokens: base.MaxRunTokens, MaxRunCostUSD: base.MaxRunCostUSD, ModelPrices: base.ModelPrices,
 		System: "You are Cloud Harness. Read the file the user names.",
 	}
 	if !useScripted {
@@ -386,7 +395,7 @@ func cacheArm(ctx context.Context, db *sqlite.DB, workspace string, liveProv pro
 		Name: name, Quality: 1, CostTokens: usage.InputTokens + usage.OutputTokens,
 		LatencyMS: usage.LatencyMS, WallMS: wall, ModelCalls: run.Budget.UsedModelCalls,
 		ToolCalls: toolsN, HitRate: rate, InputTokens: usage.InputTokens, CachedTokens: usage.CachedInputTokens,
-		Answer: run.FinalAnswer,
+		Answer: run.FinalAnswer, Status: string(run.Status),
 	}, nil
 }
 
