@@ -104,6 +104,8 @@ func MainWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdStats(args[1:], stdout, stderr)
 	case "export":
 		return cmdExport(args[1:], stdout, stderr)
+	case "migrate-db":
+		return cmdMigrateDB(args[1:], stdout, stderr)
 	case "review":
 		return cmdReview(args[1:], stdout, stderr)
 	case "worktrees":
@@ -148,6 +150,7 @@ const usage = `Cloud Harness
   cloud-harness doctor [--db path] [--workspace dir] [--provider openai|openai-responses|anthropic] [--json]
   cloud-harness stats [--days N] [--by day|model|run] [--db path] [--json]
   cloud-harness export RUN_ID [--out path] [--sanitize|--raw] [--force] [--json] [--db path]
+  cloud-harness migrate-db --from PATH --to PATH [--force]
   cloud-harness review [--workspace dir] [--json] [--diff]
   cloud-harness agents [show NAME] [--workspace dir] [--json]
   cloud-harness /skill NAME [--workspace dir]

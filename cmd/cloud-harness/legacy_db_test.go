@@ -29,6 +29,9 @@ func TestShellQuoteEscapesSingleQuotes(t *testing.T) {
 	if got, want := powerShellQuote("a'b c"), "'a''b c'"; got != want {
 		t.Fatalf("powerShellQuote=%q, want %q", got, want)
 	}
+	if got, want := powerShellQuote("a‘b’c‚d‛e"), "'a‘‘b’’c‚‚d‛‛e'"; got != want {
+		t.Fatalf("powerShellQuote smart quotes=%q, want %q", got, want)
+	}
 }
 
 func TestWarnLegacyDefaultDBPrintsMigrationGuidance(t *testing.T) {
@@ -41,15 +44,15 @@ func TestWarnLegacyDefaultDBPrintsMigrationGuidance(t *testing.T) {
 	warnLegacyDefaultDB(&stderr, workspace)
 	output := stderr.String()
 	for _, want := range []string{
-		"warning: legacy default database detected",
-		"old database: " + legacy,
+		"warning: possible legacy default database detected",
+		"candidate database: " + legacy,
 		"new database: " + filepath.Join(workspace, config.DefaultDB),
-		"will not copy the old database automatically",
+		"will not copy the candidate automatically",
 		"will not appear or resume here",
+		"Inspect it first",
 		"--db " + shellQuote(legacy),
-		"mkdir -p " + shellQuote(filepath.Join(workspace, ".cloud-harness")),
-		"cp -p " + shellQuote(legacy) + " " + shellQuote(filepath.Join(workspace, config.DefaultDB)),
-		"overwrites same-named files",
+		"cloud-harness migrate-db --from " + shellQuote(legacy) + " --to " + shellQuote(filepath.Join(workspace, config.DefaultDB)) + " --force",
+		"timestamped backup",
 	} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("warning missing %q:\n%s", want, output)
@@ -95,7 +98,7 @@ func TestLoadWarnsOnlyForImplicitWorkspaceDefaultDB(t *testing.T) {
 	if cfg.DBPath != wantDB {
 		t.Fatalf("DBPath=%q, want %q", cfg.DBPath, wantDB)
 	}
-	if !strings.Contains(stderr.String(), "warning: legacy default database detected") {
+	if !strings.Contains(stderr.String(), "warning: possible legacy default database detected") {
 		t.Fatalf("implicit default did not warn: %q", stderr.String())
 	}
 
