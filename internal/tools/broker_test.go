@@ -28,6 +28,14 @@ func (m memGrants) ListGrants(context.Context, string, string, time.Time) ([]dom
 	return m.grants, nil
 }
 
+func TestAsDomainUnwrapsDomainError(t *testing.T) {
+	wrapped := fmt.Errorf("storage lookup: %w", domain.E(domain.CodeNotFound, "record not found").WithRef("run_missing"))
+	got := asDomain(wrapped)
+	if got == nil || got.Code != domain.CodeNotFound || got.Ref != "run_missing" {
+		t.Fatalf("asDomain=%+v, want structured not_found with ref", got)
+	}
+}
+
 func TestBrokerDenyAndBudgetDoNotExecute(t *testing.T) {
 	charge := &memCharge{b: domain.Budget{MaxToolCalls: 1}}
 	b := NewBroker(charge, memGrants{})
