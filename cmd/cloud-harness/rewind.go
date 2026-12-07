@@ -93,7 +93,7 @@ func cmdRewind(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	withCode := mode != "chat-only"
 	withChat := mode != "code-only"
 
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1

@@ -104,6 +104,8 @@ func MainWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdStats(args[1:], stdout, stderr)
 	case "export":
 		return cmdExport(args[1:], stdout, stderr)
+	case "migrate-db":
+		return cmdMigrateDB(args[1:], stdout, stderr)
 	case "review":
 		return cmdReview(args[1:], stdout, stderr)
 	case "worktrees":
@@ -148,6 +150,7 @@ const usage = `Cloud Harness
   cloud-harness doctor [--db path] [--workspace dir] [--provider openai|openai-responses|anthropic] [--json]
   cloud-harness stats [--days N] [--by day|model|run] [--db path] [--json]
   cloud-harness export RUN_ID [--out path] [--sanitize|--raw] [--force] [--json] [--db path]
+  cloud-harness migrate-db --from PATH --to PATH [--force]
   cloud-harness review [--workspace dir] [--json] [--diff]
   cloud-harness agents [show NAME] [--workspace dir] [--json]
   cloud-harness /skill NAME [--workspace dir]
@@ -210,7 +213,7 @@ func cmdCompact(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "--session is required")
 		return 2
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -251,7 +254,7 @@ func addCommon(fs *flag.FlagSet) *commonFlags {
 	return c
 }
 
-func load(c *commonFlags) (config.Config, error) {
+func load(c *commonFlags, stderrs ...io.Writer) (config.Config, error) {
 	cfg, err := config.Load("", nil)
 	if err == nil && os.Getenv("CLOUD_HARNESS_CONFIG") == "" {
 		cfg.Servers, err = config.LoadDefaultMCPServers()
@@ -277,6 +280,19 @@ func load(c *commonFlags) (config.Config, error) {
 			cfg.HTTPAllowInsecure = true
 		}
 	}
+	if cfg.DBPath == config.DefaultDB && c != nil {
+		workspace := c.workspace
+		if workspace == "" {
+			workspace = "."
+		}
+		if abs, err := filepath.Abs(workspace); err == nil {
+			cfg.DBPath = filepath.Join(abs, config.DefaultDB)
+			implicitDefault := c.db == "" && os.Getenv("CLOUD_HARNESS_DB") == ""
+			if implicitDefault && len(stderrs) > 0 {
+				warnLegacyDefaultDB(stderrs[0], abs)
+			}
+		}
+	}
 	if err := config.ValidateHTTPToken(cfg.HTTPToken); err != nil {
 		return config.Config{}, err
 	}
@@ -284,6 +300,16 @@ func load(c *commonFlags) (config.Config, error) {
 }
 
 func openManager(ctx context.Context, cfg config.Config, workspace string) (*agent.Manager, *sqlite.DB, error) {
+	if workspace == "" {
+		workspace = "."
+	}
+	abs, err := filepath.Abs(workspace)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cfg.DBPath == config.DefaultDB {
+		cfg.DBPath = filepath.Join(abs, config.DefaultDB)
+	}
 	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o755); err != nil && filepath.Dir(cfg.DBPath) != "." {
 		return nil, nil, err
 	}
@@ -297,14 +323,6 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 		return nil, nil, err
 	}
 	notifier, err := notify.New(cfg.Notify)
-	if err != nil {
-		_ = db.Close()
-		return nil, nil, err
-	}
-	if workspace == "" {
-		workspace = "."
-	}
-	abs, err := filepath.Abs(workspace)
 	if err != nil {
 		_ = db.Close()
 		return nil, nil, err
@@ -330,6 +348,7 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 		return nil, nil, err
 	}
 	catalog := provider.NewModelsDev(providerStore.Directory)
+	catalog.Refresh(ctx)
 	provider.SetModelCatalog(prov, catalog)
 	providerResolver := func(id string) (provider.Provider, error) {
 		custom, err := providerStore.Get(id)
@@ -435,7 +454,7 @@ func cmdEvalSuite(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -622,7 +641,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if *desktop && c.addr == "" {
 		c.addr = "127.0.0.1:0"
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -836,7 +855,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func stopRuns(mgr *agent.Manager, stderr io.Writer) {
 	ctx, cancel := context.WithTimeout(context.Background(), serveRunStopTimeout)
 	defer cancel()
-	if err := mgr.Shutdown(ctx); err != nil {
+	if err := mgr.Shutdown(ctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		_, _ = fmt.Fprintln(stderr, "stopping runs:", err)
 	}
 }
@@ -905,7 +924,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "--message is required")
 		return 2
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -956,6 +975,14 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		view["plan"] = true
 	}
 	_ = enc.Encode(view)
+	if run.Status == domain.RunWaiting && run.WaitReason == domain.WaitApproval {
+		_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with: cloud-harness runs resume --decision approve --db %q --workspace %q", run.ID, cfg.DBPath, c.workspaceOrDot())
+		if cfg.Provider != "" {
+			_, _ = fmt.Fprintf(stderr, " --provider %q", cfg.Provider)
+		}
+		_, _ = fmt.Fprintf(stderr, " %s\n", run.ID)
+		_, _ = fmt.Fprintln(stderr, "to allow similar edits automatically, configure .cloud-harness/policy.json (see docs/config.md)")
+	}
 	if run.Status == domain.RunFailed {
 		return 1
 	}
@@ -991,7 +1018,7 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 	if leadingID != "" {
 		posArgs = append([]string{leadingID}, posArgs...)
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -1087,7 +1114,7 @@ func cmdTrace(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "run id required")
 		return 2
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -1157,7 +1184,7 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "classified retention days must be non-negative")
 		return 2
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -1455,7 +1482,7 @@ func cmdEval(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "--task is required")
 		return 2
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -1499,7 +1526,7 @@ func cmdChat(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if initMsg == "" && fs.NArg() > 0 {
 		initMsg = strings.TrimSpace(strings.Join(fs.Args(), " "))
 	}
-	cfg, err := load(c)
+	cfg, err := load(c, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -1536,6 +1563,7 @@ func runChat(ctx context.Context, mgr *agent.Manager, sessionID, initialMessage 
 			return 1
 		}
 		sessionID = ses.ID
+		_, _ = fmt.Fprintf(stderr, "session_id: %s\n", sessionID)
 	} else if _, err := mgr.Store.GetSession(ctx, sessionID); err != nil {
 		now := time.Now().UTC()
 		if cerr := mgr.Store.CreateSession(ctx, storage.Session{ID: sessionID, CreatedAt: now, UpdatedAt: now}); cerr != nil {

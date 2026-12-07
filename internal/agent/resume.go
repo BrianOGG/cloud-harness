@@ -939,7 +939,14 @@ func (m *Manager) recoverBatches(ctx context.Context, run storage.Run) (storage.
 			return m.finish(ctx, run, domain.EventNeedsReconcile, "", domain.E(domain.CodeConflict, "in-flight tool is UNKNOWN and was not replayed"))
 		}
 	}
-	return m.Store.GetRun(ctx, run.ID)
+	current, err = m.Store.GetRun(ctx, run.ID)
+	if err != nil {
+		return storage.Run{}, err
+	}
+	if current.Status == domain.RunRunning {
+		return m.finish(ctx, current, domain.EventFatal, "", domain.E(domain.CodeConflict, "process exited while the run was running; recovery ended the orphaned run"))
+	}
+	return current, nil
 }
 
 type expiredRunFinder interface {
