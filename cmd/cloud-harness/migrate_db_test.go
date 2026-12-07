@@ -214,6 +214,34 @@ func TestMigrateDatabaseRejectsValidSQLiteWithoutHarnessSchema(t *testing.T) {
 	}
 }
 
+func TestMigrateDatabaseRejectsForgedMigrationsWithoutHarnessTables(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "old", "harness.db")
+	destination := filepath.Join(root, "new", "harness.db")
+	if err := os.MkdirAll(filepath.Dir(source), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL); INSERT INTO schema_migrations(version, name, applied_at) VALUES(1, '001_init.sql', '2026-12-07T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeMigrationFile(t, destination, "working-destination")
+
+	_, err = migrateDatabase(source, destination, true)
+	if err == nil || !strings.Contains(err.Error(), "missing required table") {
+		t.Fatalf("expected required table error, got %v", err)
+	}
+	if got := readMigrationFile(t, destination); got != "working-destination" {
+		t.Fatalf("destination changed despite rejection: %q", got)
+	}
+}
+
 func TestMigrateDatabaseRejectsDirectoryDestination(t *testing.T) {
 	root := t.TempDir()
 	source := filepath.Join(root, "old", "harness.db")

@@ -109,6 +109,15 @@ func validateHarnessSnapshot(ctx context.Context, path string) error {
 	if migrationTable == 0 {
 		return fmt.Errorf("snapshot is not a Cloud Harness database: missing schema_migrations")
 	}
+	for _, table := range []string{"sessions", "turns", "runs", "steps", "model_responses", "tool_invocations", "events"} {
+		var present int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&present); err != nil {
+			return fmt.Errorf("validate snapshot table %s: %w", table, err)
+		}
+		if present == 0 {
+			return fmt.Errorf("snapshot is not a supported Cloud Harness database: missing required table %s", table)
+		}
+	}
 	files, err := migrations.Files()
 	if err != nil {
 		return err
