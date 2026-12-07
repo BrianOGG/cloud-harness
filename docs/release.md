@@ -50,6 +50,8 @@ Downgrading or replacing release assets is not treated as an update. Checksum ve
 
 After a push to `dev` passes the complete CI workflow, the `dev-release-tag` job creates the next patch tag and starts the release workflow. The first dev release is `v0.0.1`; subsequent validated dev updates become `v0.0.2`, `v0.0.3`, and so on. If a commit already has a release tag, no duplicate release is created.
 
+The tag job compares the pushed `dev` range before choosing a version. A push that only changes documentation files does not create a dev release: this includes Markdown/reStructuredText documents, `README`/`CHANGELOG`/`LICENSE`/`NOTICE`/`CONTRIBUTING`/`SECURITY` files, and files under `docs/`. Any other changed path is treated as release-relevant, so mixed documentation/code pushes and uncertain file types still release normally.
+
 The `release` workflow also runs on manually pushed `v*` tags and through `workflow_dispatch` for validation. Only tag refs publish GitHub release assets or push container images.
 
 ## Binaries

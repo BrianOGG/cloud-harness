@@ -214,8 +214,38 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+      - name: Check whether this push changes release artifacts
+        id: changes
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          release_relevant=1
+          if git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            release_relevant=0
+            while IFS= read -r path; do
+              [ -n "$path" ] || continue
+              case "$path" in
+                README|README.*|CHANGELOG|CHANGELOG.*|LICENSE|LICENSE.*|NOTICE|NOTICE.*|CONTRIBUTING|CONTRIBUTING.*|SECURITY|SECURITY.*|docs/*|*.md|*.mdx|*.rst)
+                  ;;
+                *)
+                  release_relevant=1
+                  echo "release-relevant change: $path"
+                  break
+                  ;;
+              esac
+            done < <(git diff --name-only --no-renames "$BEFORE_SHA" "$RELEASE_SHA")
+          else
+            echo "push base $BEFORE_SHA is unavailable; treating the push as release-relevant"
+          fi
+          if [ "$release_relevant" = 0 ]; then
+            echo "documentation-only push; skipping dev release tag"
+          fi
+          echo "release_relevant=$release_relevant" >> "$GITHUB_OUTPUT"
       - name: Create next patch tag
         id: tag
+        if: steps.changes.outputs.release_relevant == '1'
         env:
           RELEASE_SHA: ${{ github.sha }}
         run: |
