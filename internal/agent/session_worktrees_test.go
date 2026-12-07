@@ -94,6 +94,54 @@ func TestSessionWorktreeSecondTurnAndSnapshotRetention(t *testing.T) {
 	}
 }
 
+func TestSessionWorktreeChildApprovalWakesParent(t *testing.T) {
+	ctx := t.Context()
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
+		toolResp(domain.ToolCall{ProviderCallID: "delegate", Name: domain.ToolDelegateTask, Arguments: json.RawMessage(`{"goal":"write note.txt"}`)}),
+		toolResp(snapshotWrite("write", "note.txt", "approved\n")),
+		textOnly("child done"),
+		textOnly("parent done"),
+	}}
+	m, db, root := isolationManager(t, mock)
+	session := testIsolatedSession(t, m)
+	parent, err := m.RunMessage(ctx, session.ID, "delegate a write")
+	if err != nil || parent.Status != domain.RunWaiting || parent.WaitReason != domain.WaitChild {
+		t.Fatalf("parent: %+v %v", parent, err)
+	}
+	runs, err := db.ListRuns(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var child storage.Run
+	for _, candidate := range runs {
+		if candidate.ParentRunID == parent.ID {
+			child = candidate
+		}
+	}
+	if child.Status != domain.RunWaiting || child.WaitReason != domain.WaitApproval || !sameWorkspacePath(child.WorkspacePath, session.Worktree.Path) {
+		t.Fatalf("child: %+v", child)
+	}
+
+	// Simulate a fresh process without the session-worktree executor already
+	// selected. Resume must delegate to it, release the child checkout lock,
+	// then wake the parent instead of deadlocking on the parent's exclusive lock.
+	restarted := &Manager{Store: db, Provider: mock, Workspace: root, Broker: m.Broker, SkipPlanner: true}
+	resumed, err := restarted.Resume(ctx, child.ID, ResumeInput{Decision: "approve"})
+	if err != nil || resumed.Status != domain.RunCompleted {
+		t.Fatalf("child resume: %+v %v", resumed, err)
+	}
+	finished := m5WaitRun(t, db, parent.ID, domain.RunCompleted, domain.WaitNone)
+	if finished.FinalAnswer != "parent done" {
+		t.Fatalf("parent answer=%q", finished.FinalAnswer)
+	}
+	if got := isolationRead(t, root, "note.txt"); got != "before\n" {
+		t.Fatalf("child write escaped to main checkout: %q", got)
+	}
+	if got := isolationRead(t, session.Worktree.Path, "note.txt"); got != "approved\n" {
+		t.Fatalf("session worktree note.txt=%q", got)
+	}
+}
+
 func TestSessionTurnsWithSeparateGitDir(t *testing.T) {
 	m, _, root := isolationManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("first"), textOnly("second")}})
 	isolationGit(t, root, "init", "-q", "--separate-git-dir", filepath.Join(t.TempDir(), "git metadata"))

@@ -282,7 +282,7 @@ func (m *Manager) startDelegateChild(ctx context.Context, req delegateRequest, p
 		ID: domain.NewID("run_"), ParentRunID: parent.ID, ParentInvocationID: parentInvocationID,
 		SessionID: parent.SessionID, TurnID: turn.ID, Status: domain.RunRunning,
 		Budget: childBudget, Version: 1, CreatedAt: now, UpdatedAt: now,
-		WorkspaceID: parent.WorkspaceID, WorkspacePath: parent.WorkspacePath, ProjectID: parent.ProjectID,
+		WorkspaceID: parent.WorkspaceID, WorkspacePath: m.defaultWorkspacePath(), ProjectID: parent.ProjectID,
 	}
 	if err := m.Store.CreateRun(ctx, childRun); err != nil {
 		return storage.Run{}, nil, nil, nil, err

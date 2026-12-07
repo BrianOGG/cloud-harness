@@ -66,13 +66,22 @@ func (m *Manager) bindSessionWorkspace(run *storage.Run, session storage.Session
 	if session.Worktree != nil {
 		return nil
 	}
-	if session.WorkspacePath == "" {
-		// Legacy unbound rows retain their historical fallback and accessibility
-		// semantics until startup backfill gives them a durable binding.
-		return nil
-	}
 	root := session.WorkspacePath
-	if err := requireWorkspaceDirectory(root); err != nil {
+	unboundSession := root == ""
+	if unboundSession {
+		// An unbound session can still be used from another directory, but
+		// each new run must capture the directory it actually executes in so a
+		// later resume does not silently inherit the resuming process directory.
+		root = m.defaultWorkspacePath()
+		if root == "" {
+			return nil
+		}
+		if info, err := os.Stat(root); err != nil || !info.IsDir() {
+			// Preserve the historical behavior of tests and text-only embedders
+			// that use a not-yet-created or otherwise unavailable default root.
+			return nil
+		}
+	} else if err := requireWorkspaceDirectory(root); err != nil {
 		return err
 	}
 	run.WorkspacePath = root

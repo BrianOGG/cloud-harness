@@ -179,7 +179,7 @@ func TestWorktreeDelegateAndCommandShareParentExecutionRoot(t *testing.T) {
 		if child.ParentRunID == "" {
 			continue
 		}
-		if child.ParentRunID != run.ID || child.WorkspaceID != run.WorkspaceID || child.WorktreePath != "" || child.FinalAnswer != "before" {
+		if child.ParentRunID != run.ID || child.WorkspaceID != run.WorkspaceID || child.WorktreePath != "" || !sameWorkspacePath(child.WorkspacePath, run.WorktreePath) || child.FinalAnswer != "before" {
 			t.Fatalf("child binding: %+v", child)
 		}
 		batches, err := db.LoadBatches(context.Background(), child.ID)
@@ -196,6 +196,118 @@ func TestWorktreeDelegateAndCommandShareParentExecutionRoot(t *testing.T) {
 	}
 	if isolationRead(t, root, "note.txt") != "dirty main\n" || isolationGit(t, root, "status", "--porcelain=v1", "--untracked-files=all") != "M note.txt" {
 		t.Fatal("main workspace was polluted")
+	}
+}
+
+func TestWorktreeChildApprovalResumeUsesExecutionRoot(t *testing.T) {
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
+		toolResp(domain.ToolCall{ProviderCallID: "delegate", Name: domain.ToolDelegateTask, Arguments: json.RawMessage(`{"goal":"write approved.txt"}`)}),
+		toolResp(snapshotWrite("write", "note.txt", "approved\n")),
+		textOnly("child done"),
+		textOnly("parent done"),
+	}}
+	m, db, root := isolationManager(t, mock)
+	parent := runSnapshotMessage(t, m)
+	if parent.Status != domain.RunWaiting || parent.WaitReason != domain.WaitChild {
+		t.Fatalf("parent: %+v", parent)
+	}
+	runs, err := db.ListRuns(context.Background(), parent.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var child storage.Run
+	for _, candidate := range runs {
+		if candidate.ParentRunID == parent.ID {
+			child = candidate
+		}
+	}
+	if child.Status != domain.RunWaiting || child.WaitReason != domain.WaitApproval {
+		t.Fatalf("child: %+v", child)
+	}
+	if !sameWorkspacePath(child.WorkspacePath, parent.WorktreePath) {
+		t.Fatalf("child workspace=%q want execution root %q", child.WorkspacePath, parent.WorktreePath)
+	}
+
+	resumer := &Manager{Store: db, Provider: mock, Workspace: root, Broker: m.Broker, OwnerID: m.OwnerID}
+	resumed, err := resumer.Resume(context.Background(), child.ID, ResumeInput{Decision: "approve"})
+	if err != nil || resumed.Status != domain.RunCompleted {
+		t.Fatalf("child resume: %+v, %v", resumed, err)
+	}
+	finished := m5WaitRun(t, db, parent.ID, domain.RunCompleted, domain.WaitNone)
+	if finished.FinalAnswer != "parent done" {
+		t.Fatalf("parent answer=%q", finished.FinalAnswer)
+	}
+	if got := isolationRead(t, root, "note.txt"); got != "before\n" {
+		t.Fatalf("approved child write escaped to main checkout: %q", got)
+	}
+	if got := isolationRead(t, parent.WorktreePath, "note.txt"); got != "approved\n" {
+		t.Fatalf("worktree note.txt=%q", got)
+	}
+}
+
+func TestWorktreeChildWakeParentIsTrackedOnRootManager(t *testing.T) {
+	delegate := toolResp(domain.ToolCall{ProviderCallID: "delegate", Name: domain.ToolDelegateTask, Arguments: json.RawMessage(`{"goal":"write note.txt"}`)})
+	write := toolResp(snapshotWrite("write", "note.txt", "approved\n"))
+	childDone := textOnly("child done")
+	prov := newBlockingProvider(func(call int) *domain.ModelResponse {
+		switch call {
+		case 1:
+			return &delegate
+		case 2:
+			return &write
+		case 3:
+			return &childDone
+		default:
+			return nil
+		}
+	})
+	m, db, root := isolationManager(t, prov)
+	parent := runSnapshotMessage(t, m)
+	if parent.Status != domain.RunWaiting || parent.WaitReason != domain.WaitChild {
+		t.Fatalf("parent: %+v", parent)
+	}
+	runs, err := db.ListRuns(context.Background(), parent.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var child storage.Run
+	for _, candidate := range runs {
+		if candidate.ParentRunID == parent.ID {
+			child = candidate
+		}
+	}
+	if child.Status != domain.RunWaiting || child.WaitReason != domain.WaitApproval {
+		t.Fatalf("child: %+v", child)
+	}
+
+	resume, err := m.StartResume(context.Background(), child.ID, ResumeInput{Decision: "approve"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, resume)
+	select {
+	case <-prov.blocked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("woken parent did not reach the model")
+	}
+	tracked := false
+	for _, id := range m.backgroundRunIDs() {
+		tracked = tracked || id == parent.ID
+	}
+	if !tracked || !m.Executing(parent.ID) {
+		t.Fatalf("root manager does not track the woken parent: ids=%v executing=%t", m.backgroundRunIDs(), m.Executing(parent.ID))
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := m.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusOf(t, m, parent.ID); got.Status != domain.RunCancelled {
+		t.Fatalf("parent after shutdown: %+v", got)
+	}
+	if isolationRead(t, root, "note.txt") != "before\n" {
+		t.Fatal("child write escaped to the main checkout")
 	}
 }
 
