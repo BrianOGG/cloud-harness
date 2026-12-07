@@ -224,7 +224,7 @@ func TestServeHTTPBindBaseline(t *testing.T) {
 			if processErr != nil {
 				t.Fatalf("serve shutdown: %v stderr=%s", processErr, stderr.String())
 			}
-			if !strings.Contains(out.String(), "listening on http://") || (token != "" && (strings.Contains(out.String(), token) || strings.Contains(stderr.String(), token))) {
+			if !strings.Contains(out.String(), "listening on http://") || !strings.Contains(out.String(), "web ui: http://") || !strings.Contains(out.String(), "/ui") || (token != "" && (strings.Contains(out.String(), token) || strings.Contains(stderr.String(), token))) {
 				t.Fatal("missing startup announcement or leaked token")
 			}
 		})

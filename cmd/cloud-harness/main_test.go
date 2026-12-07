@@ -172,6 +172,99 @@ func TestRunPlanFlag(t *testing.T) {
 	}
 }
 
+type repeatedWriteApprovalProvider struct{}
+
+func (repeatedWriteApprovalProvider) Name() string { return "mock" }
+
+func (repeatedWriteApprovalProvider) Complete(_ context.Context, _ provider.Request) (domain.ModelResponse, error) {
+	return domain.ModelResponse{
+		Provider: "mock",
+		Complete: true,
+		Items: []domain.ResponseItem{{
+			Ordinal: 0,
+			Kind:    domain.ItemToolCall,
+			ToolCall: &domain.ToolCall{
+				ProviderCallID: "call_write",
+				Name:           "write_file",
+				Arguments:      json.RawMessage(`{"path":"out.txt","content":"x"}`),
+			},
+		}},
+	}, nil
+}
+
+func TestRunsResumeReprintsApprovalGuidance(t *testing.T) {
+	previousProvider := providerBuilder
+	providerBuilder = func(config.Config) (provider.Provider, error) {
+		return repeatedWriteApprovalProvider{}, nil
+	}
+	t.Cleanup(func() { providerBuilder = previousProvider })
+	setDiagnosticEnv(t, "", "")
+
+	root := t.TempDir()
+	dbPath := filepath.Join(t.TempDir(), "approval.db")
+	var out, stderr bytes.Buffer
+	code := Main([]string{"run", "--db", dbPath, "--workspace", root, "--message", "write the file"}, &out, &stderr)
+	if code != 0 {
+		t.Fatalf("initial run code=%d out=%q stderr=%q", code, out.String(), stderr.String())
+	}
+	var initial struct {
+		RunID      string            `json:"run_id"`
+		Status     domain.RunStatus  `json:"status"`
+		WaitReason domain.WaitReason `json:"wait_reason"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &initial); err != nil {
+		t.Fatal(err)
+	}
+	if initial.Status != domain.RunWaiting || initial.WaitReason != domain.WaitApproval || initial.RunID == "" {
+		t.Fatalf("initial run=%+v", initial)
+	}
+
+	out.Reset()
+	stderr.Reset()
+	code = Main([]string{"runs", "resume", "--decision", "approve", "--db", dbPath, "--workspace", root, initial.RunID}, &out, &stderr)
+	if code != 0 {
+		t.Fatalf("resume code=%d out=%q stderr=%q", code, out.String(), stderr.String())
+	}
+	var resumed storage.Run
+	if err := json.Unmarshal(out.Bytes(), &resumed); err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Status != domain.RunWaiting || resumed.WaitReason != domain.WaitApproval {
+		t.Fatalf("resumed run=%+v", resumed)
+	}
+	if !strings.Contains(stderr.String(), "runs resume --decision approve") || !strings.Contains(stderr.String(), resumed.ID) {
+		t.Fatalf("resume did not reprint approval guidance: %q", stderr.String())
+	}
+}
+
+func TestLocalHTTPURLUsesLoopbackForWildcardHost(t *testing.T) {
+	if got := localHTTPURL(":7860", "/ui"); got != "http://127.0.0.1:7860/ui" {
+		t.Fatalf("hostless addr: %q", got)
+	}
+	if got := localHTTPURL("0.0.0.0:7860", "/ui"); got != "http://127.0.0.1:7860/ui" {
+		t.Fatalf("wildcard addr: %q", got)
+	}
+	if got := localHTTPURL("127.0.0.1:7860", "/ui"); got != "http://127.0.0.1:7860/ui" {
+		t.Fatalf("loopback addr: %q", got)
+	}
+}
+
+func TestPrintApprovalGuidance(t *testing.T) {
+	var stderr bytes.Buffer
+	printApprovalGuidance(&stderr, storage.Run{ID: "run_wait", Status: domain.RunWaiting, WaitReason: domain.WaitApproval}, config.Config{DBPath: "/tmp/harness.db", Provider: "openai"}, "/tmp/workspace")
+	text := stderr.String()
+	for _, want := range []string{"runs resume --decision approve", "--db \"/tmp/harness.db\"", "--workspace \"/tmp/workspace\"", "--provider \"openai\"", "run_wait", "policy.json"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("guidance missing %q: %q", want, text)
+		}
+	}
+	stderr.Reset()
+	printApprovalGuidance(&stderr, storage.Run{ID: "run_done", Status: domain.RunCompleted, WaitReason: domain.WaitApproval}, config.Config{}, ".")
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected guidance for completed run: %q", stderr.String())
+	}
+}
+
 func TestResumeFlagOrder(t *testing.T) {
 	var out, err bytes.Buffer
 	db := t.TempDir() + "/h.db"

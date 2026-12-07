@@ -821,6 +821,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	} else {
 		safe, _ := json.Marshal(cfg.Redacted())
 		_, _ = fmt.Fprintf(stdout, "listening on http://%s %s\n", cfg.ListenAddr, safe)
+		_, _ = fmt.Fprintf(stdout, "web ui: %s\n", localHTTPURL(cfg.ListenAddr, "/ui"))
 		if previewListener != nil {
 			_, _ = fmt.Fprintf(stdout, "preview proxy listening on http://%s\n", previewListener.Addr().String())
 		}
@@ -975,18 +976,34 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		view["plan"] = true
 	}
 	_ = enc.Encode(view)
-	if run.Status == domain.RunWaiting && run.WaitReason == domain.WaitApproval {
-		_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with: cloud-harness runs resume --decision approve --db %q --workspace %q", run.ID, cfg.DBPath, c.workspaceOrDot())
-		if cfg.Provider != "" {
-			_, _ = fmt.Fprintf(stderr, " --provider %q", cfg.Provider)
-		}
-		_, _ = fmt.Fprintf(stderr, " %s\n", run.ID)
-		_, _ = fmt.Fprintln(stderr, "to allow similar edits automatically, configure .cloud-harness/policy.json (see docs/config.md)")
-	}
+	printApprovalGuidance(stderr, run, cfg, c.workspaceOrDot())
 	if run.Status == domain.RunFailed {
 		return 1
 	}
 	return 0
+}
+
+func localHTTPURL(addr, path string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "http://" + addr + path
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + path
+}
+
+func printApprovalGuidance(stderr io.Writer, run storage.Run, cfg config.Config, workspace string) {
+	if run.Status != domain.RunWaiting || run.WaitReason != domain.WaitApproval {
+		return
+	}
+	_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with: cloud-harness runs resume --decision approve --db %q --workspace %q", run.ID, cfg.DBPath, workspace)
+	if cfg.Provider != "" {
+		_, _ = fmt.Fprintf(stderr, " --provider %q", cfg.Provider)
+	}
+	_, _ = fmt.Fprintf(stderr, " %s\n", run.ID)
+	_, _ = fmt.Fprintln(stderr, "to allow similar edits automatically, configure .cloud-harness/policy.json (see docs/config.md)")
 }
 
 func cmdRuns(args []string, stdout, stderr io.Writer) int {
@@ -1095,7 +1112,9 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 				_ = writeJSON(stdout, run)
 				return 1
 			}
-			return writeJSON(stdout, run)
+			code := writeJSON(stdout, run)
+			printApprovalGuidance(stderr, run, cfg, c.workspaceOrDot())
+			return code
 		}
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown runs subcommand %q\n", args[0])
