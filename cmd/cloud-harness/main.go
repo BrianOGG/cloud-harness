@@ -953,7 +953,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		printCLIError(stderr, err)
 		return 1
 	}
-	ses, err := mgr.CreateSession(ctx)
+	ses, err := mgr.CreateSessionInWorkspace(ctx, mgr.Workspace)
 	if err != nil {
 		printCLIError(stderr, err)
 		return 1
@@ -1017,6 +1017,11 @@ func localHTTPURL(addr, path string) string {
 func printApprovalGuidance(stderr io.Writer, run storage.Run, cfg config.Config, workspace string) {
 	if run.Status != domain.RunWaiting || run.WaitReason != domain.WaitApproval {
 		return
+	}
+	if run.WorkspacePath != "" {
+		workspace = run.WorkspacePath
+	} else if abs, err := filepath.Abs(workspace); err == nil {
+		workspace = abs
 	}
 	_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with: cloud-harness runs resume --decision approve --db %q --workspace %q", run.ID, cfg.DBPath, workspace)
 	if cfg.Provider != "" {
@@ -1596,7 +1601,7 @@ func runChat(ctx context.Context, mgr *agent.Manager, sessionID, initialMessage 
 	}
 	reader := bufio.NewReader(stdin)
 	if sessionID == "" {
-		ses, err := mgr.CreateSession(ctx)
+		ses, err := mgr.CreateSessionInWorkspace(ctx, mgr.Workspace)
 		if err != nil {
 			printCLIError(stderr, err)
 			return 1
@@ -1605,7 +1610,7 @@ func runChat(ctx context.Context, mgr *agent.Manager, sessionID, initialMessage 
 		_, _ = fmt.Fprintf(stderr, "session_id: %s\n", sessionID)
 	} else if _, err := mgr.Store.GetSession(ctx, sessionID); err != nil {
 		now := time.Now().UTC()
-		if cerr := mgr.Store.CreateSession(ctx, storage.Session{ID: sessionID, CreatedAt: now, UpdatedAt: now}); cerr != nil {
+		if cerr := mgr.Store.CreateSession(ctx, storage.Session{ID: sessionID, WorkspacePath: mgr.Workspace, CreatedAt: now, UpdatedAt: now}); cerr != nil {
 			printCLIError(stderr, err)
 			return 1
 		}

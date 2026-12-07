@@ -233,8 +233,11 @@ func TestRunsResumeReprintsApprovalGuidance(t *testing.T) {
 	if resumed.Status != domain.RunWaiting || resumed.WaitReason != domain.WaitApproval {
 		t.Fatalf("resumed run=%+v", resumed)
 	}
-	if !strings.Contains(stderr.String(), "runs resume --decision approve") || !strings.Contains(stderr.String(), resumed.ID) {
-		t.Fatalf("resume did not reprint approval guidance: %q", stderr.String())
+	if resumed.WorkspacePath != root {
+		t.Fatalf("resumed workspace=%q want %q", resumed.WorkspacePath, root)
+	}
+	if !strings.Contains(stderr.String(), "runs resume --decision approve") || !strings.Contains(stderr.String(), resumed.ID) || !strings.Contains(stderr.String(), `--workspace "`+root+`"`) {
+		t.Fatalf("resume did not reprint approval guidance with the run workspace: %q", stderr.String())
 	}
 }
 
@@ -266,12 +269,21 @@ func TestLocalHTTPURLUsesLoopbackForWildcardHost(t *testing.T) {
 
 func TestPrintApprovalGuidance(t *testing.T) {
 	var stderr bytes.Buffer
-	printApprovalGuidance(&stderr, storage.Run{ID: "run_wait", Status: domain.RunWaiting, WaitReason: domain.WaitApproval}, config.Config{DBPath: "/tmp/harness.db", Provider: "openai"}, "/tmp/workspace")
+	printApprovalGuidance(&stderr, storage.Run{ID: "run_wait", Status: domain.RunWaiting, WaitReason: domain.WaitApproval, WorkspacePath: "/tmp/run-workspace"}, config.Config{DBPath: "/tmp/harness.db", Provider: "openai"}, ".")
 	text := stderr.String()
-	for _, want := range []string{"runs resume --decision approve", "--db \"/tmp/harness.db\"", "--workspace \"/tmp/workspace\"", "--provider \"openai\"", "run_wait", "policy.json"} {
+	for _, want := range []string{"runs resume --decision approve", "--db \"/tmp/harness.db\"", "--workspace \"/tmp/run-workspace\"", "--provider \"openai\"", "run_wait", "policy.json"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("guidance missing %q: %q", want, text)
 		}
+	}
+	stderr.Reset()
+	printApprovalGuidance(&stderr, storage.Run{ID: "run_legacy", Status: domain.RunWaiting, WaitReason: domain.WaitApproval}, config.Config{}, ".")
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr.String(), `--workspace "`+cwd+`"`) {
+		t.Fatalf("legacy run guidance did not use an absolute workspace: %q", stderr.String())
 	}
 	stderr.Reset()
 	printApprovalGuidance(&stderr, storage.Run{ID: "run_done", Status: domain.RunCompleted, WaitReason: domain.WaitApproval}, config.Config{}, ".")
