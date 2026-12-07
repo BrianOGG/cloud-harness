@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -45,6 +46,9 @@ func CreateHarnessSnapshot(ctx context.Context, sourcePath, destinationPath stri
 	}
 	if err := db.Close(); err != nil {
 		return fmt.Errorf("close source database: %w", err)
+	}
+	if err := os.Chmod(destinationAbs, 0o600); err != nil {
+		return fmt.Errorf("protect database snapshot permissions: %w", err)
 	}
 	return validateHarnessSnapshot(ctx, destinationAbs)
 }

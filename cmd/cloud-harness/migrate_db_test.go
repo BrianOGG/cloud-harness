@@ -97,6 +97,15 @@ func TestMigrateDatabaseMovesDestinationSetAside(t *testing.T) {
 	if info.SchemaVersion == 0 || len(info.ForeignKeyViolations) != 0 {
 		t.Fatalf("invalid migrated database: %+v", info)
 	}
+	if runtime.GOOS != "windows" {
+		stat, err := os.Stat(destination)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := stat.Mode().Perm(); got != 0o600 {
+			t.Fatalf("migrated database permissions=%o, want 600", got)
+		}
+	}
 	for _, path := range []string{destination + "-wal", destination + "-shm", destination + "-journal"} {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			t.Fatalf("stale destination sidecar survived at %s", path)
