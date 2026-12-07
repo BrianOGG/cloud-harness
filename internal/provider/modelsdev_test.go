@@ -74,18 +74,10 @@ func refreshModelsDevWithoutWaiting(t *testing.T, c *ModelsDev, ctx context.Cont
 
 func waitForModelsDevRefresh(t *testing.T, c *ModelsDev) {
 	t.Helper()
-	c.mu.Lock()
-	done, refreshing := c.refreshDone, c.refreshing
-	c.mu.Unlock()
-	if !refreshing {
-		return
-	}
-	if done == nil {
-		t.Fatal("refresh has no completion signal")
-	}
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	c.WaitForRefresh(ctx)
+	if ctx.Err() != nil {
 		t.Fatal("timed out waiting for background catalog refresh")
 	}
 }

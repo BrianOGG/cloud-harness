@@ -255,7 +255,7 @@ func runTask(ctx context.Context, opt Options) (Result, error) {
 		if catalog == nil {
 			catalog = newEvalCatalog(ctx)
 		} else {
-			catalog.Refresh(ctx)
+			refreshEvalCatalog(ctx, catalog)
 		}
 		provider.SetModelCatalog(prov, catalog)
 	}
@@ -323,7 +323,7 @@ func runTask(ctx context.Context, opt Options) (Result, error) {
 		return comparePlanner(ctx, mgr, db, useScripted)
 	}
 	if opt.Task == "cache-baseline" {
-		return compareCache(ctx, db, abs, prov, useScripted)
+		return compareCache(ctx, db, abs, mgr, useScripted)
 	}
 	prompt := promptFor(opt.Task, incidentURL)
 	run, err := mgr.RunMessage(ctx, ses.ID, prompt)
@@ -438,8 +438,13 @@ func newEvalCatalog(ctx context.Context) *provider.ModelsDev {
 		directory = store.Directory
 	}
 	catalog := provider.NewModelsDev(directory)
-	catalog.Refresh(ctx)
+	refreshEvalCatalog(ctx, catalog)
 	return catalog
+}
+
+func refreshEvalCatalog(ctx context.Context, catalog *provider.ModelsDev) {
+	catalog.Refresh(ctx)
+	catalog.WaitForRefresh(ctx)
 }
 
 func supportsEvalModelCatalog(prov provider.Provider) bool {

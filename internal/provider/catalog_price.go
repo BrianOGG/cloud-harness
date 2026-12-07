@@ -9,6 +9,9 @@ func CatalogModelPrice(p Provider, model string) (input, output, cached float64,
 	if profiled, ok := p.(*ProfileProvider); ok && profiled != nil {
 		return CatalogModelPrice(profiled.Provider, model)
 	}
+	if cached, ok := p.(*PrefixCache); ok && cached != nil {
+		return CatalogModelPrice(cached.Inner, model)
+	}
 	base := ""
 	switch value := p.(type) {
 	case *OpenAICompatible:

@@ -177,6 +177,27 @@ func (c *ModelsDev) Refresh(ctx context.Context) {
 	go c.refresh(context.WithoutCancel(ctx), done)
 }
 
+// WaitForRefresh waits for an in-flight refresh started by Refresh. It returns
+// immediately when no refresh is running or when ctx ends first.
+func (c *ModelsDev) WaitForRefresh(ctx context.Context) {
+	if c == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.mu.Lock()
+	done := c.refreshDone
+	c.mu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
 func (c *ModelsDev) refresh(ctx context.Context, done chan struct{}) {
 	defer func() {
 		c.mu.Lock()

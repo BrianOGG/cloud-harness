@@ -21,6 +21,16 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 )
 
+func freshTestCatalog(t *testing.T) *provider.ModelsDev {
+	t.Helper()
+	dir := t.TempDir()
+	cache := fmt.Sprintf(`{"schema_version":2,"fetched_at":%q,"providers":{"eval-fixture":{"api":"https://eval-catalog.example/v1","models":{"eval-fixture-model":{"id":"eval-fixture-model","cost":{"input":0,"output":0,"cache_read":0}}}}}}`, time.Now().UTC().Format(time.RFC3339))
+	if err := os.WriteFile(filepath.Join(dir, "models-dev-cache.json"), []byte(cache), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return provider.NewModelsDev(dir)
+}
+
 func TestApprovalSkipAndCrashRecovery(t *testing.T) {
 	ctx := context.Background()
 	for _, task := range []string{"batch-approval-skip", "recover-mid-batch"} {
@@ -183,6 +193,32 @@ func TestEvalRunChargesCatalogPricedModelCall(t *testing.T) {
 	want := (60*2 + 20*4 + 40*0.5) / 1_000_000
 	if run.Budget.PricedModelCalls != 1 || math.Abs(run.Budget.UsedCostUSD-want) > 1e-12 {
 		t.Fatalf("budget cost=%v priced_calls=%d want cost=%v", run.Budget.UsedCostUSD, run.Budget.PricedModelCalls, want)
+	}
+}
+
+func TestEvalPlannerComparisonHonorsConfiguredTokenBudget(t *testing.T) {
+	root := t.TempDir()
+	result, err := Run(context.Background(), Options{
+		Task:      "planner-compare",
+		Config:    config.Config{DBPath: filepath.Join(root, "eval.db"), Provider: "", MaxRunTokens: 25},
+		Workspace: root,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metrics struct {
+		Arms []struct {
+			Name       string `json:"name"`
+			ModelCalls int    `json:"model_calls"`
+		} `json:"arms"`
+	}
+	if err := json.Unmarshal(result.Metrics, &metrics); err != nil {
+		t.Fatal(err)
+	}
+	for _, arm := range metrics.Arms {
+		if arm.Name == "planner_on" && arm.ModelCalls != 1 {
+			t.Fatalf("planner_on model calls=%d, want budget to stop after the first 30-token call; metrics=%s", arm.ModelCalls, result.Metrics)
+		}
 	}
 }
 
@@ -389,7 +425,8 @@ func TestEvalOpenAIProviderNeverScripted(t *testing.T) {
 				OpenAIAPIKey:  apiKey,
 				OpenAIModel:   "gpt-4.1-mini",
 			},
-			Workspace: root,
+			Workspace:    root,
+			modelCatalog: freshTestCatalog(t),
 		})
 		if err != nil {
 			t.Fatal(err)
