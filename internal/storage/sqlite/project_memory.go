@@ -219,7 +219,7 @@ func (db *DB) getMemoryByID(ctx context.Context, id string) (storage.ProjectMemo
 	row := db.sql.QueryRowContext(ctx, `SELECT `+memorySelectCols+` FROM project_memories m WHERE m.id = ?`, id)
 	m, err := scanProjectMemory(row)
 	if err != nil {
-		return storage.ProjectMemory{}, mapErr(err, id)
+		return storage.ProjectMemory{}, mapErr(err, id, db.path)
 	}
 	return m, nil
 }

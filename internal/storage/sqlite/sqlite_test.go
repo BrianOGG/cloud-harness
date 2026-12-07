@@ -23,6 +23,20 @@ func openTest(t *testing.T) *DB {
 	return db
 }
 
+func TestNotFoundErrorIncludesDatabasePath(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "missing-records.db")
+	db, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	_, err = db.GetRun(context.Background(), "run_missing")
+	if err == nil || !strings.Contains(err.Error(), "record not found") || !strings.Contains(err.Error(), path) {
+		t.Fatalf("not-found error missing database path: %v", err)
+	}
+}
+
 func TestMigrationWALAndForeignKeys(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

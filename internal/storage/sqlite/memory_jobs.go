@@ -132,7 +132,7 @@ func (db *DB) SaveMemoryJob(ctx context.Context, job storage.MemoryJob) error {
 func (db *DB) GetMemoryJob(ctx context.Context, id string) (storage.MemoryJob, error) {
 	job, err := scanMemoryJob(db.sql.QueryRowContext(ctx, `SELECT `+memoryJobSelectCols+` FROM memory_jobs WHERE id = ?`, id))
 	if err != nil {
-		return storage.MemoryJob{}, mapErr(err, id)
+		return storage.MemoryJob{}, mapErr(err, id, db.path)
 	}
 	return job, nil
 }
@@ -250,14 +250,14 @@ type memoryJobState struct {
 	runID     string
 }
 
-func readMemoryJobState(ctx context.Context, tx *sql.Tx, id string) (memoryJobState, error) {
+func readMemoryJobState(ctx context.Context, tx *sql.Tx, id string, path ...string) (memoryJobState, error) {
 	var state memoryJobState
 	var pinned int
 	err := tx.QueryRowContext(ctx, `SELECT content, status, scope, project_id, kind, pinned,
 		source_session_id, source_run_id FROM project_memories WHERE id = ?`, id).
 		Scan(&state.content, &state.status, &state.scope, &state.projectID, &state.kind, &pinned, &state.sessionID, &state.runID)
 	if err != nil {
-		return memoryJobState{}, mapErr(err, id)
+		return memoryJobState{}, mapErr(err, id, path...)
 	}
 	state.pinned = pinned != 0
 	return state, nil
@@ -282,7 +282,7 @@ func (db *DB) ApplyMemoryOperations(ctx context.Context, jobID string, operation
 
 	job, err := scanMemoryJob(tx.QueryRowContext(ctx, `SELECT `+memoryJobSelectCols+` FROM memory_jobs WHERE id = ?`, jobID))
 	if err != nil {
-		return storage.MemoryJob{}, mapErr(err, jobID)
+		return storage.MemoryJob{}, mapErr(err, jobID, db.path)
 	}
 	if job.Status != storage.MemoryJobDone && job.Status != storage.MemoryJobApplied {
 		return storage.MemoryJob{}, domain.E(domain.CodeConflict, "only a completed consolidation preview can be applied").WithRef(jobID)
@@ -349,7 +349,7 @@ func (db *DB) ApplyMemoryOperations(ctx context.Context, jobID string, operation
 		default:
 			return storage.MemoryJob{}, domain.E(domain.CodeInvalidArgument, "unsupported consolidation operation type").WithRef(op.ID)
 		}
-		target, err := readMemoryJobState(ctx, tx, op.MemoryID)
+		target, err := readMemoryJobState(ctx, tx, op.MemoryID, db.path)
 		if err != nil {
 			return storage.MemoryJob{}, err
 		}
@@ -377,7 +377,7 @@ func (db *DB) ApplyMemoryOperations(ctx context.Context, jobID string, operation
 			if _, ok := sourceStates[sourceID]; ok {
 				continue
 			}
-			source, err := readMemoryJobState(ctx, tx, sourceID)
+			source, err := readMemoryJobState(ctx, tx, sourceID, db.path)
 			if err != nil {
 				return storage.MemoryJob{}, err
 			}

@@ -85,20 +85,20 @@ func (db *DB) GetWorkspaceSnapshot(ctx context.Context, id string) (storage.Work
 		SELECT id, run_id, workspace_id, workspace_path, tree_oid, label, event_seq, file_count, total_bytes, created_at, capture_started_at, restore_finished_at
 		FROM workspace_snapshots WHERE id = ?`, id))
 	if err != nil {
-		return storage.WorkspaceSnapshot{}, mapErr(err, id)
+		return storage.WorkspaceSnapshot{}, mapErr(err, id, db.path)
 	}
 	return rec, nil
 }
 
 // DeleteWorkspaceSnapshot removes one record by ID.
 func (db *DB) DeleteWorkspaceSnapshot(ctx context.Context, id string) error {
-	return deleteWorkspaceSnapshot(ctx, db.sql, `DELETE FROM workspace_snapshots WHERE id = ?`, id)
+	return deleteWorkspaceSnapshot(ctx, db.sql, `DELETE FROM workspace_snapshots WHERE id = ?`, db.path, id)
 }
 
 // DeleteWorkspaceSnapshotForWorkspace removes one record only when it belongs
 // to the specified workspace.
 func (db *DB) DeleteWorkspaceSnapshotForWorkspace(ctx context.Context, workspaceID, id string) error {
-	return deleteWorkspaceSnapshot(ctx, db.sql, `DELETE FROM workspace_snapshots WHERE workspace_id = ? AND id = ?`, workspaceID, id)
+	return deleteWorkspaceSnapshot(ctx, db.sql, `DELETE FROM workspace_snapshots WHERE workspace_id = ? AND id = ?`, db.path, workspaceID, id)
 }
 
 // DeleteWorkspaceSnapshotsByWorkspace removes all records for a workspace.
@@ -139,7 +139,7 @@ func scanWorkspaceSnapshot(row snapshotScanner) (storage.WorkspaceSnapshot, erro
 
 func deleteWorkspaceSnapshot(ctx context.Context, exec interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, query string, args ...any) error {
+}, query, path string, args ...any) error {
 	res, err := exec.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
@@ -149,7 +149,7 @@ func deleteWorkspaceSnapshot(ctx context.Context, exec interface {
 		return err
 	}
 	if n != 1 {
-		return mapErr(sql.ErrNoRows, "snapshot")
+		return mapErr(sql.ErrNoRows, "snapshot", path)
 	}
 	return nil
 }

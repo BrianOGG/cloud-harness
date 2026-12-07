@@ -113,7 +113,7 @@ func (db *DB) ChangeFollowUp(ctx context.Context, f storage.FollowUp, cancel boo
 	}
 	got, err := scanFollowUp(tx.QueryRowContext(ctx, "SELECT "+followUpColumns+" FROM follow_ups WHERE session_id=? AND run_id=? AND id=?", f.SessionID, f.RunID, f.ID))
 	if err != nil {
-		return f, mapErr(err, f.ID)
+		return f, mapErr(err, f.ID, db.path)
 	}
 	if n == 0 && !(got.Revision == f.Revision+1 && got.Status == status && (cancel || got.Content == f.Content)) {
 		return got, domain.E(domain.CodeConflict, "消息状态已变化，请刷新后重试")

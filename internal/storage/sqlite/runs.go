@@ -127,7 +127,7 @@ func (db *DB) DeleteSession(ctx context.Context, id string) (err error) {
 
 	var exists int
 	if err = tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ?`, id).Scan(&exists); err != nil {
-		return mapErr(err, id)
+		return mapErr(err, id, db.path)
 	}
 
 	var activeRuns int
@@ -320,7 +320,7 @@ func (db *DB) CreateRunWithPreferences(ctx context.Context, r storage.Run, chang
 func (db *DB) RunImage(ctx context.Context, runID, hash string) ([]byte, error) {
 	var data []byte
 	err := db.sql.QueryRowContext(ctx, "SELECT data FROM run_images WHERE run_id=? AND sha256=?", runID, hash).Scan(&data)
-	return data, mapErr(err, runID)
+	return data, mapErr(err, runID, db.path)
 }
 
 func (db *DB) CreateRunWithImages(ctx context.Context, r storage.Run, change *storage.SessionPreferencesUpdate, images map[string][]byte) error {
@@ -384,7 +384,7 @@ func (db *DB) GetRun(ctx context.Context, id string) (storage.Run, error) {
 	row := db.sql.QueryRowContext(ctx, `
 		SELECT id, parent_run_id, parent_invocation_id, session_id, turn_id, workspace_id, workspace_path, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, plan_mode, plan_source_run_id, worktree_state
 		FROM runs WHERE id = ?`, id)
-	return scanRun(row, id)
+	return scanRun(row, id, db.path)
 }
 
 func (db *DB) ListRuns(ctx context.Context, sessionID string) ([]storage.Run, error) {
@@ -487,7 +487,7 @@ func (db *DB) Charge(ctx context.Context, runID string, kind domain.ChargeKind, 
 	var parentID string
 	err := db.sql.QueryRowContext(ctx, `SELECT parent_run_id FROM runs WHERE id = ?`, runID).Scan(&parentID)
 	if err != nil {
-		return mapErr(err, runID)
+		return mapErr(err, runID, db.path)
 	}
 	if parentID != "" {
 		return db.ChargePair(ctx, parentID, runID, kind, n)
@@ -499,7 +499,7 @@ func (db *DB) Charge(ctx context.Context, runID string, kind domain.ChargeKind, 
 	defer func() { _ = tx.Rollback() }()
 	var raw string
 	if err := tx.QueryRowContext(ctx, `SELECT budget_json FROM runs WHERE id = ?`, runID).Scan(&raw); err != nil {
-		return mapErr(err, runID)
+		return mapErr(err, runID, db.path)
 	}
 	var b domain.Budget
 	if err := json.Unmarshal([]byte(raw), &b); err != nil {
@@ -530,7 +530,7 @@ func (db *DB) ChargePair(ctx context.Context, parentID, childID string, kind dom
 	load := func(id string) (domain.Budget, error) {
 		var raw string
 		if err := tx.QueryRowContext(ctx, `SELECT budget_json FROM runs WHERE id = ?`, id).Scan(&raw); err != nil {
-			return domain.Budget{}, mapErr(err, id)
+			return domain.Budget{}, mapErr(err, id, db.path)
 		}
 		var b domain.Budget
 		if err := json.Unmarshal([]byte(raw), &b); err != nil {
@@ -767,7 +767,7 @@ func (db *DB) LatestCheckpoint(ctx context.Context, runID string) ([]byte, error
 		SELECT snapshot_json FROM checkpoints WHERE run_id = ?
 		ORDER BY version DESC, created_at DESC, rowid DESC LIMIT 1`, runID).Scan(&raw)
 	if err != nil {
-		return nil, mapErr(err, runID)
+		return nil, mapErr(err, runID, db.path)
 	}
 	return []byte(raw), nil
 }
@@ -783,7 +783,7 @@ func (db *DB) LatestCheckpointAtOrBefore(ctx context.Context, runID string, even
 		WHERE run_id = ? AND event_seq IS NOT NULL AND event_seq <= ?
 		ORDER BY event_seq DESC, version DESC, created_at DESC LIMIT 1`, runID, eventSeq).Scan(&raw, &seq)
 	if err != nil {
-		return nil, 0, mapErr(err, runID)
+		return nil, 0, mapErr(err, runID, db.path)
 	}
 	if !seq.Valid {
 		return nil, 0, fmt.Errorf("checkpoint for run %q has no event sequence", runID)
@@ -864,7 +864,7 @@ func (db *DB) ExtendBudget(ctx context.Context, runID string, x domain.BudgetExt
 		return domain.Budget{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	b, err := loadBudget(ctx, tx, runID)
+	b, err := loadBudget(ctx, tx, runID, db.path)
 	if err != nil {
 		return domain.Budget{}, err
 	}
@@ -888,14 +888,14 @@ func (db *DB) ChargeUsage(ctx context.Context, runID string, u domain.UsageCharg
 	defer func() { _ = tx.Rollback() }()
 	var parentID string
 	if err := tx.QueryRowContext(ctx, `SELECT parent_run_id FROM runs WHERE id = ?`, runID).Scan(&parentID); err != nil {
-		return mapErr(err, runID)
+		return mapErr(err, runID, db.path)
 	}
 	when := formatTime(db.now())
 	for _, id := range []string{runID, parentID} {
 		if id == "" {
 			continue
 		}
-		b, err := loadBudget(ctx, tx, id)
+		b, err := loadBudget(ctx, tx, id, db.path)
 		if err != nil {
 			return err
 		}
@@ -906,10 +906,10 @@ func (db *DB) ChargeUsage(ctx context.Context, runID string, u domain.UsageCharg
 	return tx.Commit()
 }
 
-func loadBudget(ctx context.Context, tx *sql.Tx, runID string) (domain.Budget, error) {
+func loadBudget(ctx context.Context, tx *sql.Tx, runID string, path ...string) (domain.Budget, error) {
 	var raw string
 	if err := tx.QueryRowContext(ctx, `SELECT budget_json FROM runs WHERE id = ?`, runID).Scan(&raw); err != nil {
-		return domain.Budget{}, mapErr(err, runID)
+		return domain.Budget{}, mapErr(err, runID, path...)
 	}
 	var b domain.Budget
 	if err := json.Unmarshal([]byte(raw), &b); err != nil {
@@ -1092,14 +1092,14 @@ type scanner interface {
 	Scan(dest ...any) error
 }
 
-func scanRun(sc scanner, id string) (storage.Run, error) {
+func scanRun(sc scanner, id string, path ...string) (storage.Run, error) {
 	var r storage.Run
 	var budget, errJSON, created, updated string
 	var status, reason string
 	var workspacePath sql.NullString
 	err := sc.Scan(&r.ID, &r.ParentRunID, &r.ParentInvocationID, &r.SessionID, &r.TurnID, &r.WorkspaceID, &workspacePath, &r.ProjectID, &status, &reason, &budget, &r.Version, &r.FinalAnswer, &errJSON, &created, &updated, &r.WorktreeBaseSHA, &r.WorktreeBranch, &r.WorktreePath, &r.PlanMode, &r.PlanSourceRunID, &r.WorktreeState)
 	if err != nil {
-		return storage.Run{}, mapErr(err, id)
+		return storage.Run{}, mapErr(err, id, path...)
 	}
 	if workspacePath.Valid {
 		r.WorkspacePath = workspacePath.String
