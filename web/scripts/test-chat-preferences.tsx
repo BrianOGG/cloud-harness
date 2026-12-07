@@ -449,7 +449,8 @@ try {
   await test('composer shows the current approval mode on the left and keeps model and effort controls together', async () => {
     await reset(); await mount();
     assert.equal(container.querySelector('button.brand')?.textContent, 'Cloud Harness');
-    assert.ok(container.querySelector('button.brand > svg.lucide-terminal[aria-hidden="true"]'));
+    assert.ok(container.querySelector('button.brand > img.brand-logo-light[src="/ui/logo.svg"][alt=""]'));
+    assert.ok(container.querySelector('button.brand > img.brand-logo-dark[src="/ui/logo-light.svg"][alt=""]'));
     for (const icon of container.querySelectorAll('button svg')) {
       assert.ok(icon.classList.contains('lucide'));
       assert.ok([14, 15, 16, 18, 20].includes(Number(icon.getAttribute('width'))));
