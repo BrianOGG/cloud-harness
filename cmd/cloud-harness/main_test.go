@@ -3,8 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
-	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"io"
 	"net"
 	"net/http"
@@ -22,6 +22,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 	"github.com/BrianOGG/cloud-harness/internal/transport"
 )
@@ -173,11 +174,8 @@ func TestRunPlanFlag(t *testing.T) {
 	}
 }
 
-type repeatedWriteApprovalProvider struct{}
-
-func (repeatedWriteApprovalProvider) Name() string { return "mock" }
-
-func (repeatedWriteApprovalProvider) Complete(_ context.Context, _ provider.Request) (domain.ModelResponse, error) {
+func toolApprovalResponse(id, name string, input map[string]string) domain.ModelResponse {
+	args, _ := json.Marshal(input)
 	return domain.ModelResponse{
 		Provider: "mock",
 		Complete: true,
@@ -185,24 +183,43 @@ func (repeatedWriteApprovalProvider) Complete(_ context.Context, _ provider.Requ
 			Ordinal: 0,
 			Kind:    domain.ItemToolCall,
 			ToolCall: &domain.ToolCall{
-				ProviderCallID: "call_write",
-				Name:           "write_file",
-				Arguments:      json.RawMessage(`{"path":"out.txt","content":"x"}`),
+				ProviderCallID: id,
+				Name:           name,
+				Arguments:      json.RawMessage(args),
 			},
 		}},
-	}, nil
+	}
 }
 
-func TestRunsResumeReprintsApprovalGuidance(t *testing.T) {
-	previousProvider := providerBuilder
-	providerBuilder = func(config.Config) (provider.Provider, error) {
-		return repeatedWriteApprovalProvider{}, nil
+func TestWorkspaceFromDefaultDBPath(t *testing.T) {
+	root := t.TempDir()
+	want := root
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		want = resolved
 	}
+	if got := workspaceFromDefaultDBPath(filepath.Join(root, ".cloud-harness", "harness.db")); got != want {
+		t.Fatalf("default db workspace=%q want %q", got, want)
+	}
+	if got := workspaceFromDefaultDBPath(filepath.Join(root, "approval.db")); got != "" {
+		t.Fatalf("custom db workspace=%q want empty", got)
+	}
+}
+
+func testRunsResumeWorkspaceScenario(t *testing.T, dbPathForRoot func(string) string, clearStoredWorkspace bool) {
+	t.Helper()
+	previousProvider := providerBuilder
 	t.Cleanup(func() { providerBuilder = previousProvider })
 	setDiagnosticEnv(t, "", "")
 
 	root := t.TempDir()
-	dbPath := filepath.Join(t.TempDir(), "approval.db")
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
+		toolApprovalResponse("write-1", "write_file", map[string]string{"path": filepath.Join(root, "out.txt"), "content": "x"}),
+		toolApprovalResponse("command-1", "run_command", map[string]string{"command": "echo second"}),
+	}}
+	providerBuilder = func(config.Config) (provider.Provider, error) {
+		return mock, nil
+	}
+	dbPath := dbPathForRoot(root)
 	var out, stderr bytes.Buffer
 	code := Main([]string{"run", "--db", dbPath, "--workspace", root, "--message", "write the file"}, &out, &stderr)
 	if code != 0 {
@@ -219,10 +236,40 @@ func TestRunsResumeReprintsApprovalGuidance(t *testing.T) {
 	if initial.Status != domain.RunWaiting || initial.WaitReason != domain.WaitApproval || initial.RunID == "" {
 		t.Fatalf("initial run=%+v", initial)
 	}
+	wantRoot := root
+	if resolved, resolveErr := filepath.EvalSymlinks(root); resolveErr == nil {
+		wantRoot = resolved
+	}
+	db, err := sqlite.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := db.GetRun(context.Background(), initial.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.WorkspacePath != wantRoot {
+		t.Fatalf("initial stored workspace=%q want %q", stored.WorkspacePath, wantRoot)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if clearStoredWorkspace {
+		raw, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := raw.Exec(`UPDATE runs SET workspace_path=NULL WHERE id=?`, initial.RunID); err != nil {
+			t.Fatal(err)
+		}
+		if err := raw.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	out.Reset()
 	stderr.Reset()
-	code = Main([]string{"runs", "resume", "--decision", "approve", "--db", dbPath, "--workspace", root, initial.RunID}, &out, &stderr)
+	code = Main([]string{"runs", "resume", "--decision", "approve", "--db", dbPath, initial.RunID}, &out, &stderr)
 	if code != 0 {
 		t.Fatalf("resume code=%d out=%q stderr=%q", code, out.String(), stderr.String())
 	}
@@ -233,9 +280,28 @@ func TestRunsResumeReprintsApprovalGuidance(t *testing.T) {
 	if resumed.Status != domain.RunWaiting || resumed.WaitReason != domain.WaitApproval {
 		t.Fatalf("resumed run=%+v", resumed)
 	}
+	if resumed.WorkspacePath != wantRoot {
+		t.Fatalf("resumed workspace=%q want %q (run %+v)", resumed.WorkspacePath, wantRoot, resumed)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(root, "out.txt")); readErr != nil || string(data) != "x" {
+		t.Fatalf("approved write did not execute in the run workspace: data=%q err=%v", data, readErr)
+	}
 	if !strings.Contains(stderr.String(), "runs resume --decision approve") || !strings.Contains(stderr.String(), resumed.ID) || !strings.Contains(stderr.String(), `--workspace '`+root+`'`) {
 		t.Fatalf("resume did not reprint approval guidance with the run workspace: %q", stderr.String())
 	}
+}
+
+func TestRunsResumeReprintsApprovalGuidance(t *testing.T) {
+	t.Run("persisted run workspace", func(t *testing.T) {
+		testRunsResumeWorkspaceScenario(t, func(string) string {
+			return filepath.Join(t.TempDir(), "approval.db")
+		}, false)
+	})
+	t.Run("legacy run in workspace database", func(t *testing.T) {
+		testRunsResumeWorkspaceScenario(t, func(root string) string {
+			return filepath.Join(root, ".cloud-harness", "harness.db")
+		}, true)
+	})
 }
 
 func TestServeDisplayAddrUsesEphemeralListenerPort(t *testing.T) {

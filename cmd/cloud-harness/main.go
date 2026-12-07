@@ -29,6 +29,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/imageinput"
 	"github.com/BrianOGG/cloud-harness/internal/modelconfig"
 	"github.com/BrianOGG/cloud-harness/internal/notify"
+	"github.com/BrianOGG/cloud-harness/internal/pathutil"
 	"github.com/BrianOGG/cloud-harness/internal/program"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/security"
@@ -985,6 +986,25 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func workspaceFromDefaultDBPath(dbPath string) string {
+	abs, err := filepath.Abs(dbPath)
+	if err != nil {
+		return ""
+	}
+	if filepath.Base(abs) != filepath.Base(config.DefaultDB) {
+		return ""
+	}
+	controlDir := filepath.Dir(abs)
+	if filepath.Base(controlDir) != filepath.Base(filepath.Dir(config.DefaultDB)) {
+		return ""
+	}
+	workspace := filepath.Dir(controlDir)
+	if resolved, err := pathutil.EvalPath(workspace); err == nil {
+		return resolved
+	}
+	return workspace
+}
+
 func printCLIError(stderr io.Writer, err error) {
 	_, _ = fmt.Fprint(stderr, err)
 	if path := sqlite.DatabasePath(err); path != "" {
@@ -1082,13 +1102,27 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	ctx := context.Background()
-	mgr, db, err := openManager(ctx, cfg, c.workspace)
+	workspace := c.workspace
+	inferWorkspaceDB := workspace == "" && args[0] == "resume"
+	if inferWorkspaceDB {
+		if inferred := workspaceFromDefaultDBPath(cfg.DBPath); inferred != "" {
+			workspace = inferred
+		} else {
+			inferWorkspaceDB = false
+		}
+	}
+	mgr, db, err := openManager(ctx, cfg, workspace)
 	if err != nil {
 		printCLIError(stderr, err)
 		return 1
 	}
 	defer func() { _ = db.Close() }()
 	defer func() { stopRuns(mgr, stderr) }()
+	if inferWorkspaceDB {
+		if err := db.BackfillWorkspacePaths(ctx, workspace); err != nil {
+			_, _ = fmt.Fprintf(stderr, "warning: could not backfill legacy workspace bindings: %v\n", err)
+		}
+	}
 	if args[0] == "recover" || args[0] == "resume" {
 		// These continue a run, so a pending MCP call must find its tool registered.
 		mcpSet := startMCP(ctx, cfg, mgr, stderr)
