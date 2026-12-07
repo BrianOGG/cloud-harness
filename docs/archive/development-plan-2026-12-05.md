@@ -1,9 +1,11 @@
 # Cloud Harness 未实现规划开发计划
 
-> **文档状态**：待评审（Draft）  
-> **编制日期**：2026-12-05  
-> **当前基线**：`dev` 分支，提交 `beffe54`  
-> **规划来源**：[架构设计 v1.1](architecture.md)、[落地对照与演进规划](ROADMAP.md)  
+> **归档说明**：这是 2026-12-05 的里程碑计划快照；当前落地状态与剩余工作以 [ROADMAP](../ROADMAP.md) 为准。
+
+> **文档状态**：待评审（Draft）
+> **编制日期**：2026-12-05
+> **当前基线**：`dev` 分支，提交 `beffe54`
+> **规划来源**：[架构设计 v1.1](../architecture.md)、[落地对照与演进规划](../ROADMAP.md)
 > **用途**：将 ROADMAP 中的 P0/P1/P2 未完成项转化为可执行、可验收、可并行排期的开发清单。本文件不替代 ROADMAP；里程碑完成后应回写 ROADMAP 的实际状态。
 
 ---
@@ -73,16 +75,16 @@ ROADMAP 的 P0/P1/P2 是业务优先级，但实施顺序需要服从技术依�
 
 | 规划项 | 当前真实状态 | 关键证据 | 计划处理 |
 | --- | --- | --- | --- |
-| **P0-1** | 部分实现：未注入 Summarizer，摘要仍同步；仅单轮自动压缩 | [main.go:338–339](../cmd/cloud-harness/main.go#L338-L339)、[loop.go:638–648](../internal/agent/loop.go#L638-L648)、[compaction.go:57–88](../internal/agent/compaction.go#L57-L88) | M2 补齐后台任务、跨轮压缩、HTTP/UI 与关停收口 |
-| **P0-2** | 部分实现：有单轮异步反思，但只读取前 30 条；注入按限量截断 | [memory_reflect.go:245–277](../internal/agent/memory_reflect.go#L245-L277)、[project_memory.go:85–112](../internal/agent/project_memory.go#L85-L112)、[history.go:163–177](../internal/storage/sqlite/history.go#L163-L177) | M3 增加持久化整理队列、FTS、预览/应用与软归档 |
-| **P0-3** | 后端角色配置已存在，Web 配置界面缺失 | [config.md:373–417](config.md#L373-L417)、[Settings.tsx:20–45](../web/src/Settings.tsx#L20-L45) | M1 暴露角色 API 与 Web 绑定器 |
-| **P1-1** | 未实现：子 Run 等待即失败，批次驱动串行 | [child.go:333–365](../internal/agent/child.go#L333-L365)、[batch.go:457–513](../internal/domain/batch.go#L457-L513) | M5 实现挂起恢复、父唤醒与受控并发 |
-| **P1-2** | 未实现：Agent 仅有导航/截图；人工 CDP 输入已存在 | [browser.go:13–35](../internal/tools/browser.go#L13-L35)、[input_cdp.go:9–31](../internal/browser/input_cdp.go#L9-L31) | M6 复用 CDP 执行层新增四类工具；无需专用前端页面 |
-| **P1-3** | 后端 API 已存在，Web 无入口 | [skill_schedules.go:19–24](../internal/transport/skill_schedules.go#L19-L24)、[App.tsx:53–71](../web/src/App.tsx#L53-L71) | M7 复用 API 建设任务中心 |
-| **P2-1** | 部分实现：仅 Token/成本可配置，Budget 无时长字段 | [config.go:132–137](../internal/config/config.go#L132-L137)、[budget.go:63–97](../internal/domain/budget.go#L63-L97) | M1 前移配置骨架，M8 补时长上限 |
-| **P2-2** | 部分实现：分类字段仅声明，Trace/索引原样写入 | [broker.go:31–41](../internal/tools/broker.go#L31-L41)、[event.go:15–21](../internal/trace/event.go#L15-L21)、[memory.go:147–155](../internal/agent/memory.go#L147-L155) | M4 建统一脱敏、分类外发与保留策略 |
-| **P2-3** | 部分实现：无 `previous_response_id`，MCP 不透传幂等键 | [openai_responses.go:120–127](../internal/provider/openai_responses.go#L120-L127)、[stdio_mcp.go:549–554](../internal/tools/stdio_mcp.go#L549-L554) | M8 实现可选协议增强与幂等契约 |
-| **P2-4** | 部分实现：live eval 已有；macOS 仅控制文件隔离，Windows 直接运行 | [live.go:17–46](../internal/eval/live.go#L17-L46)、[command_limits_darwin.go:75–122](../internal/tools/command_limits_darwin.go#L75-L122)、[command_limits_other.go:14–20](../internal/tools/command_limits_other.go#L14-L20) | M8 补真实基线、Job Objects 与正式分发 |
+| **P0-1** | 部分实现：未注入 Summarizer，摘要仍同步；仅单轮自动压缩 | [main.go:338–339](../../cmd/cloud-harness/main.go#L338-L339)、[loop.go:638–648](../../internal/agent/loop.go#L638-L648)、[compaction.go:57–88](../../internal/agent/compaction.go#L57-L88) | M2 补齐后台任务、跨轮压缩、HTTP/UI 与关停收口 |
+| **P0-2** | 部分实现：有单轮异步反思，但只读取前 30 条；注入按限量截断 | [memory_reflect.go:245–277](../../internal/agent/memory_reflect.go#L245-L277)、[project_memory.go:85–112](../../internal/agent/project_memory.go#L85-L112)、[history.go:163–177](../../internal/storage/sqlite/history.go#L163-L177) | M3 增加持久化整理队列、FTS、预览/应用与软归档 |
+| **P0-3** | 后端角色配置已存在，Web 配置界面缺失 | [config.md:373–417](../config.md#L373-L417)、[Settings.tsx:20–45](../../web/src/Settings.tsx#L20-L45) | M1 暴露角色 API 与 Web 绑定器 |
+| **P1-1** | 未实现：子 Run 等待即失败，批次驱动串行 | [child.go:333–365](../../internal/agent/child.go#L333-L365)、[batch.go:457–513](../../internal/domain/batch.go#L457-L513) | M5 实现挂起恢复、父唤醒与受控并发 |
+| **P1-2** | 未实现：Agent 仅有导航/截图；人工 CDP 输入已存在 | [browser.go:13–35](../../internal/tools/browser.go#L13-L35)、[input_cdp.go:9–31](../../internal/browser/input_cdp.go#L9-L31) | M6 复用 CDP 执行层新增四类工具；无需专用前端页面 |
+| **P1-3** | 后端 API 已存在，Web 无入口 | [skill_schedules.go:19–24](../../internal/transport/skill_schedules.go#L19-L24)、[App.tsx:53–71](../../web/src/App.tsx#L53-L71) | M7 复用 API 建设任务中心 |
+| **P2-1** | 部分实现：仅 Token/成本可配置，Budget 无时长字段 | [config.go:132–137](../../internal/config/config.go#L132-L137)、[budget.go:63–97](../../internal/domain/budget.go#L63-L97) | M1 前移配置骨架，M8 补时长上限 |
+| **P2-2** | 部分实现：分类字段仅声明，Trace/索引原样写入 | [broker.go:31–41](../../internal/tools/broker.go#L31-L41)、[event.go:15–21](../../internal/trace/event.go#L15-L21)、[memory.go:147–155](../../internal/agent/memory.go#L147-L155) | M4 建统一脱敏、分类外发与保留策略 |
+| **P2-3** | 部分实现：无 `previous_response_id`，MCP 不透传幂等键 | [openai_responses.go:120–127](../../internal/provider/openai_responses.go#L120-L127)、[stdio_mcp.go:549–554](../../internal/tools/stdio_mcp.go#L549-L554) | M8 实现可选协议增强与幂等契约 |
+| **P2-4** | 部分实现：live eval 已有；macOS 仅控制文件隔离，Windows 直接运行 | [live.go:17–46](../../internal/eval/live.go#L17-L46)、[command_limits_darwin.go:75–122](../../internal/tools/command_limits_darwin.go#L75-L122)、[command_limits_other.go:14–20](../../internal/tools/command_limits_other.go#L14-L20) | M8 补真实基线、Job Objects 与正式分发 |
 
 ---
 
@@ -489,20 +491,20 @@ M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8
 - 浏览器 Console 无错误、无未捕获 Promise、无 404 资源。
 - 1440px 与 390px 布局无重叠、截断或异常横向滚动。
 - Loading、Empty、Error、成功反馈四态完整。
-- 更新 [web/APP_MAP.md](../web/APP_MAP.md) 与相关 API 类型。
+- 更新 [web/APP_MAP.md](../../web/APP_MAP.md) 与相关 API 类型。
 
 ### 7.3 文档
 
 按里程碑更新：
 
-- [README.md](../README.md)
-- [architecture.md](architecture.md)
-- [ROADMAP.md](ROADMAP.md)
-- [config.md](config.md)
-- [api.md](api.md)
-- [tools.md](tools.md)
-- [state-machine.md](state-machine.md)
-- [web/APP_MAP.md](../web/APP_MAP.md)
+- [README.md](../../README.md)
+- [architecture.md](../architecture.md)
+- [ROADMAP.md](../ROADMAP.md)
+- [config.md](../config.md)
+- [api.md](../api.md)
+- [tools.md](../tools.md)
+- [state-machine.md](../state-machine.md)
+- [web/APP_MAP.md](../../web/APP_MAP.md)
 
 ---
 
