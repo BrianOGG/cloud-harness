@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -28,6 +29,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/imageinput"
 	"github.com/BrianOGG/cloud-harness/internal/modelconfig"
 	"github.com/BrianOGG/cloud-harness/internal/notify"
+	"github.com/BrianOGG/cloud-harness/internal/pathutil"
 	"github.com/BrianOGG/cloud-harness/internal/program"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/security"
@@ -953,7 +955,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		printCLIError(stderr, err)
 		return 1
 	}
-	ses, err := mgr.CreateSession(ctx)
+	ses, err := mgr.CreateSessionInWorkspace(ctx, mgr.Workspace)
 	if err != nil {
 		printCLIError(stderr, err)
 		return 1
@@ -1014,6 +1016,28 @@ func localHTTPURL(addr, path string) string {
 	return "http://" + net.JoinHostPort(host, port) + path
 }
 
+func approvalShellQuote(value string) string {
+	return approvalShellQuoteForOS(value, runtime.GOOS)
+}
+
+func approvalShellQuoteForOS(value, goos string) string {
+	if goos == "windows" {
+		return powerShellQuote(value)
+	}
+	return shellQuote(value)
+}
+
+func canonicalCLIWorkspace(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	if resolved, err := pathutil.EvalPath(abs); err == nil {
+		return resolved
+	}
+	return filepath.Clean(abs)
+}
+
 func printApprovalGuidance(stderr io.Writer, run storage.Run, cfg config.Config, workspace string) {
 	if run.Status != domain.RunWaiting || run.WaitReason != domain.WaitApproval {
 		return
@@ -1023,9 +1047,13 @@ func printApprovalGuidance(stderr io.Writer, run storage.Run, cfg config.Config,
 	} else if abs, err := filepath.Abs(workspace); err == nil {
 		workspace = abs
 	}
-	_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with: cloud-harness runs resume --decision approve --db %s --workspace %s", run.ID, shellQuote(cfg.DBPath), shellQuote(workspace))
+	shellName := "shell"
+	if runtime.GOOS == "windows" {
+		shellName = "PowerShell"
+	}
+	_, _ = fmt.Fprintf(stderr, "run %s is waiting for approval; approve with this %s command: cloud-harness runs resume --decision approve --db %s --workspace %s", run.ID, shellName, approvalShellQuote(cfg.DBPath), approvalShellQuote(workspace))
 	if cfg.Provider != "" {
-		_, _ = fmt.Fprintf(stderr, " --provider %s", shellQuote(cfg.Provider))
+		_, _ = fmt.Fprintf(stderr, " --provider %s", approvalShellQuote(cfg.Provider))
 	}
 	_, _ = fmt.Fprintf(stderr, " %s\n", run.ID)
 	_, _ = fmt.Fprintln(stderr, "to allow similar edits automatically, configure .cloud-harness/policy.json (see docs/config.md)")
@@ -1601,19 +1629,22 @@ func runChat(ctx context.Context, mgr *agent.Manager, sessionID, initialMessage 
 	}
 	reader := bufio.NewReader(stdin)
 	if sessionID == "" {
-		ses, err := mgr.CreateSession(ctx)
+		ses, err := mgr.CreateSessionInWorkspace(ctx, mgr.Workspace)
 		if err != nil {
 			printCLIError(stderr, err)
 			return 1
 		}
 		sessionID = ses.ID
 		_, _ = fmt.Fprintf(stderr, "session_id: %s\n", sessionID)
-	} else if _, err := mgr.Store.GetSession(ctx, sessionID); err != nil {
+	} else if ses, err := mgr.Store.GetSession(ctx, sessionID); err != nil {
 		now := time.Now().UTC()
-		if cerr := mgr.Store.CreateSession(ctx, storage.Session{ID: sessionID, CreatedAt: now, UpdatedAt: now}); cerr != nil {
-			printCLIError(stderr, err)
+		if cerr := mgr.Store.CreateSession(ctx, storage.Session{ID: sessionID, WorkspacePath: mgr.Workspace, CreatedAt: now, UpdatedAt: now}); cerr != nil {
+			printCLIError(stderr, cerr)
 			return 1
 		}
+	} else if ses.WorkspacePath != "" && canonicalCLIWorkspace(ses.WorkspacePath) != canonicalCLIWorkspace(mgr.Workspace) {
+		_, _ = fmt.Fprintf(stderr, "session %s is bound to workspace %s; restart chat with --workspace %s\n", sessionID, ses.WorkspacePath, ses.WorkspacePath)
+		return 1
 	}
 
 	if initialMessage != "" {

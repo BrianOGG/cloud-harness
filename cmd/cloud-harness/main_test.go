@@ -193,6 +193,26 @@ func (repeatedWriteApprovalProvider) Complete(_ context.Context, _ provider.Requ
 	}, nil
 }
 
+func TestRunChatRejectsMismatchedBoundWorkspace(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "chat.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	bound := t.TempDir()
+	now := time.Now().UTC()
+	if err := db.CreateSession(ctx, storage.Session{ID: "ses_bound", WorkspacePath: bound, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	mgr := &agent.Manager{Store: db, Workspace: t.TempDir()}
+	var out, stderr bytes.Buffer
+	code := runChat(ctx, mgr, "ses_bound", "", strings.NewReader(""), &out, &stderr)
+	if code == 0 || !strings.Contains(stderr.String(), "bound to workspace") || !strings.Contains(stderr.String(), bound) {
+		t.Fatalf("code=%d out=%q stderr=%q", code, out.String(), stderr.String())
+	}
+}
+
 func TestRunsResumeReprintsApprovalGuidance(t *testing.T) {
 	previousProvider := providerBuilder
 	providerBuilder = func(config.Config) (provider.Provider, error) {
@@ -233,6 +253,9 @@ func TestRunsResumeReprintsApprovalGuidance(t *testing.T) {
 	if resumed.Status != domain.RunWaiting || resumed.WaitReason != domain.WaitApproval {
 		t.Fatalf("resumed run=%+v", resumed)
 	}
+	if resumed.WorkspacePath != root {
+		t.Fatalf("resumed workspace=%q want %q", resumed.WorkspacePath, root)
+	}
 	if !strings.Contains(stderr.String(), "runs resume --decision approve") || !strings.Contains(stderr.String(), resumed.ID) || !strings.Contains(stderr.String(), `--workspace '`+root+`'`) {
 		t.Fatalf("resume did not reprint approval guidance with the run workspace: %q", stderr.String())
 	}
@@ -271,6 +294,9 @@ func TestShellQuotePreventsCommandSubstitution(t *testing.T) {
 	}
 	if got := shellQuote("/tmp/it'works"); got != `'/tmp/it'"'"'works'` {
 		t.Fatalf("single quote=%q", got)
+	}
+	if got := approvalShellQuoteForOS(`C:\Work Projects\$(whoami)`, "windows"); got != `'C:\Work Projects\$(whoami)'` {
+		t.Fatalf("powershell quote=%q", got)
 	}
 }
 

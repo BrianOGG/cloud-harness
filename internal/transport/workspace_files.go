@@ -88,7 +88,11 @@ func (s *Server) resolveWorkspaceRoot(ctx context.Context, sessionID string) (st
 			}
 			root = info.Path
 		} else if session.WorkspacePath != "" {
-			root = session.WorkspacePath
+			validated, err := s.validateSessionWorkspace(session.WorkspacePath)
+			if err != nil {
+				return "", err
+			}
+			root = validated
 		}
 	}
 	root = canonicalWorkspacePath(root)
