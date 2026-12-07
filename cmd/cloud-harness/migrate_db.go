@@ -99,21 +99,26 @@ func migrateDatabase(sourcePath, destinationPath string, force bool) (string, er
 }
 
 func installMigratedDatabase(stage, destination string, destinationFiles []string) (string, error) {
+	backupDir := ""
 	if len(destinationFiles) == 0 {
 		if err := renameMigrationFile(stage, destination); err != nil {
 			return "", fmt.Errorf("install migrated database: %w", err)
 		}
-		return "", nil
+	} else {
+		var err error
+		backupDir, err = backupDatabaseFiles(destination, destinationFiles)
+		if err != nil {
+			return "", err
+		}
+		if err := removeDatabaseFiles(destinationFiles); err != nil {
+			return backupDir, recoveredMigrationError(backupDir, destinationFiles, fmt.Errorf("remove existing destination database: %w", err))
+		}
+		if err := renameMigrationFile(stage, destination); err != nil {
+			return backupDir, recoveredMigrationError(backupDir, destinationFiles, fmt.Errorf("install migrated database: %w", err))
+		}
 	}
-	backupDir, err := backupDatabaseFiles(destination, destinationFiles)
-	if err != nil {
-		return "", err
-	}
-	if err := removeDatabaseFiles(destinationFiles); err != nil {
-		return backupDir, recoveredMigrationError(backupDir, destinationFiles, fmt.Errorf("remove existing destination database: %w", err))
-	}
-	if err := renameMigrationFile(stage, destination); err != nil {
-		return backupDir, recoveredMigrationError(backupDir, destinationFiles, fmt.Errorf("install migrated database: %w", err))
+	if err := syncDirectory(filepath.Dir(destination)); err != nil {
+		return backupDir, fmt.Errorf("migrated database installed, but sync destination directory: %w", err)
 	}
 	return backupDir, nil
 }
