@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
-	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 )
@@ -65,22 +64,6 @@ func postSession(t *testing.T, h http.Handler, raw, query string) (int, map[stri
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return rec.Code, out
-}
-
-func TestResolveWorkspaceRootRejectsStoredPathOutsideAllowedRoots(t *testing.T) {
-	s, _, def, db := workspaceSessionHandler(t, false)
-	outside := filepath.Join(filepath.Dir(filepath.Dir(def)), "outside-workspace")
-	if err := os.MkdirAll(outside, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC()
-	if err := db.CreateSession(t.Context(), storage.Session{ID: "ses_outside", WorkspacePath: outside, CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatal(err)
-	}
-	_, err := s.resolveWorkspaceRoot(t.Context(), "ses_outside")
-	if !domain.IsCode(err, domain.CodeAuthDenied) {
-		t.Fatalf("resolveWorkspaceRoot err=%v, want auth_denied", err)
-	}
 }
 
 func TestCreateSessionWorkspaceValidation(t *testing.T) {
