@@ -168,6 +168,34 @@ func TestMigrateDatabaseSymlinkIncludesCommittedWAL(t *testing.T) {
 	}
 }
 
+func TestMigrateDatabaseReadOnlyArchive(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod read-only archive semantics differ on Windows")
+	}
+	root := t.TempDir()
+	source := filepath.Join(root, "archive", "harness.db")
+	destination := filepath.Join(root, "new", "harness.db")
+	createMigrationSourceDB(t, source)
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		_ = os.Remove(source + suffix)
+	}
+	sourceDir := filepath.Dir(source)
+	if err := os.Chmod(source, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sourceDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(sourceDir, 0o755) }()
+
+	if _, err := migrateDatabase(source, destination, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := harnessqlite.InspectReadOnly(context.Background(), destination); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMigrateDatabaseRejectsInvalidSourceAndLeavesDestinationUntouched(t *testing.T) {
 	root := t.TempDir()
 	source := filepath.Join(root, "old", "harness.db")
