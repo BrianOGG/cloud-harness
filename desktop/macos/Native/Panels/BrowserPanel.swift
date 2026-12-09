@@ -124,6 +124,17 @@ final class BrowserModel {
         } catch { self.error = panelMessage(error) }
     }
 
+    /// Sends the browser-side navigation mouse buttons through the same audited input path as manual control.
+    func navigateHistory(back: Bool) async {
+        if token == nil { await takeControl() }
+        guard token != nil else { return }
+        let button = back ? "back" : "forward"
+        let bit = back ? 8 : 16
+        enqueue(["type": "mouse_move", "x": 640, "y": 400, "button": "none", "buttons": 0, "modifiers": 0])
+        enqueue(["type": "mouse_down", "x": 640, "y": 400, "button": button, "buttons": bit, "click_count": 1, "modifiers": 0])
+        enqueue(["type": "mouse_up", "x": 640, "y": 400, "button": button, "buttons": 0, "click_count": 1, "modifiers": 0])
+    }
+
     func releaseControl() async {
         guard let token else { return }
         self.token = nil
@@ -181,6 +192,12 @@ private struct BrowserSessionView: View {
         @Bindable var model = model
         VStack(spacing: 0) {
             HStack(spacing: 8) {
+                Button("后退", systemImage: "chevron.left") { Task { await model.navigateHistory(back: true) } }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(model.status?.active != true)
+                    .keyboardShortcut("[", modifiers: .command).help("后退（⌘[，会接管浏览器控制）")
+                Button("前进", systemImage: "chevron.right") { Task { await model.navigateHistory(back: false) } }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(model.status?.active != true)
+                    .keyboardShortcut("]", modifiers: .command).help("前进（⌘]，会接管浏览器控制）")
                 Button("重新载入", systemImage: "arrow.clockwise") { Task { await model.navigate() } }
                     .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(model.address.isEmpty || model.navigating)
                     .keyboardShortcut("r", modifiers: .command).help("重新载入（⌘R）")

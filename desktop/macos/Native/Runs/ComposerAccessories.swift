@@ -11,10 +11,13 @@ struct RunsAccessories: View {
                 Label(notice, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
                     .transition(.opacity)
             }
+            if let job = runs.compaction, job.status == "pending" || job.status == "running" || job.status == "failed" {
+                CompactionStatusCard(runs: runs, job: job)
+            }
             if let goal = runs.goal, goal.status != "cleared" { GoalCard(runs: runs, goal: goal) }
             if let plan = runs.reviewablePlan, store.blockedRun == nil { PlanReviewCard(runs: runs, plan: plan) }
             if let run = store.blockedRun, run.waitReason == "USER", let question = run.question, !question.isEmpty {
-                QuestionCard(question: question, child: run.parentId != nil)
+                QuestionCard(store: store, question: question, child: run.parentId != nil)
             }
             FollowUpTray(runs: runs)
         }
@@ -26,17 +29,100 @@ struct RunsAccessories: View {
     }
 }
 
-/// The question a run is waiting on; the composer below is where the answer is typed.
+/// The question a run is waiting on; the composer below is where a custom answer is typed.
 private struct QuestionCard: View {
+    struct Option: Hashable {
+        let value: String
+        let recommended: Bool
+    }
+
+    let store: WorkspaceStore
     let question: String
     let child: Bool
+    @State private var answering = false
+
+    /// Matches the Web quick-answer convention: bullet or numbered lines, with “（推荐）” marking the primary choice.
+    private var options: [Option] {
+        question.components(separatedBy: .newlines).compactMap { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            var rest: Substring?
+            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                rest = trimmed.dropFirst(2)
+            } else if let dot = trimmed.firstIndex(where: { $0 == "." || $0 == ")" }),
+                      trimmed[..<dot].allSatisfy(\.isNumber), !trimmed[..<dot].isEmpty {
+                rest = trimmed[trimmed.index(after: dot)...].drop(while: \.isWhitespace)
+            }
+            guard var value = rest.map(String.init)?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
+            var recommended = false
+            for suffix in ["（推荐）", "(推荐)"] {
+                if value.hasSuffix(suffix) {
+                    recommended = true
+                    value = String(value.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
+                }
+            }
+            return value.isEmpty ? nil : Option(value: value, recommended: recommended)
+        }
+    }
 
     var body: some View {
         RunsCard(tint: .orange) {
             Label(child ? "子任务在等待你的回答" : "等待你的回答", systemImage: "questionmark.bubble.fill")
                 .font(.callout.weight(.medium)).foregroundStyle(.orange)
             ScrollView { MarkdownText(question) }.frame(maxHeight: 160)
-            Text("在下方输入回答后按 Return 发送。").font(.caption).foregroundStyle(.secondary)
+            if options.count >= 2 {
+                HStack(spacing: 8) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                        if option.recommended {
+                            Button(option.value + " · 推荐") { answer(option.value) }
+                                .buttonStyle(.borderedProminent).lineLimit(1)
+                        } else {
+                            Button(option.value) { answer(option.value) }
+                                .buttonStyle(.bordered).lineLimit(1)
+                        }
+                    }
+                    Button("跳过") { answer("跳过") }.buttonStyle(.borderless)
+                }
+                .controlSize(.small)
+                .disabled(answering)
+            }
+            Text(options.count >= 2 ? "点选一个选项，或在下方输入自定义回答。" : "在下方输入回答后按 Return 发送。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func answer(_ text: String) {
+        answering = true
+        Task {
+            _ = await store.send(text)
+            answering = false
+        }
+    }
+}
+
+private struct CompactionStatusCard: View {
+    @Bindable var runs: RunsStore
+    let job: CompactionJob
+
+    var body: some View {
+        RunsCard(tint: job.status == "failed" ? .red : .accentColor) {
+            HStack(spacing: 8) {
+                if job.status == "failed" {
+                    Label("上下文压缩失败", systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout.weight(.medium)).foregroundStyle(.red)
+                } else {
+                    Label("正在压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left")
+                        .font(.callout.weight(.medium))
+                    ProgressView().controlSize(.small)
+                }
+                Spacer()
+                if job.status == "failed" {
+                    Button("重试") { Task { await runs.retryCompaction() } }
+                        .buttonStyle(.borderedProminent).controlSize(.small)
+                }
+            }
+            if job.status == "failed", let error = job.lastError, !error.isEmpty {
+                Text(error).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
         }
     }
 }

@@ -187,6 +187,20 @@ extension APIClient {
         try await send(request("/v1/workspace-files" + Self.panelQuery([("session_id", session), ("path", path)]), method: "DELETE"))
     }
 
+    /// Replaces one text file through the same guarded, chunked workspace upload path.
+    func writeFile(session: String?, path: String, data: Data) async throws {
+        var offset = 0
+        repeat {
+            let end = min(data.count, offset + 512 * 1024)
+            let chunk = data[offset..<end]
+            let body = Self.compact(["session_id": session, "path": path]).merging([
+                "offset": offset, "total_size": data.count, "data": chunk.base64EncodedString(),
+            ]) { $1 }
+            try await send(request("/v1/workspace-files/upload", method: "POST", body: try JSONSerialization.data(withJSONObject: body)))
+            offset = end
+        } while offset < data.count
+    }
+
     /// Uploads one local file in chunks that stay under the server's JSON body limit.
     func uploadFile(session: String?, from url: URL, to path: String, progress: @Sendable (Double) -> Void = { _ in }) async throws {
         let handle = try FileHandle(forReadingFrom: url)

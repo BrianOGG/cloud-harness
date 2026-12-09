@@ -4,6 +4,7 @@ import SwiftUI
 struct ReasoningControl: View {
     let store: WorkspaceStore
     let runs: RunsStore
+    @State private var dragPosition: Double?
 
     private struct Option: Hashable { let id: String; let label: String }
 
@@ -37,16 +38,40 @@ struct ReasoningControl: View {
 
     var body: some View {
         if store.selection != nil {
-            Picker("推理强度", selection: Binding(get: { current }, set: { value in
-                var next = store.preferences ?? SessionPreferences(approvalMode: "ask", modelId: "", reasoningEffort: nil)
-                next.reasoningEffort = value
-                store.savePreferences(next)
-            })) {
-                ForEach(options, id: \.self) { Text("推理 · " + $0.label).tag($0.id) }
+            let selectedIndex = max(0, options.firstIndex { $0.id == current } ?? 0)
+            let shownIndex = dragPosition.map { min(max(0, Int($0.rounded())), options.count - 1) } ?? selectedIndex
+            HStack(spacing: 5) {
+                Text("推理").font(.caption).foregroundStyle(.secondary)
+                Slider(value: Binding(get: { dragPosition ?? Double(selectedIndex) }, set: { dragPosition = $0 }),
+                       in: 0...Double(max(0, options.count - 1)), step: 1) {
+                    Text("推理强度")
+                } onEditingChanged: { editing in
+                    if !editing, let position = dragPosition {
+                        let index = min(max(0, Int(position.rounded())), options.count - 1)
+                        save(options[index].id)
+                        dragPosition = nil
+                    }
+                }
+                .controlSize(.small).frame(width: 96)
+                Text(options[shownIndex].label).font(.caption).monospacedDigit().frame(minWidth: 28, alignment: .leading)
             }
-            .labelsHidden().controlSize(.small).fixedSize()
             .disabled(unsupported)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("推理强度")
+            .accessibilityValue(options[shownIndex].label)
+            .accessibilityAdjustableAction { direction in
+                let delta = direction == .increment ? 1 : -1
+                let index = min(max(0, selectedIndex + delta), options.count - 1)
+                save(options[index].id)
+            }
             .help(unsupported ? "当前模型不支持调整推理强度" : "下一轮使用的推理强度")
         }
+    }
+
+    private func save(_ value: String) {
+        guard value != current else { return }
+        var next = store.preferences ?? SessionPreferences(approvalMode: "ask", modelId: "", reasoningEffort: nil)
+        next.reasoningEffort = value
+        store.savePreferences(next)
     }
 }

@@ -122,6 +122,8 @@ final class RunsStore {
             if next.status == "done" {
                 show("上下文压缩完成")
                 await store.reloadConversation(id)
+            } else if next.status == "failed", job.status != "failed" {
+                show("上下文压缩失败")
             }
         }
     }
@@ -334,6 +336,14 @@ final class RunsStore {
         await perform("compact") {
             compaction = try await api.compact(id)
             show("正在压缩上下文…")
+        }
+    }
+
+    func retryCompaction() async {
+        guard let job = compaction, job.status == "failed" else { return }
+        await perform("compact") {
+            compaction = try await api.retryCompaction(job.id)
+            show("正在重试上下文压缩…")
         }
     }
 }

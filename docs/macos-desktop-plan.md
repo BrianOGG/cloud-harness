@@ -9,13 +9,13 @@ scripts/build-macos.sh
 open "bin/macos/Cloud Harness.app"
 ```
 
-打包脚本构建当前架构的应用和 ZIP。应用包含 Go 服务和已提交的 Web 生产构建，运行时只需要 macOS 14 或更新系统。修改 Web 源码后，先在 `web/` 运行 `npm ci && npm run build`。CI 在 macOS runner 上通过打包后的原生窗口加载 Web 工作区，并将 ZIP 上传到 **Cloud-Harness-macOS** 构建产物。开发版使用 ad-hoc 签名，公开下载分发还需 Developer ID 和 Apple 公证。
+打包脚本构建当前架构的应用、ZIP 和 DMG。应用包含 Go 服务和已提交的 Web 生产构建，运行时只需要 macOS 14 或更新系统。修改 Web 源码后，先在 `web/` 运行 `npm ci && npm run build`。CI 在 macOS runner 上通过打包后的原生窗口加载工作区，并将 ZIP 上传到 **Cloud-Harness-macOS** 构建产物。未配置证书时开发版使用 ad-hoc 签名；配置 `CLOUD_HARNESS_SIGN_IDENTITY` 和 `CLOUD_HARNESS_NOTARY_PROFILE` 后，同一脚本执行 Developer ID hardened-runtime 签名、Apple 公证、票据装订并生成 DMG。
 
 ## 窗口与运行时
 
-DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，并负责本地 Host 生命周期。Cloud Harness 采用同样的分工，使用系统 AppKit 和 WKWebView。聊天、模型、项目记忆、审批、快照、Skills 与 MCP 管理全部复用 Web 页面和相同的 HTTP 接口。[DeepSeek Harness Desktop](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md) · [WKWebView](https://developer.apple.com/documentation/webkit/wkwebview)
+DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，并负责本地 Host 生命周期。Cloud Harness 采用同样的本地 Host 分工，但主工作区已改写为 SwiftUI/AppKit 原生界面；聊天、模型、项目记忆、审批、快照、Skills 与 MCP 管理仍复用相同的 HTTP 接口。[DeepSeek Harness Desktop](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md)
 
-选定项目后，随包服务在该目录中运行，默认使用项目的 `.cloud-harness/harness.db`。原生窗口通过匿名管道提供本次启动的凭据并接收实际监听端口，验证受保护的 API 后再打开本地页面。管道关闭或进程收到退出信号时，服务沿用 CLI 的停止与恢复逻辑。WebKit 主窗口按来源使用内存中的凭据。模型服务沿用现有的用户级配置。
+选定项目后，随包服务在该目录中运行，默认使用项目的 `.cloud-harness/harness.db`。原生窗口通过匿名管道提供本次启动的凭据并接收实际监听端口，验证受保护的 API 后再打开工作区。管道关闭或进程收到退出信号时，服务沿用 CLI 的停止与恢复逻辑。每次启动的凭据只保存在应用进程内存中。模型服务沿用现有的用户级配置。
 
 ## 从开发版到公开分发的里程碑
 
@@ -26,7 +26,7 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 | M2 · 凭据与扩展 | 3–5 天。接入 Keychain，完成系统浏览器 OAuth 回跳、GUI 下的 stdio 可执行文件选择，复用 Web 扩展管理。 | Finder 启动时不依赖终端环境。能添加 Skill 并从聊天调用；远程 MCP 授权、断开、重连成功；本地 MCP 缺少可执行文件时能定位配置并修正。 |
 | M3 · 可分发内测版 | 3–5 天。macOS runner 构建应用和 helper，Developer ID 签名、公证、装订票据并生成 DMG。 | 在未安装开发工具的另一台 Mac 从下载目录安装，通过 Gatekeeper 检查；覆盖升级、备份恢复、休眠唤醒、网络中断、中文输入、深浅主题和窄窗口。 |
 
-**M2 现状（已实现）。** 桌面应用中新填写的模型服务 API key 写入登录钥匙串（服务名 `com.cloudharness.provider-key`），`compatible-providers.json` 只保留 `key_storage: keychain` 引用；已有的文件密钥可在设置页“移入钥匙串”，钥匙串不可用时回退到 0600 文件。远程 MCP 授权在系统浏览器完成后，通过 `cloudharness://mcp` 回到应用并刷新连接状态；该链接不携带任何数据。本地 MCP 的可执行文件在桌面应用中用原生面板选择并保存绝对路径，所在目录自动加入子进程 PATH；Web 部署仍只能由运维在配置文件中修改命令。签名、公证与 DMG 属于 M3。
+**M2 现状（已实现）。** 桌面应用中新填写的模型服务 API key 写入登录钥匙串（服务名 `com.cloudharness.provider-key`），`compatible-providers.json` 只保留 `key_storage: keychain` 引用；已有的文件密钥可在设置页“移入钥匙串”，钥匙串不可用时回退到 0600 文件。远程 MCP 授权在系统浏览器完成后，通过 `cloudharness://mcp` 回到应用并刷新连接状态；该链接不携带任何数据。本地 MCP 的可执行文件在桌面应用中用原生面板选择并保存绝对路径，所在目录自动加入子进程 PATH；Web 部署仍只能由运维在配置文件中修改命令。签名、公证与 DMG 流水线已并入 M3 构建脚本，真正的 Apple 公证仍取决于 Developer ID 证书和 notarytool 凭据。
 
 从零到可分发内测版的原估计为 **11–18 个工程日**。最低系统版本定为 macOS 14。Apple Silicon 和 Intel 的分发包需分别构建并验收。Apple 开发者账号、签名证书和公证权限在 M3 前准备；M0–M2 可使用本地开发签名推进。首个公开版先做手动升级，后续根据分发范围决定是否加入签名自动更新。
 
@@ -42,9 +42,9 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 - 使用真实模型运行一轮文件修改，批准及拒绝各一次。覆盖系统浏览器 OAuth、端口被占用、休眠唤醒和中文输入。
 - 如需公开发布，先签 helper 再签应用，启用 hardened runtime，用 `notarytool` 提交并装订票据，最后在未安装开发工具的设备验收 Gatekeeper。[Apple 公证流程](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
-## 原生界面（进行中）
+## 原生界面
 
-桌面端正在从 WKWebView 外壳改写为 SwiftUI/AppKit 原生界面，只支持 Apple 芯片，最低系统版本为 macOS 14。源码在 `desktop/macos/Native/`：
+桌面端主工作区使用 SwiftUI/AppKit 原生界面，最低系统版本为 macOS 14；默认构建当前机器架构，设置 `CLOUD_HARNESS_UNIVERSAL=1` 可构建 Apple Silicon + Intel universal 包。源码在 `desktop/macos/Native/`：
 
 - `APIClient.swift`、`Models.swift`：通过回环地址和本次启动的 bearer 访问随包服务，含运行事件流。
 - `WorkspaceStore.swift`：一个工作区的全部界面状态；视图只读状态，只有 store 调接口。
@@ -55,17 +55,13 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 
 WKWebView 外壳已移除；桌面 smoke 通过同一个 `WorkspaceStore` 驱动原生界面（加载会话、发送消息、等待回复、截图）。
 
-### 原生界面已知问题（待修复）
+### 原生界面验收状态
 
-实机测试（Apple 芯片，仓库自带的 `web/scripts/demo-provider.py`）发现、尚未修复：
+上一轮实机测试发现的原生 parity 缺口已补齐到代码层：审批理由进入运行详情检查器；问题卡片支持结构化选项；文件更改支持按 unified-diff hunk 选择并安全回写；文件面板支持文本编辑和下载；浏览器面板支持前进/后退；压缩失败显示原因并可重试；推理强度改为滑块；审批/运行结果事件和浅色对比度做了本地化与可读性处理；侧栏和详情列的最小宽度也已收紧。
 
-- 侧栏展开时，窗口最窄约 947 pt 宽；收起侧栏后才能缩到 640×460。
-- 对话中的事件文字（如 `Approval requested for write_file`）和运行状态（如 `COMPLETED`）仍为英文。
-- 浅色主题下，回复下方的操作图标和用量文字对比度偏低。
-- 运行详情检查器不显示审批理由，理由只出现在输入框上方的审批区。
-- 问题卡片没有选项按钮；文件更改不能逐行评审或回写。
-- 文件面板不能编辑或下载；浏览器面板没有前进、后退。
-- 端口列表在手动输入端口前可能为空。
-- 上下文压缩失败后没有重试入口；推理强度用菜单选择，不是 Web 端的滑块。
-- 后台系统通知是否送达未确认；VoiceOver 和窄窗口未做专项检查。
-- 未用真实模型测试（规划质量、计费、摘要质量未覆盖）。
+仍待专项实机验收或外部条件：
+
+- 窄窗口、深浅主题、VoiceOver 和后台系统通知需要逐项实机验收。
+- 真实模型测试（规划质量、计费、摘要质量）仍需覆盖。
+- Developer ID 签名、Apple 公证和干净机器 Gatekeeper 验收需要 Apple 证书、notarytool 凭据及另一台未安装开发工具的 Mac。
+- `execute_program` 在 macOS 仍禁用；`run_command` 已有 Seatbelt 沙箱，但 Starlark worker 的进程隔离尚未实现/验证。

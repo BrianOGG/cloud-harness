@@ -195,6 +195,7 @@ func (s *Server) restoreRunFile(w http.ResponseWriter, r *http.Request) {
 		Before  string `json:"before"`
 		After   string `json:"after"`
 		Path    string `json:"path"`
+		Hunks   *[]int `json:"hunks"`
 		Confirm bool   `json:"confirm"`
 	}
 	if err := decode(r, &body); err != nil {
@@ -252,14 +253,20 @@ func (s *Server) restoreRunFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.E(domain.CodeNotImplemented, "此存储不支持安全还原"))
 		return
 	}
-	safety, err := rv.snapper.RestoreReviewedFile(ctx, pair, body.Path, func(restore func() error) error {
+	restoreGuard := func(restore func() error) error {
 		return guard.WithReviewedRestore(ctx, pair.Before, pair.After, body.Path, owner, func() error {
 			if err := retainedBinding(ctx, s.Manager.Workspace, rv.binding); err != nil {
 				return err
 			}
 			return restore()
 		})
-	})
+	}
+	var safety storage.WorkspaceSnapshot
+	if body.Hunks != nil {
+		safety, err = rv.snapper.RestoreReviewedHunks(ctx, pair, body.Path, *body.Hunks, restoreGuard)
+	} else {
+		safety, err = rv.snapper.RestoreReviewedFile(ctx, pair, body.Path, restoreGuard)
+	}
 	if finisher, ok := store.(interface {
 		FinishSnapshotRestore(context.Context, string) error
 	}); ok && safety.ID != "" {

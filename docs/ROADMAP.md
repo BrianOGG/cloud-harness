@@ -140,7 +140,7 @@
 - **平台边界**：macOS 按用户要求排除；Windows Job Objects 运行时验收需要 Windows 设备/runner，当前 Linux ARM64 环境无法执行。详见 [2026-12-05 评测基线](eval/2026-12-05-baseline.md)。
 - **目标实现**：
   - 定期运行真实模型 `eval suite --live`，基于真实任务数据校准 `Context Planner` 触发条件、`len/4` Token 估算系数、默认预算和无进展阈值；
-  - 完善 macOS 桌面端 M2/M3（Keychain 凭据托管、Developer ID 签名、Apple 公证与 DMG 分发）；
+  - 完成 macOS 桌面端 M3 实机验收（Developer ID 签名、Apple 公证、DMG 分发与干净机器 Gatekeeper）；
   - 调研 macOS Seatbelt / Windows Job Objects 下的 `execute_program` 安全沙箱支持。
 
 #### M8 之后的增量（2026-12-06）
@@ -155,7 +155,7 @@
 | `execute_program` 跨平台沙箱 | macOS / Windows 禁用 | 需验证 Seatbelt / Job Objects 隔离 |
 | 历史 Embedding 混合检索 | 未开始；中文仍为 bigram 分词 | 需选定 Embedding 来源 |
 | 真实任务阈值校准 | 仅有一次性基线 | 需定期运行 `eval suite --live` |
-| macOS 桌面端分发 | 开发版；Keychain、签名、公证、DMG 未完成 | 签名与公证需 Apple Developer ID |
+| macOS 桌面端分发 | 原生界面与 DMG/签名/公证流水线已实现；本机可构建 ad-hoc 开发包 | Apple 公证与 Gatekeeper 验收需 Developer ID、notarytool 凭据和干净 Mac |
 | Windows 运行时验收 | 仅交叉编译通过 | 需 Windows 设备或 runner |
 
 ---

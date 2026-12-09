@@ -30,9 +30,10 @@ struct RootView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
             SidebarView(store: store)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 340)
+                .navigationSplitViewColumnWidth(min: 160, ideal: 230, max: 320)
         } detail: {
             ChatView(store: store)
+                .navigationSplitViewColumnWidth(min: 420, ideal: 720, max: .infinity)
                 .navigationTitle(store.selectedSession.map(store.title(for:)) ?? "新对话")
                 .navigationSubtitle(store.workspace.lastPathComponent)
                 .toolbar { toolbar }

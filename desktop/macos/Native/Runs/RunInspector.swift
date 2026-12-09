@@ -66,6 +66,31 @@ struct RunInspector: View {
             if let message = run.error?.message, !message.isEmpty {
                 Label(message, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red).textSelection(.enabled)
             }
+            if run.waitReason == "APPROVAL", let pending = run.pendingInvocation {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label("等待审批：" + pending.operation, systemImage: "shield.lefthalf.filled")
+                        .font(.caption.weight(.medium)).foregroundStyle(.orange)
+                        .textSelection(.enabled).lineLimit(3)
+                    ForEach(pending.warnings ?? [], id: \.self) { warning in
+                        Label(warning, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                    }
+                    if let reason = pending.reason, !reason.isEmpty {
+                        Text(ApprovalRequestView.localized(reason))
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    if let arguments = pending.arguments, arguments.isObject {
+                        DisclosureGroup("审批参数") {
+                            CodeBlock(language: "json", text: arguments.pretty)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .font(.caption)
+                    }
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            }
         }
         .padding(10)
     }

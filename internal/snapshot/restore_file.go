@@ -31,6 +31,18 @@ func (s *Snapshotter) fileEntry(ctx context.Context, rec storage.WorkspaceSnapsh
 // applies one exact snapshot entry. guard must exclude workspace writers and
 // revalidate the run binding during each callback.
 func (s *Snapshotter) RestoreReviewedFile(ctx context.Context, pair BatchPair, path string, guard func(func() error) error) (storage.WorkspaceSnapshot, error) {
+	return s.restoreReviewedFile(ctx, pair, path, nil, false, guard)
+}
+
+// RestoreReviewedHunks reverts only the selected zero-based patch hunks of a
+// modified regular text file. It deliberately requires the live file to equal
+// the reviewed after snapshot, so selected hunks are never applied blindly to
+// unrelated user edits.
+func (s *Snapshotter) RestoreReviewedHunks(ctx context.Context, pair BatchPair, path string, hunks []int, guard func(func() error) error) (storage.WorkspaceSnapshot, error) {
+	return s.restoreReviewedFile(ctx, pair, path, hunks, true, guard)
+}
+
+func (s *Snapshotter) restoreReviewedFile(ctx context.Context, pair BatchPair, path string, hunks []int, partial bool, guard func(func() error) error) (storage.WorkspaceSnapshot, error) {
 	var safety storage.WorkspaceSnapshot
 	if err := s.checkPair(pair, path); err != nil {
 		return safety, domain.E(domain.CodeInvalidArgument, "文件或快照绑定无效")
@@ -58,6 +70,24 @@ func (s *Snapshotter) RestoreReviewedFile(ctx context.Context, pair BatchPair, p
 		expected, err = s.git(ctx, "cat-file", "blob", after.oid)
 		if err != nil {
 			return safety, err
+		}
+	}
+	var merged []byte
+	if partial {
+		if before.oid == "" || after.oid == "" || before.mode != after.mode || before.mode == "120000" {
+			return safety, domain.E(domain.CodeInvalidArgument, "只有内容被修改的普通文本文件支持分段还原")
+		}
+		if before.size+after.size > 8<<20 {
+			return safety, domain.E(domain.CodeInvalidArgument, "文件过大，不能分段还原")
+		}
+		patch, err := s.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--patch",
+			pair.Before.TreeOID, pair.After.TreeOID, "--", ":(literal)"+path, ":(exclude,literal)"+path+"/")
+		if err != nil {
+			return safety, err
+		}
+		merged, err = s.revertPatchHunks(ctx, patch, expected, path, hunks)
+		if err != nil {
+			return safety, domain.E(domain.CodeInvalidArgument, err.Error())
 		}
 	}
 	checkLive := func() error {
@@ -92,10 +122,14 @@ func (s *Snapshotter) RestoreReviewedFile(ctx context.Context, pair BatchPair, p
 	// Stage exact bytes outside the visible tree before acquiring the database
 	// write reservation. A failed write or rename leaves the original intact.
 	staged := ""
-	if before.oid != "" {
-		data, err := s.git(ctx, "cat-file", "blob", before.oid)
-		if err != nil {
-			return safety, err
+	if partial || before.oid != "" {
+		data := merged
+		if !partial {
+			var err error
+			data, err = s.git(ctx, "cat-file", "blob", before.oid)
+			if err != nil {
+				return safety, err
+			}
 		}
 		temp, err := os.MkdirTemp(s.shadowDir, "restore-")
 		if err != nil {
@@ -103,7 +137,7 @@ func (s *Snapshotter) RestoreReviewedFile(ctx context.Context, pair BatchPair, p
 		}
 		defer func() { _ = os.RemoveAll(temp) }()
 		full := filepath.Join(temp, "file")
-		if before.mode == "120000" {
+		if !partial && before.mode == "120000" {
 			err = os.Symlink(string(data), full)
 		} else {
 			err = os.WriteFile(full, data, 0600)
@@ -120,7 +154,7 @@ func (s *Snapshotter) RestoreReviewedFile(ctx context.Context, pair BatchPair, p
 		if err := checkLive(); err != nil {
 			return err
 		}
-		if before.oid == "" {
+		if !partial && before.oid == "" {
 			return root.Remove(path)
 		}
 		if before.mode != "120000" {

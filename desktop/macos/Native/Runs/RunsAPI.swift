@@ -40,10 +40,11 @@ extension APIClient {
         try await get(Self.run(run) + "/changes/diff" + Self.query(["before": file.before, "after": file.after, "path": file.path]))
     }
 
-    func restore(_ run: String, _ file: ReviewedPath) async throws -> String {
+    func restore(_ run: String, _ file: ReviewedPath, hunks: [Int]? = nil) async throws -> String {
         struct Receipt: Decodable { let safety_snapshot: String? }
-        let receipt: Receipt = try await post(Self.run(run) + "/changes/restore",
-                                              ["before": file.before, "after": file.after, "path": file.path, "confirm": true])
+        var body: [String: Any] = ["before": file.before, "after": file.after, "path": file.path, "confirm": true]
+        if let hunks { body["hunks"] = hunks }
+        let receipt: Receipt = try await post(Self.run(run) + "/changes/restore", body)
         return receipt.safety_snapshot ?? ""
     }
 
@@ -95,4 +96,5 @@ extension APIClient {
 
     func compact(_ session: String) async throws -> CompactionJob { try await post(Self.session(session) + "/compact") }
     func compaction(_ id: String) async throws -> CompactionJob { try await get("/v1/compactions/" + Self.escape(id)) }
+    func retryCompaction(_ id: String) async throws -> CompactionJob { try await post("/v1/compactions/" + Self.escape(id) + "/retry") }
 }

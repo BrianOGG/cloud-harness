@@ -76,11 +76,49 @@ for binary in "$app/Contents/MacOS/CloudHarness" "$app/Contents/Helpers/cloud-ha
     exit 1
   fi
 done
-codesign --force --sign - "$app/Contents/Helpers/cloud-harness"
-codesign --force --sign - "$app"
+identity="${CLOUD_HARNESS_SIGN_IDENTITY:--}"
+sign_args=(--force --sign "$identity")
+if [[ "$identity" != "-" ]]; then
+  sign_args+=(--options runtime --timestamp)
+fi
+codesign "${sign_args[@]}" "$app/Contents/Helpers/cloud-harness"
+codesign "${sign_args[@]}" "$app"
 codesign --verify --strict --deep "$app"
 
-ditto -c -k --keepParent "$app" "$staging/$archive"
+make_zip() {
+  rm -f "$staging/$archive"
+  ditto -c -k --keepParent "$app" "$staging/$archive"
+}
+
+dmg="${archive%.zip}.dmg"
+make_dmg() {
+  rm -f "$staging/$dmg"
+  hdiutil create -quiet -volname "Cloud Harness" -srcfolder "$app" -ov -format UDZO "$staging/$dmg"
+  if [[ "$identity" != "-" ]]; then
+    codesign --force --sign "$identity" --timestamp "$staging/$dmg"
+  fi
+}
+
+make_zip
+notary_profile="${CLOUD_HARNESS_NOTARY_PROFILE:-}"
+if [[ "$identity" != "-" && -n "$notary_profile" ]]; then
+  echo "Submitting app for Apple notarization with keychain profile '$notary_profile'"
+  xcrun notarytool submit "$staging/$archive" --keychain-profile "$notary_profile" --wait
+  xcrun stapler staple "$app"
+  # Keep the downloadable zip identical to the stapled app, then notarize the DMG wrapper too.
+  make_zip
+  make_dmg
+  xcrun notarytool submit "$staging/$dmg" --keychain-profile "$notary_profile" --wait
+  xcrun stapler staple "$staging/$dmg"
+elif [[ "$identity" != "-" ]]; then
+  make_dmg
+  echo "CLOUD_HARNESS_NOTARY_PROFILE is not set; built a signed but unnotarized DMG." >&2
+else
+  make_dmg
+  echo "CLOUD_HARNESS_SIGN_IDENTITY is not set; built an ad-hoc signed development DMG." >&2
+fi
+
 ditto "$app" "$out/Cloud Harness.app"
 mv -f "$staging/$archive" "$out/$archive"
-printf 'Application: %s\nArchive: %s\n' "$out/Cloud Harness.app" "$out/$archive"
+mv -f "$staging/$dmg" "$out/$dmg"
+printf 'Application: %s\nArchive: %s\nDMG: %s\n' "$out/Cloud Harness.app" "$out/$archive" "$out/$dmg"

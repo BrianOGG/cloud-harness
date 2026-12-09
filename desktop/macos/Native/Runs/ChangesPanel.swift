@@ -10,6 +10,8 @@ struct ChangesPanel: View {
     @State private var selected: ReviewedPath?
     @State private var patch: FilePatch?
     @State private var confirming = false
+    @State private var confirmingHunks = false
+    @State private var selectedHunks = Set<Int>()
     @State private var saving = false
     @State private var receipt = ""
 
@@ -70,6 +72,10 @@ struct ChangesPanel: View {
                 Spacer()
                 Button("拷贝差异", systemImage: "doc.on.doc") { RunsFormat.copy(patch?.diff ?? "") }
                     .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(patch == nil).help("拷贝差异")
+                if file.status == "M", patch != nil, !selectedHunks.isEmpty {
+                    Button(saving ? "正在还原…" : "还原 \(selectedHunks.count) 段") { confirmingHunks = true }
+                        .controlSize(.small).disabled(saving)
+                }
                 Button(saving ? "正在还原…" : file.status == "M" ? "还原此文件" : Self.action(file.status)) { confirming = true }
                     .controlSize(.small).disabled(saving || patch == nil)
             }
@@ -81,7 +87,11 @@ struct ChangesPanel: View {
                         .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                 }
                 if patch.truncated == true {
-                    Text("差异仅展示前 64 KiB").font(.caption).foregroundStyle(.secondary).padding(4)
+                    Text("差异仅展示前 64 KiB；截断时不能分段还原").font(.caption).foregroundStyle(.secondary).padding(4)
+                }
+                let hunks = DiffHunk.parse(patch.diff)
+                if file.status == "M", patch.truncated != true, !hunks.isEmpty {
+                    HunkSelector(hunks: hunks, selected: $selectedHunks)
                 }
                 UnifiedDiffView(diff: patch.diff)
             } else if !failure.isEmpty {
@@ -99,6 +109,14 @@ struct ChangesPanel: View {
         } message: {
             Text("保存安全快照，并\(Self.action(file.status)) \(file.path)" + (file.status == "A" ? "？" : " 至本次工具执行前的状态？"))
         }
+        .confirmationDialog("还原选中更改段？", isPresented: $confirmingHunks) {
+            Button("还原 \(selectedHunks.count) 段", role: .destructive) {
+                Task { await restore(file, hunks: selectedHunks.sorted()) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("保存安全快照，只撤销选中的 \(selectedHunks.count) 个更改段；未选中的更改会保留。")
+        }
     }
 
     static func action(_ status: String) -> String {
@@ -113,6 +131,7 @@ struct ChangesPanel: View {
         selected = file
         patch = nil
         failure = ""
+        selectedHunks = []
         Task {
             do {
                 let loaded = try await store.api.diff(run.id, file)
@@ -121,17 +140,84 @@ struct ChangesPanel: View {
         }
     }
 
-    private func restore(_ file: ReviewedPath) async {
+    private func restore(_ file: ReviewedPath, hunks: [Int]? = nil) async {
         saving = true
         failure = ""
         defer { saving = false }
         do {
-            let snapshot = try await store.api.restore(run.id, file)
-            receipt = "已\(Self.action(file.status)) \(file.path)。安全快照 \(snapshot)"
+            let snapshot = try await store.api.restore(run.id, file, hunks: hunks)
+            receipt = hunks == nil
+                ? "已\(Self.action(file.status)) \(file.path)。安全快照 \(snapshot)"
+                : "已还原 \(file.path) 的 \(hunks?.count ?? 0) 个更改段。安全快照 \(snapshot)"
             selected = nil
             patch = nil
+            selectedHunks = []
             await load()
         } catch { failure = error.localizedDescription }
+    }
+}
+
+struct DiffHunk: Hashable {
+    let index: Int
+    let header: String
+    var additions = 0
+    var deletions = 0
+
+    static func parse(_ diff: String) -> [DiffHunk] {
+        var result: [DiffHunk] = []
+        var current: DiffHunk?
+        func finish() {
+            if let current { result.append(current) }
+        }
+        for line in diff.components(separatedBy: "\n") {
+            if line.hasPrefix("@@ -") {
+                finish()
+                current = DiffHunk(index: result.count, header: line)
+            } else if current != nil {
+                if line.hasPrefix("+"), !line.hasPrefix("+++") { current?.additions += 1 }
+                if line.hasPrefix("-"), !line.hasPrefix("---") { current?.deletions += 1 }
+            }
+        }
+        finish()
+        return result
+    }
+
+    var title: String {
+        let context = header.components(separatedBy: "@@").dropFirst(2).joined(separator: "@@").trimmingCharacters(in: .whitespaces)
+        return context.isEmpty ? "第 \(index + 1) 段" : "第 \(index + 1) 段 · " + context
+    }
+}
+
+private struct HunkSelector: View {
+    let hunks: [DiffHunk]
+    @Binding var selected: Set<Int>
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Label("选择性还原更改段", systemImage: "checklist")
+                    .font(.caption.weight(.medium))
+                Spacer()
+                Button("全选") { selected = Set(hunks.map(\.index)) }
+                Button("清除") { selected = [] }
+            }
+            .buttonStyle(.borderless).controlSize(.small)
+            ForEach(hunks, id: \.index) { hunk in
+                Toggle(isOn: Binding(get: { selected.contains(hunk.index) }, set: { checked in
+                    if checked { selected.insert(hunk.index) } else { selected.remove(hunk.index) }
+                })) {
+                    HStack(spacing: 6) {
+                        Text(hunk.title).font(.caption).lineLimit(1)
+                        Spacer()
+                        Text("+\(hunk.additions)").font(.caption.monospacedDigit()).foregroundStyle(.green)
+                        Text("-\(hunk.deletions)").font(.caption.monospacedDigit()).foregroundStyle(.red)
+                    }
+                }
+                .toggleStyle(.checkbox).controlSize(.small)
+            }
+        }
+        .padding(8)
+        .background(Color.accentColor.opacity(0.06))
     }
 }
 

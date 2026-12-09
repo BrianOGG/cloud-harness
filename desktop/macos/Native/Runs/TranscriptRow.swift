@@ -50,8 +50,15 @@ struct TranscriptRow: View {
             MarkdownText(message.content)
                 .contextMenu { Button("拷贝") { RunsFormat.copy(message.content) } }
         case (_, "approval_requested"):
-            Label(message.content.isEmpty ? "需要你的批准" : message.content, systemImage: "shield.lefthalf.filled")
+            Label(Self.approvalRequest(message.content), systemImage: "shield.lefthalf.filled")
                 .font(.callout).foregroundStyle(.orange)
+        case (_, "approval_decision"):
+            Label(message.content == "deny" ? "已拒绝" : "已批准", systemImage: message.content == "deny" ? "xmark.shield" : "checkmark.shield")
+                .font(.callout).foregroundStyle(message.content == "deny" ? .red : .green)
+        case (_, "run_status"):
+            Label(message.status == "failed" ? "运行失败" : message.status == "cancelled" ? "运行已取消" : "运行已完成",
+                  systemImage: message.status == "failed" ? "xmark.octagon" : "checkmark.circle")
+                .font(.callout).foregroundStyle(message.status == "failed" ? .red : .secondary)
         default:
             if !message.content.isEmpty {
                 Text(message.content).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .center)
@@ -72,13 +79,21 @@ struct TranscriptRow: View {
                 PlanHistoryButton(runs: runs, plan: run)
             }
             if let metrics = Self.metrics(run.budget) {
-                Text(metrics).font(.caption).monospacedDigit().foregroundStyle(.tertiary)
+                Text(metrics).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
             Spacer()
         }
         .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
         .foregroundStyle(.secondary)
-        .opacity(hovering || run.id == runs.latestRoot?.id ? 1 : 0.35)
+        .opacity(hovering || run.id == runs.latestRoot?.id ? 1 : 0.55)
+    }
+
+    static func approvalRequest(_ content: String) -> String {
+        if content.isEmpty { return "需要你的批准" }
+        if let tool = content.split(separator: " ", maxSplits: 3).last, content.hasPrefix("Approval requested for ") {
+            return "需要批准 " + tool
+        }
+        return "需要批准：" + content
     }
 
     /// Output tokens, generation speed and cache hit rate of the turn.

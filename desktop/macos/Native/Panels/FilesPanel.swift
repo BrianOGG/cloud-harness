@@ -256,6 +256,26 @@ final class FilesModel {
         let urls = panel.urls
         Task { await upload(urls) }
     }
+
+    func saveText(_ text: String, to entry: WorkspaceFileEntry) async throws {
+        guard let data = text.data(using: .utf8) else { throw APIError(status: 0, message: "文本编码失败") }
+        try await api.writeFile(session: session, path: entry.path, data: data)
+    }
+
+    func download(_ entry: WorkspaceFileEntry) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = entry.name
+        panel.prompt = "下载"
+        panel.message = "选择保存位置"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            do {
+                let data = try await api.fileData(session: session, path: entry.path)
+                try data.write(to: url, options: .atomic)
+                error = nil
+            } catch { self.error = panelMessage(error) }
+        }
+    }
 }
 
 struct FilesPanel: View {
@@ -265,6 +285,9 @@ struct FilesPanel: View {
     @State private var name = ""
     @State private var deleting: WorkspaceFileEntry?
     @State private var dropTarget = false
+    @State private var editingPath: String?
+    @State private var draft = ""
+    @State private var savingEdit = false
 
     private enum Naming: Identifiable {
         case folder
@@ -295,7 +318,11 @@ struct FilesPanel: View {
             try? await Task.sleep(for: .milliseconds(200))
             if !Task.isCancelled { await model.reload() }
         }
-        .onChange(of: model.selection) { model.showPreview() }
+        .onChange(of: model.selection) {
+            editingPath = nil
+            savingEdit = false
+            model.showPreview()
+        }
         .onChange(of: model.showHidden) { Task { await model.reload() } }
         .searchable(text: $model.search, placement: .toolbar, prompt: "搜索文件")
         .quickLookPreview($model.quickLook)
@@ -377,6 +404,7 @@ struct FilesPanel: View {
     private func menu(_ entry: WorkspaceFileEntry) -> some View {
         if !entry.isDir {
             Button("快速查看") { model.look(entry) }
+            Button("下载…") { model.download(entry) }
             Button("附加到消息") { attachments.addReference(entry.path) }
             Divider()
         }
@@ -410,6 +438,20 @@ struct FilesPanel: View {
         return !providers.isEmpty
     }
 
+    private func saveEdit(_ file: WorkspaceFileContent) {
+        guard let entry = model.entry(file.path) else { return }
+        savingEdit = true
+        Task {
+            do {
+                try await model.saveText(draft, to: entry)
+                editingPath = nil
+                draft = ""
+                model.showPreview()
+            } catch { model.error = panelMessage(error) }
+            savingEdit = false
+        }
+    }
+
     @ViewBuilder
     private var preview: some View {
         switch model.preview {
@@ -422,13 +464,39 @@ struct FilesPanel: View {
         case .text(let file):
             VStack(spacing: 0) {
                 header(file.name, detail: Self.size(file.size) + (file.truncated == true ? " · 仅显示开头部分" : ""), entry: model.entry(file.path))
-                ScrollView([.vertical, .horizontal]) {
-                    Text(file.content ?? "")
-                        .font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                        .fixedSize(horizontal: true, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                HStack(spacing: 8) {
+                    if editingPath == file.path {
+                        Button(savingEdit ? "正在保存…" : "保存") { saveEdit(file) }
+                            .buttonStyle(.borderedProminent).disabled(savingEdit || file.truncated == true)
+                        Button("取消编辑") { editingPath = nil; draft = "" }.disabled(savingEdit)
+                    } else {
+                        Button("编辑") {
+                            draft = file.content ?? ""
+                            editingPath = file.path
+                        }
+                        .disabled(file.truncated == true || model.entry(file.path) == nil)
+                        .help(file.truncated == true ? "文件过大，不能在线编辑截断内容" : "编辑此文本文件")
+                    }
+                    if let entry = model.entry(file.path) {
+                        Button("下载…") { model.download(entry) }
+                    }
+                    Spacer()
                 }
-                .background(Color(nsColor: .textBackgroundColor))
+                .controlSize(.small).padding(.horizontal, 12).padding(.vertical, 6).background(.bar)
+                if editingPath == file.path {
+                    TextEditor(text: $draft)
+                        .font(.system(.body, design: .monospaced))
+                        .padding(8)
+                        .background(Color(nsColor: .textBackgroundColor))
+                } else {
+                    ScrollView([.vertical, .horizontal]) {
+                        Text(file.content ?? "")
+                            .font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                            .fixedSize(horizontal: true, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    }
+                    .background(Color(nsColor: .textBackgroundColor))
+                }
             }
         case .image(let image, let entry):
             VStack(spacing: 0) {
@@ -456,6 +524,7 @@ struct FilesPanel: View {
             Spacer()
             if let entry {
                 Button("快速查看", systemImage: "eye") { model.look(entry) }.help("快速查看（空格）")
+                Button("下载", systemImage: "arrow.down.circle") { model.download(entry) }.help("下载此文件")
                 Button("在访达中显示", systemImage: "arrow.up.forward.app") { model.reveal(entry) }.help("在访达中显示")
             }
         }

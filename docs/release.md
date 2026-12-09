@@ -70,6 +70,7 @@ Cross-build release targets with `CGO_ENABLED=0` because SQLite is pure Go. The 
 - `cloud-harness-darwin-arm64.tar.gz`
 - `cloud-harness-windows-amd64.zip`
 - `Cloud-Harness-macOS-universal.zip`
+- `Cloud-Harness-macOS-universal.dmg`
 - `install.sh`
 - `checksums.txt`
 
@@ -85,7 +86,17 @@ For a universal release build:
 CLOUD_HARNESS_UNIVERSAL=1 CLOUD_HARNESS_VERSION=0.0.1 scripts/build-macos.sh
 ```
 
-The build embeds the version in both the CLI helper and `Info.plist`, verifies the minimum macOS version, ad-hoc signs the app, validates the signature, and creates the zip archive. Ad-hoc signing keeps the app locally runnable but is not Apple notarization; users may need to approve the app in macOS privacy and security settings on first launch.
+The build embeds the version in both the CLI helper and `Info.plist`, verifies the minimum macOS version, signs the app, validates the signature, and creates both zip and DMG archives. Without signing configuration it uses ad-hoc signing, which keeps the app locally runnable but is not Apple notarization; users may need to approve the app in macOS privacy and security settings on first launch.
+
+For a Developer ID release, set the signing identity and a `notarytool` keychain profile before building:
+
+```bash
+export CLOUD_HARNESS_SIGN_IDENTITY='Developer ID Application: Example, Inc. (TEAMID)'
+export CLOUD_HARNESS_NOTARY_PROFILE='cloud-harness-notary'
+CLOUD_HARNESS_UNIVERSAL=1 scripts/build-macos.sh
+```
+
+The signed build enables the hardened runtime. When both variables are present the script submits the app archive for Apple notarization, staples the app, rebuilds the zip, then notarizes and staples the DMG. If either variable is absent the script still produces local zip and DMG artifacts and prints the missing signing or notarization configuration.
 
 ## Container image
 
