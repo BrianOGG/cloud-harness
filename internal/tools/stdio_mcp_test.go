@@ -299,7 +299,10 @@ func TestStdioMCPTimeoutOfWriteToolSaysOutcomeIsUnknown(t *testing.T) {
 
 func TestStdioMCPCallDoesNotHangWhenServerStopsReadingStdin(t *testing.T) {
 	adapter, specs := discoverMock(t, "deaf")
-	adapter.SetTimeout(500 * time.Millisecond)
+	// Leave enough headroom for a heavily loaded -race runner to schedule the
+	// writer goroutine; a shorter timeout can expire before the first byte is
+	// even attempted, in which case the connection is correctly still reusable.
+	adapter.SetTimeout(2 * time.Second)
 	// Larger than any pipe buffer, so the write cannot complete on its own.
 	args, err := json.Marshal(map[string]string{"msg": strings.Repeat("x", 4<<20)})
 	if err != nil {
