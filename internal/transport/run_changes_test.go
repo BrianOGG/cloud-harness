@@ -122,10 +122,27 @@ func (f changesFixture) restore(path string, confirm bool, status int) string {
 	body := map[string]any{"before": f.before.ID, "after": f.after.ID, "path": path, "confirm": confirm}
 	return modelConfigRequest(f.t, f.h, "POST", f.base()+"/restore", body, status, "").Body.String()
 }
+func (f changesFixture) restoreHunks(path string, hunks []int, status int) string {
+	f.t.Helper()
+	body := map[string]any{"before": f.before.ID, "after": f.after.ID, "path": path, "hunks": hunks, "confirm": true}
+	return modelConfigRequest(f.t, f.h, "POST", f.base()+"/restore", body, status, "").Body.String()
+}
 func (f changesFixture) diff(path string, status int) string {
 	f.t.Helper()
 	query := url.Values{"before": {f.before.ID}, "after": {f.after.ID}, "path": {path}}
 	return modelConfigRequest(f.t, f.h, "GET", f.base()+"/diff?"+query.Encode(), nil, status, "").Body.String()
+}
+
+func TestRunChangesRestoreSelectedHunk(t *testing.T) {
+	f := setupChanges(t, false)
+	if body := f.restoreHunks("review [a].txt", []int{0}, 200); !strings.Contains(body, `"safety_snapshot":"snap_`) {
+		t.Fatalf("partial restore response %q", body)
+	}
+	if got := f.read("review [a].txt"); got != "before\n" {
+		t.Fatalf("partial restore contents %q", got)
+	}
+	f.restoreHunks("review [a].txt", []int{0}, 409)
+	f.restoreHunks("new", []int{0}, 400)
 }
 
 func TestRunChangesRestorePrivatePermissions(t *testing.T) {
