@@ -55,9 +55,16 @@ func TestRestoreReviewedHunksRevertsOnlySelectedChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed := append([]string(nil), lines...)
-	changed[2] = "first changed"
-	changed[24] = "second changed"
+	changed := make([]string, 0, len(lines))
+	for index, line := range lines {
+		if index == 24 {
+			continue
+		}
+		changed = append(changed, line)
+		if index == 2 {
+			changed = append(changed, "first inserted")
+		}
+	}
 	writeWorkspaceFile(t, workspace, "target.txt", []byte(strings.Join(changed, "\n")+"\n"))
 	after, err := snap.Snapshot(ctx, "run_test/after")
 	if err != nil {
@@ -73,8 +80,8 @@ func TestRestoreReviewedHunksRevertsOnlySelectedChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	if got[2] != "line 03" || got[24] != "second changed" {
-		t.Fatalf("partial restore line3=%q line25=%q", got[2], got[24])
+	if len(got) != 29 || got[2] != "line 03" || got[3] != "line 04" || got[24] != "line 26" {
+		t.Fatalf("partial restore len=%d line3=%q line4=%q line25-position=%q", len(got), got[2], got[3], got[24])
 	}
 	if _, err := snap.RestoreReviewedHunks(ctx, pair, "target.txt", []int{1}, func(fn func() error) error { return fn() }); err == nil {
 		t.Fatal("second restore accepted a live file that no longer matches the reviewed after snapshot")
