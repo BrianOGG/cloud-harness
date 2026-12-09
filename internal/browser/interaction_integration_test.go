@@ -177,3 +177,48 @@ func TestChromiumAgentInteractionsAndDOMProjection(t *testing.T) {
 		t.Fatalf("popup changed the supervised main target: %+v", popup)
 	}
 }
+
+func TestChromiumManualSelectAllCommandReplacesInput(t *testing.T) {
+	if _, err := FindBinary(""); err != nil {
+		t.Skip(err)
+	}
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = fmt.Fprint(w, `<!doctype html><input id="input" style="position:fixed;left:20px;top:20px;width:300px;height:40px" value="">`)
+	}))
+	defer page.Close()
+
+	rt, err := StartChromium(context.Background(), "manualselectall", SessionOptions{BaseDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = rt.Close(ctx)
+		cancel()
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	interactions := rt.(InteractionRuntime)
+	if _, err := rt.Navigate(ctx, page.URL+"/"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := interactions.Click(ctx, ClickOptions{X: 80, Y: 40}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.DispatchInput(ctx, []InputEvent{{Type: InputText, Text: "abc"}}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"control_token":"0123456789abcdef","events":[` +
+		`{"type":"key_down","key":"a","code":"KeyA","windows_virtual_key_code":65,"modifiers":4,"commands":["selectAll"]},` +
+		`{"type":"key_up","key":"a","code":"KeyA","windows_virtual_key_code":65,"modifiers":4},` +
+		`{"type":"text","text":"xyz"}]}`
+	_, events, err := ParseInputBatch([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.DispatchInput(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	waitForDOMText(t, rt, ctx, "textbox: xyz")
+}

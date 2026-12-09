@@ -51,8 +51,7 @@ type InputEvent struct {
 	Code                  string
 	WindowsVirtualKeyCode int
 	Text                  string
-	// Commands is internal-only CDP editing-command metadata for generated key
-	// events. The authenticated input wire parser never accepts it from clients.
+	// Commands carries whitelisted CDP editing commands for key events.
 	Commands []string
 }
 
@@ -75,6 +74,7 @@ type inputEventWire struct {
 	Code                  string   `json:"code"`
 	WindowsVirtualKeyCode *int     `json:"windows_virtual_key_code"`
 	Text                  string   `json:"text"`
+	Commands              []string `json:"commands"`
 }
 
 var inputEventFields = map[InputEventType]map[string]bool{
@@ -82,7 +82,7 @@ var inputEventFields = map[InputEventType]map[string]bool{
 	InputMouseDown: {"type": true, "x": true, "y": true, "button": true, "buttons": true, "click_count": true, "modifiers": true},
 	InputMouseUp:   {"type": true, "x": true, "y": true, "button": true, "buttons": true, "click_count": true, "modifiers": true},
 	InputWheel:     {"type": true, "x": true, "y": true, "delta_x": true, "delta_y": true, "modifiers": true},
-	InputKeyDown:   {"type": true, "key": true, "code": true, "windows_virtual_key_code": true, "modifiers": true},
+	InputKeyDown:   {"type": true, "key": true, "code": true, "windows_virtual_key_code": true, "modifiers": true, "commands": true},
 	InputKeyUp:     {"type": true, "key": true, "code": true, "windows_virtual_key_code": true, "modifiers": true},
 	InputText:      {"type": true, "text": true},
 }
@@ -154,7 +154,7 @@ func parseInputEvent(raw json.RawMessage) (InputEvent, error) {
 			return InputEvent{}, fmt.Errorf("field %q is not valid for browser input event %q", name, wire.Type)
 		}
 	}
-	event := InputEvent{Type: eventType, Button: wire.Button, Key: wire.Key, Code: wire.Code, Text: wire.Text}
+	event := InputEvent{Type: eventType, Button: wire.Button, Key: wire.Key, Code: wire.Code, Text: wire.Text, Commands: wire.Commands}
 	if wire.X != nil {
 		event.X = *wire.X
 	}

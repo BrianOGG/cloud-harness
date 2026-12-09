@@ -40,16 +40,30 @@ func TestChromiumNavigateScreencastAndScreenshot(t *testing.T) {
 	if !navigated.OK || navigated.URL != page.URL+"/" || navigated.Title != "Harness browser test" {
 		t.Fatalf("navigation = %+v", navigated)
 	}
-	select {
-	case frame := <-frames:
-		if frame.ViewportWidth != browserViewportWidth || frame.ViewportHeight != browserViewportHeight {
-			t.Fatalf("screencast viewport metadata = %dx%d", frame.ViewportWidth, frame.ViewportHeight)
+	// Starting the screencast can race Chromium's viewport resize: the first frame
+	// may describe the initial about:blank surface. Navigate once more to force a
+	// repaint, then accept the first frame produced at the configured viewport.
+	repainted := false
+	deadline := time.After(5 * time.Second)
+screencastWait:
+	for {
+		select {
+		case frame := <-frames:
+			if frame.ViewportWidth != browserViewportWidth || frame.ViewportHeight != browserViewportHeight {
+				t.Fatalf("screencast viewport metadata = %dx%d", frame.ViewportWidth, frame.ViewportHeight)
+			}
+			if frame.ImageWidth == browserViewportWidth && frame.ImageHeight == browserViewportHeight {
+				break screencastWait
+			}
+			if !repainted {
+				repainted = true
+				if _, err := rt.Navigate(ctx, page.URL+"/?repaint"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for a full-viewport screencast frame")
 		}
-		if frame.ImageWidth != browserViewportWidth || frame.ImageHeight != browserViewportHeight {
-			t.Fatalf("screencast encoded dimensions = %dx%d", frame.ImageWidth, frame.ImageHeight)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for a screencast frame")
 	}
 	shot, err := rt.Screenshot(ctx, false)
 	if err != nil {

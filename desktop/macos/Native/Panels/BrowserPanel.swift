@@ -414,9 +414,13 @@ final class BrowserFrameView: NSView {
             if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty { send(["type": "text", "text": text]) }
             return true
         }
-        // Chromium on the host maps editing shortcuts to Control.
+        // Keep Chromium shortcuts on Control, except macOS select-all: injected
+        // modifier state alone does not run that editing command through CDP.
         for type in ["key_down", "key_up"] {
-            send(["type": type, "key": key, "code": "Key" + key.uppercased(), "windows_virtual_key_code": Int(key.uppercased().unicodeScalars.first!.value), "modifiers": 2])
+            var payload: [String: Any] = ["type": type, "key": key, "code": "Key" + key.uppercased(),
+                                          "windows_virtual_key_code": Int(key.uppercased().unicodeScalars.first!.value), "modifiers": key == "a" ? 4 : 2]
+            if key == "a", type == "key_down" { payload["commands"] = ["selectAll"] }
+            send(payload)
         }
         return true
     }
