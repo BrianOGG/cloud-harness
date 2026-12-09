@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/pathutil"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -91,11 +92,10 @@ func open(workspace string, store RecordStore, initialize bool) (*Snapshotter, e
 	if store == nil {
 		return nil, errors.New("snapshot record store is required")
 	}
-	abs, err := filepath.Abs(workspace)
+	abs, err := canonicalWorkspacePath(workspace)
 	if err != nil {
 		return nil, fmt.Errorf("resolve workspace path: %w", err)
 	}
-	abs = filepath.Clean(abs)
 	info, err := os.Stat(abs)
 	if err != nil {
 		return nil, fmt.Errorf("stat workspace: %w", err)
@@ -136,15 +136,27 @@ func (s *Snapshotter) WorkspaceID() string { return s.workspaceID }
 // WorkspacePath returns the absolute path bound to this snapshotter.
 func (s *Snapshotter) WorkspacePath() string { return s.workspace }
 
-// WorkspaceIDForPath returns the stable workspace ID without initializing the
-// shadow repository. Callers can persist the workspace binding before the
-// first (possibly much later) snapshot is captured.
-func WorkspaceIDForPath(workspace string) (string, error) {
+func canonicalWorkspacePath(workspace string) (string, error) {
 	abs, err := filepath.Abs(workspace)
 	if err != nil {
 		return "", err
 	}
-	return workspaceIDFor(filepath.Clean(abs)), nil
+	resolved, err := pathutil.EvalPath(abs)
+	if err != nil {
+		return "", err
+	}
+	return resolved, nil
+}
+
+// WorkspaceIDForPath returns the stable workspace ID without initializing the
+// shadow repository. Callers can persist the workspace binding before the
+// first (possibly much later) snapshot is captured.
+func WorkspaceIDForPath(workspace string) (string, error) {
+	abs, err := canonicalWorkspacePath(workspace)
+	if err != nil {
+		return "", err
+	}
+	return workspaceIDFor(abs), nil
 }
 
 // Status reports disabled when the git executable could not be resolved.

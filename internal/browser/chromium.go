@@ -42,11 +42,13 @@ var chromiumCandidates = []string{
 	"/usr/bin/chromium-browser",
 	"/usr/bin/google-chrome",
 	"/opt/google/chrome/chrome",
+	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+	"/Applications/Chromium.app/Contents/MacOS/Chromium",
 }
 
 // FindBinary locates a system Chromium/Chrome executable. CLOUD_HARNESS_CHROMIUM
 // or configuration may name an explicit binary; discovery otherwise stays on
-// PATH and common Linux installation paths.
+// PATH and common Linux/macOS installation paths.
 func FindBinary(configured string) (string, error) {
 	if configured == "" {
 		configured = os.Getenv("CLOUD_HARNESS_CHROMIUM")

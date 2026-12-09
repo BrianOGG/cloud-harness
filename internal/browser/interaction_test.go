@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -36,8 +37,12 @@ func TestInteractionOptionsReuseInputValidation(t *testing.T) {
 			t.Fatalf("typed event %d = %s, want %s", i, typed[i].Type, want)
 		}
 	}
-	if typed[1].Modifiers != 2 || typed[len(typed)-1].Text != "你好" {
+	modifierKey, modifierCode, modifier := selectAllChord()
+	if typed[0].Key != modifierKey || typed[0].Code != modifierCode || typed[1].Modifiers != modifier || typed[len(typed)-1].Text != "你好" {
 		t.Fatalf("typed events lost clear/text semantics: %+v", typed)
+	}
+	if runtime.GOOS == "darwin" && (len(typed[1].Commands) != 1 || typed[1].Commands[0] != "selectAll") {
+		t.Fatalf("macOS clear did not use the selectAll editing command: %+v", typed[1])
 	}
 
 	scroll, err := (ScrollOptions{DeltaY: 240}).event()

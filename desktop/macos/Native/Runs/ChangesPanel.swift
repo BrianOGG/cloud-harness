@@ -123,8 +123,20 @@ struct ChangesPanel: View {
         status == "A" ? "删除新增文件" : status == "D" ? "重新创建文件" : "还原文件"
     }
 
-    private func load() async {
-        do { list = try await store.api.changes(run.id); failure = "" } catch { failure = error.localizedDescription }
+    private func load(retry: Int = 0) async {
+        do {
+            let loaded = try await store.api.changes(run.id)
+            list = loaded
+            failure = ""
+            let empty = loaded.batches.allSatisfy(\.files.isEmpty)
+            // Snapshot publication and run-state polling can arrive one poll apart.
+            // Give an empty or conservative review a few short chances before asking
+            // the user to press refresh, without polling forever when overlap is real.
+            if retry < 2, run.active || (empty && loaded.incomplete == true) {
+                try? await Task.sleep(for: .milliseconds(700))
+                if !Task.isCancelled { await load(retry: retry + 1) }
+            }
+        } catch { failure = error.localizedDescription }
     }
 
     private func open(_ file: ReviewedPath) {

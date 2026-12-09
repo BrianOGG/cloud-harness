@@ -2,6 +2,7 @@ package browser
 
 import (
 	"fmt"
+	"runtime"
 	"time"
 	"unicode/utf8"
 )
@@ -67,14 +68,28 @@ func (o TypeOptions) Validate() error {
 	return err
 }
 
+func selectAllChord() (key, code string, modifiers int) {
+	if runtime.GOOS == "darwin" {
+		return "Meta", "MetaLeft", 4
+	}
+	return "Control", "ControlLeft", 2
+}
+
 func (o TypeOptions) events() ([]InputEvent, error) {
 	events := make([]InputEvent, 0, 8)
 	if o.Clear {
+		modifierKey, modifierCode, modifier := selectAllChord()
+		selectAll := InputEvent{Type: InputKeyDown, Key: "a", Code: "KeyA", Modifiers: modifier}
+		if runtime.GOOS == "darwin" {
+			// Chromium does not synthesize the macOS select-all editing command from
+			// injected modifier state alone. CDP exposes it explicitly for macOS.
+			selectAll.Commands = []string{"selectAll"}
+		}
 		events = append(events,
-			InputEvent{Type: InputKeyDown, Key: "Control", Code: "ControlLeft"},
-			InputEvent{Type: InputKeyDown, Key: "a", Code: "KeyA", Modifiers: 2},
-			InputEvent{Type: InputKeyUp, Key: "a", Code: "KeyA", Modifiers: 2},
-			InputEvent{Type: InputKeyUp, Key: "Control", Code: "ControlLeft"},
+			InputEvent{Type: InputKeyDown, Key: modifierKey, Code: modifierCode},
+			selectAll,
+			InputEvent{Type: InputKeyUp, Key: "a", Code: "KeyA", Modifiers: modifier},
+			InputEvent{Type: InputKeyUp, Key: modifierKey, Code: modifierCode},
 			InputEvent{Type: InputKeyDown, Key: "Backspace", Code: "Backspace"},
 			InputEvent{Type: InputKeyUp, Key: "Backspace", Code: "Backspace"},
 		)

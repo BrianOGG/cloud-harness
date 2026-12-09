@@ -75,7 +75,11 @@ func inputCDPCommand(event InputEvent) (string, map[string]any, error) {
 		}
 		if keyCode != 0 {
 			params["windowsVirtualKeyCode"] = keyCode
-			params["nativeVirtualKeyCode"] = keyCode
+			// nativeVirtualKeyCode is platform-specific, unlike the Windows code;
+			// omit it rather than sending a value Chromium may interpret as a stuck key.
+		}
+		if len(event.Commands) != 0 {
+			params["commands"] = event.Commands
 		}
 		return "Input.dispatchKeyEvent", params, nil
 	case InputText:

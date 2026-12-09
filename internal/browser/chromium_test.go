@@ -226,6 +226,9 @@ func TestDispatchInputUsesOnlyWhitelistedCDPInputCommands(t *testing.T) {
 	if keyDown["type"] != "rawKeyDown" || keyDown["key"] != "a" || keyDown["code"] != "KeyA" || keyDown["windowsVirtualKeyCode"] != 65 {
 		t.Fatalf("key down params = %#v", keyDown)
 	}
+	if _, present := keyDown["nativeVirtualKeyCode"]; present {
+		t.Fatalf("key down mirrored the Windows code into nativeVirtualKeyCode: %#v", keyDown)
+	}
 	keyUp := calls[4].params.(map[string]any)
 	if keyUp["type"] != "keyUp" || keyUp["key"] != "Enter" || keyUp["windowsVirtualKeyCode"] != 13 {
 		t.Fatalf("key up params = %#v", keyUp)

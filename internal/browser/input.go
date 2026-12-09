@@ -51,6 +51,9 @@ type InputEvent struct {
 	Code                  string
 	WindowsVirtualKeyCode int
 	Text                  string
+	// Commands is internal-only CDP editing-command metadata for generated key
+	// events. The authenticated input wire parser never accepts it from clients.
+	Commands []string
 }
 
 type inputBatchWire struct {
@@ -220,6 +223,9 @@ func ValidateInputEvents(events []InputEvent) error {
 		if event.Modifiers < 0 || event.Modifiers > 0x0f {
 			return fmt.Errorf("browser input modifier bits are out of range")
 		}
+		if len(event.Commands) != 0 && event.Type != InputKeyDown {
+			return fmt.Errorf("browser input editing command is not allowed")
+		}
 		switch event.Type {
 		case InputMouseMove, InputMouseDown, InputMouseUp, InputWheel:
 			if !finite(event.X) || !finite(event.Y) || event.X < 0 || event.Y < 0 || event.X > browserViewportWidth || event.Y > browserViewportHeight {
@@ -248,6 +254,9 @@ func ValidateInputEvents(events []InputEvent) error {
 				return fmt.Errorf("browser input wheel event requires a non-zero delta")
 			}
 		case InputKeyDown, InputKeyUp:
+			if len(event.Commands) != 0 && (event.Type != InputKeyDown || len(event.Commands) != 1 || event.Commands[0] != "selectAll") {
+				return fmt.Errorf("browser input editing command is not allowed")
+			}
 			if event.Key == "" || len(event.Key) > maxInputKeyBytes || len(event.Code) > maxInputCodeBytes || !utf8.ValidString(event.Key) || !utf8.ValidString(event.Code) {
 				return fmt.Errorf("browser input key or code is invalid")
 			}

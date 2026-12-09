@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -56,8 +57,12 @@ func TestSnapshotRestoreKeepsWorkspaceGitAndUntrackedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertWorkspaceGitUnchanged()
-	if got, want := snap.WorkspaceID(), workspaceIDFor(workspace); got != want {
-		t.Fatalf("workspace ID %q, want %q", got, want)
+	wantID, err := WorkspaceIDForPath(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := snap.WorkspaceID(); got != wantID {
+		t.Fatalf("workspace ID %q, want %q", got, wantID)
 	}
 	first, err := snap.Snapshot(ctx, "first")
 	if err != nil {
@@ -143,6 +148,52 @@ func TestSnapshotUnavailableWhenGitIsNotOnPath(t *testing.T) {
 	var unavailable *UnavailableError
 	if !errors.Is(err, ErrUnavailable) || !errors.As(err, &unavailable) {
 		t.Fatalf("snapshot error %T %v, want typed unavailable error", err, err)
+	}
+}
+
+func TestWorkspaceIdentityResolvesSymlinkedWorkspace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires additional Windows privileges")
+	}
+	ctx := context.Background()
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "workspace-link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "harness.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	snapper, err := Open(link, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapper.WorkspacePath() != canonical {
+		t.Fatalf("workspace path=%q, want canonical %q", snapper.WorkspacePath(), canonical)
+	}
+	linkID, err := WorkspaceIDForPath(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realID, err := WorkspaceIDForPath(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linkID != realID || linkID != snapper.WorkspaceID() {
+		t.Fatalf("link id=%q real id=%q snapshot id=%q", linkID, realID, snapper.WorkspaceID())
+	}
+	rec, err := snapper.Snapshot(ctx, "run_test/batch-1/exec_test/pre")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.WorkspacePath != canonical {
+		t.Fatalf("snapshot workspace path=%q, want canonical %q", rec.WorkspacePath, canonical)
 	}
 }
 
