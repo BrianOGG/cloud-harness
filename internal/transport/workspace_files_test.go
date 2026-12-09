@@ -236,6 +236,40 @@ func TestWorkspaceFilesBrowsePreviewDownloadAndCRUD(t *testing.T) {
 		t.Fatalf("uploaded content = %q err=%v", string(gotUploaded), err)
 	}
 
+	atomicPath := filepath.Join(ws, "artifacts", "atomic.txt")
+	if err := os.WriteFile(atomicPath, []byte("old"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	writeID := "atomic-write-test-0001"
+	a1 := doJSON(http.MethodPost, "/v1/workspace-files/upload", map[string]any{
+		"path": "artifacts/atomic.txt", "offset": 0, "total_size": total, "data": base64.StdEncoding.EncodeToString(part1),
+		"atomic": true, "write_id": writeID,
+	})
+	_ = a1.Body.Close()
+	if a1.StatusCode != http.StatusAccepted {
+		t.Fatalf("atomic upload chunk 1 status = %d", a1.StatusCode)
+	}
+	if raw, err := os.ReadFile(atomicPath); err != nil || string(raw) != "old" {
+		t.Fatalf("incomplete atomic write changed target: %q err=%v", string(raw), err)
+	}
+	a2 := doJSON(http.MethodPost, "/v1/workspace-files/upload", map[string]any{
+		"path": "artifacts/atomic.txt", "offset": len(part1), "total_size": total, "data": base64.StdEncoding.EncodeToString(part2),
+		"atomic": true, "write_id": writeID,
+	})
+	_ = a2.Body.Close()
+	if a2.StatusCode != http.StatusOK {
+		t.Fatalf("atomic upload chunk 2 status = %d", a2.StatusCode)
+	}
+	if raw, err := os.ReadFile(atomicPath); err != nil || string(raw) != "hello world!" {
+		t.Fatalf("atomic content = %q err=%v", string(raw), err)
+	}
+	if info, err := os.Stat(atomicPath); err != nil || info.Mode().Perm() != 0o400 {
+		t.Fatalf("atomic mode = %v err=%v", info.Mode().Perm(), err)
+	}
+	if matches, err := filepath.Glob(filepath.Join(ws, "artifacts", ".cloud-harness-write-"+writeID)); err != nil || len(matches) != 0 {
+		t.Fatalf("atomic staging cleanup matches=%v err=%v", matches, err)
+	}
+
 	renRes := doJSON(http.MethodPatch, "/v1/workspace-files/rename", map[string]any{
 		"from": "artifacts/note.txt", "to": "artifacts/renamed.txt",
 	})

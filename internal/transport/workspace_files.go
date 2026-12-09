@@ -540,14 +540,31 @@ func (s *Server) workspaceFileMkdir(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) workspaceFileUpload(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		SessionID string `json:"session_id"`
-		Path      string `json:"path"`
-		Offset    int64  `json:"offset"`
-		TotalSize int64  `json:"total_size"`
-		Data      []byte `json:"data"`
+type workspaceFileUploadRequest struct {
+	SessionID string `json:"session_id"`
+	Path      string `json:"path"`
+	Offset    int64  `json:"offset"`
+	TotalSize int64  `json:"total_size"`
+	Data      []byte `json:"data"`
+	Atomic    bool   `json:"atomic"`
+	WriteID   string `json:"write_id"`
+}
+
+func validAtomicWriteID(id string) bool {
+	if len(id) < 16 || len(id) > 128 {
+		return false
 	}
+	for _, r := range id {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func (s *Server) workspaceFileUpload(w http.ResponseWriter, r *http.Request) {
+	var body workspaceFileUploadRequest
 	if err := decode(r, &body); err != nil {
 		writeErr(w, err)
 		return
@@ -588,6 +605,10 @@ func (s *Server) workspaceFileUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.E(domain.CodeToolError, "创建父目录失败"))
 		return
 	}
+	if body.Atomic {
+		s.workspaceFileAtomicUpload(w, absPath, cleanRel, resolvedParent, body)
+		return
+	}
 
 	if body.Offset == 0 {
 		f, err := os.OpenFile(absPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
@@ -623,6 +644,108 @@ func (s *Server) workspaceFileUpload(w http.ResponseWriter, r *http.Request) {
 	info, err := os.Stat(absPath)
 	if err != nil {
 		writeErr(w, domain.E(domain.CodeToolError, "读取上传结果失败"))
+		return
+	}
+	kind, mimeType := classifyWorkspaceFile(info.Name(), false)
+	writeJSON(w, http.StatusOK, WorkspaceFileEntry{
+		Name:     info.Name(),
+		Path:     cleanRel,
+		IsDir:    false,
+		Size:     info.Size(),
+		ModTime:  info.ModTime().UTC().Format(time.RFC3339),
+		MimeType: mimeType,
+		Kind:     kind,
+	})
+}
+
+// workspaceFileAtomicUpload stages every chunk beside the destination and only
+// renames the completed temporary file over it. This keeps application-level
+// text edits from leaving a truncated destination when a save is interrupted.
+func (s *Server) workspaceFileAtomicUpload(w http.ResponseWriter, absPath, cleanRel, resolvedParent string, body workspaceFileUploadRequest) {
+	if !validAtomicWriteID(body.WriteID) {
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "原子写入标识无效"))
+		return
+	}
+	stagingDir := filepath.Join(resolvedParent, ".cloud-harness-write-"+body.WriteID)
+	if info, err := os.Lstat(stagingDir); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			writeErr(w, domain.E(domain.CodeToolError, "无法准备临时写入目录"))
+			return
+		}
+		if err := os.Mkdir(stagingDir, 0o700); err != nil {
+			writeErr(w, domain.E(domain.CodeToolError, "无法准备临时写入目录"))
+			return
+		}
+	} else if !info.IsDir() {
+		writeErr(w, domain.E(domain.CodeConflict, "临时写入路径已被占用"))
+		return
+	}
+	tempPath := filepath.Join(stagingDir, "content")
+	flags := os.O_WRONLY | os.O_CREATE
+	if body.Offset == 0 {
+		flags |= os.O_TRUNC
+	}
+	file, err := os.OpenFile(tempPath, flags, 0o600)
+	if err != nil {
+		writeErr(w, domain.E(domain.CodeToolError, "写入临时文件失败"))
+		return
+	}
+	if body.Offset > 0 {
+		info, statErr := file.Stat()
+		if statErr != nil || info.Size() != body.Offset {
+			_ = file.Close()
+			writeErr(w, domain.E(domain.CodeConflict, "上传分块位置与临时文件不匹配"))
+			return
+		}
+		if _, err := file.Seek(body.Offset, io.SeekStart); err != nil {
+			_ = file.Close()
+			writeErr(w, domain.E(domain.CodeToolError, "定位临时文件失败"))
+			return
+		}
+	}
+	written, writeErrVal := file.Write(body.Data)
+	if writeErrVal == nil && written != len(body.Data) {
+		writeErrVal = io.ErrShortWrite
+	}
+	complete := body.Offset+int64(written) == body.TotalSize
+	if writeErrVal == nil && complete {
+		writeErrVal = file.Sync()
+	}
+	closeErr := file.Close()
+	if writeErrVal != nil || closeErr != nil {
+		writeErr(w, domain.E(domain.CodeToolError, "写入临时文件失败"))
+		return
+	}
+	received := body.Offset + int64(written)
+	if received != body.TotalSize {
+		writeJSON(w, http.StatusAccepted, map[string]any{"received": received, "total_size": body.TotalSize})
+		return
+	}
+
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(absPath); err == nil {
+		if !info.Mode().IsRegular() {
+			writeErr(w, domain.E(domain.CodeConflict, "目标路径不是普通文件"))
+			return
+		}
+		mode = info.Mode().Perm()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		writeErr(w, domain.E(domain.CodeToolError, "无法读取目标文件状态"))
+		return
+	}
+	if err := os.Chmod(tempPath, mode); err != nil {
+		writeErr(w, domain.E(domain.CodeToolError, "设置文件权限失败"))
+		return
+	}
+	if err := os.Rename(tempPath, absPath); err != nil {
+		writeErr(w, domain.E(domain.CodeToolError, "替换目标文件失败"))
+		return
+	}
+	_ = os.Remove(stagingDir)
+
+	info, err := os.Stat(absPath)
+	if err != nil {
+		writeErr(w, domain.E(domain.CodeToolError, "读取写入结果失败"))
 		return
 	}
 	kind, mimeType := classifyWorkspaceFile(info.Name(), false)

@@ -187,14 +187,16 @@ extension APIClient {
         try await send(request("/v1/workspace-files" + Self.panelQuery([("session_id", session), ("path", path)]), method: "DELETE"))
     }
 
-    /// Replaces one text file through the same guarded, chunked workspace upload path.
+    /// Atomically replaces one text file through the chunked workspace upload path.
     func writeFile(session: String?, path: String, data: Data) async throws {
+        let writeID = UUID().uuidString
         var offset = 0
         repeat {
             let end = min(data.count, offset + 512 * 1024)
             let chunk = data[offset..<end]
             let body = Self.compact(["session_id": session, "path": path]).merging([
                 "offset": offset, "total_size": data.count, "data": chunk.base64EncodedString(),
+                "atomic": true, "write_id": writeID,
             ]) { $1 }
             try await send(request("/v1/workspace-files/upload", method: "POST", body: try JSONSerialization.data(withJSONObject: body)))
             offset = end
