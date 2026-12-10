@@ -883,17 +883,21 @@ func (r *chromiumRuntime) SetViewport(ctx context.Context, width, height int) er
 		// metrics-only change. Wait for the next rendered frame, then take a tiny
 		// discarded capture so live previews do not keep showing the previous
 		// viewport until navigation.
+		// The repaint nudge is best-effort. A page whose frame callback never runs
+		// must not hold the runtime operation lock away from input or hand-back.
+		repaintCtx, cancelRepaint := context.WithTimeout(ctx, time.Second)
+		defer cancelRepaint()
 		var evaluation struct {
 			Result json.RawMessage `json:"result"`
 		}
-		_ = r.conn.call(ctx, r.cdpSession, "Runtime.evaluate", map[string]any{
+		_ = r.conn.call(repaintCtx, r.cdpSession, "Runtime.evaluate", map[string]any{
 			"expression":   "new Promise((resolve) => requestAnimationFrame(() => resolve(0)))",
 			"awaitPromise": true, "returnByValue": true,
 		}, &evaluation)
 		var capture struct {
 			Data string `json:"data"`
 		}
-		_ = r.conn.call(ctx, r.cdpSession, "Page.captureScreenshot", map[string]any{
+		_ = r.conn.call(repaintCtx, r.cdpSession, "Page.captureScreenshot", map[string]any{
 			"format": "jpeg", "quality": 40, "fromSurface": true, "scale": 0.1,
 		}, &capture)
 	}
