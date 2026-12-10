@@ -65,6 +65,7 @@ final class PanelsState {
 
     let store: WorkspaceStore
     let attachments: AttachmentsModel
+    let fileEditor = FileEditorState()
     var tab = PanelTab.files
     var visible = true
     var width: Double?
@@ -205,7 +206,7 @@ struct EmbeddedPanelsView: View {
             Divider()
             Group {
                 switch panels.tab {
-                case .files: FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments)
+                case .files: FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments, editor: panels.fileEditor)
                 case .terminal: TerminalPanel(api: store.api, session: store.selection)
                 case .browser: BrowserPanel(api: store.api, session: store.selection)
                 case .preview: PreviewPanel(api: store.api, session: store.selection)

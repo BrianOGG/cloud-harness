@@ -278,16 +278,24 @@ final class FilesModel {
     }
 }
 
+/// Unsaved text editing belongs to the workspace workbench, not one SwiftUI
+/// panel instance, so automatic layout hiding cannot discard it.
+@MainActor
+@Observable
+final class FileEditorState {
+    var editingPath: String?
+    var draft = ""
+    var saving = false
+}
+
 struct FilesPanel: View {
     @State private var model: FilesModel
     let attachments: AttachmentsModel
+    let editor: FileEditorState
     @State private var naming: Naming?
     @State private var name = ""
     @State private var deleting: WorkspaceFileEntry?
     @State private var dropTarget = false
-    @State private var editingPath: String?
-    @State private var draft = ""
-    @State private var savingEdit = false
 
     private enum Naming: Identifiable {
         case folder
@@ -295,9 +303,10 @@ struct FilesPanel: View {
         var id: String { if case .rename(let entry) = self { entry.path } else { "" } }
     }
 
-    init(api: APIClient, session: String?, attachments: AttachmentsModel) {
+    init(api: APIClient, session: String?, attachments: AttachmentsModel, editor: FileEditorState) {
         _model = State(initialValue: FilesModel(api: api, session: session))
         self.attachments = attachments
+        self.editor = editor
     }
 
     var body: some View {
@@ -338,8 +347,8 @@ struct FilesPanel: View {
             if !Task.isCancelled { await model.reload() }
         }
         .onChange(of: model.selection) {
-            editingPath = nil
-            savingEdit = false
+            editor.editingPath = nil
+            editor.saving = false
             model.showPreview()
         }
         .onChange(of: model.showHidden) { Task { await model.reload() } }
@@ -448,15 +457,15 @@ struct FilesPanel: View {
 
     private func saveEdit(_ file: WorkspaceFileContent) {
         guard let entry = model.entry(file.path) else { return }
-        savingEdit = true
+        editor.saving = true
         Task {
             do {
-                try await model.saveText(draft, to: entry)
-                editingPath = nil
-                draft = ""
+                try await model.saveText(editor.draft, to: entry)
+                editor.editingPath = nil
+                editor.draft = ""
                 model.showPreview()
             } catch { model.error = panelMessage(error) }
-            savingEdit = false
+            editor.saving = false
         }
     }
 
@@ -473,14 +482,14 @@ struct FilesPanel: View {
             VStack(spacing: 0) {
                 header(file.name, detail: Self.size(file.size) + (file.truncated == true ? " · 仅显示开头部分" : ""), entry: model.entry(file.path))
                 HStack(spacing: 8) {
-                    if editingPath == file.path {
-                        Button(savingEdit ? "正在保存…" : "保存") { saveEdit(file) }
-                            .buttonStyle(.borderedProminent).disabled(savingEdit || file.truncated == true)
-                        Button("取消编辑") { editingPath = nil; draft = "" }.disabled(savingEdit)
+                    if editor.editingPath == file.path {
+                        Button(editor.saving ? "正在保存…" : "保存") { saveEdit(file) }
+                            .buttonStyle(.borderedProminent).disabled(editor.saving || file.truncated == true)
+                        Button("取消编辑") { editor.editingPath = nil; editor.draft = "" }.disabled(editor.saving)
                     } else {
                         Button("编辑") {
-                            draft = file.content ?? ""
-                            editingPath = file.path
+                            editor.draft = file.content ?? ""
+                            editor.editingPath = file.path
                         }
                         .disabled(file.truncated == true || model.entry(file.path) == nil)
                         .help(file.truncated == true ? "文件过大，不能在线编辑截断内容" : "编辑此文本文件")
@@ -491,8 +500,8 @@ struct FilesPanel: View {
                     Spacer()
                 }
                 .controlSize(.small).padding(.horizontal, 12).padding(.vertical, 6).background(.bar)
-                if editingPath == file.path {
-                    TextEditor(text: $draft)
+                if editor.editingPath == file.path {
+                    TextEditor(text: Binding(get: { editor.draft }, set: { editor.draft = $0 }))
                         .font(.system(.body, design: .monospaced))
                         .padding(8)
                         .background(Color(nsColor: .textBackgroundColor))
