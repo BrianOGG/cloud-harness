@@ -267,6 +267,23 @@ struct SidebarView: View {
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDeleteCommand { deleting = store.selectedSession }
+        .contextMenu(forSelectionType: String.self) { ids in
+            if let id = ids.first, let session = store.visibleSessions.first(where: { $0.id == id }) {
+                Button("重命名…") {
+                    draft = store.title(for: session)
+                    renaming = session.id
+                }
+                Button(session.archivedAt == nil ? "归档" : "取消归档") {
+                    Task { await store.setArchived(session.id, session.archivedAt == nil) }
+                }
+                Button("拷贝会话 ID") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(session.id, forType: .string)
+                }
+                Divider()
+                Button("删除…", role: .destructive) { deleting = session }
+            }
+        }
     }
 
     private var footer: some View {
@@ -442,10 +459,10 @@ private struct SidebarSessionRow: View {
                 }
             }
             .padding(.leading, 8)
-            .padding(.trailing, hovered ? 2 : 8)
+            .padding(.trailing, hovered || selected ? 2 : 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            if hovered, !renaming {
+            if hovered || selected, !renaming {
                 Menu {
                     Button("重命名…", action: startRename)
                     Button(session.archivedAt == nil ? "归档" : "取消归档") {
@@ -468,6 +485,7 @@ private struct SidebarSessionRow: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .padding(.trailing, 4)
+                .accessibilityLabel("对话操作")
             }
         }
         .frame(height: 32)
