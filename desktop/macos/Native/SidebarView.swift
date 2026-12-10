@@ -45,19 +45,28 @@ struct SidebarView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.primary)
                 .frame(width: 24, height: 24)
-            Text("cloud")
-                .font(.system(size: 17, weight: .semibold))
-                .lineLimit(1)
-            Text("HARNESS")
-                .font(.system(size: 7.5, weight: .bold))
-                .tracking(0.7)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 2.5)
-                .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .strokeBorder(NativeDesign.hairline.opacity(0.7), lineWidth: 0.5)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) {
+                    Text("cloud")
+                        .font(.system(size: 17, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                    Text("HARNESS")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .tracking(0.7)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2.5)
+                        .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(NativeDesign.hairline.opacity(0.7), lineWidth: 0.5)
+                        }
+                        .fixedSize()
                 }
+                Text("cloud")
+                    .font(.system(size: 17, weight: .semibold))
+                    .lineLimit(1)
+            }
             Spacer(minLength: 0)
         }
         .frame(height: 42)
