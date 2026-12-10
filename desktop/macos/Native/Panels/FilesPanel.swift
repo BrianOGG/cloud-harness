@@ -341,14 +341,22 @@ struct FilesPanel: View {
                     .padding(.horizontal, 12).padding(.vertical, 6).background(.bar)
             }
         }
-        .task { await model.reload() }
+        .task {
+            await model.reload()
+            if let editingPath = editor.editingPath, model.entry(editingPath) != nil {
+                model.selection = editingPath
+                model.showPreview()
+            }
+        }
         .task(id: model.search) {
             try? await Task.sleep(for: .milliseconds(200))
             if !Task.isCancelled { await model.reload() }
         }
         .onChange(of: model.selection) {
-            editor.editingPath = nil
-            editor.saving = false
+            if model.selection != editor.editingPath {
+                editor.editingPath = nil
+                editor.saving = false
+            }
             model.showPreview()
         }
         .onChange(of: model.showHidden) { Task { await model.reload() } }
