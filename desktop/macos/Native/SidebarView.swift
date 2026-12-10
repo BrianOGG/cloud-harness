@@ -203,46 +203,55 @@ struct SidebarView: View {
     }
 
     private var sessionRegion: some View {
-        ScrollView {
-            LazyVStack(spacing: 2) {
-                SidebarWorkspaceRow(workspace: store.workspace)
-                if store.loadingSessions {
-                    ProgressView().controlSize(.small)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    SidebarWorkspaceRow(workspace: store.workspace)
+                    if store.loadingSessions {
+                        ProgressView().controlSize(.small)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 48)
+                    } else if store.visibleSessions.isEmpty {
+                        VStack(spacing: 7) {
+                            Image(systemName: store.search.isEmpty ? "bubble.left" : "magnifyingglass")
+                                .font(.system(size: 20))
+                                .foregroundStyle(.quaternary)
+                            Text(store.search.isEmpty ? (store.showArchived ? "没有已归档的对话" : "还没有对话") : "没有匹配的对话")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.tertiary)
+                        }
                         .frame(maxWidth: .infinity)
                         .padding(.top, 48)
-                } else if store.visibleSessions.isEmpty {
-                    VStack(spacing: 7) {
-                        Image(systemName: store.search.isEmpty ? "bubble.left" : "magnifyingglass")
-                            .font(.system(size: 20))
-                            .foregroundStyle(.quaternary)
-                        Text(store.search.isEmpty ? (store.showArchived ? "没有已归档的对话" : "还没有对话") : "没有匹配的对话")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 48)
-                } else {
-                    ForEach(store.visibleSessions) { session in
-                        SidebarSessionRow(
-                            store: store,
-                            session: session,
-                            selected: store.selection == session.id,
-                            renaming: renaming == session.id,
-                            draft: $draft,
-                            time: Self.relativeTime(session.updatedAt),
-                            startRename: {
-                                draft = store.title(for: session)
-                                renaming = session.id
-                            },
-                            commitRename: { commitRename(session.id) },
-                            requestDelete: { deleting = session }
-                        )
-                        .id(session.id)
+                    } else {
+                        ForEach(store.visibleSessions) { session in
+                            SidebarSessionRow(
+                                store: store,
+                                session: session,
+                                selected: store.selection == session.id,
+                                renaming: renaming == session.id,
+                                draft: $draft,
+                                time: Self.relativeTime(session.updatedAt),
+                                startRename: {
+                                    draft = store.title(for: session)
+                                    renaming = session.id
+                                },
+                                commitRename: { commitRename(session.id) },
+                                cancelRename: { renaming = nil },
+                                requestDelete: { deleting = session }
+                            )
+                            .id(session.id)
+                        }
                     }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
+            .focusable()
+            .onKeyPress(.upArrow) { moveSelection(-1) }
+            .onKeyPress(.downArrow) { moveSelection(1) }
+            .onChange(of: store.selection) {
+                if let selection = store.selection { proxy.scrollTo(selection) }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDeleteCommand { deleting = store.selectedSession }
@@ -262,6 +271,20 @@ struct SidebarView: View {
     private func commitRename(_ id: String) {
         store.rename(id, to: draft)
         renaming = nil
+    }
+
+    private func moveSelection(_ delta: Int) -> KeyPress.Result {
+        let sessions = store.visibleSessions
+        guard !sessions.isEmpty else { return .ignored }
+        let current = sessions.firstIndex { $0.id == store.selection }
+        let next: Int
+        if let current {
+            next = min(max(current + delta, 0), sessions.count - 1)
+        } else {
+            next = delta > 0 ? 0 : sessions.count - 1
+        }
+        store.selection = sessions[next].id
+        return .handled
     }
 
     private static func parseDate(_ value: String) -> Date? {
@@ -358,6 +381,7 @@ private struct SidebarSessionRow: View {
     let time: String
     let startRename: () -> Void
     let commitRename: () -> Void
+    let cancelRename: () -> Void
     let requestDelete: () -> Void
 
     @State private var hovered = false
@@ -378,7 +402,7 @@ private struct SidebarSessionRow: View {
                             .focused($renameFocused)
                             .onAppear { renameFocused = true }
                             .onSubmit(commitRename)
-                            .onExitCommand(perform: commitRename)
+                            .onExitCommand(perform: cancelRename)
                     } else {
                         Text(store.title(for: session))
                             .font(.system(size: 13.5))
