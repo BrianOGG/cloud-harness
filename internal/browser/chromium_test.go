@@ -94,7 +94,7 @@ func TestSubscribeFramesStartsScreencastAtViewportSize(t *testing.T) {
 		t.Fatalf("screencast session = %q", call.sessionID)
 	}
 	want := map[string]any{
-		"format": "jpeg", "quality": 80, "maxWidth": 1280, "maxHeight": 800, "everyNthFrame": 1,
+		"format": "jpeg", "quality": 80, "maxWidth": 1280, "maxHeight": 1000, "everyNthFrame": 1,
 	}
 	if !reflect.DeepEqual(call.params, want) {
 		t.Fatalf("startScreencast params = %#v, want %#v", call.params, want)
@@ -108,6 +108,25 @@ func TestSubscribeFramesStartsScreencastAtViewportSize(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("frame channel was not closed after unsubscribe")
+	}
+}
+
+func TestSetViewportAppliesBoundedMetricsOverride(t *testing.T) {
+	conn := &fakeCDPConnection{}
+	rt := newScreencastTestRuntime(conn)
+	if err := rt.SetViewport(context.Background(), 420, 640); err != nil {
+		t.Fatal(err)
+	}
+	call := conn.waitForCall(t, "Emulation.setDeviceMetricsOverride")
+	want := map[string]any{"width": 420, "height": 640, "deviceScaleFactor": 1, "mobile": false}
+	if call.sessionID != "page-session" || !reflect.DeepEqual(call.params, want) {
+		t.Fatalf("viewport override = %#v session %q, want %#v", call.params, call.sessionID, want)
+	}
+	if err := rt.SetViewport(context.Background(), 120, 640); err == nil {
+		t.Fatal("accepted an undersized viewport")
+	}
+	if err := rt.SetViewport(context.Background(), 420, 1400); err == nil {
+		t.Fatal("accepted an oversized viewport")
 	}
 }
 

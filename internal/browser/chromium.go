@@ -23,13 +23,16 @@ import (
 )
 
 const (
-	browserViewportWidth  = 1280
-	browserViewportHeight = 800
-	screencastJPEGQuality = 80
-	screencastMaxWidth    = browserViewportWidth
-	screencastMaxHeight   = browserViewportHeight
-	maxScreenshotBytes    = 10 << 20
-	navigationTimeout     = 25 * time.Second
+	browserViewportWidth     = 1280
+	browserViewportHeight    = 800
+	browserMinViewport       = 240
+	browserMaxViewportWidth  = 1280
+	browserMaxViewportHeight = 1000
+	screencastJPEGQuality    = 80
+	screencastMaxWidth       = browserMaxViewportWidth
+	screencastMaxHeight      = browserMaxViewportHeight
+	maxScreenshotBytes       = 10 << 20
+	navigationTimeout        = 25 * time.Second
 )
 
 var chromiumCandidates = []string{
@@ -831,6 +834,44 @@ func (r *chromiumRuntime) Screenshot(ctx context.Context, fullPage bool) (Screen
 		return Screenshot{}, fmt.Errorf("screenshot exceeds the 10 MiB image limit")
 	}
 	return Screenshot{URL: page.URL, Title: page.Title, OK: true, Data: data, MediaType: "image/jpeg", Width: width, Height: height}, nil
+}
+
+func validViewport(width, height int) bool {
+	return width >= browserMinViewport && width <= browserMaxViewportWidth && height >= browserMinViewport && height <= browserMaxViewportHeight
+}
+
+// SetViewport changes the CSS layout viewport for both agent operations and
+// the live preview. Chromium keeps the same target; only its emulation metrics
+// change, so no profile state or navigation history is lost.
+func (r *chromiumRuntime) SetViewport(ctx context.Context, width, height int) error {
+	if !validViewport(width, height) {
+		return fmt.Errorf("browser viewport must be %d-%d px wide and %d-%d px high", browserMinViewport, browserMaxViewportWidth, browserMinViewport, browserMaxViewportHeight)
+	}
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	if err := r.failure(); err != nil {
+		return err
+	}
+	if err := r.conn.call(ctx, r.cdpSession, "Emulation.setDeviceMetricsOverride", map[string]any{
+		"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false,
+	}, nil); err != nil {
+		return fmt.Errorf("resize browser viewport: %w", err)
+	}
+	r.frameMu.Lock()
+	streaming := r.screencast && len(r.listeners) > 0
+	r.frameMu.Unlock()
+	if streaming {
+		// Headless Chromium does not always produce a compositor frame for a
+		// metrics-only change. A tiny discarded capture forces that repaint so
+		// live previews do not keep showing the previous viewport until navigation.
+		var capture struct {
+			Data string `json:"data"`
+		}
+		_ = r.conn.call(ctx, r.cdpSession, "Page.captureScreenshot", map[string]any{
+			"format": "jpeg", "quality": 40, "fromSurface": true, "scale": 0.1,
+		}, &capture)
+	}
+	return nil
 }
 
 func (r *chromiumRuntime) SubscribeFrames(ctx context.Context) (<-chan Frame, error) {

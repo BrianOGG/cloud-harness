@@ -303,10 +303,29 @@ struct FilesPanel: View {
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
+            HStack(spacing: 7) {
+                TextField("搜索文件", text: $model.search)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 90)
+                Button("新建文件夹", systemImage: "folder.badge.plus") { name = ""; naming = .folder }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
+                    .keyboardShortcut("n", modifiers: [.command, .shift]).help("新建文件夹（⇧⌘N）")
+                Button("上传", systemImage: "square.and.arrow.up") { model.chooseUploads() }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small).help("上传文件或文件夹")
+                Button("刷新", systemImage: "arrow.clockwise") { Task { await model.reload() } }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
+                    .keyboardShortcut("r", modifiers: .command).help("刷新（⌘R）")
+                Button("显示隐藏文件", systemImage: model.showHidden ? "eye" : "eye.slash") { model.showHidden.toggle() }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
+                    .foregroundStyle(model.showHidden ? .primary : .secondary).help("显示隐藏文件")
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(.bar)
+            Divider()
             if let error = model.error { PanelError(message: error) { Task { await model.reload() } } }
             HSplitView {
-                tree.frame(minWidth: 220, idealWidth: 280, maxWidth: 460)
-                preview.frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+                tree.frame(minWidth: 130, idealWidth: 180, maxWidth: 320)
+                preview.frame(minWidth: 190, maxWidth: .infinity, maxHeight: .infinity)
             }
             if let progress = model.progress {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text(progress).font(.callout).lineLimit(1) ; Spacer() }
@@ -324,18 +343,7 @@ struct FilesPanel: View {
             model.showPreview()
         }
         .onChange(of: model.showHidden) { Task { await model.reload() } }
-        .searchable(text: $model.search, placement: .toolbar, prompt: "搜索文件")
         .quickLookPreview($model.quickLook)
-        .toolbar {
-            ToolbarItemGroup {
-                Button("新建文件夹", systemImage: "folder.badge.plus") { name = ""; naming = .folder }
-                    .keyboardShortcut("n", modifiers: [.command, .shift]).help("新建文件夹（⇧⌘N）")
-                Button("上传", systemImage: "square.and.arrow.up") { model.chooseUploads() }.help("上传文件或文件夹")
-                Button("刷新", systemImage: "arrow.clockwise") { Task { await model.reload() } }
-                    .keyboardShortcut("r", modifiers: .command).help("刷新（⌘R）")
-                Toggle("显示隐藏文件", systemImage: "eye", isOn: $model.showHidden).help("显示隐藏文件")
-            }
-        }
         .alert(namingTitle, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }), presenting: naming) { action in
             TextField("名称", text: $name)
             Button("取消", role: .cancel) {}

@@ -16,6 +16,13 @@ enum PanelTab: String, CaseIterable, Identifiable {
         }
     }
 
+    var compactTitle: String {
+        switch self {
+        case .preview: "预览"
+        default: title
+        }
+    }
+
     var systemImage: String {
         switch self {
         case .files: "folder"
@@ -47,15 +54,21 @@ enum PanelTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// Panel state for one open workspace: the panel window and the composer's draft attachments.
+/// Panel state for one open workspace: the embedded workbench and the composer's draft attachments.
 @MainActor
 @Observable
 final class PanelsState {
+    static let minimumWidth = 340.0
+    static let maximumWidth = 560.0
+    static let chatMinimumWidth = 360.0
+    static let dividerWidth = 14.0
+
     let store: WorkspaceStore
     let attachments: AttachmentsModel
     var tab = PanelTab.files
-    @ObservationIgnored private var window: NSWindow?
-    @ObservationIgnored private var closing: NSObjectProtocol?
+    var visible = true
+    var width: Double?
+    var dragWidth: Double?
 
     init(store: WorkspaceStore) {
         self.store = store
@@ -64,34 +77,22 @@ final class PanelsState {
 
     func show(_ tab: PanelTab) {
         self.tab = tab
-        if window == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 640),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-            let host = NSHostingView(rootView: PanelsView(panels: self))
-            host.sceneBridgingOptions = [.toolbars, .title]
-            window.contentView = host
-            window.isReleasedWhenClosed = false
-            window.toolbarStyle = .unified
-            window.tabbingMode = .disallowed
-            window.minSize = NSSize(width: 640, height: 400)
-            window.setFrameAutosaveName("WorkspacePanels")
-            if window.frame.origin == .zero { window.center() }
-            // Dropping the content on close ends the terminal and browser streams.
-            closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.discardWindow() }
-            }
-            self.window = window
-        }
-        window?.makeKeyAndOrderFront(nil)
+        visible = true
     }
 
-    func close() { window?.close() }
+    func close() { visible = false }
 
-    private func discardWindow() {
-        if let closing { NotificationCenter.default.removeObserver(closing) }
-        closing = nil
-        window?.contentView = nil
-        window = nil
+    func defaultWidth(in detailWidth: CGFloat) -> Double {
+        min(Self.maximumWidth, max(Self.minimumWidth, Double(detailWidth) * 0.36))
+    }
+
+    func clampedWidth(_ width: Double, in detailWidth: CGFloat) -> Double {
+        let available = Double(detailWidth) - Self.chatMinimumWidth
+        return min(Self.maximumWidth, max(Self.minimumWidth, min(width, available)))
+    }
+
+    func width(in detailWidth: CGFloat) -> Double {
+        clampedWidth(width ?? defaultWidth(in: detailWidth), in: detailWidth)
     }
 }
 
@@ -113,7 +114,7 @@ enum WorkspacePanels {
         guard !registered else { return }
         registered = true
         NativeRegistry.toolbarItems.append { store in AnyView(WorkspaceSwitcher(store: store)) }
-        NativeRegistry.toolbarItems.append { store in AnyView(PanelsMenu(store: store)) }
+        NativeRegistry.toolbarItems.append { store in AnyView(PanelsToggle(store: store)) }
         NativeRegistry.composerLeading.append { store in AnyView(AttachmentControl(store: store)) }
         NativeRegistry.composerAccessories.append { store in AnyView(AttachmentsBar(store: store)) }
     }
@@ -121,18 +122,18 @@ enum WorkspacePanels {
     static func state(for store: WorkspaceStore) -> PanelsState? { states[ObjectIdentifier(store)] }
 }
 
-/// Toolbar menu that opens the workspace panels window.
-private struct PanelsMenu: View {
+/// Toolbar button that shows or hides the embedded workspace workbench.
+private struct PanelsToggle: View {
     let store: WorkspaceStore
 
     var body: some View {
-        Menu("工作区面板", systemImage: "rectangle.split.2x1") {
-            ForEach(PanelTab.allCases) { tab in
-                Button(tab.title, systemImage: tab.systemImage) { WorkspacePanels.state(for: store)?.show(tab) }
-                    .keyboardShortcut(tab.shortcut, modifiers: [.command, .option])
-            }
+        let visible = WorkspacePanels.state(for: store)?.visible == true
+        Button("工作区面板", systemImage: visible ? "rectangle.righthalf.filled" : "rectangle.righthalf") {
+            guard let panels = WorkspacePanels.state(for: store) else { return }
+            panels.visible.toggle()
         }
-        .help("文件、终端、浏览器、端口预览与工作树")
+        .keyboardShortcut("0", modifiers: [.command, .option])
+        .help("显示或隐藏文件、终端与浏览器面板（⌥⌘0）")
     }
 }
 
@@ -179,32 +180,42 @@ private struct WorkspaceSwitcher: View {
     }
 }
 
-/// Content of the panels window: one tab per panel, following the selected session.
-private struct PanelsView: View {
+/// Embedded right-hand workbench: one tab per panel, following the selected session.
+struct EmbeddedPanelsView: View {
     @Bindable var panels: PanelsState
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let store = panels.store
-        Group {
-            switch panels.tab {
-            case .files: FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments)
-            case .terminal: TerminalPanel(api: store.api, session: store.selection)
-            case .browser: BrowserPanel(api: store.api, session: store.selection)
-            case .preview: PreviewPanel(api: store.api, session: store.selection)
-            case .changes: WorktreePanel(api: store.api, session: store.selection)
-            }
-        }
-        .id(panels.tab.rawValue + (store.selection ?? ""))
-        .frame(minWidth: 640, minHeight: 360)
-        .navigationTitle(panels.tab.title)
-        .navigationSubtitle(store.selectedSession.map { store.title(for: $0) } ?? store.workspace.lastPathComponent)
-        .toolbar {
-            ToolbarItemGroup(placement: .principal) {
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
                 ForEach(PanelTab.allCases) { tab in
                     PanelTabButton(selection: $panels.tab, tab: tab)
                 }
+                Spacer(minLength: NativeDesign.space2)
+                Button("关闭面板", systemImage: "xmark") { panels.close() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(NativeQuietButtonStyle())
+                    .accessibilityLabel("关闭工作区面板")
+                    .help("隐藏工作区面板（⌥⌘0）")
             }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .background(NativeDesign.subtleFill(colorScheme: colorScheme).opacity(0.45))
+            Divider()
+            Group {
+                switch panels.tab {
+                case .files: FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments)
+                case .terminal: TerminalPanel(api: store.api, session: store.selection)
+                case .browser: BrowserPanel(api: store.api, session: store.selection)
+                case .preview: PreviewPanel(api: store.api, session: store.selection)
+                case .changes: WorktreePanel(api: store.api, session: store.selection)
+                }
+            }
+            .id(panels.tab.rawValue + (store.selection ?? ""))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(NativeDesign.canvas)
     }
 }
 
@@ -216,11 +227,11 @@ private struct PanelTabButton: View {
         Button {
             selection = tab
         } label: {
-            Label(tab.title, systemImage: tab.systemImage)
+            Label(tab.compactTitle, systemImage: tab.systemImage)
                 .labelStyle(.titleAndIcon)
                 .font(.system(size: 11.5, weight: selection == tab ? .medium : .regular))
                 .foregroundStyle(selection == tab ? .primary : .secondary)
-                .padding(.horizontal, 10).padding(.vertical, 5)
+                .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(selection == tab ? NativeDesign.elevated : .clear, in: Capsule())
                 .contentShape(Capsule())
         }
@@ -229,6 +240,7 @@ private struct PanelTabButton: View {
         .accessibilityRepresentation {
             Button(tab.title) { selection = tab }
         }
+        .keyboardShortcut(tab.shortcut, modifiers: [.command, .option])
         .help(tab.title + "（⌥⌘" + tab.shortcutLabel + "）")
     }
 }

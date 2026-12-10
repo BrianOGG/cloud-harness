@@ -389,6 +389,11 @@ extension APIClient {
         try await send(request(browserPath(session, "/input"), method: "POST", body: data))
     }
 
+    func browserViewport(_ session: String, width: Int, height: Int) async throws {
+        let data = try JSONSerialization.data(withJSONObject: ["width": width, "height": height])
+        try await send(request(browserPath(session, "/viewport"), method: "POST", body: data))
+    }
+
     func browserFrames(_ session: String) -> AsyncThrowingStream<BrowserFrame, Error> {
         let events = eventStream(browserPath(session, "/frames"))
         return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(2)) { continuation in

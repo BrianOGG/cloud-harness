@@ -110,6 +110,18 @@ struct TerminalPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            HStack(spacing: 7) {
+                Text(model.shell.isEmpty ? "Shell" : model.shell)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                Button("重新启动", systemImage: "arrow.clockwise") { model.connect(restart: true) }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small).help("重新启动 Shell")
+                Button("结束", systemImage: "xmark.circle") { model.end() }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small).help("结束 Shell").disabled(model.status != .running)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.bar)
+            Divider()
             switch model.status {
             case .failed(let message): PanelError(message: message) { model.connect() }
             case .exited(let code):
@@ -126,13 +138,6 @@ struct TerminalPanel: View {
         }
         .onAppear { model.connect() }
         .onDisappear { model.stop() }
-        .toolbar {
-            ToolbarItemGroup {
-                if !model.shell.isEmpty { Text(model.shell).font(.callout).foregroundStyle(.secondary) }
-                Button("重新启动", systemImage: "arrow.clockwise") { model.connect(restart: true) }.help("重新启动 Shell")
-                Button("结束", systemImage: "xmark.circle") { model.end() }.help("结束 Shell").disabled(model.status != .running)
-            }
-        }
     }
 }
 

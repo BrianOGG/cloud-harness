@@ -133,6 +133,13 @@ type InteractionRuntime interface {
 	ReadDOM(ctx context.Context, opts DOMOptions) (DOMSnapshot, error)
 }
 
+// ViewportRuntime is optional so older test fakes remain valid. It is used by
+// live previews to match the browser layout viewport to the visible surface.
+type ViewportRuntime interface {
+	Runtime
+	SetViewport(ctx context.Context, width, height int) error
+}
+
 // SessionOptions are the launch settings for one session browser.
 type SessionOptions struct {
 	BinaryPath string

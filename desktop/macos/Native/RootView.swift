@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Extension points later panes register into, so feature work adds files instead of editing the shell.
@@ -32,10 +33,30 @@ struct RootView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
             SidebarView(store: store)
-                .navigationSplitViewColumnWidth(min: 160, ideal: 230, max: 320)
+                .navigationSplitViewColumnWidth(min: 160, ideal: 200, max: 300)
         } detail: {
-            ChatView(store: store)
-                .navigationSplitViewColumnWidth(min: 420, ideal: 720, max: .infinity)
+            GeometryReader { proxy in
+                Group {
+                    if let panels = WorkspacePanels.state(for: store), panels.visible, proxy.size.width >= 780 {
+                        HStack(spacing: 0) {
+                            ChatView(store: store)
+                                .frame(minWidth: CGFloat(PanelsState.chatMinimumWidth), maxWidth: .infinity, maxHeight: .infinity)
+                            EmbeddedPanelsView(panels: panels)
+                                .frame(width: panels.width(in: proxy.size.width), height: proxy.size.height)
+                                .overlay(alignment: .leading) {
+                                    WorkbenchDivider { translation, ended in
+                                        if panels.dragWidth == nil { panels.dragWidth = panels.width(in: proxy.size.width) }
+                                        let start = panels.dragWidth ?? panels.width(in: proxy.size.width)
+                                        panels.width = panels.clampedWidth(start - Double(translation), in: proxy.size.width)
+                                        if ended { panels.dragWidth = nil }
+                                    }
+                                    .frame(width: CGFloat(PanelsState.dividerWidth), height: proxy.size.height)
+                                }
+                        }
+                    } else {
+                        ChatView(store: store)
+                    }
+                }
                 .navigationTitle(store.selectedSession.map(store.title(for:)) ?? "新对话")
                 .toolbar { toolbar }
                 .inspector(isPresented: $showInspector) {
@@ -45,6 +66,8 @@ struct RootView: View {
                         ContentUnavailableView("运行详情", systemImage: "sidebar.trailing", description: Text("选择一次运行以查看轨迹与变更。"))
                     }
                 }
+            }
+            .navigationSplitViewColumnWidth(min: 420, ideal: 720, max: .infinity)
         }
         .task { await store.start() }
         .task(id: store.selection) { await store.open(store.selection) }
@@ -78,6 +101,62 @@ struct RootView: View {
             ForEach(Array(NativeRegistry.toolbarItems.enumerated()), id: \.offset) { _, item in item(store) }
             Button("运行详情", systemImage: "sidebar.trailing") { showInspector.toggle() }.help("显示或隐藏运行详情")
         }
+    }
+}
+
+private struct WorkbenchDivider: NSViewRepresentable {
+    let resize: (CGFloat, Bool) -> Void
+
+    func makeNSView(context: Context) -> WorkbenchDividerNSView {
+        let view = WorkbenchDividerNSView()
+        view.resize = resize
+        return view
+    }
+
+    func updateNSView(_ view: WorkbenchDividerNSView, context: Context) {
+        view.resize = resize
+    }
+}
+
+/// Native hit target for the workbench divider. SwiftUI gestures on a mostly
+/// transparent one-pixel Divider only receive exact-line mouse hits reliably.
+private final class WorkbenchDividerNSView: NSView {
+    var resize: ((CGFloat, Bool) -> Void)?
+    private var startX: CGFloat?
+
+    override var isOpaque: Bool { false }
+    override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(PanelsState.dividerWidth), height: 1) }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityLabel("调整工作区面板宽度")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.setFill()
+        NSRect(x: 0, y: 0, width: 1, height: bounds.height).fill()
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        startX = event.locationInWindow.x
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let startX else { return }
+        resize?(event.locationInWindow.x - startX, false)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let startX else { return }
+        resize?(event.locationInWindow.x - startX, true)
+        self.startX = nil
     }
 }
 

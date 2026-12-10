@@ -18,6 +18,9 @@ final class BrowserModel {
     @ObservationIgnored private var queue: [[String: Any]] = []
     @ObservationIgnored private var flushing = false
     @ObservationIgnored private var editing = false
+    @ObservationIgnored private var desiredViewport = NSSize(width: 1280, height: 800)
+    @ObservationIgnored private var sentViewport = NSSize(width: 1280, height: 800)
+    @ObservationIgnored private var viewportTask: Task<Void, Never>?
 
     init(api: APIClient, session: String) {
         self.api = api
@@ -77,12 +80,41 @@ final class BrowserModel {
     /// Hands control back before the panel goes away so the agent is not blocked until the lease expires.
     func leave() {
         stop()
-        guard let token else { return }
-        self.token = nil
-        Task { [api, session] in _ = try? await api.browserRelease(session, token: token) }
+        viewportTask?.cancel()
+        viewportTask = nil
+        let releaseToken = token
+        token = nil
+        Task { [api, session] in
+            _ = try? await api.browserViewport(session, width: 1280, height: 800)
+            if let releaseToken { _ = try? await api.browserRelease(session, token: releaseToken) }
+        }
     }
 
     func setEditing(_ editing: Bool) { self.editing = editing }
+
+    /// Debounce live surface resizing; CDP viewport changes reflow the page, so
+    /// sending every AppKit layout pass would make dragging the divider jittery.
+    func viewportDidResize(_ size: NSSize) {
+        guard size.width >= 240, size.height >= 240 else { return }
+        desiredViewport = size
+        viewportTask?.cancel()
+        viewportTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled, let self else { return }
+            await self.syncViewport()
+        }
+    }
+
+    private func syncViewport() async {
+        guard status?.active == true else { return }
+        let width = min(1280, max(240, Int(desiredViewport.width.rounded())))
+        let height = min(1000, max(240, Int(desiredViewport.height.rounded())))
+        guard width != Int(sentViewport.width) || height != Int(sentViewport.height) else { return }
+        do {
+            try await api.browserViewport(session, width: width, height: height)
+            sentViewport = NSSize(width: width, height: height)
+        } catch {}
+    }
 
     private func refresh() async {
         do {
@@ -90,7 +122,7 @@ final class BrowserModel {
             status = next
             if !editing, !navigating, let url = next.url, url != "about:blank" { address = url }
             if token != nil, next.control?.owner != "user" { token = nil }
-            if !next.active { hasFrame = false }
+            if !next.active { hasFrame = false } else { await syncViewport() }
         } catch {
             if status == nil { self.error = panelMessage(error) }
         }
@@ -111,6 +143,7 @@ final class BrowserModel {
             address = page.url
             error = nil
             await refresh()
+            await syncViewport()
         } catch { self.error = panelMessage(error) }
     }
 
@@ -130,9 +163,10 @@ final class BrowserModel {
         guard token != nil else { return }
         let button = back ? "back" : "forward"
         let bit = back ? 8 : 16
-        enqueue(["type": "mouse_move", "x": 640, "y": 400, "button": "none", "buttons": 0, "modifiers": 0])
-        enqueue(["type": "mouse_down", "x": 640, "y": 400, "button": button, "buttons": bit, "click_count": 1, "modifiers": 0])
-        enqueue(["type": "mouse_up", "x": 640, "y": 400, "button": button, "buttons": 0, "click_count": 1, "modifiers": 0])
+        let x = Double(Int(sentViewport.width)) / 2, y = Double(Int(sentViewport.height)) / 2
+        enqueue(["type": "mouse_move", "x": x, "y": y, "button": "none", "buttons": 0, "modifiers": 0])
+        enqueue(["type": "mouse_down", "x": x, "y": y, "button": button, "buttons": bit, "click_count": 1, "modifiers": 0])
+        enqueue(["type": "mouse_up", "x": x, "y": y, "button": button, "buttons": 0, "click_count": 1, "modifiers": 0])
     }
 
     func releaseControl() async {
@@ -271,6 +305,11 @@ final class BrowserFrameView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func becomeFirstResponder() -> Bool { needsDisplay = true; return true }
     override func resignFirstResponder() -> Bool { needsDisplay = true; return true }
+
+    override func layout() {
+        super.layout()
+        MainActor.assumeIsolated { model.viewportDidResize(bounds.size) }
+    }
 
     func show(_ frame: BrowserFrame) {
         guard let next = NSImage(data: frame.data) else { return }

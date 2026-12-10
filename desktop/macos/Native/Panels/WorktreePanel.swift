@@ -67,6 +67,27 @@ private struct WorktreeSessionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if model.status != nil {
+                HStack(spacing: 8) {
+                    if model.busy { ProgressView().controlSize(.small) }
+                    Button("刷新", systemImage: "arrow.clockwise") { Task { await model.reload() } }
+                        .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
+                        .keyboardShortcut("r", modifiers: .command).disabled(model.busy).help("刷新状态与差异（⌘R）")
+                    Spacer()
+                    if model.isolated {
+                        Button("保留") { Task { await model.apply("retain") } }
+                            .controlSize(.small).disabled(model.disabled || model.status?.state == "retained").help("保留工作树，稍后再决定")
+                        Button("合并") { confirming = "merge" }
+                            .controlSize(.small).disabled(model.disabled).help("合并到当前分支")
+                        Button("丢弃") { confirming = "discard" }
+                            .controlSize(.small).disabled(model.busy || model.status?.active == true || (model.status?.closed == true && model.status?.cleanupPending != true))
+                            .help(model.status?.cleanupPending == true ? "清理剩余工作树" : "丢弃工作树")
+                    }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(.bar)
+                Divider()
+            }
             if let error = model.error { PanelError(message: error) { Task { await model.reload() } } }
             if let status = model.status, model.isolated {
                 summary(status)
@@ -81,21 +102,6 @@ private struct WorktreeSessionView: View {
             }
         }
         .task { await model.reload() }
-        .toolbar {
-            ToolbarItemGroup {
-                if model.busy { ProgressView().controlSize(.small) }
-                Button("刷新", systemImage: "arrow.clockwise") { Task { await model.reload() } }
-                    .keyboardShortcut("r", modifiers: .command).disabled(model.busy).help("刷新状态与差异（⌘R）")
-                if model.isolated {
-                    Button("保留", systemImage: "pin") { Task { await model.apply("retain") } }
-                        .disabled(model.disabled || model.status?.state == "retained").help("保留工作树，稍后再决定")
-                    Button("合并", systemImage: "arrow.triangle.merge") { confirming = "merge" }.disabled(model.disabled).help("合并到当前分支")
-                    Button("丢弃", systemImage: "trash") { confirming = "discard" }
-                        .disabled(model.busy || model.status?.active == true || (model.status?.closed == true && model.status?.cleanupPending != true))
-                        .help(model.status?.cleanupPending == true ? "清理剩余工作树" : "丢弃工作树")
-                }
-            }
-        }
         .confirmationDialog(confirming == "merge" ? "合并此工作树？" : "丢弃此工作树？",
                             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { action in
             Button(action == "merge" ? "确认合并" : "确认丢弃", role: action == "merge" ? nil : .destructive) { Task { await model.apply(action) } }
@@ -155,7 +161,7 @@ private struct WorktreeSessionView: View {
                     }
                 }
                 .listStyle(.sidebar)
-                .frame(minWidth: 180, idealWidth: 240, maxWidth: 360)
+                .frame(minWidth: 130, idealWidth: 170, maxWidth: 280)
                 VStack(spacing: 0) {
                     ScrollView([.vertical, .horizontal]) {
                         DiffText(diff: diff.diff ?? "")
@@ -167,7 +173,7 @@ private struct WorktreeSessionView: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 5).background(.bar)
                     }
                 }
-                .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity)
             }
         } else if model.status?.closed == true {
             ContentUnavailableView("工作树已结束", systemImage: "checkmark.circle", description: Text("没有可审阅的差异。"))

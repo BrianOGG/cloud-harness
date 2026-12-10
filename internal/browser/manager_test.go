@@ -14,6 +14,7 @@ type leaseTestRuntime struct {
 	mu          sync.Mutex
 	navigations []string
 	inputs      [][]InputEvent
+	viewports   [][2]int
 	ready       bool
 }
 
@@ -37,6 +38,13 @@ func (r *leaseTestRuntime) SubscribeFrames(context.Context) (<-chan Frame, error
 func (r *leaseTestRuntime) DispatchInput(_ context.Context, events []InputEvent) error {
 	r.mu.Lock()
 	r.inputs = append(r.inputs, append([]InputEvent(nil), events...))
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *leaseTestRuntime) SetViewport(_ context.Context, width, height int) error {
+	r.mu.Lock()
+	r.viewports = append(r.viewports, [2]int{width, height})
 	r.mu.Unlock()
 	return nil
 }
@@ -212,6 +220,33 @@ func TestControlInputRequiresValidTokenAndInvalidTokenFailsClosed(t *testing.T) 
 	}
 	if _, inputs := runtime.counts(); inputs != 1 {
 		t.Fatalf("runtime inputs = %d, want 1", inputs)
+	}
+}
+
+func TestSetViewportDoesNotStartBrowserAndAppliesToLiveRuntime(t *testing.T) {
+	manager, runtime, _ := newLeaseTestManager(t)
+	ctx := context.Background()
+	if err := manager.SetViewport(ctx, "ses_test", 420, 640); err != nil {
+		t.Fatal(err)
+	}
+	runtime.mu.Lock()
+	before := len(runtime.viewports)
+	runtime.mu.Unlock()
+	if before != 0 {
+		t.Fatal("inactive viewport resize reached the runtime")
+	}
+	startLeaseTestBrowser(t, manager)
+	if err := manager.SetViewport(ctx, "ses_test", 420, 640); err != nil {
+		t.Fatal(err)
+	}
+	runtime.mu.Lock()
+	viewports := append([][2]int(nil), runtime.viewports...)
+	runtime.mu.Unlock()
+	if len(viewports) != 1 || viewports[0] != [2]int{420, 640} {
+		t.Fatalf("runtime viewports = %#v", viewports)
+	}
+	if err := manager.SetViewport(ctx, "ses_test", 120, 640); err == nil {
+		t.Fatal("accepted an undersized viewport")
 	}
 }
 

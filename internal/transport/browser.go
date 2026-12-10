@@ -192,6 +192,32 @@ func (s *Server) browserInput(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int{"accepted": len(events)})
 }
 
+func (s *Server) browserViewport(w http.ResponseWriter, r *http.Request) {
+	if !s.browserAvailable() {
+		writeErr(w, domain.E("unavailable", "browser runtime is unavailable"))
+		return
+	}
+	sessionID, ok := s.browserSession(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Width  int `json:"width"`
+		Height int `json:"height"`
+	}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "invalid browser viewport body"))
+		return
+	}
+	if err := s.Manager.Browser.SetViewport(r.Context(), sessionID, body.Width, body.Height); err != nil {
+		writeBrowserErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"width": body.Width, "height": body.Height})
+}
+
 func (s *Server) browserFrames(w http.ResponseWriter, r *http.Request) {
 	if !s.browserAvailable() {
 		writeErr(w, domain.E("unavailable", "browser runtime is unavailable"))

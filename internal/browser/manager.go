@@ -605,6 +605,32 @@ func (m *Manager) Screenshot(ctx context.Context, sessionID string, fullPage boo
 	return shot, err
 }
 
+// SetViewport applies the visible preview size to a live browser. It is a
+// no-op while Chromium is inactive so clients can debounce resize and restore
+// calls without accidentally starting a browser or racing navigation startup.
+func (m *Manager) SetViewport(ctx context.Context, sessionID string, width, height int) error {
+	if err := m.validate(sessionID); err != nil {
+		return err
+	}
+	if !validViewport(width, height) {
+		return fmt.Errorf("browser viewport must be %d-%d px wide and %d-%d px high", browserMinViewport, browserMaxViewportWidth, browserMinViewport, browserMaxViewportHeight)
+	}
+	e, err := m.session(ctx, sessionID, false)
+	if err != nil {
+		return err
+	}
+	if e == nil {
+		return nil
+	}
+	return e.use(ctx, func(rt Runtime) error {
+		viewport, ok := rt.(ViewportRuntime)
+		if !ok {
+			return domain.E(domain.CodeToolError, "browser runtime does not support viewport resize")
+		}
+		return viewport.SetViewport(ctx, width, height)
+	})
+}
+
 // SubscribeFrames attaches to an already-live session browser and returns a
 // lossy frame channel. It deliberately does not start Chromium: opening the
 // preview after a service restart must produce an empty state, not a blank

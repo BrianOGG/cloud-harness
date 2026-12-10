@@ -65,6 +65,31 @@ screencastWait:
 			t.Fatal("timed out waiting for a full-viewport screencast frame")
 		}
 	}
+	viewport, ok := rt.(ViewportRuntime)
+	if !ok {
+		t.Fatal("chromium runtime does not support viewport resize")
+	}
+	if err := viewport.SetViewport(ctx, 420, 640); err != nil {
+		t.Fatal(err)
+	}
+	// A metrics-only resize must repaint the live screencast without requiring
+	// another navigation; embedded previews resize while the page stays put.
+	resizeDeadline := time.After(5 * time.Second)
+resizeWait:
+	for {
+		select {
+		case frame := <-frames:
+			if frame.ViewportWidth == 420 && frame.ViewportHeight == 640 {
+				if frame.ImageWidth != 420 || frame.ImageHeight != 640 {
+					t.Fatalf("resized image dimensions = %dx%d", frame.ImageWidth, frame.ImageHeight)
+				}
+				break resizeWait
+			}
+		case <-resizeDeadline:
+			t.Fatal("timed out waiting for a resized screencast frame")
+		}
+	}
+
 	shot, err := rt.Screenshot(ctx, false)
 	if err != nil {
 		t.Fatal(err)

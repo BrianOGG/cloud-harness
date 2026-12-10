@@ -105,13 +105,29 @@ struct PreviewPanel: View {
                 }
             }
             .listStyle(.sidebar)
-            .frame(minWidth: 180, idealWidth: 220, maxWidth: 320)
+            .frame(minWidth: 125, idealWidth: 160, maxWidth: 260)
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     TextField("输入端口，如 8000 或 localhost:5173/app", text: $model.target)
                         .textFieldStyle(.roundedBorder).onSubmit { Task { await model.submit() } }
                     Button("预览") { Task { await model.submit() } }.disabled(model.busy || model.target.isEmpty)
                     if model.busy { ProgressView().controlSize(.small) }
+                    Button("重新载入", systemImage: "arrow.triangle.2.circlepath") { model.reloads += 1 }
+                        .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
+                        .keyboardShortcut("r", modifiers: .command).disabled(model.page == nil).help("重新载入页面（⌘R）")
+                    Menu {
+                        Button("重新扫描", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
+                        Button("在浏览器中打开", systemImage: "safari") { if let page = model.page { NSWorkspace.shared.open(page) } }
+                            .disabled(model.page == nil)
+                        Divider()
+                        Button("断开", systemImage: "xmark.circle") { Task { await model.disconnect() } }
+                            .disabled(model.page == nil)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .controlSize(.small)
+                    .help("预览操作")
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8).background(.bar)
                 if let error = model.error { PanelError(message: error) }
@@ -130,22 +146,12 @@ struct PreviewPanel: View {
                     ContentUnavailableView("本地端口预览", systemImage: "network", description: Text("从左侧选择一个监听端口，或输入端口号，直接加载这台 Mac 上的开发服务器。"))
                 }
             }
-            .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity)
         }
         .task {
             while !Task.isCancelled {
                 await model.refresh()
                 try? await Task.sleep(for: .seconds(5))
-            }
-        }
-        .toolbar {
-            ToolbarItemGroup {
-                Button("重新扫描", systemImage: "arrow.clockwise") { Task { await model.refresh() } }.help("重新扫描本地监听端口")
-                Button("重新载入", systemImage: "arrow.triangle.2.circlepath") { model.reloads += 1 }
-                    .keyboardShortcut("r", modifiers: .command).disabled(model.page == nil).help("重新载入页面（⌘R）")
-                Button("在浏览器中打开", systemImage: "safari") { if let page = model.page { NSWorkspace.shared.open(page) } }
-                    .disabled(model.page == nil).help("在默认浏览器中打开")
-                Button("断开", systemImage: "xmark.circle") { Task { await model.disconnect() } }.disabled(model.page == nil).help("断开当前端口预览")
             }
         }
     }

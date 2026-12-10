@@ -264,6 +264,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/sessions/{id}/browser/control/heartbeat", s.browserControlHeartbeat)
 	mux.HandleFunc("POST /v1/sessions/{id}/browser/control/release", s.browserControlRelease)
 	mux.HandleFunc("POST /v1/sessions/{id}/browser/input", s.browserInput)
+	mux.HandleFunc("POST /v1/sessions/{id}/browser/viewport", s.browserViewport)
 	mux.HandleFunc("GET /v1/sessions/{id}/browser/frames", s.browserFrames)
 	mux.HandleFunc("GET /v1/preview/ports", s.previewPorts)
 	mux.HandleFunc("PUT /v1/preview/target", s.previewSetTarget)
