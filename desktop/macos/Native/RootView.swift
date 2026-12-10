@@ -37,20 +37,25 @@ struct RootView: View {
         } detail: {
             GeometryReader { proxy in
                 Group {
-                    if let panels = WorkspacePanels.state(for: store), panels.visible, proxy.size.width >= 780 {
+                    if let panels = WorkspacePanels.state(for: store), panels.visible {
+                        let workbenchVisible = proxy.size.width >= 780
                         HStack(spacing: 0) {
                             ChatView(store: store)
                                 .frame(minWidth: CGFloat(PanelsState.chatMinimumWidth), maxWidth: .infinity, maxHeight: .infinity)
                             EmbeddedPanelsView(panels: panels)
-                                .frame(width: panels.width(in: proxy.size.width), height: proxy.size.height)
+                                .frame(width: workbenchVisible ? panels.width(in: proxy.size.width) : 0, height: proxy.size.height)
+                                .clipped()
+                                .allowsHitTesting(workbenchVisible)
                                 .overlay(alignment: .leading) {
-                                    WorkbenchDivider { translation, ended in
-                                        if panels.dragWidth == nil { panels.dragWidth = panels.width(in: proxy.size.width) }
-                                        let start = panels.dragWidth ?? panels.width(in: proxy.size.width)
-                                        panels.width = panels.clampedWidth(start - Double(translation), in: proxy.size.width)
-                                        if ended { panels.dragWidth = nil }
+                                    if workbenchVisible {
+                                        WorkbenchDivider { translation, ended in
+                                            if panels.dragWidth == nil { panels.dragWidth = panels.width(in: proxy.size.width) }
+                                            let start = panels.dragWidth ?? panels.width(in: proxy.size.width)
+                                            panels.width = panels.clampedWidth(start - Double(translation), in: proxy.size.width)
+                                            if ended { panels.dragWidth = nil }
+                                        }
+                                        .frame(width: CGFloat(PanelsState.dividerWidth), height: proxy.size.height)
                                     }
-                                    .frame(width: CGFloat(PanelsState.dividerWidth), height: proxy.size.height)
                                 }
                         }
                     } else {
