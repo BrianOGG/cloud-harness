@@ -88,7 +88,7 @@ final class AttachmentsModel {
     }
 
     /// Starts the run with the session's attachments, and clears them once the server has accepted it.
-    func startRun(session: String, message: String) async throws -> RunView {
+    func startRun(session: String, message: String, preferences: SessionPreferences?) async throws -> RunView {
         // A first message is drafted before its session exists, under the empty key.
         let fresh = store.selection == session && store.messages.isEmpty && store.runs.isEmpty
         let source = drafts[session] == nil && fresh ? "" : session
@@ -110,7 +110,7 @@ final class AttachmentsModel {
             extra["image_ids"] = uploaded
         }
         do {
-            let run = try await store.api.createRun(session, message: message, preferences: store.preferences, plan: store.planMode, extra: extra)
+            let run = try await store.api.createRun(session, message: message, preferences: preferences, plan: store.planMode, extra: extra)
             drafts[source] = nil
             return run
         } catch {

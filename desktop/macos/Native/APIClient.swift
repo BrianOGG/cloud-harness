@@ -132,7 +132,6 @@ final class APIClient: Sendable {
         var body: [String: Any] = ["message": "按已确认的计划实施。", "plan_run_id": planRun]
         if let preferences {
             if !preferences.modelId.isEmpty { body["model_id"] = preferences.modelId }
-            if let effort = preferences.reasoningEffort, !effort.isEmpty { body["reasoning_effort"] = effort }
         }
         return try await post("/v1/sessions/" + Self.escape(id) + "/runs?wait=0", body)
     }

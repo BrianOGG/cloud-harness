@@ -106,9 +106,9 @@ enum WorkspacePanels {
         // Only the current workspace has panels; the previous one's window goes with it.
         states.values.forEach { $0.close() }
         states = [ObjectIdentifier(store): state]
-        store.runStarter = { [weak state] session, message in
+        store.runStarter = { [weak state] session, message, preferences in
             guard let state else { throw CancellationError() }
-            return try await state.attachments.startRun(session: session, message: message)
+            return try await state.attachments.startRun(session: session, message: message, preferences: preferences)
         }
         guard !registered else { return }
         registered = true

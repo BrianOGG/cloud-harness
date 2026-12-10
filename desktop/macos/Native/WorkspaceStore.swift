@@ -26,9 +26,10 @@ final class WorkspaceStore {
     var drafts: [String: String] = [:]
 
     /// Lets a composer accessory start the run itself so it can add attached files and images.
-    @ObservationIgnored var runStarter: ((_ session: String, _ message: String) async throws -> RunView)?
+    @ObservationIgnored var runStarter: ((_ session: String, _ message: String, _ preferences: SessionPreferences?) async throws -> RunView)?
     @ObservationIgnored private var stream: Task<Void, Never>?
     @ObservationIgnored private var refresh: Task<Void, Never>?
+    @ObservationIgnored private var preferenceWrite: Task<Void, Never>?
     @ObservationIgnored private var following: String?
     @ObservationIgnored private var streamTurn: UUID?
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -158,11 +159,13 @@ final class WorkspaceStore {
         defer { sending = false }
         do {
             var id = selection
+            var createdSession = false
             if id == nil {
                 let created = try await api.createSession()
                 await reloadSessions()
                 selection = created
                 id = created
+                createdSession = true
                 if titles[created] == nil { rename(created, to: String(message.prefix(40))) }
             }
             guard let id else { return false }
@@ -172,7 +175,14 @@ final class WorkspaceStore {
                 follow(run.id, in: id)
                 return true
             }
-            let run = if let runStarter { try await runStarter(id, message) } else { try await api.createRun(id, message: message, preferences: preferences, plan: planMode) }
+            await preferenceWrite?.value
+            var runPreferences = preferences
+            if !createdSession {
+                // Existing sessions already store reasoning server-side. Omitting the cached
+                // value lets the server honor a newer preference saved by another client.
+                runPreferences?.reasoningEffort = nil
+            }
+            let run = if let runStarter { try await runStarter(id, message, runPreferences) } else { try await api.createRun(id, message: message, preferences: runPreferences, plan: planMode) }
             await reloadConversation(id)
             follow(run.id, in: id)
             return true
@@ -192,6 +202,7 @@ final class WorkspaceStore {
 
     func implement(_ plan: RunView) async {
         do {
+            await preferenceWrite?.value
             let run = try await api.implementPlan(plan.sessionId, planRun: plan.id, preferences: preferences)
             planMode = false
             await reloadConversation(plan.sessionId)
@@ -214,7 +225,12 @@ final class WorkspaceStore {
     func savePreferences(_ value: SessionPreferences) {
         preferences = value
         guard let id = selection else { return }
-        Task { do { try await api.save(value, for: id) } catch { report(error) } }
+        let previous = preferenceWrite
+        preferenceWrite = Task { [weak self, previous] in
+            _ = await previous?.value
+            guard let self else { return }
+            do { try await self.api.save(value, for: id) } catch { self.report(error) }
+        }
     }
 
     /// Follows one run's event stream, reconnecting from the last durable event.
