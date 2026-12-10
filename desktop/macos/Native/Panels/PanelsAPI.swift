@@ -255,6 +255,7 @@ extension APIClient {
         if let preferences {
             if !preferences.modelId.isEmpty { body["model_id"] = preferences.modelId }
             if !preferences.approvalMode.isEmpty { body["approval_mode"] = preferences.approvalMode }
+            if let effort = preferences.reasoningEffort, !effort.isEmpty { body["reasoning_effort"] = effort }
         }
         if plan { body["plan"] = true }
         body.merge(extra) { $1 }

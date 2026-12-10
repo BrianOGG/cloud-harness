@@ -122,6 +122,7 @@ final class APIClient: Sendable {
         if let preferences {
             if !preferences.modelId.isEmpty { body["model_id"] = preferences.modelId }
             if !preferences.approvalMode.isEmpty { body["approval_mode"] = preferences.approvalMode }
+            if let effort = preferences.reasoningEffort, !effort.isEmpty { body["reasoning_effort"] = effort }
         }
         if plan { body["plan"] = true }
         return try await post("/v1/sessions/" + Self.escape(id) + "/runs?wait=0", body)
@@ -129,7 +130,10 @@ final class APIClient: Sendable {
 
     func implementPlan(_ id: String, planRun: String, preferences: SessionPreferences?) async throws -> RunView {
         var body: [String: Any] = ["message": "按已确认的计划实施。", "plan_run_id": planRun]
-        if let preferences, !preferences.modelId.isEmpty { body["model_id"] = preferences.modelId }
+        if let preferences {
+            if !preferences.modelId.isEmpty { body["model_id"] = preferences.modelId }
+            if let effort = preferences.reasoningEffort, !effort.isEmpty { body["reasoning_effort"] = effort }
+        }
         return try await post("/v1/sessions/" + Self.escape(id) + "/runs?wait=0", body)
     }
 
