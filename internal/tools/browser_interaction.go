@@ -118,7 +118,7 @@ func browserClickSpec(sessions *browser.Manager) Spec {
 		Required:    []string{"x", "y"}, Readonly: false, Idempotent: false,
 		SideEffectClass: security.SideReversible, EgressScope: "origin",
 		DataClassification: string(security.ClassSensitive),
-		Parameters:         json.RawMessage(`{"type":"object","properties":{"x":{"type":"number","minimum":0,"maximum":1280,"description":"Viewport X coordinate in CSS pixels."},"y":{"type":"number","minimum":0,"maximum":800,"description":"Viewport Y coordinate in CSS pixels."},"button":{"type":"string","enum":["left","right","middle","back","forward"],"default":"left"},"click_count":{"type":"integer","minimum":1,"maximum":3,"default":1}},"required":["x","y"],"additionalProperties":false}`),
+		Parameters:         json.RawMessage(`{"type":"object","properties":{"x":{"type":"number","minimum":0,"maximum":1280,"description":"Viewport X coordinate in CSS pixels."},"y":{"type":"number","minimum":0,"maximum":1000,"description":"Viewport Y coordinate in CSS pixels."},"button":{"type":"string","enum":["left","right","middle","back","forward"],"default":"left"},"click_count":{"type":"integer","minimum":1,"maximum":3,"default":1}},"required":["x","y"],"additionalProperties":false}`),
 		ExtractRequestResources: func(req Request) ([]string, error) {
 			if _, err := parseBrowserClickArgs(req.Args); err != nil {
 				return nil, browserArgumentError(err)
@@ -236,7 +236,7 @@ func browserScrollSpec(sessions *browser.Manager) Spec {
 		Required:    []string{"delta_y"}, Readonly: false, Idempotent: false,
 		SideEffectClass: security.SideReversible, EgressScope: "origin",
 		DataClassification: string(security.ClassSensitive),
-		Parameters:         json.RawMessage(`{"type":"object","properties":{"x":{"type":"number","minimum":0,"maximum":1280},"y":{"type":"number","minimum":0,"maximum":800},"delta_x":{"type":"number","minimum":-3000,"maximum":3000,"default":0},"delta_y":{"type":"number","minimum":-3000,"maximum":3000,"description":"Vertical wheel delta; positive scrolls down."}},"required":["delta_y"],"additionalProperties":false}`),
+		Parameters:         json.RawMessage(`{"type":"object","properties":{"x":{"type":"number","minimum":0,"maximum":1280},"y":{"type":"number","minimum":0,"maximum":1000},"delta_x":{"type":"number","minimum":-3000,"maximum":3000,"default":0},"delta_y":{"type":"number","minimum":-3000,"maximum":3000,"description":"Vertical wheel delta; positive scrolls down."}},"required":["delta_y"],"additionalProperties":false}`),
 		ExtractRequestResources: func(req Request) ([]string, error) {
 			if _, err := parseBrowserScrollArgs(req.Args); err != nil {
 				return nil, browserArgumentError(err)

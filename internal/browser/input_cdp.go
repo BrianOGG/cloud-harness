@@ -23,6 +23,10 @@ func (r *chromiumRuntime) DispatchInput(ctx context.Context, events []InputEvent
 // methods. The caller must hold opMu so a multi-event agent action and its
 // post-action page read stay ordered with navigation, screenshots, and input.
 func (r *chromiumRuntime) dispatchInputLocked(ctx context.Context, events []InputEvent) error {
+	width, height := r.viewportSize()
+	if err := validateInputEvents(events, width, height); err != nil {
+		return err
+	}
 	if err := r.failure(); err != nil {
 		return err
 	}

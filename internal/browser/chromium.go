@@ -121,6 +121,10 @@ type chromiumRuntime struct {
 
 	opMu sync.Mutex
 
+	viewportMu     sync.RWMutex
+	viewportWidth  int
+	viewportHeight int
+
 	statusMu    sync.Mutex
 	fatalErr    error
 	intentional bool
@@ -249,6 +253,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 	}
 	rt := &chromiumRuntime{
 		cmd: cmd, targetID: "", dir: sessionDir, relocatedBase: relocatedBase, stderr: stderr, waitCh: waitCh,
+		viewportWidth: browserViewportWidth, viewportHeight: browserViewportHeight,
 		processDone: make(chan struct{}), done: make(chan struct{}), waiters: map[string][]chan struct{}{}, listeners: map[chan Frame]struct{}{},
 	}
 	wsURL := "ws://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) + wsPath
@@ -836,6 +841,16 @@ func (r *chromiumRuntime) Screenshot(ctx context.Context, fullPage bool) (Screen
 	return Screenshot{URL: page.URL, Title: page.Title, OK: true, Data: data, MediaType: "image/jpeg", Width: width, Height: height}, nil
 }
 
+func (r *chromiumRuntime) viewportSize() (int, int) {
+	r.viewportMu.RLock()
+	width, height := r.viewportWidth, r.viewportHeight
+	r.viewportMu.RUnlock()
+	if width == 0 || height == 0 {
+		return browserViewportWidth, browserViewportHeight
+	}
+	return width, height
+}
+
 func validViewport(width, height int) bool {
 	return width >= browserMinViewport && width <= browserMaxViewportWidth && height >= browserMinViewport && height <= browserMaxViewportHeight
 }
@@ -857,13 +872,24 @@ func (r *chromiumRuntime) SetViewport(ctx context.Context, width, height int) er
 	}, nil); err != nil {
 		return fmt.Errorf("resize browser viewport: %w", err)
 	}
+	r.viewportMu.Lock()
+	r.viewportWidth, r.viewportHeight = width, height
+	r.viewportMu.Unlock()
 	r.frameMu.Lock()
 	streaming := r.screencast && len(r.listeners) > 0
 	r.frameMu.Unlock()
 	if streaming {
 		// Headless Chromium does not always produce a compositor frame for a
-		// metrics-only change. A tiny discarded capture forces that repaint so
-		// live previews do not keep showing the previous viewport until navigation.
+		// metrics-only change. Wait for the next rendered frame, then take a tiny
+		// discarded capture so live previews do not keep showing the previous
+		// viewport until navigation.
+		var evaluation struct {
+			Result json.RawMessage `json:"result"`
+		}
+		_ = r.conn.call(ctx, r.cdpSession, "Runtime.evaluate", map[string]any{
+			"expression":   "new Promise((resolve) => requestAnimationFrame(() => resolve(0)))",
+			"awaitPromise": true, "returnByValue": true,
+		}, &evaluation)
 		var capture struct {
 			Data string `json:"data"`
 		}

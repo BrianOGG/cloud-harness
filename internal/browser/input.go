@@ -212,6 +212,10 @@ func parseInputEvent(raw json.RawMessage) (InputEvent, error) {
 // exported so future agent-side input tools reuse exactly the same executor
 // and validation path as human input.
 func ValidateInputEvents(events []InputEvent) error {
+	return validateInputEvents(events, browserMaxViewportWidth, browserMaxViewportHeight)
+}
+
+func validateInputEvents(events []InputEvent, viewportWidth, viewportHeight int) error {
 	if len(events) == 0 {
 		return fmt.Errorf("browser input batch contains no events")
 	}
@@ -228,7 +232,7 @@ func ValidateInputEvents(events []InputEvent) error {
 		}
 		switch event.Type {
 		case InputMouseMove, InputMouseDown, InputMouseUp, InputWheel:
-			if !finite(event.X) || !finite(event.Y) || event.X < 0 || event.Y < 0 || event.X > browserViewportWidth || event.Y > browserViewportHeight {
+			if !finite(event.X) || !finite(event.Y) || event.X < 0 || event.Y < 0 || event.X > float64(viewportWidth) || event.Y > float64(viewportHeight) {
 				return fmt.Errorf("browser input coordinates are outside the viewport")
 			}
 		}

@@ -57,9 +57,9 @@ func TestInputValidationBoundaries(t *testing.T) {
 	}
 	for name, mutate := range map[string]func(*InputEvent){
 		"negative_x":      func(e *InputEvent) { e.X = -0.1 },
-		"x_beyond_width":  func(e *InputEvent) { e.X = browserViewportWidth + 0.1 },
+		"x_beyond_width":  func(e *InputEvent) { e.X = browserMaxViewportWidth + 0.1 },
 		"negative_y":      func(e *InputEvent) { e.Y = -1 },
-		"y_beyond_height": func(e *InputEvent) { e.Y = browserViewportHeight + 1 },
+		"y_beyond_height": func(e *InputEvent) { e.Y = browserMaxViewportHeight + 1 },
 		"bad_button":      func(e *InputEvent) { e.Button = "secondary" },
 		"bad_buttons":     func(e *InputEvent) { e.Buttons = 32 },
 		"bad_click_count": func(e *InputEvent) { e.ClickCount = 4 },

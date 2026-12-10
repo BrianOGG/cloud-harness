@@ -28,6 +28,10 @@ func (r *chromiumRuntime) Type(ctx context.Context, opts TypeOptions) (Page, err
 }
 
 func (r *chromiumRuntime) Scroll(ctx context.Context, opts ScrollOptions) (Page, error) {
+	if opts.X == 0 && opts.Y == 0 {
+		width, height := r.viewportSize()
+		opts.X, opts.Y = float64(width)/2, float64(height)/2
+	}
 	event, err := opts.event()
 	if err != nil {
 		return Page{}, err

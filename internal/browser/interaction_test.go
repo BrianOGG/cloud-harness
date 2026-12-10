@@ -109,6 +109,12 @@ func (f *interactionCDPConnection) call(ctx context.Context, sessionID, method s
 func (f *interactionCDPConnection) closeWithError(error) {}
 func (f *interactionCDPConnection) Close()               {}
 
+func (f *interactionCDPConnection) reset() {
+	f.mu.Lock()
+	f.calls = nil
+	f.mu.Unlock()
+}
+
 func (f *interactionCDPConnection) snapshot() []fakeCDPCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -161,6 +167,35 @@ func TestChromiumClickTypeScrollUseWhitelistedCDP(t *testing.T) {
 	}
 	if calls[1].params.(map[string]any)["button"] != "right" || calls[1].params.(map[string]any)["clickCount"] != 2 {
 		t.Fatalf("click options were not dispatched: %+v", calls[1])
+	}
+}
+
+func TestChromiumViewportBoundsInputAndCentersDefaultScroll(t *testing.T) {
+	conn := &interactionCDPConnection{handler: interactionPageHandler}
+	rt := newInteractionTestRuntime(conn)
+	if err := rt.SetViewport(context.Background(), 420, 640); err != nil {
+		t.Fatal(err)
+	}
+	conn.reset()
+	if _, err := rt.Scroll(context.Background(), ScrollOptions{DeltaY: 240}); err != nil {
+		t.Fatal(err)
+	}
+	calls := conn.snapshot()
+	if len(calls) == 0 || calls[0].method != "Input.dispatchMouseEvent" {
+		t.Fatalf("scroll calls = %+v", calls)
+	}
+	params := calls[0].params.(map[string]any)
+	if params["type"] != "mouseWheel" || params["x"] != 210.0 || params["y"] != 320.0 {
+		t.Fatalf("default scroll did not target the resized viewport center: %#v", params)
+	}
+	if err := ValidateInputEvents([]InputEvent{{Type: InputMouseMove, X: 10, Y: 900, Button: "none"}}); err != nil {
+		t.Fatalf("global validation rejects a coordinate valid in a tall viewport: %v", err)
+	}
+	if err := rt.DispatchInput(context.Background(), []InputEvent{{Type: InputMouseMove, X: 10, Y: 641, Button: "none"}}); err == nil {
+		t.Fatal("accepted a pointer outside the resized viewport")
+	}
+	if err := rt.DispatchInput(context.Background(), []InputEvent{{Type: InputMouseMove, X: 10, Y: 639, Button: "none"}}); err != nil {
+		t.Fatal(err)
 	}
 }
 
