@@ -16,6 +16,7 @@ type leaseTestRuntime struct {
 	inputs      [][]InputEvent
 	viewports   [][2]int
 	ready       bool
+	closed      int
 }
 
 func (r *leaseTestRuntime) Navigate(_ context.Context, url string) (Page, error) {
@@ -49,11 +50,25 @@ func (r *leaseTestRuntime) SetViewport(_ context.Context, width, height int) err
 	return nil
 }
 
-func (r *leaseTestRuntime) Status(context.Context) (Status, error) {
+func (r *leaseTestRuntime) Status(ctx context.Context) (Status, error) {
+	if err := ctx.Err(); err != nil {
+		return Status{}, err
+	}
 	return Status{Ready: r.ready, URL: "https://example.com/", Title: "fixture"}, nil
 }
 
-func (r *leaseTestRuntime) Close(context.Context) error { return nil }
+func (r *leaseTestRuntime) Close(context.Context) error {
+	r.mu.Lock()
+	r.closed++
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *leaseTestRuntime) closeCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.closed
+}
 
 func (r *leaseTestRuntime) counts() (int, int) {
 	r.mu.Lock()
@@ -247,6 +262,17 @@ func TestSetViewportDoesNotStartBrowserAndAppliesToLiveRuntime(t *testing.T) {
 	}
 	if err := manager.SetViewport(ctx, "ses_test", 120, 640); err == nil {
 		t.Fatal("accepted an undersized viewport")
+	}
+}
+
+func TestCanceledViewportResizeDoesNotCloseLiveRuntime(t *testing.T) {
+	manager, runtime, _ := newLeaseTestManager(t)
+	startLeaseTestBrowser(t, manager)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = manager.SetViewport(ctx, "ses_test", 420, 640)
+	if got := runtime.closeCount(); got != 0 {
+		t.Fatalf("canceled resize closed the live browser %d times", got)
 	}
 }
 

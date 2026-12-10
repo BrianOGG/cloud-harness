@@ -296,7 +296,12 @@ func (m *Manager) session(ctx context.Context, id string, start bool) (*sessionE
 				}
 				continue
 			}
-			st, err := rt.Status(ctx)
+			// A caller-canceled preview resize/input must not look like a crashed
+			// Chromium. Liveness is runtime state, so probe it independently of the
+			// caller's request cancellation while retaining context values.
+			probeCtx, cancelProbe := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			st, err := rt.Status(probeCtx)
+			cancelProbe()
 			if err == nil && st.Error == "" {
 				return e, nil
 			}
