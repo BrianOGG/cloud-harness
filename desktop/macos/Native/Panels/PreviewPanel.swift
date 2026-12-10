@@ -38,7 +38,11 @@ final class PreviewModel {
         do {
             let next = try await api.previewPorts(session: session)
             status = next
-            if page == nil, next.activePort > 0 { page = Self.local(next.activePort, next.activePath ?? "/") }
+            if next.activePort > 0 {
+                page = Self.local(next.activePort, next.activePath ?? "/")
+            } else if next.enabled {
+                page = nil
+            }
             error = nil
         } catch { self.error = panelMessage(error) }
     }
