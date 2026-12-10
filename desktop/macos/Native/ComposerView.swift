@@ -62,7 +62,10 @@ struct ComposerView: View {
         .frame(maxWidth: centered ? NativeDesign.emptyComposerWidth : NativeDesign.composerWidth)
         .frame(maxWidth: .infinity)
         .onAppear { focused = true }
-        .onChange(of: store.selection) { focused = true }
+        .onChange(of: store.selection) {
+            if store.focusComposerOnSelection { focused = true }
+            store.focusComposerOnSelection = true
+        }
     }
 
     private func approval(_ run: RunView) -> some View {

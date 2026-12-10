@@ -202,57 +202,69 @@ struct SidebarView: View {
         .help(store.showArchived ? "正在查看已归档" : "筛选对话")
     }
 
+    private var selectionBinding: Binding<String?> {
+        Binding(
+            get: { store.selection },
+            set: { store.selectSession($0, focusComposer: false) }
+        )
+    }
+
     private var sessionRegion: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    SidebarWorkspaceRow(workspace: store.workspace)
-                    if store.loadingSessions {
-                        ProgressView().controlSize(.small)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 48)
-                    } else if store.visibleSessions.isEmpty {
-                        VStack(spacing: 7) {
-                            Image(systemName: store.search.isEmpty ? "bubble.left" : "magnifyingglass")
-                                .font(.system(size: 20))
-                                .foregroundStyle(.quaternary)
-                            Text(store.search.isEmpty ? (store.showArchived ? "没有已归档的对话" : "还没有对话") : "没有匹配的对话")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 48)
-                    } else {
-                        ForEach(store.visibleSessions) { session in
-                            SidebarSessionRow(
-                                store: store,
-                                session: session,
-                                selected: store.selection == session.id,
-                                renaming: renaming == session.id,
-                                draft: $draft,
-                                time: Self.relativeTime(session.updatedAt),
-                                startRename: {
-                                    draft = store.title(for: session)
-                                    renaming = session.id
-                                },
-                                commitRename: { commitRename(session.id) },
-                                cancelRename: { renaming = nil },
-                                requestDelete: { deleting = session }
-                            )
-                            .id(session.id)
-                        }
-                    }
+        List(selection: selectionBinding) {
+            SidebarWorkspaceRow(workspace: store.workspace)
+                .background(ListSelectionHider())
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+                .listRowBackground(Color.clear)
+            if store.loadingSessions {
+                ProgressView().controlSize(.small)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 48)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+                    .listRowBackground(Color.clear)
+            } else if store.visibleSessions.isEmpty {
+                VStack(spacing: 7) {
+                    Image(systemName: store.search.isEmpty ? "bubble.left" : "magnifyingglass")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.quaternary)
+                    Text(store.search.isEmpty ? (store.showArchived ? "没有已归档的对话" : "还没有对话") : "没有匹配的对话")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.tertiary)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-            }
-            .focusable()
-            .onKeyPress(.upArrow) { moveSelection(-1) }
-            .onKeyPress(.downArrow) { moveSelection(1) }
-            .onChange(of: store.selection) {
-                if let selection = store.selection { proxy.scrollTo(selection) }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 48)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+                .listRowBackground(Color.clear)
+            } else {
+                ForEach(store.visibleSessions) { session in
+                    SidebarSessionRow(
+                        store: store,
+                        session: session,
+                        selected: store.selection == session.id,
+                        renaming: renaming == session.id,
+                        draft: $draft,
+                        time: Self.relativeTime(session.updatedAt),
+                        startRename: {
+                            draft = store.title(for: session)
+                            renaming = session.id
+                        },
+                        commitRename: { commitRename(session.id) },
+                        cancelRename: { renaming = nil },
+                        requestDelete: { deleting = session }
+                    )
+                    .tag(session.id)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+                    .listRowBackground(Color.clear)
+                }
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDeleteCommand { deleting = store.selectedSession }
     }
@@ -273,20 +285,6 @@ struct SidebarView: View {
         renaming = nil
     }
 
-    private func moveSelection(_ delta: Int) -> KeyPress.Result {
-        let sessions = store.visibleSessions
-        guard !sessions.isEmpty else { return .ignored }
-        let current = sessions.firstIndex { $0.id == store.selection }
-        let next: Int
-        if let current {
-            next = min(max(current + delta, 0), sessions.count - 1)
-        } else {
-            next = delta > 0 ? 0 : sessions.count - 1
-        }
-        store.selection = sessions[next].id
-        return .handled
-    }
-
     private static func parseDate(_ value: String) -> Date? {
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -304,6 +302,37 @@ struct SidebarView: View {
         if interval < 86_400 { return "\(Int(interval / 3600))小时" }
         if interval < 604_800 { return "\(Int(interval / 86_400))天" }
         return date.formatted(.dateTime.month(.abbreviated).day())
+    }
+}
+
+/// SwiftUI Lists draw the platform's blue focused selection. The sidebar keeps
+/// keyboard selection but draws its own restrained row fill, like the reference UI.
+private struct ListSelectionHider: NSViewRepresentable {
+    func makeNSView(context: Context) -> SelectionHiderView { SelectionHiderView() }
+    func updateNSView(_ nsView: SelectionHiderView, context: Context) { nsView.apply() }
+}
+
+private final class SelectionHiderView: NSView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        apply()
+        DispatchQueue.main.async { [weak self] in self?.apply() }
+    }
+
+    override func layout() {
+        super.layout()
+        apply()
+    }
+
+    func apply() {
+        var view = superview
+        while let current = view {
+            if let table = current as? NSTableView {
+                if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+                return
+            }
+            view = current.superview
+        }
     }
 }
 
@@ -390,37 +419,32 @@ private struct SidebarSessionRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Button {
-                store.selection = session.id
-            } label: {
-                HStack(spacing: 6) {
-                    statusSlot
-                    if renaming {
-                        TextField("对话名称", text: $draft)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13.5))
-                            .focused($renameFocused)
-                            .onAppear { renameFocused = true }
-                            .onSubmit(commitRename)
-                            .onExitCommand(perform: cancelRename)
-                    } else {
-                        Text(store.title(for: session))
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(session.archivedAt == nil ? .primary : .secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    Spacer(minLength: 5)
-                    if !hovered, !renaming {
-                        trailingResting
-                    }
+            HStack(spacing: 6) {
+                statusSlot
+                if renaming {
+                    TextField("对话名称", text: $draft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13.5))
+                        .focused($renameFocused)
+                        .onAppear { renameFocused = true }
+                        .onSubmit(commitRename)
+                        .onExitCommand(perform: cancelRename)
+                } else {
+                    Text(store.title(for: session))
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(session.archivedAt == nil ? .primary : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                .padding(.leading, 8)
-                .padding(.trailing, hovered ? 2 : 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                Spacer(minLength: 5)
+                if !hovered, !renaming {
+                    trailingResting
+                }
             }
-            .buttonStyle(.plain)
+            .padding(.leading, 8)
+            .padding(.trailing, hovered ? 2 : 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
             if hovered, !renaming {
                 Menu {
                     Button("重命名…", action: startRename)
@@ -452,7 +476,6 @@ private struct SidebarSessionRow: View {
         .onHover { hovered = $0 }
         .help(store.title(for: session))
         .accessibilityHint(accessibilityHint)
-        .contextMenu { rowMenu }
     }
 
     private var fill: Color {
@@ -500,16 +523,5 @@ private struct SidebarSessionRow: View {
         }
     }
 
-    @ViewBuilder private var rowMenu: some View {
-        Button("重命名…", action: startRename)
-        Button(session.archivedAt == nil ? "归档" : "取消归档") {
-            Task { await store.setArchived(session.id, session.archivedAt == nil) }
-        }
-        Button("拷贝会话 ID") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(session.id, forType: .string)
-        }
-        Divider()
-        Button("删除…", role: .destructive, action: requestDelete)
-    }
+
 }

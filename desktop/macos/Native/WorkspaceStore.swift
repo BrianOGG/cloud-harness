@@ -26,6 +26,8 @@ final class WorkspaceStore {
     var drafts: [String: String] = [:]
 
     /// Lets a composer accessory start the run itself so it can add attached files and images.
+    /// Sidebar keyboard navigation must not hand focus back to the composer after every row move.
+    @ObservationIgnored var focusComposerOnSelection = true
     @ObservationIgnored var runStarter: ((_ session: String, _ message: String, _ preferences: SessionPreferences?) async throws -> RunView)?
     @ObservationIgnored private var stream: Task<Void, Never>?
     @ObservationIgnored private var refresh: Task<Void, Never>?
@@ -39,6 +41,11 @@ final class WorkspaceStore {
         self.api = api
         self.workspace = workspace
         titles = UserDefaults.standard.dictionary(forKey: "nativeTitles." + workspace.path) as? [String: String] ?? [:]
+    }
+
+    func selectSession(_ id: String?, focusComposer: Bool = true) {
+        focusComposerOnSelection = focusComposer
+        selection = id
     }
 
     func shutdown() {
