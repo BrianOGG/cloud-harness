@@ -66,6 +66,7 @@ final class PanelsState {
     let store: WorkspaceStore
     let attachments: AttachmentsModel
     let fileEditor = FileEditorState()
+    @ObservationIgnored private var previewModels: [String: PreviewModel] = [:]
     var tab = PanelTab.files
     var visible = true
     var width: Double?
@@ -94,6 +95,14 @@ final class PanelsState {
 
     func width(in detailWidth: CGFloat) -> Double {
         clampedWidth(width ?? defaultWidth(in: detailWidth), in: detailWidth)
+    }
+
+    func previewModel(session: String?) -> PreviewModel {
+        let key = session ?? ""
+        if let model = previewModels[key] { return model }
+        let model = PreviewModel(api: store.api, session: session)
+        previewModels[key] = model
+        return model
     }
 }
 
@@ -209,7 +218,7 @@ struct EmbeddedPanelsView: View {
                 case .files: FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments, editor: panels.fileEditor)
                 case .terminal: TerminalPanel(api: store.api, session: store.selection)
                 case .browser: BrowserPanel(api: store.api, session: store.selection)
-                case .preview: PreviewPanel(api: store.api, session: store.selection)
+                case .preview: PreviewPanel(model: panels.previewModel(session: store.selection))
                 case .changes: WorktreePanel(api: store.api, session: store.selection)
                 }
             }

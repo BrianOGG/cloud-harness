@@ -14,10 +14,24 @@ final class PreviewModel {
     /// The page currently shown, on this Mac's loopback interface.
     var page: URL?
     var reloads = 0
+    @ObservationIgnored private var loadedPage: URL?
+    @ObservationIgnored private var loadedReloads = -1
+    @ObservationIgnored lazy var webView: WKWebView = {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        return WKWebView(frame: .zero, configuration: configuration)
+    }()
 
     init(api: APIClient, session: String?) {
         self.api = api
         self.session = session
+    }
+
+    func syncWebView(to page: URL, reloads: Int) {
+        guard loadedPage != page || loadedReloads != reloads else { return }
+        loadedPage = page
+        loadedReloads = reloads
+        webView.load(URLRequest(url: page, cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
     func refresh() async {
@@ -73,11 +87,7 @@ final class PreviewModel {
 }
 
 struct PreviewPanel: View {
-    @State private var model: PreviewModel
-
-    init(api: APIClient, session: String?) {
-        _model = State(initialValue: PreviewModel(api: api, session: session))
-    }
+    let model: PreviewModel
 
     var body: some View {
         @Bindable var model = model
@@ -133,7 +143,7 @@ struct PreviewPanel: View {
                 if let error = model.error { PanelError(message: error) }
                 Divider()
                 if let page = model.page {
-                    PreviewWebView(url: page, reloads: model.reloads)
+                    PreviewWebView(model: model, url: page, reloads: model.reloads)
                     HStack(spacing: 8) {
                         Text(page.absoluteString).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).textSelection(.enabled)
                         Spacer()
@@ -159,27 +169,13 @@ struct PreviewPanel: View {
 
 /// The previewed page is the user's own web app, so it is rendered by WebKit.
 private struct PreviewWebView: NSViewRepresentable {
+    let model: PreviewModel
     let url: URL
     let reloads: Int
 
-    final class Coordinator {
-        var url: URL?
-        var reloads = -1
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        return WKWebView(frame: .zero, configuration: configuration)
-    }
+    func makeNSView(context: Context) -> WKWebView { model.webView }
 
     func updateNSView(_ view: WKWebView, context: Context) {
-        let state = context.coordinator
-        guard state.url != url || state.reloads != reloads else { return }
-        state.url = url
-        state.reloads = reloads
-        view.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+        model.syncWebView(to: url, reloads: reloads)
     }
 }
