@@ -10,15 +10,8 @@ struct RunInspector: View {
         if let run = runs.inspectedRun {
             VStack(spacing: 0) {
                 header(run)
-                Picker("面板", selection: $tab) {
-                    Text("轨迹").tag("trace")
-                    Text("用量").tag("budget")
-                    Text("更改").tag("changes")
-                    Text("子任务").tag("children")
-                    Text("记忆").tag("memory")
-                }
-                .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 10).padding(.bottom, 8)
-                Divider()
+                InspectorTabs(tab: $tab)
+                Divider().opacity(0.5)
                 switch tab {
                 case "budget": BudgetPanel(run: run)
                 case "changes": ChangesPanel(store: store, run: run).id(run.id)
@@ -33,6 +26,38 @@ struct RunInspector: View {
         }
     }
 
+    private struct InspectorTabs: View {
+        @Binding var tab: String
+        private let tabs: [(id: String, title: String)] = [
+            ("trace", "轨迹"), ("budget", "用量"), ("changes", "更改"), ("children", "子任务"), ("memory", "记忆")
+        ]
+
+        var body: some View {
+            HStack(spacing: 13) {
+                ForEach(tabs, id: \.id) { item in
+                    Button {
+                        tab = item.id
+                    } label: {
+                        Text(item.title)
+                            .font(.system(size: 11.5, weight: tab == item.id ? .medium : .regular))
+                            .foregroundStyle(tab == item.id ? .primary : .secondary)
+                            .padding(.vertical, 5)
+                            .overlay(alignment: .bottom) {
+                                if tab == item.id {
+                                    Rectangle().fill(.primary).frame(height: 1.5)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 5)
+        }
+    }
+
     private func header(_ run: RunDetail) -> some View {
         let status = RunsFormat.status(run)
         return VStack(alignment: .leading, spacing: 6) {
@@ -42,11 +67,15 @@ struct RunInspector: View {
                         Button("第 \(index + 1) 轮 · \(RunsFormat.status(root).label)") { runs.inspected = root.id }
                     }
                 } label: {
-                    Text(title(run)).font(.headline)
+                    Text(title(run)).font(.system(size: 14, weight: .semibold))
                 }
                 .menuStyle(.borderlessButton).fixedSize()
                 Spacer()
-                Label(status.label, systemImage: status.symbol).font(.caption.weight(.medium)).foregroundStyle(status.tint)
+                Label(status.label, systemImage: status.symbol)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(status.tint)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(status.tint.opacity(0.10), in: Capsule())
             }
             HStack(spacing: 6) {
                 if run.planMode == true { tag("只读计划") }
@@ -57,10 +86,10 @@ struct RunInspector: View {
                     Button("父运行", systemImage: "arrow.up.left") { runs.inspected = parent }.buttonStyle(.link).controlSize(.small)
                 }
                 Button("拷贝运行 ID", systemImage: "doc.on.doc") { RunsFormat.copy(run.id) }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).help("拷贝运行 ID：" + run.id)
+                    .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle()).help("拷贝运行 ID：" + run.id)
                 if run.active {
                     Button("停止", systemImage: "stop.fill") { Task { await runs.cancel(run.id) } }
-                        .labelStyle(.iconOnly).buttonStyle(.borderless).help("停止这次运行")
+                        .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle()).help("停止这次运行")
                 }
             }
             if let message = run.error?.message, !message.isEmpty {
@@ -87,12 +116,15 @@ struct RunInspector: View {
                         .font(.caption)
                     }
                 }
-                .padding(8)
+                .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous).strokeBorder(.orange.opacity(0.16), lineWidth: 0.5) }
             }
         }
-        .padding(10)
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 7)
     }
 
     private func title(_ run: RunDetail) -> String {

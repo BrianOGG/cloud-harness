@@ -16,9 +16,9 @@ enum NativeSettings {
 
     /// Sidebar grouping; panes other areas register land in the last group.
     static let groups: [(title: String, panes: [String])] = [
-        ("核心配置", [providers, usage, memory]),
+        ("模型", [providers, usage, memory]),
         ("扩展", [skills, mcp]),
-        ("运行状态", [tasks, observability]),
+        ("运行", [tasks, observability]),
         ("通用", [appearance]),
     ]
 
@@ -129,6 +129,7 @@ private final class SettingsWindowController: NSObject, NSWindowDelegate {
 private struct SettingsRootView: View {
     let store: WorkspaceStore
     @Bindable var navigation: SettingsNavigation
+    @State private var query = ""
 
     private struct PaneGroup: Identifiable {
         let id: String
@@ -136,7 +137,9 @@ private struct SettingsRootView: View {
     }
 
     private var groups: [PaneGroup] {
-        let all = NativeRegistry.settingsPanes
+        let all = NativeRegistry.settingsPanes.filter { pane in
+            query.isEmpty || pane.title.localizedCaseInsensitiveContains(query) || pane.id.localizedCaseInsensitiveContains(query)
+        }
         let known = Set(NativeSettings.groups.flatMap(\.panes))
         var result = NativeSettings.groups.map { group in
             PaneGroup(id: group.title, panes: group.panes.compactMap { id in all.first { $0.id == id } })
@@ -152,12 +155,20 @@ private struct SettingsRootView: View {
                 ForEach(groups) { group in
                     Section(group.id) {
                         ForEach(group.panes) { pane in
-                            Label(pane.title, systemImage: pane.systemImage).tag(Optional(pane.id))
+                            Label(pane.title, systemImage: pane.systemImage)
+                                .font(.system(size: 13))
+                                .tag(Optional(pane.id))
                         }
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 260)
+            .navigationSplitViewColumnWidth(min: 176, ideal: 208, max: 260)
+            .searchable(text: $query, placement: .sidebar, prompt: "搜索设置")
+            .overlay {
+                if groups.isEmpty {
+                    ContentUnavailableView("没有找到设置", systemImage: "magnifyingglass", description: Text("试试搜索模型、MCP、外观或任务。"))
+                }
+            }
             .toolbar(removing: .sidebarToggle)
         } detail: {
             if let pane = NativeRegistry.settingsPanes.first(where: { $0.id == navigation.pane }) {
@@ -179,28 +190,110 @@ private struct AppearancePane: View {
     @AppStorage("desktopTheme") private var theme = "system"
 
     var body: some View {
-        Form {
-            Section {
-                Picker("外观", selection: $theme) {
-                    Label("跟随系统", systemImage: "circle.lefthalf.filled").tag("system")
-                    Label("浅色", systemImage: "sun.max").tag("light")
-                    Label("深色", systemImage: "moon").tag("dark")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("主题").font(.system(size: 16, weight: .semibold))
+                    Text("“跟随系统”会随 macOS 的外观设置自动切换。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            } header: {
-                Text("主题")
-            } footer: {
-                Text("“跟随系统”会随 macOS 的外观设置自动切换。").foregroundStyle(.secondary)
+                HStack(spacing: 14) {
+                    ThemeCard(id: "system", title: "跟随系统", systemImage: "circle.lefthalf.filled", selection: $theme)
+                    ThemeCard(id: "light", title: "浅色", systemImage: "sun.max", selection: $theme)
+                    ThemeCard(id: "dark", title: "深色", systemImage: "moon", selection: $theme)
+                }
+            }
+            .padding(28)
+            .frame(maxWidth: 680, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .background(NativeDesign.canvas)
+        .onAppear { apply(theme) }
+        .onChange(of: theme) { _, value in apply(value) }
+    }
+
+    private func apply(_ value: String) {
+        switch value {
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        default: NSApp.appearance = nil
+        }
+    }
+}
+
+private struct ThemeCard: View {
+    let id: String
+    let title: String
+    let systemImage: String
+    @Binding var selection: String
+
+    var body: some View {
+        Button {
+            selection = id
+        } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                ThemePreview(theme: id)
+                HStack(spacing: 5) {
+                    Image(systemName: systemImage).foregroundStyle(.secondary)
+                    Text(title).font(.system(size: 12.5, weight: .medium))
+                    Spacer()
+                    if selection == id {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
+                    }
+                }
+            }
+            .padding(9)
+            .frame(width: 150)
+            .background(NativeDesign.elevated, in: RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous)
+                    .strokeBorder(selection == id ? Color.accentColor : NativeDesign.hairline.opacity(0.6), lineWidth: selection == id ? 1.5 : 0.5)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selection == id ? .isSelected : [])
+    }
+}
+
+private struct ThemePreview: View {
+    let theme: String
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if theme == "system" {
+                half(dark: false)
+                half(dark: true)
+            } else {
+                half(dark: theme == "dark")
             }
         }
-        .formStyle(.grouped)
-        .onChange(of: theme) { _, value in
-            switch value {
-            case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
-            case "light": NSApp.appearance = NSAppearance(named: .aqua)
-            default: NSApp.appearance = nil
-            }
+        .frame(width: 132, height: 78)
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(.black.opacity(theme == "dark" ? 0.35 : 0.12), lineWidth: 0.6)
         }
+    }
+
+    private func half(dark: Bool) -> some View {
+        let base: Color = dark ? Color(red: 24 / 255, green: 24 / 255, blue: 24 / 255) : .white
+        let sidebar: Color = dark ? Color(red: 31 / 255, green: 31 / 255, blue: 31 / 255) : Color(red: 246 / 255, green: 246 / 255, blue: 246 / 255)
+        let fill: Color = dark ? .white.opacity(0.12) : .black.opacity(0.065)
+        return HStack(spacing: 0) {
+            Rectangle().fill(sidebar).frame(width: theme == "system" ? 17 : 34)
+            VStack(alignment: .leading, spacing: 6) {
+                Capsule().fill(fill).frame(width: theme == "system" ? 25 : 48, height: 7)
+                Capsule().fill(fill.opacity(0.65)).frame(width: theme == "system" ? 18 : 34, height: 5)
+                Spacer(minLength: 0)
+                Capsule().fill(fill).frame(height: 15)
+            }
+            .padding(theme == "system" ? 5 : 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(base)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -35,6 +35,16 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .changes: "5"
         }
     }
+
+    var shortcutLabel: String {
+        switch self {
+        case .files: "1"
+        case .terminal: "2"
+        case .browser: "3"
+        case .preview: "4"
+        case .changes: "5"
+        }
+    }
 }
 
 /// Panel state for one open workspace: the panel window and the composer's draft attachments.
@@ -104,6 +114,7 @@ enum WorkspacePanels {
         registered = true
         NativeRegistry.toolbarItems.append { store in AnyView(WorkspaceSwitcher(store: store)) }
         NativeRegistry.toolbarItems.append { store in AnyView(PanelsMenu(store: store)) }
+        NativeRegistry.composerLeading.append { store in AnyView(AttachmentControl(store: store)) }
         NativeRegistry.composerAccessories.append { store in AnyView(AttachmentsBar(store: store)) }
     }
 
@@ -144,8 +155,7 @@ private struct WorkspaceSwitcher: View {
             Button("打开工作区…", systemImage: "folder.badge.plus") { perform("chooseWorkspace", nil) }
             Button("在访达中显示", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.activateFileViewerSelecting([store.workspace]) }
         } label: {
-            Label(store.workspace.lastPathComponent, systemImage: "folder")
-                .labelStyle(.titleAndIcon)
+            Image(systemName: "folder")
         }
         .help(store.workspace.path)
         .onAppear(perform: reload)
@@ -189,13 +199,37 @@ private struct PanelsView: View {
         .navigationTitle(panels.tab.title)
         .navigationSubtitle(store.selectedSession.map { store.title(for: $0) } ?? store.workspace.lastPathComponent)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("面板", selection: $panels.tab) {
-                    ForEach(PanelTab.allCases) { tab in Label(tab.title, systemImage: tab.systemImage).tag(tab) }
+            ToolbarItemGroup(placement: .principal) {
+                ForEach(PanelTab.allCases) { tab in
+                    PanelTabButton(selection: $panels.tab, tab: tab)
                 }
-                .pickerStyle(.segmented).labelStyle(.titleAndIcon)
             }
         }
+    }
+}
+
+private struct PanelTabButton: View {
+    @Binding var selection: PanelTab
+    let tab: PanelTab
+
+    var body: some View {
+        Button {
+            selection = tab
+        } label: {
+            Label(tab.title, systemImage: tab.systemImage)
+                .labelStyle(.titleAndIcon)
+                .font(.system(size: 11.5, weight: selection == tab ? .medium : .regular))
+                .foregroundStyle(selection == tab ? .primary : .secondary)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(selection == tab ? NativeDesign.elevated : .clear, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityRepresentation {
+            Button(tab.title) { selection = tab }
+        }
+        .help(tab.title + "（⌥⌘" + tab.shortcutLabel + "）")
     }
 }
 

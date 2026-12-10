@@ -7,6 +7,8 @@ enum NativeRegistry {
     static var inspector: ((WorkspaceStore) -> AnyView)?
     /// Extra content shown above the composer for the active run (plan review, goal card, follow-ups).
     static var composerAccessories: [(WorkspaceStore) -> AnyView] = []
+    /// Leading controls inside the composer, closest to the add/attachment action.
+    static var composerLeading: [(WorkspaceStore) -> AnyView] = []
     /// Ways to resume a run paused on budget or an unconfirmed tool result, shown beside Stop.
     static var blockedRunActions: [(WorkspaceStore, RunView) -> AnyView] = []
     /// Extra toolbar items for the workspace panels (files, terminal, browser, preview).
@@ -35,7 +37,6 @@ struct RootView: View {
             ChatView(store: store)
                 .navigationSplitViewColumnWidth(min: 420, ideal: 720, max: .infinity)
                 .navigationTitle(store.selectedSession.map(store.title(for:)) ?? "新对话")
-                .navigationSubtitle(store.workspace.lastPathComponent)
                 .toolbar { toolbar }
                 .inspector(isPresented: $showInspector) {
                     if let inspector = NativeRegistry.inspector {

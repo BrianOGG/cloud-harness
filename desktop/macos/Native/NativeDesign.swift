@@ -1,0 +1,93 @@
+import SwiftUI
+
+/// Shared macOS shell tokens. They intentionally stay close to the platform:
+/// system materials and dynamic grays carry the theme, while a small set of
+/// radii, widths and type sizes keeps the app consistent.
+enum NativeDesign {
+    static let contentWidth: CGFloat = 760
+    static let composerWidth: CGFloat = 720
+    static let emptyComposerWidth: CGFloat = 620
+    static let inspectorWidth: CGFloat = 340
+
+    static let radiusSmall: CGFloat = 8
+    static let radiusMedium: CGFloat = 12
+    static let radiusLarge: CGFloat = 18
+    static let radiusComposer: CGFloat = 22
+
+    static let space1: CGFloat = 4
+    static let space2: CGFloat = 8
+    static let space3: CGFloat = 12
+    static let space4: CGFloat = 16
+    static let space5: CGFloat = 20
+    static let space6: CGFloat = 24
+
+    static var canvas: Color { Color(nsColor: .textBackgroundColor) }
+    static var sidebar: Color { Color(nsColor: .underPageBackgroundColor) }
+    static var elevated: Color { Color(nsColor: .controlBackgroundColor) }
+    static var hairline: Color { Color(nsColor: .separatorColor) }
+    static var tertiaryLabel: Color { Color(nsColor: .tertiaryLabelColor) }
+
+    static func subtleFill(colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? .white.opacity(0.07) : .black.opacity(0.045)
+    }
+
+    static func hoverFill(colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? .white.opacity(0.10) : .black.opacity(0.065)
+    }
+}
+
+struct NativeFloatingCard: ViewModifier {
+    var radius: CGFloat = NativeDesign.radiusLarge
+    var shadow: Bool = true
+
+    func body(content: Content) -> some View {
+        content
+            .background(NativeDesign.elevated, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(NativeDesign.hairline.opacity(0.65), lineWidth: 0.5)
+            }
+            .shadow(color: .black.opacity(shadow ? 0.06 : 0), radius: shadow ? 14 : 0, y: shadow ? 4 : 0)
+    }
+}
+
+extension View {
+    func nativeFloatingCard(radius: CGFloat = NativeDesign.radiusLarge, shadow: Bool = true) -> some View {
+        modifier(NativeFloatingCard(radius: radius, shadow: shadow))
+    }
+}
+
+/// Compact circular action used for send/stop in the composer.
+struct ComposerRoundButton: View {
+    let systemImage: String
+    let help: String
+    var enabled = true
+    var destructive = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(enabled ? AnyShapeStyle(NativeDesign.canvas) : AnyShapeStyle(.secondary))
+                .frame(width: 28, height: 28)
+                .background(enabled ? Color.primary : NativeDesign.tertiaryLabel.opacity(0.18), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(help)
+    }
+}
+
+/// Quiet icon button for dense transcript and inspector rows.
+struct NativeQuietButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(configuration.isPressed ? .primary : .secondary)
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.96 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}

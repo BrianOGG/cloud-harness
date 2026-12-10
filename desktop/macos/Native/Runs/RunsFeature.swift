@@ -118,9 +118,12 @@ struct RunsCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) { content }
-            .padding(10)
+            .padding(NativeDesign.space3)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quinary, in: RoundedRectangle(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(tint.map { AnyShapeStyle($0.opacity(0.45)) } ?? AnyShapeStyle(.separator)) }
+            .background(NativeDesign.elevated, in: RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous)
+                    .strokeBorder(tint.map { AnyShapeStyle($0.opacity(0.22)) } ?? AnyShapeStyle(NativeDesign.hairline.opacity(0.55)), lineWidth: 0.5)
+            }
     }
 }

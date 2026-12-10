@@ -6,6 +6,7 @@ struct TranscriptRow: View {
     let runs: RunsStore
     let message: SessionMessage
     @State private var hovering = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private var run: RunDetail? { runs.detail(message.runId) }
     private var sameRun: [SessionMessage] { store.messages.filter { $0.runId != nil && $0.runId == message.runId } }
@@ -17,6 +18,13 @@ struct TranscriptRow: View {
     private var opensWork: Bool {
         guard let run, run.parentId == nil else { return false }
         return sameRun.first { $0.role != "user" }?.id == message.id
+    }
+    /// Completion projections use `status=recorded` and carry the outcome in content;
+    /// failure and cancellation already carry their outcome in status.
+    private var runStatusOutcome: String {
+        if let run { return run.status.lowercased() }
+        let status = message.status.lowercased()
+        return status == "recorded" ? message.content.lowercased() : status
     }
 
     var body: some View {
@@ -36,8 +44,9 @@ struct TranscriptRow: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     if message.kind == "steer" { Text("插话").font(.caption2).foregroundStyle(.secondary) }
                     Text(message.content).textSelection(.enabled)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(.quinary, in: RoundedRectangle(cornerRadius: 12))
+                        .font(.system(size: 13.5))
+                        .padding(.horizontal, 13).padding(.vertical, 8)
+                        .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
             }
             .contextMenu {
@@ -56,9 +65,10 @@ struct TranscriptRow: View {
             Label(message.content == "deny" ? "已拒绝" : "已批准", systemImage: message.content == "deny" ? "xmark.shield" : "checkmark.shield")
                 .font(.callout).foregroundStyle(message.content == "deny" ? .red : .green)
         case (_, "run_status"):
-            Label(message.status == "failed" ? "运行失败" : message.status == "cancelled" ? "运行已取消" : "运行已完成",
-                  systemImage: message.status == "failed" ? "xmark.octagon" : "checkmark.circle")
-                .font(.callout).foregroundStyle(message.status == "failed" ? .red : .secondary)
+            if runStatusOutcome != "completed" {
+                Label(runStatusOutcome == "failed" ? "运行失败" : "运行已取消", systemImage: runStatusOutcome == "failed" ? "xmark.octagon" : "stop.circle")
+                    .font(.caption).foregroundStyle(runStatusOutcome == "failed" ? .red : .secondary)
+            }
         default:
             if !message.content.isEmpty {
                 Text(message.content).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .center)
@@ -83,9 +93,10 @@ struct TranscriptRow: View {
             }
             Spacer()
         }
-        .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
+        .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle()).controlSize(.small)
+        .font(.system(size: 12))
         .foregroundStyle(.secondary)
-        .opacity(hovering || run.id == runs.latestRoot?.id ? 1 : 0.55)
+        .opacity(hovering || run.id == runs.latestRoot?.id ? 1 : 0.45)
     }
 
     static func approvalRequest(_ content: String) -> String {
@@ -123,26 +134,39 @@ private struct PlanHistoryButton: View {
     }
 }
 
-/// The turn's tool calls, collapsed to one line until opened.
+/// The turn's tool calls, collapsed to one quiet row until opened.
 private struct TurnWork: View {
     let runs: RunsStore
     let run: RunDetail
     @State private var expanded = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let calls = runs.traces[run.id]?.calls ?? []
-        Group {
+        VStack(alignment: .leading, spacing: 6) {
             if !calls.isEmpty {
-                DisclosureGroup(isExpanded: $expanded) {
-                    VStack(alignment: .leading, spacing: 2) { ForEach(calls) { ToolCallRow(call: $0) } }
-                        .padding(.leading, 4).padding(.top, 2)
+                Button {
+                    if reduceMotion { expanded.toggle() } else { withAnimation(.easeOut(duration: 0.14)) { expanded.toggle() } }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
                         Image(systemName: "wrench.and.screwdriver").imageScale(.small)
                         Text(label(calls)).lineLimit(1).truncationMode(.middle)
                         if run.status == "RUNNING" { ProgressView().controlSize(.mini) }
                     }
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                if expanded {
+                    VStack(alignment: .leading, spacing: 2) { ForEach(calls) { ToolCallRow(call: $0) } }
+                        .padding(.leading, 18).padding(.top, 2)
                 }
             }
         }

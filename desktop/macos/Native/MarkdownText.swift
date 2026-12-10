@@ -17,14 +17,15 @@ struct MarkdownText: View {
     init(_ source: String) { blocks = Self.parse(source) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .paragraph(let text):
                     inline(text)
                 case .heading(let level, let text):
-                    inline(text).font(level <= 1 ? .title2.weight(.semibold) : level == 2 ? .title3.weight(.semibold) : .headline)
-                        .padding(.top, 4)
+                    inline(text)
+                        .font(.system(size: level <= 1 ? 18 : level == 2 ? 16 : 14, weight: .semibold))
+                        .padding(.top, 5)
                 case .bullet(let marker, let text):
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(marker).foregroundStyle(.secondary).monospacedDigit()
@@ -55,6 +56,8 @@ struct MarkdownText: View {
                 }
             }
         }
+        .font(.system(size: 13.5))
+        .lineSpacing(3)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -131,11 +134,14 @@ struct CodeBlock: View {
     let language: String
     let text: String
     @State private var copied = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language.isEmpty ? "代码" : language).font(.caption).foregroundStyle(.secondary)
+                Text(language.isEmpty ? "代码" : language)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc") {
                     NSPasteboard.general.clearContents()
@@ -143,15 +149,15 @@ struct CodeBlock: View {
                     copied = true
                     Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
                 }
-                .buttonStyle(.borderless).labelStyle(.iconOnly).controlSize(.small).help("复制代码")
+                .buttonStyle(NativeQuietButtonStyle()).labelStyle(.iconOnly).controlSize(.small).help("复制代码")
             }
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            Divider()
+            .padding(.horizontal, 11).padding(.vertical, 6)
+            Divider().opacity(0.45)
             ScrollView(.horizontal) {
-                Text(text).font(.system(.callout, design: .monospaced)).padding(10)
+                Text(text).font(.system(size: 12.5, design: .monospaced)).padding(11)
             }
         }
-        .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
+        .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous).strokeBorder(NativeDesign.hairline.opacity(0.55), lineWidth: 0.5) }
     }
 }

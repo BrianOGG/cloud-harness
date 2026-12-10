@@ -5,6 +5,8 @@ struct ReasoningControl: View {
     let store: WorkspaceStore
     let runs: RunsStore
     @State private var dragPosition: Double?
+    @State private var showing = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private struct Option: Hashable { let id: String; let label: String }
 
@@ -37,26 +39,49 @@ struct ReasoningControl: View {
     }
 
     var body: some View {
-        if store.selection != nil {
+        Group {
             let selectedIndex = max(0, options.firstIndex { $0.id == current } ?? 0)
             let shownIndex = dragPosition.map { min(max(0, Int($0.rounded())), options.count - 1) } ?? selectedIndex
-            HStack(spacing: 5) {
-                Text("推理").font(.caption).foregroundStyle(.secondary)
-                Slider(value: Binding(get: { dragPosition ?? Double(selectedIndex) }, set: { dragPosition = $0 }),
-                       in: 0...Double(max(0, options.count - 1)), step: 1) {
-                    Text("推理强度")
-                } onEditingChanged: { editing in
-                    if !editing, let position = dragPosition {
-                        let index = min(max(0, Int(position.rounded())), options.count - 1)
-                        save(options[index].id)
-                        dragPosition = nil
+            Button {
+                showing.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "brain").font(.system(size: 11))
+                    Text(options[shownIndex].label).font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(unsupported ? .tertiary : .secondary)
+                .padding(.horizontal, 9).padding(.vertical, 5)
+                .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(unsupported)
+            .popover(isPresented: $showing, arrowEdge: .top) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("推理强度").font(.system(size: 13, weight: .semibold))
+                        Spacer()
+                        Text(options[shownIndex].label).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    Slider(value: Binding(get: { dragPosition ?? Double(selectedIndex) }, set: { dragPosition = $0 }),
+                           in: 0...Double(max(0, options.count - 1)), step: 1) {
+                        Text("推理强度")
+                    } onEditingChanged: { editing in
+                        if !editing, let position = dragPosition {
+                            let index = min(max(0, Int(position.rounded())), options.count - 1)
+                            save(options[index].id)
+                            dragPosition = nil
+                        }
+                    }
+                    HStack {
+                        Text(options.first?.label ?? "").font(.caption2).foregroundStyle(.tertiary)
+                        Spacer()
+                        Text(options.last?.label ?? "").font(.caption2).foregroundStyle(.tertiary)
                     }
                 }
-                .controlSize(.small).frame(width: 96)
-                Text(options[shownIndex].label).font(.caption).monospacedDigit().frame(minWidth: 28, alignment: .leading)
+                .padding(13)
+                .frame(width: 240)
             }
-            .disabled(unsupported)
-            .accessibilityElement(children: .combine)
             .accessibilityLabel("推理强度")
             .accessibilityValue(options[shownIndex].label)
             .accessibilityAdjustableAction { direction in

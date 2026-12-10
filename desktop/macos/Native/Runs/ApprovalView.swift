@@ -14,6 +14,7 @@ struct ApprovalRequestView: View {
     private var content: String? { pending?.proposedContent }
     private var arguments: JSONValue? { pending?.arguments }
     @State private var busy = false
+    @Environment(\.colorScheme) private var colorScheme
 
     /// The directory a command runs in, when it is not the workspace root.
     private var workingDirectory: String? {
@@ -62,7 +63,7 @@ struct ApprovalRequestView: View {
             Text(operation)
                 .font(.system(.callout, design: .monospaced)).textSelection(.enabled).lineLimit(6)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: 8))
             if let workingDirectory {
                 LabeledContent("工作目录") { Text(workingDirectory).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
                     .font(.caption)
@@ -72,9 +73,9 @@ struct ApprovalRequestView: View {
                     Text(content).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                 }
-                // A scroll view gives up all its height in a short window, which would hide what is being approved.
-                .frame(minHeight: 64, maxHeight: 180)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                // Keep single-line writes compact while still giving larger diffs a stable review area.
+                .frame(height: previewHeight(content))
+                .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityLabel("将写入的内容")
             }
             if let reason = pending?.reason, !reason.isEmpty {
@@ -101,6 +102,14 @@ struct ApprovalRequestView: View {
             }
             .disabled(busy)
         }
+    }
+
+    private func previewHeight(_ content: String) -> CGFloat {
+        let columns = 88.0
+        let lines = content.components(separatedBy: "\n").reduce(0) { total, line in
+            total + max(1, Int(ceil(Double(line.count) / columns)))
+        }
+        return min(180, max(36, CGFloat(lines) * 18 + 16))
     }
 
     private func decide(_ approve: Bool) {

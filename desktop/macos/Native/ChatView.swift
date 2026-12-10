@@ -1,35 +1,50 @@
+import AppKit
 import SwiftUI
 
 struct ChatView: View {
     @Bindable var store: WorkspaceStore
 
     var body: some View {
-        VStack(spacing: 0) {
-            if store.selection == nil { WelcomeView(store: store) } else { transcript }
-            ComposerView(store: store)
+        Group {
+            if store.selection == nil {
+                VStack(spacing: NativeDesign.space5) {
+                    Spacer(minLength: 40)
+                    WelcomeView(store: store)
+                    ComposerView(store: store, centered: true)
+                    Spacer(minLength: 80)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    transcript
+                    ComposerView(store: store)
+                }
+            }
         }
-        .background(Color(nsColor: .textBackgroundColor))
+        .background(NativeDesign.canvas)
     }
 
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(store.messages) { message in
                         if let row = NativeRegistry.transcriptRow { row(store, message) } else { MessageRow(message: message) }
                     }
                     if !store.liveText.isEmpty {
                         MarkdownText(store.liveText)
                     } else if store.activeRun?.status == "RUNNING" {
-                        HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在处理…").foregroundStyle(.secondary) }
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在处理…").font(.callout).foregroundStyle(.secondary)
+                        }
                     }
                     if let run = store.latestRun, run.status == "FAILED", let reason = run.error?.message {
-                        Label(reason, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout)
+                        InlineErrorCard(reason)
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
-                .padding(.horizontal, 24).padding(.vertical, 18)
-                .frame(maxWidth: 820)
+                .padding(.horizontal, 28).padding(.vertical, 24)
+                .frame(maxWidth: NativeDesign.contentWidth)
                 .frame(maxWidth: .infinity)
             }
             .overlay { if store.loadingMessages && store.messages.isEmpty { ProgressView() } }
@@ -41,38 +56,39 @@ struct ChatView: View {
 
 private struct WelcomeView: View {
     let store: WorkspaceStore
-    private let suggestions = ["梳理这个项目的结构", "检查最近的改动有没有问题", "为当前模块补充测试", "解释一段我看不懂的代码"]
 
     var body: some View {
-        VStack(spacing: 18) {
-            Spacer()
-            Image(systemName: "terminal").font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
-            Text("在 \(store.workspace.lastPathComponent) 中开始").font(.title2.weight(.semibold))
-            Text(store.workspace.path).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-            HStack(spacing: 8) {
-                ForEach(suggestions, id: \.self) { text in
-                    Button(text) { store.drafts[""] = text }.buttonStyle(.bordered).controlSize(.large)
-                }
-            }
-            .padding(.top, 6)
-            Spacer()
+        VStack(spacing: 10) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 46, height: 46)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+            Text("要构建什么？")
+                .font(.system(size: 17, weight: .medium))
+            Text(store.workspace.lastPathComponent)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: NativeDesign.emptyComposerWidth)
     }
 }
 
 private struct MessageRow: View {
     let message: SessionMessage
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         switch (message.role, message.kind) {
         case ("user", _):
             HStack {
-                Spacer(minLength: 60)
+                Spacer(minLength: 80)
                 Text(message.content).textSelection(.enabled)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(.quinary, in: RoundedRectangle(cornerRadius: 12))
+                    .font(.system(size: 13.5))
+                    .padding(.horizontal, 13).padding(.vertical, 8)
+                    .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         case (_, "response"), (_, "question"):
             MarkdownText(message.content)
@@ -81,8 +97,23 @@ private struct MessageRow: View {
                 .font(.callout).foregroundStyle(.orange)
         default:
             if !message.content.isEmpty {
-                Text(message.content).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .center)
+                Text(message.content).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .center)
             }
         }
+    }
+}
+
+struct InlineErrorCard: View {
+    let message: String
+    init(_ message: String) { self.message = message }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "xmark.circle").foregroundStyle(.red)
+            Text(message).font(.callout).foregroundStyle(.primary).textSelection(.enabled)
+            Spacer()
+        }
+        .padding(NativeDesign.space3)
+        .nativeFloatingCard(radius: NativeDesign.radiusMedium, shadow: false)
     }
 }

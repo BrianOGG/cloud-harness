@@ -120,10 +120,63 @@ final class AttachmentsModel {
     }
 }
 
-/// Attachment row above the composer: chips for referenced files and images, and the menu that adds them.
-struct AttachmentsBar: View {
+/// Plus-menu inside the composer's control row. The chips themselves appear
+/// above the editor only after something is attached.
+struct AttachmentControl: View {
     let store: WorkspaceStore
     @State private var picking = false
+    @State private var targeted = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if let model = WorkspacePanels.state(for: store)?.attachments {
+            Menu {
+                Button("引用工作区文件…", systemImage: "doc.badge.plus") { picking = true }
+                Button("添加图片…", systemImage: "photo.badge.plus") { model.chooseImages() }
+                Button("粘贴图片", systemImage: "doc.on.clipboard") { model.paste() }
+                Divider()
+                Button(store.planMode ? "关闭计划模式" : "计划模式", systemImage: "list.bullet.clipboard") { store.planMode.toggle() }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(targeted ? Color.accentColor : .secondary)
+                    .frame(width: 28, height: 28)
+                    .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: Circle())
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("引用工作区文件或添加图片；也可以把文件拖到这里")
+            .popover(isPresented: $picking, arrowEdge: .top) { ProjectFilePicker(store: store, model: model) }
+            .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
+                for provider in providers {
+                    _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                        guard let url else { return }
+                        Task { @MainActor in drop(url, model) }
+                    }
+                }
+                return true
+            }
+        }
+    }
+
+    private func drop(_ url: URL, _ model: AttachmentsModel) {
+        let type = UTType(filenameExtension: url.pathExtension)
+        if let type, AttachmentsModel.imageTypes.contains(where: { type.conforms(to: $0) }) {
+            model.addImages([url])
+            return
+        }
+        let root = store.workspace.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        if path.hasPrefix(root) {
+            model.addReference(String(path.dropFirst(root.count)))
+        } else {
+            model.notice = "只能引用工作区内的文件；可先在“文件”面板上传"
+        }
+    }
+}
+
+/// Context strip above the composer, shown only when the draft has attachments.
+struct AttachmentsBar: View {
+    let store: WorkspaceStore
     @State private var targeted = false
 
     var body: some View {
@@ -132,52 +185,45 @@ struct AttachmentsBar: View {
         }
     }
 
-    private func content(_ model: AttachmentsModel) -> some View {
+    @ViewBuilder private func content(_ model: AttachmentsModel) -> some View {
         let draft = model.draft
-        return HStack(spacing: 6) {
-            Menu {
-                Button("引用工作区文件…", systemImage: "doc.badge.plus") { picking = true }
-                Button("添加图片…", systemImage: "photo.badge.plus") { model.chooseImages() }
-                Button("粘贴图片", systemImage: "doc.on.clipboard") { model.paste() }
-            } label: {
-                Label("附件", systemImage: "paperclip")
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help("引用工作区文件或添加图片；也可以把文件拖到这里")
-            .popover(isPresented: $picking, arrowEdge: .top) { ProjectFilePicker(store: store, model: model) }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(draft.files, id: \.self) { path in
-                        chip(title: (path as NSString).lastPathComponent, help: path) {
-                            Image(systemName: "doc.text").foregroundStyle(.secondary)
-                        } remove: { model.draft.files.removeAll { $0 == path } }
-                    }
-                    ForEach(draft.images) { image in
-                        chip(title: image.name, help: image.name) {
-                            Image(nsImage: image.thumbnail).resizable().scaledToFill().frame(width: 18, height: 18).clipShape(RoundedRectangle(cornerRadius: 3))
-                        } remove: { model.draft.images.removeAll { $0.id == image.id } }
+        if !draft.isEmpty || model.notice != nil {
+            HStack(spacing: 6) {
+                Image(systemName: "paperclip").font(.caption).foregroundStyle(.tertiary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(draft.files, id: \.self) { path in
+                            chip(title: (path as NSString).lastPathComponent, help: path) {
+                                Image(systemName: "doc.text").foregroundStyle(.secondary)
+                            } remove: { model.draft.files.removeAll { $0 == path } }
+                        }
+                        ForEach(draft.images) { image in
+                            chip(title: image.name, help: image.name) {
+                                Image(nsImage: image.thumbnail).resizable().scaledToFill().frame(width: 18, height: 18).clipShape(RoundedRectangle(cornerRadius: 3))
+                            } remove: { model.draft.images.removeAll { $0.id == image.id } }
+                        }
                     }
                 }
-            }
-            if let notice = model.notice {
-                Text(notice).font(.caption).foregroundStyle(.orange).lineLimit(1)
-                    .task(id: notice) {
-                        try? await Task.sleep(for: .seconds(4))
-                        if !Task.isCancelled { model.notice = nil }
-                    }
-            }
-        }
-        .controlSize(.small)
-        .padding(.vertical, 2)
-        .background { if targeted { RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.15)) } }
-        .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
-            for provider in providers {
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url else { return }
-                    Task { @MainActor in drop(url, model) }
+                if let notice = model.notice {
+                    Text(notice).font(.caption).foregroundStyle(.orange).lineLimit(1)
+                        .task(id: notice) {
+                            try? await Task.sleep(for: .seconds(4))
+                            if !Task.isCancelled { model.notice = nil }
+                        }
                 }
             }
-            return true
+            .controlSize(.small)
+            .padding(.vertical, 2)
+            .background { if targeted { RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.15)) } }
+            .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
+                for provider in providers {
+                    _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                        guard let url else { return }
+                        Task { @MainActor in drop(url, model) }
+                    }
+                }
+                return true
+            }
         }
     }
 

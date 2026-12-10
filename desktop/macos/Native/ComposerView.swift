@@ -2,8 +2,10 @@ import SwiftUI
 
 struct ComposerView: View {
     @Bindable var store: WorkspaceStore
+    var centered = false
     @FocusState private var focused: Bool
     @State private var confirmingFullAuto = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private var key: String { store.selection ?? "" }
     private var draft: Binding<String> {
@@ -17,9 +19,12 @@ struct ComposerView: View {
         guard let run = store.latestRun, run.planMode == true, run.status == "COMPLETED" else { return nil }
         return run
     }
+    private var canSend: Bool {
+        !draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.sending
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: NativeDesign.space2) {
             ForEach(Array(NativeRegistry.composerAccessories.enumerated()), id: \.offset) { _, item in item(store) }
             if let run = waitingApproval {
                 if let custom = NativeRegistry.approvalView { custom(store, run) } else { approval(run) }
@@ -36,6 +41,8 @@ struct ComposerView: View {
                     // Stopping only a delegated run would resume its parent; stop the whole turn.
                     Button("停止运行") { Task { await store.cancel(store.turn(of: run)) } }
                 }
+                .padding(NativeDesign.space3)
+                .nativeFloatingCard(radius: NativeDesign.radiusMedium, shadow: false)
             } else {
                 if let plan = reviewablePlan, NativeRegistry.composerAccessories.isEmpty {
                     HStack {
@@ -43,15 +50,17 @@ struct ComposerView: View {
                         Spacer()
                         Button("批准并实施") { Task { await store.implement(plan) } }.buttonStyle(.borderedProminent)
                     }
+                    .padding(NativeDesign.space3)
+                    .nativeFloatingCard(radius: NativeDesign.radiusMedium, shadow: false)
                 }
                 editor
             }
         }
-        .padding(12)
-        .frame(maxWidth: 820)
+        .padding(.horizontal, centered ? NativeDesign.space5 : NativeDesign.space4)
+        .padding(.bottom, centered ? 0 : NativeDesign.space4)
+        .padding(.top, NativeDesign.space1)
+        .frame(maxWidth: centered ? NativeDesign.emptyComposerWidth : NativeDesign.composerWidth)
         .frame(maxWidth: .infinity)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
         .onAppear { focused = true }
         .onChange(of: store.selection) { focused = true }
     }
@@ -68,9 +77,9 @@ struct ComposerView: View {
                     Text(content).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                 }
-                // A scroll view gives up all its height in a short window, which would hide what is being approved.
-                .frame(minHeight: 64, maxHeight: 180)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                // Keep short writes compact while preserving a stable review area for larger content.
+                .frame(height: previewHeight(content))
+                .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: NativeDesign.radiusSmall))
                 .accessibilityLabel("将写入的内容")
             }
             HStack(spacing: 10) {
@@ -91,62 +100,114 @@ struct ComposerView: View {
                 }
             }
         }
+        .padding(NativeDesign.space3)
+        .nativeFloatingCard(radius: NativeDesign.radiusMedium, shadow: false)
     }
 
     private var editor: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             TextField(placeholder, text: draft, axis: .vertical)
                 .textFieldStyle(.plain)
-                .lineLimit(1...10)
+                .lineLimit(1...9)
                 .focused($focused)
                 .onSubmit(submit)
                 .disabled(store.sending)
-                .padding(.horizontal, 10).padding(.vertical, 8)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(focused ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator)) }
-            HStack(spacing: 10) {
-                Toggle("计划", systemImage: "list.bullet.clipboard", isOn: $store.planMode)
-                    .toggleStyle(.button).controlSize(.small).help("先形成只读计划，批准后再实施")
-                if !store.models.isEmpty {
-                    Picker("模型", selection: Binding(get: { store.preferences?.modelId ?? "" }, set: { id in
-                        var next = store.preferences ?? SessionPreferences(approvalMode: "ask", modelId: "", reasoningEffort: nil)
-                        next.modelId = id
-                        store.savePreferences(next)
-                    })) {
-                        Text("默认模型").tag("")
-                        ForEach(store.models) { Text($0.label).tag($0.id) }
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+
+            HStack(spacing: NativeDesign.space2) {
+                ForEach(Array(NativeRegistry.composerLeading.enumerated()), id: \.offset) { _, item in item(store) }
+                if store.planMode {
+                    Button {
+                        store.planMode = false
+                    } label: {
+                        Label("计划", systemImage: "list.bullet.clipboard")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 9).padding(.vertical, 5)
+                            .background(Color.accentColor.opacity(0.13), in: Capsule())
+                            .contentShape(Capsule())
                     }
-                    .labelsHidden().controlSize(.small).fixedSize()
+                    .buttonStyle(.plain)
+                    .help("计划模式已开启；点击关闭")
                 }
-                Picker("审批", selection: Binding(get: { store.preferences?.approvalMode ?? "ask" }, set: { mode in
-                    if mode == "full-auto", store.preferences?.approvalMode != "full-auto" {
-                        confirmingFullAuto = true
-                    } else {
-                        setApprovalMode(mode)
+                Menu {
+                    ForEach(ApprovalMode.all) { mode in
+                        Button(mode.label) {
+                            if mode.id == "full-auto", store.preferences?.approvalMode != "full-auto" {
+                                confirmingFullAuto = true
+                            } else {
+                                setApprovalMode(mode.id)
+                            }
+                        }
+                        .help(mode.detail)
                     }
-                })) {
-                    ForEach(ApprovalMode.all) { Text($0.label).tag($0.id).help($0.detail) }
+                } label: {
+                    controlPill(ApprovalMode.all.first { $0.id == (store.preferences?.approvalMode ?? "ask") }?.label ?? "询问", systemImage: "shield")
                 }
-                .labelsHidden().controlSize(.small).fixedSize()
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help("工具调用的审批方式")
                 .confirmationDialog("启用完全自主？", isPresented: $confirmingFullAuto) {
                     Button("我了解风险，启用", role: .destructive) { setApprovalMode("full-auto") }
                     Button("取消", role: .cancel) {}
                 } message: {
                     Text("之后的对话将自动执行原本需要你确认的命令和文件写入；拒绝规则仍然生效。仅在你信任当前任务时使用。")
                 }
+                Spacer(minLength: NativeDesign.space2)
+                if !store.models.isEmpty {
+                    Menu {
+                        Button("默认模型") { setModel("") }
+                        ForEach(store.models) { model in
+                            Button(model.label) { setModel(model.id) }
+                        }
+                    } label: {
+                        controlPill(store.models.first { $0.id == (store.preferences?.modelId ?? "") }?.label ?? "默认模型", systemImage: "cpu")
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("下一轮使用的模型")
+                }
                 ForEach(Array(NativeRegistry.composerControls.enumerated()), id: \.offset) { _, item in item(store) }
-                Spacer()
                 if store.activeRun?.status == "RUNNING" {
-                    Button("停止", systemImage: "stop.fill") { Task { await store.cancelActiveRun() } }
-                        .controlSize(.small).keyboardShortcut(".", modifiers: .command).help("停止当前运行（⌘.）")
+                    ComposerRoundButton(systemImage: "stop.fill", help: "停止当前运行（⌘.）") {
+                        Task { await store.cancelActiveRun() }
+                    }
+                    .keyboardShortcut(".", modifiers: .command)
                 } else {
-                    Button("发送", systemImage: "arrow.up") { submit() }
-                        .buttonStyle(.borderedProminent).controlSize(.small)
-                        .disabled(draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.sending)
-                        .keyboardShortcut(.return, modifiers: .command).help("发送（⌘↩）")
+                    ComposerRoundButton(systemImage: "arrow.up", help: "发送（⌘↩）", enabled: canSend) { submit() }
+                        .keyboardShortcut(.return, modifiers: .command)
                 }
             }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 9)
         }
+        .nativeFloatingCard(radius: NativeDesign.radiusComposer)
+        .contentShape(RoundedRectangle(cornerRadius: NativeDesign.radiusComposer, style: .continuous))
+    }
+
+    private func previewHeight(_ content: String) -> CGFloat {
+        let columns = 88.0
+        let lines = content.components(separatedBy: "\n").reduce(0) { total, line in
+            total + max(1, Int(ceil(Double(line.count) / columns)))
+        }
+        return min(180, max(36, CGFloat(lines) * 18 + 16))
+    }
+
+    private func controlPill(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .frame(maxWidth: 128)
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: Capsule())
+            .contentShape(Capsule())
+    }
+
+    private func setModel(_ id: String) {
+        var next = store.preferences ?? SessionPreferences(approvalMode: "ask", modelId: "", reasoningEffort: nil)
+        next.modelId = id
+        store.savePreferences(next)
     }
 
     private func setApprovalMode(_ mode: String) {
@@ -157,7 +218,7 @@ struct ComposerView: View {
 
     private var placeholder: String {
         if let run = store.blockedRun, run.waitReason == "USER" { return run.question ?? "回答问题…" }
-        return store.planMode ? "描述要规划的任务…" : "给 Cloud Harness 发送消息…"
+        return store.planMode ? "描述要规划的任务…" : "输入任务或问题…"
     }
 
     private func submit() {
