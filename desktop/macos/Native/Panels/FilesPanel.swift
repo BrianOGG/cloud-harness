@@ -284,8 +284,22 @@ final class FilesModel {
 @Observable
 final class FileEditorState {
     var editingPath: String?
+    var sessionID: String?
     var draft = ""
     var saving = false
+
+    func begin(path: String, session: String?, content: String) {
+        editingPath = path
+        sessionID = session
+        draft = content
+    }
+
+    func clear() {
+        editingPath = nil
+        sessionID = nil
+        draft = ""
+        saving = false
+    }
 }
 
 struct FilesPanel: View {
@@ -343,7 +357,7 @@ struct FilesPanel: View {
         }
         .task {
             await model.reload()
-            if let editingPath = editor.editingPath, model.entry(editingPath) != nil {
+            if let editingPath = editor.editingPath, editor.sessionID == model.session, model.entry(editingPath) != nil {
                 model.selection = editingPath
                 model.showPreview()
             }
@@ -353,9 +367,8 @@ struct FilesPanel: View {
             if !Task.isCancelled { await model.reload() }
         }
         .onChange(of: model.selection) {
-            if model.selection != editor.editingPath {
-                editor.editingPath = nil
-                editor.saving = false
+            if model.selection != editor.editingPath || editor.sessionID != model.session {
+                editor.clear()
             }
             model.showPreview()
         }
@@ -469,8 +482,7 @@ struct FilesPanel: View {
         Task {
             do {
                 try await model.saveText(editor.draft, to: entry)
-                editor.editingPath = nil
-                editor.draft = ""
+                editor.clear()
                 model.showPreview()
             } catch { model.error = panelMessage(error) }
             editor.saving = false
@@ -493,11 +505,10 @@ struct FilesPanel: View {
                     if editor.editingPath == file.path {
                         Button(editor.saving ? "正在保存…" : "保存") { saveEdit(file) }
                             .buttonStyle(.borderedProminent).disabled(editor.saving || file.truncated == true)
-                        Button("取消编辑") { editor.editingPath = nil; editor.draft = "" }.disabled(editor.saving)
+                        Button("取消编辑") { editor.clear() }.disabled(editor.saving)
                     } else {
                         Button("编辑") {
-                            editor.draft = file.content ?? ""
-                            editor.editingPath = file.path
+                            editor.begin(path: file.path, session: model.session, content: file.content ?? "")
                         }
                         .disabled(file.truncated == true || model.entry(file.path) == nil)
                         .help(file.truncated == true ? "文件过大，不能在线编辑截断内容" : "编辑此文本文件")
