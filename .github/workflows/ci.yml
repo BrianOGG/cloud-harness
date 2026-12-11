@@ -125,12 +125,13 @@ jobs:
           CLOUD_HARNESS_SMOKE_EVIDENCE: ${{ runner.temp }}/desktop-smoke
         run: python3 scripts/test-macos-browser.py
       - name: Upload Mac-native desktop evidence
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: macOS-desktop-smoke-evidence
           path: ${{ runner.temp }}/desktop-smoke
           if-no-files-found: warn
+          retention-days: 1
       - name: Check legacy smoke invocation without optional screenshots
         timeout-minutes: 3
         env:
@@ -145,6 +146,7 @@ jobs:
           name: Cloud-Harness-macOS
           path: bin/macos/Cloud-Harness-*.zip
           if-no-files-found: error
+          retention-days: 1
       # The Seatbelt isolation of run_command only exists on macOS, so these
       # tests cannot run on the Linux jobs. A runner where the sandbox cannot
       # be applied fails the job instead of skipping the tests.
