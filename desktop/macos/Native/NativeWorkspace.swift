@@ -19,7 +19,6 @@ final class NativeWorkspace {
     }
 
     var commandsAvailable: Bool { live }
-    var hasSessionSelection: Bool { store.selection != nil }
 
     func detach() {
         live = false

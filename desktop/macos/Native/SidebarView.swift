@@ -313,10 +313,8 @@ struct SidebarView: View {
     }
 
     private var footer: some View {
-        Button {
-            SidebarContextMenu.showSettings {
-                NativeSettings.show(store)
-            }
+        Menu {
+            Button("设置…") { NativeSettings.show(store) }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "ellipsis")
@@ -326,15 +324,16 @@ struct SidebarView: View {
                 Text("更多")
                     .font(.system(size: 14))
                     .foregroundStyle(.primary)
-                Spacer(minLength: 0)
             }
             .padding(.leading, 9)
             .padding(.trailing, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 32)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(footerHovered ? NativeDesign.hoverFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.horizontal, 3)
         .onHover { footerHovered = $0 }
@@ -366,36 +365,6 @@ struct SidebarView: View {
         if interval < 86_400 { return "\(Int(interval / 3600))小时" }
         if interval < 604_800 { return "\(Int(interval / 86_400))天" }
         return date.formatted(.dateTime.month(.abbreviated).day())
-    }
-}
-
-/// Native contextual menu backing for sidebar rows whose visual layout must
-/// remain identical to the reference instead of adopting NSMenuItemButton's
-/// center-aligned SwiftUI Menu chrome.
-private enum SidebarContextMenu {
-    static func showSettings(action: @escaping () -> Void) {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        let item = NSMenuItem(title: "设置…", action: #selector(SidebarMenuTarget.perform(_:)), keyEquivalent: "")
-        item.target = SidebarMenuTarget.shared
-        item.representedObject = SidebarMenuAction(action)
-        item.isEnabled = true
-        menu.addItem(item)
-        guard let window = NSApp.keyWindow, let view = window.contentView else { return }
-        let location = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        menu.popUp(positioning: nil, at: location, in: view)
-    }
-}
-
-private final class SidebarMenuAction: NSObject {
-    let run: () -> Void
-    init(_ run: @escaping () -> Void) { self.run = run }
-}
-
-private final class SidebarMenuTarget: NSObject {
-    static let shared = SidebarMenuTarget()
-    @objc func perform(_ item: NSMenuItem) {
-        (item.representedObject as? SidebarMenuAction)?.run()
     }
 }
 

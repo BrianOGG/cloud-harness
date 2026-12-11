@@ -429,10 +429,6 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(workspaceCommand(_:)) {
             guard page?.commandsAvailable == true, !checkingSwitch, window.attachedSheet == nil else { return false }
-            if let command = menuItem.representedObject as? String,
-               ["rename-session", "archive-session", "delete-session"].contains(command) {
-                return page?.hasSessionSelection == true
-            }
             return true
         }
         return !checkingSwitch && !checkingUpdates && window.attachedSheet == nil && !quitting
