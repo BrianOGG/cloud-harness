@@ -1,6 +1,6 @@
 module github.com/BrianOGG/cloud-harness
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/mattn/go-isatty v0.0.24
