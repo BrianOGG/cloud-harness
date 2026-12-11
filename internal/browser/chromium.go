@@ -137,6 +137,7 @@ type chromiumRuntime struct {
 	waiters  map[string][]chan struct{}
 
 	frameMu    sync.Mutex
+	streamMu   sync.Mutex
 	listeners  map[chan Frame]struct{}
 	screencast bool
 }
@@ -875,31 +876,80 @@ func (r *chromiumRuntime) SetViewport(ctx context.Context, width, height int) er
 	r.viewportMu.Lock()
 	r.viewportWidth, r.viewportHeight = width, height
 	r.viewportMu.Unlock()
-	r.frameMu.Lock()
-	streaming := r.screencast && len(r.listeners) > 0
-	r.frameMu.Unlock()
-	if streaming {
+	if r.screencastWanted() {
 		// Headless Chromium does not reliably emit a screencast frame for a
-		// metrics-only change, even after a repaint nudge. Restarting the stream
-		// makes Chromium publish a fresh frame at the new viewport without
-		// navigating or mutating the page.
-		restartCtx, cancelRestart := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancelRestart()
-		_ = r.conn.call(restartCtx, r.cdpSession, "Page.stopScreencast", nil, nil)
-		startErr := r.conn.call(restartCtx, r.cdpSession, "Page.startScreencast", map[string]any{
-			"format": "jpeg", "quality": screencastJPEGQuality, "maxWidth": screencastMaxWidth, "maxHeight": screencastMaxHeight, "everyNthFrame": 1,
-		}, nil)
-		r.frameMu.Lock()
-		active := startErr == nil && r.screencast && len(r.listeners) > 0
-		if startErr != nil {
-			r.screencast = false
-		}
-		r.frameMu.Unlock()
-		if !active {
-			_ = r.conn.call(restartCtx, r.cdpSession, "Page.stopScreencast", nil, nil)
-		}
+		// metrics-only change. Restarting the stream makes Chromium publish a
+		// fresh frame at the new viewport without navigating or mutating the page.
+		r.restartScreencast()
 	}
 	return nil
+}
+
+func screencastParams() map[string]any {
+	return map[string]any{
+		"format": "jpeg", "quality": screencastJPEGQuality, "maxWidth": screencastMaxWidth, "maxHeight": screencastMaxHeight, "everyNthFrame": 1,
+	}
+}
+
+func (r *chromiumRuntime) screencastWanted() bool {
+	r.frameMu.Lock()
+	defer r.frameMu.Unlock()
+	return r.screencast && len(r.listeners) > 0
+}
+
+// ensureScreencast is safe to call for every subscriber: Chromium reports
+// "already active" for the common case, which also confirms the stream state.
+func (r *chromiumRuntime) ensureScreencast() error {
+	r.streamMu.Lock()
+	defer r.streamMu.Unlock()
+	if !r.screencastWanted() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := r.conn.call(ctx, r.cdpSession, "Page.startScreencast", screencastParams(), nil)
+	if err != nil && strings.Contains(err.Error(), "already active") {
+		return nil
+	}
+	return err
+}
+
+// restartScreencast invalidates connected viewers if Chromium does not
+// complete the restart. Their SSE streams then close, and reconnecting clients
+// subscribe through ensureScreencast instead of remaining frozen indefinitely.
+func (r *chromiumRuntime) restartScreencast() {
+	r.streamMu.Lock()
+	defer r.streamMu.Unlock()
+	if !r.screencastWanted() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = r.conn.call(ctx, r.cdpSession, "Page.stopScreencast", nil, nil)
+	if err := r.conn.call(ctx, r.cdpSession, "Page.startScreencast", screencastParams(), nil); err != nil {
+		r.invalidateScreencast()
+	}
+}
+
+func (r *chromiumRuntime) invalidateScreencast() {
+	r.frameMu.Lock()
+	for ch := range r.listeners {
+		delete(r.listeners, ch)
+		close(ch)
+	}
+	r.screencast = false
+	r.frameMu.Unlock()
+}
+
+func (r *chromiumRuntime) stopScreencastIfUnused() {
+	r.streamMu.Lock()
+	defer r.streamMu.Unlock()
+	if r.screencastWanted() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = r.conn.call(ctx, r.cdpSession, "Page.stopScreencast", nil, nil)
 }
 
 func (r *chromiumRuntime) SubscribeFrames(ctx context.Context) (<-chan Frame, error) {
@@ -908,17 +958,19 @@ func (r *chromiumRuntime) SubscribeFrames(ctx context.Context) (<-chan Frame, er
 	}
 	ch := make(chan Frame, 4)
 	r.frameMu.Lock()
-	if len(r.listeners) == 0 && !r.screencast {
-		if err := r.conn.call(ctx, r.cdpSession, "Page.startScreencast", map[string]any{
-			"format": "jpeg", "quality": screencastJPEGQuality, "maxWidth": screencastMaxWidth, "maxHeight": screencastMaxHeight, "everyNthFrame": 1,
-		}, nil); err != nil {
-			r.frameMu.Unlock()
-			return nil, fmt.Errorf("start browser screencast: %w", err)
-		}
-		r.screencast = true
-	}
 	r.listeners[ch] = struct{}{}
+	r.screencast = true
 	r.frameMu.Unlock()
+	if err := r.ensureScreencast(); err != nil {
+		r.unsubscribeFrames(ch)
+		return nil, fmt.Errorf("start browser screencast: %w", err)
+	}
+	r.frameMu.Lock()
+	_, subscribed := r.listeners[ch]
+	r.frameMu.Unlock()
+	if !subscribed {
+		return nil, fmt.Errorf("browser screencast restarted during subscription")
+	}
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -937,17 +989,13 @@ func (r *chromiumRuntime) unsubscribeFrames(ch chan Frame) {
 	}
 	delete(r.listeners, ch)
 	close(ch)
-	stop := len(r.listeners) == 0 && r.screencast
-	if stop {
+	unused := len(r.listeners) == 0
+	if unused {
 		r.screencast = false
 	}
 	r.frameMu.Unlock()
-	if stop && r.conn != nil {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = r.conn.call(ctx, r.cdpSession, "Page.stopScreencast", nil, nil)
-			cancel()
-		}()
+	if unused && r.conn != nil {
+		r.stopScreencastIfUnused()
 	}
 }
 
