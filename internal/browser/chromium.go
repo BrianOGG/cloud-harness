@@ -879,27 +879,23 @@ func (r *chromiumRuntime) SetViewport(ctx context.Context, width, height int) er
 	streaming := r.screencast && len(r.listeners) > 0
 	r.frameMu.Unlock()
 	if streaming {
-		// Headless Chromium does not always produce a compositor frame for a
-		// metrics-only change. Wait for the next rendered frame, then take a tiny
-		// discarded capture so live previews do not keep showing the previous
-		// viewport until navigation.
-		// The repaint nudge is best-effort. A page whose frame callback never runs
-		// must not hold the runtime operation lock away from input or hand-back.
-		repaintCtx, cancelRepaint := context.WithTimeout(ctx, time.Second)
-		defer cancelRepaint()
-		var evaluation struct {
-			Result json.RawMessage `json:"result"`
+		// Headless Chromium does not reliably emit a screencast frame for a
+		// metrics-only change, even after a repaint nudge. Restarting the stream
+		// makes Chromium publish a fresh frame at the new viewport without
+		// navigating or mutating the page.
+		_ = r.conn.call(ctx, r.cdpSession, "Page.stopScreencast", nil, nil)
+		startErr := r.conn.call(ctx, r.cdpSession, "Page.startScreencast", map[string]any{
+			"format": "jpeg", "quality": screencastJPEGQuality, "maxWidth": screencastMaxWidth, "maxHeight": screencastMaxHeight, "everyNthFrame": 1,
+		}, nil)
+		r.frameMu.Lock()
+		active := startErr == nil && r.screencast && len(r.listeners) > 0
+		if startErr != nil {
+			r.screencast = false
 		}
-		_ = r.conn.call(repaintCtx, r.cdpSession, "Runtime.evaluate", map[string]any{
-			"expression":   "new Promise((resolve) => requestAnimationFrame(() => resolve(0)))",
-			"awaitPromise": true, "returnByValue": true,
-		}, &evaluation)
-		var capture struct {
-			Data string `json:"data"`
+		r.frameMu.Unlock()
+		if !active {
+			_ = r.conn.call(ctx, r.cdpSession, "Page.stopScreencast", nil, nil)
 		}
-		_ = r.conn.call(repaintCtx, r.cdpSession, "Page.captureScreenshot", map[string]any{
-			"format": "jpeg", "quality": 40, "fromSurface": true, "scale": 0.1,
-		}, &capture)
 	}
 	return nil
 }

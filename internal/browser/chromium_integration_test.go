@@ -52,7 +52,7 @@ screencastWait:
 			if frame.ViewportWidth != browserViewportWidth || frame.ViewportHeight != browserViewportHeight {
 				t.Fatalf("screencast viewport metadata = %dx%d", frame.ViewportWidth, frame.ViewportHeight)
 			}
-			if frame.ImageWidth == browserViewportWidth && frame.ImageHeight == browserViewportHeight {
+			if sameAspectRatio(frame.ImageWidth, frame.ImageHeight, browserViewportWidth, browserViewportHeight) {
 				break screencastWait
 			}
 			if !repainted {
@@ -79,10 +79,7 @@ resizeWait:
 	for {
 		select {
 		case frame := <-frames:
-			if frame.ViewportWidth == 420 && frame.ViewportHeight == 640 {
-				if frame.ImageWidth != 420 || frame.ImageHeight != 640 {
-					t.Fatalf("resized image dimensions = %dx%d", frame.ImageWidth, frame.ImageHeight)
-				}
+			if frame.ViewportWidth == 420 && frame.ViewportHeight == 640 && sameAspectRatio(frame.ImageWidth, frame.ImageHeight, 420, 640) {
 				break resizeWait
 			}
 		case <-resizeDeadline:
@@ -100,4 +97,8 @@ resizeWait:
 	if shot.Data[0] != 0xff || shot.Data[1] != 0xd8 {
 		t.Fatal("screenshot is not a JPEG")
 	}
+}
+
+func sameAspectRatio(width, height, referenceWidth, referenceHeight int) bool {
+	return width > 0 && height > 0 && width*referenceHeight == height*referenceWidth
 }
