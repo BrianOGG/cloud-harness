@@ -219,7 +219,18 @@ struct UsagePane: View {
 
     var body: some View {
         @Bindable var model = model
-        SettingsPage {
+        SettingsPage(actions: {
+            Picker("统计时间范围", selection: $model.days) {
+                Text("30 天").tag(30)
+                Text("90 天").tag(90)
+                Text("近 1 年").tag(365)
+            }
+            .pickerStyle(.segmented)
+            .fixedSize()
+            SettingsHeaderButton("刷新", systemImage: "arrow.clockwise", help: "刷新（⌘R）") { revision += 1 }
+                .disabled(model.loading)
+                .keyboardShortcut("r")
+        }) {
             Text("按本地日历统计模型 Token 消耗、缓存命中率与输出速度").font(.subheadline).foregroundStyle(.secondary)
             if let error = model.error {
                 SettingsBanner(kind: .error, text: "模型用量加载失败：" + error) { revision += 1 }
@@ -227,20 +238,6 @@ struct UsagePane: View {
                 if model.hasData { content(data) } else { empty(data) }
             } else {
                 ProgressView("正在读取模型用量统计…").frame(maxWidth: .infinity).padding(.vertical, 40)
-            }
-        }
-        .toolbar {
-            ToolbarItem {
-                Picker("统计时间范围", selection: $model.days) {
-                    Text("30 天").tag(30)
-                    Text("90 天").tag(90)
-                    Text("近 1 年").tag(365)
-                }
-                .pickerStyle(.segmented)
-            }
-            ToolbarItem {
-                Button("刷新", systemImage: "arrow.clockwise") { revision += 1 }
-                    .disabled(model.loading).keyboardShortcut("r").help("刷新（⌘R）")
             }
         }
         .task(id: Reload(days: model.days, model: model.selectedModel, revision: revision)) { await model.load() }

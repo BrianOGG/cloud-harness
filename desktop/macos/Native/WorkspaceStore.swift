@@ -29,6 +29,9 @@ final class WorkspaceStore {
     /// One-shot sidebar edit requests posted by menu commands.
     var renameRequestID: String?
     var deleteRequestID: String?
+    /// Settings live inside the workspace window, following the reference desktop UI.
+    var settingsVisible = false
+    var settingsPane: String?
 
     /// Lets a composer accessory start the run itself so it can add attached files and images.
     /// Sidebar keyboard navigation must not hand focus back to the composer after every row move.
@@ -129,6 +132,15 @@ final class WorkspaceStore {
     }
 
     func newChat() { selection = nil; planMode = false }
+
+    func showSettings(pane: String? = nil) {
+        if let pane { settingsPane = pane }
+        settingsVisible = true
+    }
+
+    func closeSettings() {
+        settingsVisible = false
+    }
 
     func setArchived(_ id: String, _ archived: Bool) async {
         do {

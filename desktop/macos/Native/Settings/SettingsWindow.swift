@@ -22,8 +22,6 @@ enum NativeSettings {
         ("通用", [appearance]),
     ]
 
-    private static var controller: SettingsWindowController?
-
     static func register() {
         let panes = [
             SettingsPane(id: providers, title: "模型服务", systemImage: "cpu") { AnyView(ProvidersPane(store: $0)) },
@@ -40,26 +38,17 @@ enum NativeSettings {
         }
     }
 
-    /// Opens the Settings window for `store`, optionally jumping to one pane.
+    /// Shows Settings inside the workspace window, optionally jumping to one pane.
     static func show(_ store: WorkspaceStore, pane: String? = nil) {
-        if controller?.store !== store {
-            controller?.close()
-            controller = SettingsWindowController(store: store)
-        }
-        if let pane { controller?.navigation.pane = pane }
-        // Settings opens from the workspace window, which is where run links lead back to.
-        if let origin = NSApp.keyWindow ?? NSApp.mainWindow, origin !== controller?.window { controller?.workspaceWindow = origin }
-        controller?.present()
+        store.showSettings(pane: pane)
     }
 
-    /// Closes the window when its workspace goes away.
+    /// Closes the in-window Settings overlay when its workspace goes away.
     static func close(for store: WorkspaceStore) {
-        guard controller?.store === store else { return }
-        controller?.close()
-        controller = nil
+        store.closeSettings()
     }
 
-    /// Selects the session a run belongs to and brings the workspace window forward.
+    /// Selects the session a run belongs to and reveals it behind the overlay.
     static func openRun(_ store: WorkspaceStore, run: String, session: String? = nil) {
         Task {
             var target = session
@@ -69,118 +58,156 @@ enum NativeSettings {
             }
             guard let target, !target.isEmpty else { store.errorMessage = "找不到运行 " + run + " 所在的会话。"; return }
             await store.reloadSessions()
+            store.closeSettings()
             store.selection = target
-            let main = controller?.workspaceWindow
-                ?? NSApp.windows.first { $0 !== controller?.window && $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }
-            if main?.isMiniaturized == true { main?.deminiaturize(nil) }
-            main?.makeKeyAndOrderFront(nil)
+            if let main = NSApp.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
+                if main.isMiniaturized { main.deminiaturize(nil) }
+                main.makeKeyAndOrderFront(nil)
+            }
         }
     }
 }
 
-@MainActor
-@Observable
-final class SettingsNavigation {
-    var pane: String?
-}
+/// Centered in-window settings surface, modeled on DeepSeek Harness: a dimmed
+/// mask inside the same window, an 800pt panel, a 188pt navigation rail, and
+/// a compact close control. It deliberately does not create a child window.
+struct SettingsOverlayView: View {
+    @Bindable var store: WorkspaceStore
+    @Environment(\.colorScheme) private var colorScheme
 
-@MainActor
-private final class SettingsWindowController: NSObject, NSWindowDelegate {
-    let store: WorkspaceStore
-    let navigation = SettingsNavigation()
-    let window: NSWindow
-    weak var workspaceWindow: NSWindow?
-
-    init(store: WorkspaceStore) {
-        self.store = store
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 640),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                          backing: .buffered, defer: false)
-        super.init()
-        navigation.pane = UserDefaults.standard.string(forKey: "nativeSettingsPane")
-        if !NativeRegistry.settingsPanes.contains(where: { $0.id == navigation.pane }) {
-            navigation.pane = NativeRegistry.settingsPanes.first?.id
-        }
-        let host = NSHostingView(rootView: SettingsRootView(store: store, navigation: navigation))
-        host.sceneBridgingOptions = [.toolbars, .title]
-        window.contentView = host
-        window.title = "设置"
-        window.minSize = NSSize(width: 720, height: 480)
-        window.isReleasedWhenClosed = false
-        window.isRestorable = false
-        window.toolbarStyle = .unified
-        window.delegate = self
-        window.center()
-        window.setFrameAutosaveName("CloudHarnessSettings")
-    }
-
-    func present() {
-        if window.isMiniaturized { window.deminiaturize(nil) }
-        window.makeKeyAndOrderFront(nil)
-    }
-
-    func close() { window.close() }
-
-    func windowWillClose(_ notification: Notification) {
-        if let pane = navigation.pane { UserDefaults.standard.set(pane, forKey: "nativeSettingsPane") }
-    }
-}
-
-private struct SettingsRootView: View {
-    let store: WorkspaceStore
-    @Bindable var navigation: SettingsNavigation
-    @State private var query = ""
-
-    private struct PaneGroup: Identifiable {
-        let id: String
-        let panes: [SettingsPane]
-    }
-
-    private var groups: [PaneGroup] {
-        let all = NativeRegistry.settingsPanes.filter { pane in
-            query.isEmpty || pane.title.localizedCaseInsensitiveContains(query) || pane.id.localizedCaseInsensitiveContains(query)
-        }
-        let known = Set(NativeSettings.groups.flatMap(\.panes))
-        var result = NativeSettings.groups.map { group in
-            PaneGroup(id: group.title, panes: group.panes.compactMap { id in all.first { $0.id == id } })
-        }
-        let extra = all.filter { !known.contains($0.id) }
-        if !extra.isEmpty { result[result.count - 1] = PaneGroup(id: result[result.count - 1].id, panes: result[result.count - 1].panes + extra) }
-        return result.filter { !$0.panes.isEmpty }
-    }
+    private var panes: [SettingsPane] { NativeRegistry.settingsPanes }
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $navigation.pane) {
-                ForEach(groups) { group in
-                    Section(group.id) {
-                        ForEach(group.panes) { pane in
-                            Label(pane.title, systemImage: pane.systemImage)
-                                .font(.system(size: 13))
-                                .tag(Optional(pane.id))
+        GeometryReader { proxy in
+            ZStack {
+                Color.black.opacity(0.24)
+                    .ignoresSafeArea()
+                    .onTapGesture { close() }
+                HStack(spacing: 0) {
+                    navigationRail
+                        .frame(width: 188)
+                        .frame(maxHeight: .infinity)
+                    VStack(spacing: 0) {
+                        HStack {
+                            Spacer()
+                            Button("关闭", systemImage: "xmark") { close() }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(NativeQuietButtonStyle())
+                                .frame(width: 28, height: 28)
+                                .keyboardShortcut(.cancelAction)
+                                .accessibilityLabel("关闭设置")
                         }
+                        .padding(.top, 18)
+                        .padding(.trailing, 14)
+                        .padding(.leading, 10)
+                        .frame(height: 54)
+                        content
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-            }
-            .navigationSplitViewColumnWidth(min: 176, ideal: 208, max: 260)
-            .searchable(text: $query, placement: .sidebar, prompt: "搜索设置")
-            .overlay {
-                if groups.isEmpty {
-                    ContentUnavailableView("没有找到设置", systemImage: "magnifyingglass", description: Text("试试搜索模型、MCP、外观或任务。"))
+                .frame(width: max(520, min(800, proxy.size.width - 48)), height: max(420, min(800, proxy.size.height - 96)))
+                .background(NativeDesign.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(NativeDesign.hairline.opacity(0.65), lineWidth: 0.5)
                 }
-            }
-            .toolbar(removing: .sidebarToggle)
-        } detail: {
-            if let pane = NativeRegistry.settingsPanes.first(where: { $0.id == navigation.pane }) {
-                pane.content(store)
-                    .navigationTitle(pane.title)
-                    .navigationSubtitle(store.workspace.lastPathComponent)
-                    .id(pane.id)
-            } else {
-                ContentUnavailableView("设置", systemImage: "gearshape", description: Text("从左侧选择一个类别。"))
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.18), radius: 34, y: 14)
+                .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
             }
         }
-        .frame(minWidth: 720, minHeight: 480)
+        .onAppear(perform: preparePane)
+        .onDisappear(perform: persistPane)
+        .onExitCommand { close() }
+    }
+
+    private var navigationRail: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("设置")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.primary)
+                .padding(.leading, 24)
+                .padding(.top, 22)
+                .padding(.bottom, 8)
+                .frame(height: 54, alignment: .leading)
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(panes) { pane in
+                        SettingsNavigationCell(
+                            pane: pane,
+                            selected: store.settingsPane == pane.id,
+                            action: { store.settingsPane = pane.id }
+                        )
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 2)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color.primary.opacity(0.025))
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(NativeDesign.hairline.opacity(0.55)).frame(width: 0.5)
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let pane = panes.first(where: { $0.id == store.settingsPane }) {
+            pane.content(store)
+                .id(pane.id)
+        } else {
+            ContentUnavailableView("设置", systemImage: "gearshape", description: Text("从左侧选择一个类别。"))
+        }
+    }
+
+    private func preparePane() {
+        if !panes.contains(where: { $0.id == store.settingsPane }) {
+            let remembered = UserDefaults.standard.string(forKey: "nativeSettingsPane")
+            store.settingsPane = panes.first(where: { $0.id == remembered })?.id ?? panes.first?.id
+        }
+    }
+
+    private func persistPane() {
+        if let pane = store.settingsPane { UserDefaults.standard.set(pane, forKey: "nativeSettingsPane") }
+    }
+
+    private func close() {
+        persistPane()
+        store.closeSettings()
+    }
+}
+
+private struct SettingsNavigationCell: View {
+    let pane: SettingsPane
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: pane.systemImage)
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 22)
+                Text(pane.title)
+                    .font(.system(size: 14))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 16)
+            .frame(height: 40)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected || hovered ? NativeDesign.hoverFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

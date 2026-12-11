@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum PanelTab: String, CaseIterable, Identifiable {
-    case files, terminal, browser, preview, changes
+    case files, terminal, browser, preview, changes, file
 
     var id: String { rawValue }
 
@@ -13,6 +13,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .browser: "浏览器"
         case .preview: "端口预览"
         case .changes: "工作树"
+        case .file: "文件内容"
         }
     }
 
@@ -30,6 +31,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .browser: "globe"
         case .preview: "network"
         case .changes: "arrow.triangle.branch"
+        case .file: "doc.text"
         }
     }
 
@@ -40,6 +42,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .browser: "3"
         case .preview: "4"
         case .changes: "5"
+        case .file: "6"
         }
     }
 
@@ -50,6 +53,7 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .browser: "3"
         case .preview: "4"
         case .changes: "5"
+        case .file: "6"
         }
     }
 }
@@ -71,6 +75,7 @@ final class PanelsState {
     let fileEditor = FileEditorState()
     @ObservationIgnored private var previewModels: [String: PreviewModel] = [:]
     var tab = PanelTab.files
+    var openedFile: String?
     var visible = true
     var width: Double?
     var dragWidth: Double?
@@ -86,6 +91,17 @@ final class PanelsState {
     }
 
     func close() { visible = false }
+
+    func openFile(_ path: String) {
+        openedFile = path
+        tab = .file
+        visible = true
+    }
+
+    func closeFile() {
+        openedFile = nil
+        if tab == .file { tab = .files }
+    }
 
     func fits(in detailWidth: CGFloat) -> Bool {
         Double(detailWidth) - Self.chatMinimumWidth >= Self.minimumWidth
@@ -133,27 +149,11 @@ enum WorkspacePanels {
         guard !registered else { return }
         registered = true
         NativeRegistry.toolbarItems.append { store in AnyView(WorkspaceSwitcher(store: store)) }
-        NativeRegistry.toolbarItems.append { store in AnyView(PanelsToggle(store: store)) }
         NativeRegistry.composerLeading.append { store in AnyView(AttachmentControl(store: store)) }
         NativeRegistry.composerAccessories.append { store in AnyView(AttachmentsBar(store: store)) }
     }
 
     static func state(for store: WorkspaceStore) -> PanelsState? { states[ObjectIdentifier(store)] }
-}
-
-/// Toolbar button that shows or hides the embedded workspace workbench.
-private struct PanelsToggle: View {
-    let store: WorkspaceStore
-
-    var body: some View {
-        let visible = WorkspacePanels.state(for: store)?.visible == true
-        Button("工作区面板", systemImage: visible ? "rectangle.righthalf.filled" : "rectangle.righthalf") {
-            guard let panels = WorkspacePanels.state(for: store) else { return }
-            panels.visible.toggle()
-        }
-        .keyboardShortcut("0", modifiers: [.command, .option])
-        .help("显示或隐藏文件、终端与浏览器面板（⌥⌘0）")
-    }
 }
 
 /// Toolbar menu for switching to a recent workspace or choosing another folder.
@@ -176,7 +176,14 @@ private struct WorkspaceSwitcher: View {
             Button("在访达中显示", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.activateFileViewerSelecting([store.workspace]) }
         } label: {
             Image(systemName: "folder")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
         }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
         .help(store.workspace.path)
         .onAppear(perform: reload)
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in reload() }
@@ -202,65 +209,113 @@ private struct WorkspaceSwitcher: View {
 /// Embedded right-hand workbench: one tab per panel, following the selected session.
 struct EmbeddedPanelsView: View {
     @Bindable var panels: PanelsState
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let store = panels.store
         VStack(spacing: 0) {
-            HStack(spacing: 2) {
-                ForEach(PanelTab.allCases) { tab in
-                    PanelTabButton(selection: $panels.tab, tab: tab)
+            HStack(spacing: 0) {
+                ForEach(visibleTabs) { tab in
+                    PanelTabButton(
+                        selection: $panels.tab,
+                        tab: tab,
+                        title: tab == .file ? panels.openedFile.map { ($0 as NSString).lastPathComponent } : nil,
+                        close: tab == .file ? { panels.closeFile() } : nil
+                    )
                 }
                 Spacer(minLength: NativeDesign.space2)
-                Button("关闭面板", systemImage: "xmark") { panels.close() }
+                Button("关闭面板", systemImage: "rectangle.righthalf") { panels.close() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(NativeQuietButtonStyle())
+                    .font(.system(size: 12))
+                    .frame(width: 28, height: 28)
                     .accessibilityLabel("关闭工作区面板")
+                    .keyboardShortcut("0", modifiers: [.command, .option])
                     .help("隐藏工作区面板（⌥⌘0）")
+                    .padding(.trailing, 5)
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 5)
-            .background(NativeDesign.subtleFill(colorScheme: colorScheme).opacity(0.45))
-            Divider()
+            .padding(.leading, 6)
+            .padding(.top, 12)
+            .frame(height: 52, alignment: .bottom)
+            .background {
+                ZStack {
+                    NativeDesign.canvas
+                    WindowDragRegion()
+                }
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(NativeDesign.hairline.opacity(0.8)).frame(height: 0.5)
+            }
             Group {
                 switch panels.tab {
-                case .files: FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments, editor: panels.fileEditor)
+                case .files: FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments, editor: panels.fileEditor) { path in
+                    panels.openFile(path)
+                }
                 case .terminal: TerminalPanel(api: store.api, session: store.selection)
                 case .browser: BrowserPanel(api: store.api, session: store.selection)
                 case .preview: PreviewPanel(model: panels.previewModel(session: store.selection))
                 case .changes: WorktreePanel(api: store.api, session: store.selection)
+                case .file:
+                    if let openedFile = panels.openedFile {
+                        FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments, editor: panels.fileEditor, openedFile: openedFile)
+                    } else {
+                        ContentUnavailableView("没有打开的文件", systemImage: "doc.text")
+                    }
                 }
             }
-            .id(panels.tab.rawValue + (store.selection ?? ""))
+            .id(panels.tab.rawValue + (panels.openedFile ?? "") + (store.selection ?? ""))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(NativeDesign.canvas)
+    }
+
+    private var visibleTabs: [PanelTab] {
+        var tabs = PanelTab.allCases.filter { $0 != .file }
+        if panels.openedFile != nil { tabs.append(.file) }
+        return tabs
     }
 }
 
 private struct PanelTabButton: View {
     @Binding var selection: PanelTab
     let tab: PanelTab
+    var title: String?
+    var close: (() -> Void)?
 
     var body: some View {
-        Button {
-            selection = tab
-        } label: {
-            Label(tab.compactTitle, systemImage: tab.systemImage)
-                .labelStyle(.titleAndIcon)
-                .font(.system(size: 11.5, weight: selection == tab ? .medium : .regular))
-                .foregroundStyle(selection == tab ? .primary : .secondary)
-                .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(selection == tab ? NativeDesign.elevated : .clear, in: Capsule())
-                .contentShape(Capsule())
+        HStack(spacing: 0) {
+            Button {
+                selection = tab
+            } label: {
+                Label(title ?? tab.compactTitle, systemImage: tab.systemImage)
+                    .labelStyle(.titleAndIcon)
+                    .font(.system(size: 12.5, weight: selection == tab ? .medium : .regular))
+                    .foregroundStyle(selection == tab ? .primary : .secondary)
+                    .padding(.leading, 9)
+                    .padding(.trailing, close == nil ? 9 : 2)
+                    .frame(height: 38)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(tab.shortcut, modifiers: [.command, .option])
+            if let close {
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 18, height: 38)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭" + (title ?? tab.title))
+                .padding(.trailing, 4)
+            }
         }
-        .buttonStyle(.plain)
+        .background(selection == tab ? Color.primary.opacity(0.1) : .clear)
         .fixedSize()
         .accessibilityRepresentation {
-            Button(tab.title) { selection = tab }
+            Button(title ?? tab.title) { selection = tab }
         }
-        .keyboardShortcut(tab.shortcut, modifiers: [.command, .option])
-        .help(tab.title + "（⌥⌘" + tab.shortcutLabel + "）")
+        .help((title ?? tab.title) + "（⌥⌘" + tab.shortcutLabel + "）")
     }
 }
 

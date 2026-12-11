@@ -33,6 +33,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         }
         window.title = "Cloud Harness"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = false
         window.minSize = NSSize(width: 640, height: 460)
         window.isReleasedWhenClosed = false
         window.isRestorable = false

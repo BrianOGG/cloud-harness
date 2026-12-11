@@ -161,7 +161,11 @@ struct ObservabilityPane: View {
     }
 
     var body: some View {
-        SettingsPage {
+        SettingsPage(actions: {
+            SettingsHeaderButton(model.loading ? "正在刷新…" : "刷新数据", systemImage: "arrow.clockwise", help: "刷新数据（⌘R）") { Task { await model.load() } }
+                .disabled(model.loading)
+                .keyboardShortcut("r")
+        }) {
             switch model.stats {
             case nil: ProgressView("正在读取统计数据…").frame(maxWidth: .infinity).padding(.vertical, 24)
             case .failure(let error): SettingsBanner(kind: .error, text: "统计数据加载失败：" + settingsErrorText(error)) { Task { await model.load() } }
@@ -169,12 +173,6 @@ struct ObservabilityPane: View {
             }
             doctorSection
             failuresSection
-        }
-        .toolbar {
-            ToolbarItem {
-                Button(model.loading ? "正在刷新…" : "刷新数据", systemImage: "arrow.clockwise") { Task { await model.load() } }
-                    .disabled(model.loading).keyboardShortcut("r").help("刷新数据（⌘R）")
-            }
         }
         .task { await model.load() }
     }

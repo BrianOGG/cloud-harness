@@ -134,6 +134,23 @@ final class FilesModel {
         }
     }
 
+    /// Loads just enough of the parent listing to preview one file in a standalone tab.
+    func openPreview(path: String) async {
+        previewTask?.cancel()
+        selection = path
+        preview = .loading
+        do {
+            let parent = Self.parent(path)
+            let tree = try await api.fileTree(session: session, path: parent, showHidden: true)
+            if parent.isEmpty { root = tree.workspace }
+            children[parent] = tree.entries
+            error = nil
+            showPreview()
+        } catch {
+            preview = .failed(panelMessage(error))
+        }
+    }
+
     func localURL(_ entry: WorkspaceFileEntry) -> URL? {
         root.isEmpty ? nil : URL(fileURLWithPath: root).appendingPathComponent(entry.path)
     }
@@ -306,10 +323,13 @@ struct FilesPanel: View {
     @State private var model: FilesModel
     let attachments: AttachmentsModel
     let editor: FileEditorState
+    let openedFile: String?
+    let openFile: ((String) -> Void)?
     @State private var naming: Naming?
     @State private var name = ""
     @State private var deleting: WorkspaceFileEntry?
     @State private var dropTarget = false
+    @State private var searchExpanded = false
 
     private enum Naming: Identifiable {
         case folder
@@ -317,38 +337,26 @@ struct FilesPanel: View {
         var id: String { if case .rename(let entry) = self { entry.path } else { "" } }
     }
 
-    init(api: APIClient, session: String?, attachments: AttachmentsModel, editor: FileEditorState) {
+    init(api: APIClient, session: String?, attachments: AttachmentsModel, editor: FileEditorState, openedFile: String? = nil, openFile: ((String) -> Void)? = nil) {
         _model = State(initialValue: FilesModel(api: api, session: session))
         self.attachments = attachments
         self.editor = editor
+        self.openedFile = openedFile
+        self.openFile = openFile
     }
 
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
-            HStack(spacing: 7) {
-                TextField("搜索文件", text: $model.search)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(minWidth: 90)
-                Button("新建文件夹", systemImage: "folder.badge.plus") { name = ""; naming = .folder }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
-                    .keyboardShortcut("n", modifiers: [.command, .shift]).help("新建文件夹（⇧⌘N）")
-                Button("上传", systemImage: "square.and.arrow.up") { model.chooseUploads() }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small).help("上传文件或文件夹")
-                Button("刷新", systemImage: "arrow.clockwise") { Task { await model.reload() } }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
-                    .keyboardShortcut("r", modifiers: .command).help("刷新（⌘R）")
-                Button("显示隐藏文件", systemImage: model.showHidden ? "eye" : "eye.slash") { model.showHidden.toggle() }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
-                    .foregroundStyle(model.showHidden ? .primary : .secondary).help("显示隐藏文件")
-            }
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(.bar)
-            Divider()
+            headerBar
+            Rectangle().fill(NativeDesign.hairline.opacity(0.8)).frame(height: 0.5)
             if let error = model.error { PanelError(message: error) { Task { await model.reload() } } }
-            HSplitView {
-                tree.frame(minWidth: 130, idealWidth: 180, maxWidth: 320)
-                preview.frame(minWidth: 190, maxWidth: .infinity, maxHeight: .infinity)
+            if openedFile != nil || previewingFile {
+                preview
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                tree
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if let progress = model.progress {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text(progress).font(.callout).lineLimit(1) ; Spacer() }
@@ -356,11 +364,19 @@ struct FilesPanel: View {
             }
         }
         .task {
-            await model.reload()
-            if let editingPath = editor.editingPath, editor.sessionID == model.session, model.entry(editingPath) != nil {
-                model.selection = editingPath
-                model.showPreview()
+            if let openedFile {
+                await model.openPreview(path: openedFile)
+            } else {
+                await model.reload()
+                if let editingPath = editor.editingPath, editor.sessionID == model.session, model.entry(editingPath) != nil {
+                    model.selection = editingPath
+                    model.showPreview()
+                }
             }
+        }
+        .task(id: openedFile) {
+            guard let openedFile, model.selection != openedFile else { return }
+            await model.openPreview(path: openedFile)
         }
         .task(id: model.search) {
             try? await Task.sleep(for: .milliseconds(200))
@@ -371,6 +387,10 @@ struct FilesPanel: View {
                 editor.clear()
             }
             model.showPreview()
+            if openedFile == nil, let selection = model.selection,
+               let entry = model.entry(selection), !entry.isDir {
+                openFile?(selection)
+            }
         }
         .onChange(of: model.showHidden) { Task { await model.reload() } }
         .quickLookPreview($model.quickLook)
@@ -395,6 +415,129 @@ struct FilesPanel: View {
         }
     }
 
+    private var previewingFile: Bool {
+        guard let selection = model.selection, let entry = model.entry(selection), !entry.isDir else { return false }
+        if case .none = model.preview { return false }
+        return true
+    }
+
+    private var headerBar: some View {
+        HStack(spacing: 4) {
+            if openedFile == nil && previewingFile {
+                Button {
+                    editor.clear()
+                    model.selection = nil
+                    model.preview = .none
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("返回文件列表")
+            }
+            Text(displayPath)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            if openedFile == nil {
+                if searchExpanded || !model.search.isEmpty {
+                    HStack(spacing: 3) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                        TextField("搜索文件", text: $model.search)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5))
+                        Button {
+                            if model.search.isEmpty { searchExpanded = false } else { model.search = "" }
+                        } label: {
+                            Image(systemName: model.search.isEmpty ? "chevron.right" : "xmark.circle.fill")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 7)
+                    .frame(width: 164, height: 28)
+                    .background(NativeDesign.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(NativeDesign.hairline.opacity(0.7), lineWidth: 0.5)
+                    }
+                } else {
+                    toolButton("magnifyingglass", help: "搜索文件") { searchExpanded = true }
+                }
+                toolButton("arrow.clockwise", help: "刷新") { Task { await model.reload() } }
+                Menu {
+                    Button("新建文件夹…") { name = ""; naming = .folder }
+                    Button("上传文件或文件夹…") { model.chooseUploads() }
+                    Button(model.showHidden ? "隐藏隐藏文件" : "显示隐藏文件") { model.showHidden.toggle() }
+                    Divider()
+                    Button("在访达中显示工作区") { model.reveal(nil) }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            } else if let openedFile, let entry = model.entry(openedFile) {
+                if case .text(let file) = model.preview {
+                    if editor.editingPath == file.path {
+                        toolButton("checkmark", help: editor.saving ? "正在保存…" : "保存编辑") { saveEdit(file) }
+                            .disabled(editor.saving || file.truncated == true)
+                        toolButton("xmark", help: "取消编辑") { editor.clear() }
+                            .disabled(editor.saving)
+                    } else {
+                        toolButton("square.and.pencil", help: file.truncated == true ? "文件过大，不能在线编辑截断内容" : "编辑此文本文件") {
+                            editor.begin(path: file.path, session: model.session, content: file.content ?? "")
+                        }
+                        .disabled(file.truncated == true)
+                    }
+                }
+                toolButton("eye", help: "快速查看") { model.look(entry) }
+                toolButton("arrow.down.circle", help: "下载此文件") { model.download(entry) }
+                toolButton("arrow.up.forward.app", help: "在访达中显示") { model.reveal(entry) }
+            }
+        }
+        .padding(.leading, (openedFile == nil && previewingFile) ? 4 : 12)
+        .padding(.trailing, 6)
+        .frame(height: 38)
+        .background(NativeDesign.canvas)
+    }
+
+    private var displayPath: String {
+        if let openedFile {
+            let root = model.root.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            return root.isEmpty ? openedFile : "/" + root + "/" + openedFile
+        }
+        if previewingFile, let selection = model.selection {
+            let root = model.root.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            return root.isEmpty ? selection : "/" + root + "/" + selection
+        }
+        return model.root.isEmpty ? "工作区文件" : model.root
+    }
+
+    private func toolButton(_ systemImage: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
     private var namingTitle: String { if case .rename = naming { "重新命名" } else { "新建文件夹" } }
     private var namingConfirm: String { if case .rename = naming { "重新命名" } else { "创建" } }
 
@@ -404,12 +547,17 @@ struct FilesPanel: View {
             ForEach(model.rows) { row in
                 FileRow(row: row, expanded: model.expanded.contains(row.entry.path), searching: model.searching) { model.toggle(row.entry) }
                     .tag(row.entry.path)
+                    .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
+                    .listRowSeparator(.hidden)
                     .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                         drop(providers, into: row.entry.isDir ? row.entry.path : FilesModel.parent(row.entry.path))
                     }
             }
         }
-        .listStyle(.sidebar)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 28)
+        .background(ListSelectionHider())
         .overlay {
             if model.rows.isEmpty, model.error == nil {
                 ContentUnavailableView(model.searching ? "没有匹配的文件" : "工作区为空", systemImage: "folder",
@@ -500,25 +648,6 @@ struct FilesPanel: View {
             ContentUnavailableView("无法预览", systemImage: "exclamationmark.triangle", description: Text(message))
         case .text(let file):
             VStack(spacing: 0) {
-                header(file.name, detail: Self.size(file.size) + (file.truncated == true ? " · 仅显示开头部分" : ""), entry: model.entry(file.path))
-                HStack(spacing: 8) {
-                    if editor.editingPath == file.path {
-                        Button(editor.saving ? "正在保存…" : "保存") { saveEdit(file) }
-                            .buttonStyle(.borderedProminent).disabled(editor.saving || file.truncated == true)
-                        Button("取消编辑") { editor.clear() }.disabled(editor.saving)
-                    } else {
-                        Button("编辑") {
-                            editor.begin(path: file.path, session: model.session, content: file.content ?? "")
-                        }
-                        .disabled(file.truncated == true || model.entry(file.path) == nil)
-                        .help(file.truncated == true ? "文件过大，不能在线编辑截断内容" : "编辑此文本文件")
-                    }
-                    if let entry = model.entry(file.path) {
-                        Button("下载…") { model.download(entry) }
-                    }
-                    Spacer()
-                }
-                .controlSize(.small).padding(.horizontal, 12).padding(.vertical, 6).background(.bar)
                 if editor.editingPath == file.path {
                     TextEditor(text: Binding(get: { editor.draft }, set: { editor.draft = $0 }))
                         .font(.system(.body, design: .monospaced))
@@ -596,9 +725,13 @@ private struct FileRow: View {
                 Spacer().frame(width: 14)
             }
             Image(nsImage: icon).resizable().frame(width: 16, height: 16)
-            Text(searching ? row.entry.path : row.entry.name).lineLimit(1).truncationMode(.middle)
+            Text(searching ? row.entry.path : row.entry.name)
+                .font(.system(size: 13))
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
         .padding(.leading, CGFloat(row.depth) * 14)
+        .frame(height: 28)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 

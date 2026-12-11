@@ -113,7 +113,14 @@ struct MemoryPane: View {
         @Bindable var model = model
         let status = model.statusItems
         let globals = status.filter(\.isGlobal).count
-        SettingsPage {
+        SettingsPage(actions: {
+            SettingsHeaderButton("AI 整理记忆", systemImage: "sparkles", help: "预览并应用 AI 整理建议") { consolidating = true }
+            SettingsHeaderButton("刷新", systemImage: "arrow.clockwise", help: "刷新（⌘R）") { Task { await model.load() } }
+                .disabled(model.loading)
+                .keyboardShortcut("r")
+            SettingsHeaderButton("添加记忆", systemImage: "plus", help: "添加记忆") { add() }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+        }) {
             Text("管理跨项目的个人习惯与约束，以及当前工作区自动沉淀的长期上下文。").font(.subheadline).foregroundStyle(.secondary)
             HStack {
                 Picker("记忆状态筛选", selection: $model.archived) {
@@ -148,14 +155,6 @@ struct MemoryPane: View {
             }
             ForEach(model.visible) { row in
                 MemoryCard(row: row, model: model, store: store, edit: { editor = MemoryEditorTarget(memory: row, scope: row.isGlobal ? "global" : "project") }, delete: { deleting = row })
-            }
-        }
-        .toolbar {
-            ToolbarItemGroup {
-                Button("AI 整理记忆", systemImage: "sparkles") { consolidating = true }.help("预览并应用 AI 整理建议")
-                Button("刷新", systemImage: "arrow.clockwise") { Task { await model.load() } }
-                    .disabled(model.loading).keyboardShortcut("r").help("刷新（⌘R）")
-                Button("添加记忆", systemImage: "plus") { add() }.keyboardShortcut("n", modifiers: [.command, .shift]).help("添加记忆")
             }
         }
         .task(id: model.archived) { await model.load() }

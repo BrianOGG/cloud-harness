@@ -6,6 +6,7 @@ import SwiftUI
 /// 32pt rows, 14pt labels, 12pt radii, and a bottom "More" affordance.
 struct SidebarView: View {
     @Bindable var store: WorkspaceStore
+    let collapse: () -> Void
     @State private var renaming: String?
     @State private var draft = ""
     @State private var deleting: SessionView?
@@ -19,7 +20,9 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            topStrip
             brandRow
+                .padding(.top, -12)
             newChatButton
                 .padding(.leading, 4)
                 .padding(.trailing, 12)
@@ -35,7 +38,6 @@ struct SidebarView: View {
             sessionRegion
             footer
         }
-        .padding(.top, -8)
         .background(NativeDesign.sidebar.opacity(0.001))
         .background {
             GeometryReader { proxy in
@@ -59,6 +61,24 @@ struct SidebarView: View {
             Button("删除", role: .destructive) { Task { await store.delete(session.id) } }
             Button("取消", role: .cancel) {}
         } message: { _ in Text("对话记录将被永久删除，无法恢复。") }
+    }
+
+    private var topStrip: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Button(action: collapse) {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("收起侧栏")
+            .padding(.trailing, 8)
+        }
+        .frame(height: 52)
+        .background(WindowDragRegion())
     }
 
     private var brandRow: some View {
@@ -90,7 +110,7 @@ struct SidebarView: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(height: 52)
+        .frame(height: 60)
         .padding(.leading, 8)
         .padding(.trailing, 8)
     }
@@ -370,12 +390,12 @@ struct SidebarView: View {
 
 /// SwiftUI Lists draw the platform's blue focused selection. The sidebar keeps
 /// keyboard selection but draws its own restrained row fill, like the reference UI.
-private struct ListSelectionHider: NSViewRepresentable {
+struct ListSelectionHider: NSViewRepresentable {
     func makeNSView(context: Context) -> SelectionHiderView { SelectionHiderView() }
     func updateNSView(_ nsView: SelectionHiderView, context: Context) { nsView.apply() }
 }
 
-private final class SelectionHiderView: NSView {
+final class SelectionHiderView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         apply()

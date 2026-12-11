@@ -12,9 +12,9 @@ enum NativeRegistry {
     static var composerLeading: [(WorkspaceStore) -> AnyView] = []
     /// Ways to resume a run paused on budget or an unconfirmed tool result, shown beside Stop.
     static var blockedRunActions: [(WorkspaceStore, RunView) -> AnyView] = []
-    /// Extra toolbar items for the workspace panels (files, terminal, browser, preview).
+    /// Extra actions in the integrated center chrome (workspace and run controls).
     static var toolbarItems: [(WorkspaceStore) -> AnyView] = []
-    /// Tabs of the Settings window, in display order.
+    /// Tabs of the in-window Settings overlay, in display order.
     static var settingsPanes: [SettingsPane] = []
 }
 
@@ -27,49 +27,93 @@ struct SettingsPane: Identifiable {
 
 struct RootView: View {
     @Bindable var store: WorkspaceStore
-    @State private var columns: NavigationSplitViewVisibility = .all
     @State private var showInspector = false
+    @State private var sidebarDragWidth: Double?
+    @AppStorage("desktopSidebarVisible") private var sidebarVisible = true
+    @AppStorage("desktopSidebarWidth") private var sidebarWidth = 280.0
+
+    private func clampedSidebarWidth(_ width: Double) -> Double {
+        min(420, max(264, width))
+    }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            SidebarView(store: store)
-                .navigationSplitViewColumnWidth(min: 264, ideal: 280, max: 420)
-        } detail: {
-            GeometryReader { proxy in
-                let sidebarWidth = columns == .detailOnly ? 0.0 : (store.sidebarWidth ?? 280)
-                let viewportWidth = proxy.size.width + sidebarWidth
-                Group {
-                    if let panels = WorkspacePanels.state(for: store), panels.visible, panels.fits(in: proxy.size.width) {
-                        HStack(spacing: 0) {
-                            ChatView(store: store)
-                                .frame(minWidth: CGFloat(PanelsState.chatMinimumWidth), maxWidth: .infinity, maxHeight: .infinity)
-                            EmbeddedPanelsView(panels: panels)
-                                .frame(width: panels.width(viewportWidth: viewportWidth, detailWidth: proxy.size.width), height: proxy.size.height)
-                                .overlay(alignment: .leading) {
-                                    WorkbenchDivider { translation, ended in
-                                        if panels.dragWidth == nil { panels.dragWidth = panels.width(viewportWidth: viewportWidth, detailWidth: proxy.size.width) }
-                                        let start = panels.dragWidth ?? panels.width(viewportWidth: viewportWidth, detailWidth: proxy.size.width)
-                                        panels.width = panels.clampedWidth(start - Double(translation), viewportWidth: viewportWidth, detailWidth: proxy.size.width)
-                                        if ended { panels.dragWidth = nil }
-                                    }
-                                    .frame(width: CGFloat(PanelsState.dividerWidth), height: proxy.size.height)
-                                }
+        GeometryReader { proxy in
+            let sidebar = sidebarVisible ? clampedSidebarWidth(sidebarWidth) : 56.0
+            let detailWidth = max(0.0, Double(proxy.size.width) - sidebar)
+            let panelWidth: Double? = {
+                guard let panels = WorkspacePanels.state(for: store), panels.visible, panels.fits(in: detailWidth) else { return nil }
+                return panels.width(viewportWidth: Double(proxy.size.width), detailWidth: detailWidth)
+            }()
+            ZStack {
+                HStack(spacing: 0) {
+                    if sidebarVisible {
+                        SidebarView(store: store) {
+                            withAnimation(.easeInOut(duration: 0.18)) { sidebarVisible = false }
                         }
+                        .frame(width: max(0, sidebar - PanelsState.dividerWidth), height: proxy.size.height)
+                        .background(NativeDesign.sidebar)
+                        .zIndex(1)
+                        WorkbenchDivider(leadingTint: .underPageBackgroundColor, trailingTint: .textBackgroundColor) { translation, ended in
+                            if sidebarDragWidth == nil { sidebarDragWidth = sidebarWidth }
+                            let start = sidebarDragWidth ?? sidebarWidth
+                            sidebarWidth = clampedSidebarWidth(start + Double(translation))
+                            store.reportSidebarWidth(CGFloat(sidebarWidth))
+                            if ended { sidebarDragWidth = nil }
+                        }
+                        .frame(width: CGFloat(PanelsState.dividerWidth), height: proxy.size.height)
+                        .accessibilityLabel("调整侧栏宽度")
                     } else {
-                        ChatView(store: store)
+                        CollapsedSidebarRail(store: store) {
+                            withAnimation(.easeInOut(duration: 0.18)) { sidebarVisible = true }
+                        }
+                        .frame(width: sidebar, height: proxy.size.height)
+                        .background(NativeDesign.sidebar)
+                    }
+
+                    HStack(spacing: 0) {
+                        if let panels = WorkspacePanels.state(for: store), let panelWidth {
+                            CenterColumnView(store: store, showInspector: $showInspector)
+                                .frame(width: max(0, detailWidth - panelWidth), height: proxy.size.height)
+                            WorkbenchDivider(leadingTint: .textBackgroundColor, trailingTint: .textBackgroundColor, lineAtTrailingEdge: true) { translation, ended in
+                                if panels.dragWidth == nil { panels.dragWidth = panelWidth }
+                                let start = panels.dragWidth ?? panelWidth
+                                panels.width = panels.clampedWidth(start - Double(translation), viewportWidth: Double(proxy.size.width), detailWidth: detailWidth)
+                                if ended { panels.dragWidth = nil }
+                            }
+                            .frame(width: CGFloat(PanelsState.dividerWidth), height: proxy.size.height)
+                            EmbeddedPanelsView(panels: panels)
+                                .frame(width: max(0, panelWidth - PanelsState.dividerWidth), height: proxy.size.height)
+                        } else {
+                            CenterColumnView(store: store, showInspector: $showInspector)
+                        }
+                    }
+                    .frame(width: detailWidth, height: proxy.size.height)
+                    .background(NativeDesign.canvas)
+                    .overlay(alignment: .leading) {
+                        if !sidebarVisible {
+                            Rectangle()
+                                .fill(NativeDesign.hairline.opacity(0.8))
+                                .frame(width: 0.5, height: proxy.size.height)
+                        }
                     }
                 }
-                .navigationTitle(store.selectedSession.map(store.title(for:)) ?? "新对话")
-                .toolbar { toolbar }
-                .inspector(isPresented: $showInspector) {
-                    if let inspector = NativeRegistry.inspector {
-                        inspector(store).inspectorColumnWidth(min: 280, ideal: 340, max: 520)
-                    } else {
-                        ContentUnavailableView("运行详情", systemImage: "sidebar.trailing", description: Text("选择一次运行以查看轨迹与变更。"))
-                    }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+
+                if store.settingsVisible {
+                    SettingsOverlayView(store: store)
+                        .transition(.opacity)
+                        .zIndex(10)
                 }
             }
-            .navigationSplitViewColumnWidth(min: 420, ideal: 720, max: .infinity)
+            .animation(.easeOut(duration: 0.16), value: store.settingsVisible)
+        }
+        .navigationTitle(store.selectedSession.map(store.title(for:)) ?? "新对话")
+        .inspector(isPresented: $showInspector) {
+            if let inspector = NativeRegistry.inspector {
+                inspector(store).inspectorColumnWidth(min: 280, ideal: 340, max: 520)
+            } else {
+                ContentUnavailableView("运行详情", systemImage: "sidebar.trailing", description: Text("选择一次运行以查看轨迹与变更。"))
+            }
         }
         .task { await store.start() }
         .task(id: store.selection) { await store.open(store.selection) }
@@ -85,7 +129,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .nativeCommand)) { note in
             switch note.object as? String {
             case "new-chat": store.newChat()
-            case "sidebar": withAnimation { columns = columns == .detailOnly ? .all : .detailOnly }
+            case "sidebar": withAnimation { sidebarVisible.toggle() }
             case "settings": NativeSettings.show(store)
             case "inspector": showInspector = true
             case "toggle-inspector": showInspector.toggle()
@@ -101,50 +145,152 @@ struct RootView: View {
         }
     }
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            Button("新对话", systemImage: "square.and.pencil") { store.newChat() }.help("新对话（⌘N）")
+}
+
+/// Conversation chrome in the same row as the sidebar and workbench strips,
+/// replacing the separate native toolbar row used by a stock macOS window.
+private struct CenterColumnView: View {
+    @Bindable var store: WorkspaceStore
+    @Binding var showInspector: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Text(store.selectedSession.map(store.title(for:)) ?? "新对话")
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                ForEach(Array(NativeRegistry.toolbarItems.enumerated()), id: \.offset) { _, item in
+                    item(store)
+                }
+                if let panels = WorkspacePanels.state(for: store), !panels.visible {
+                    Button("显示工作区面板", systemImage: "rectangle.righthalf") { panels.visible = true }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(NativeQuietButtonStyle())
+                        .frame(width: 28, height: 28)
+                        .keyboardShortcut("0", modifiers: [.command, .option])
+                        .help("显示文件、终端与浏览器面板（⌥⌘0）")
+                }
+                Button("运行详情", systemImage: "sidebar.trailing") { showInspector.toggle() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(NativeQuietButtonStyle())
+                    .frame(width: 28, height: 28)
+                    .help("显示或隐藏运行详情")
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            .frame(height: 52)
+            .background(WindowDragRegion())
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(NativeDesign.hairline.opacity(0.55)).frame(height: 0.5)
+            }
+            ChatView(store: store)
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-            ForEach(Array(NativeRegistry.toolbarItems.enumerated()), id: \.offset) { _, item in item(store) }
-            Button("运行详情", systemImage: "sidebar.trailing") { showInspector.toggle() }.help("显示或隐藏运行详情")
+    }
+}
+
+/// DeepSeek Harness's collapsed sidebar is a 56pt rail, not a disappeared column.
+private struct CollapsedSidebarRail: View {
+    @Bindable var store: WorkspaceStore
+    let expand: () -> Void
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Color.clear.frame(height: 52)
+                .background(WindowDragRegion())
+            Button(action: expand) {
+                Image(systemName: "sidebar.right")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("展开侧栏")
+            Button { store.newChat() } label: {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("新对话")
+            Spacer(minLength: 0)
+            Button { NativeSettings.show(store) } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("更多")
+            .padding(.bottom, 10)
         }
     }
 }
 
 private struct WorkbenchDivider: NSViewRepresentable {
+    let leadingTint: NSColor
+    let trailingTint: NSColor
+    var lineAtTrailingEdge = false
     let resize: (CGFloat, Bool) -> Void
 
     func makeNSView(context: Context) -> WorkbenchDividerNSView {
         let view = WorkbenchDividerNSView()
         view.resize = resize
+        view.leadingTint = leadingTint
+        view.trailingTint = trailingTint
+        view.lineAtTrailingEdge = lineAtTrailingEdge
         return view
     }
 
     func updateNSView(_ view: WorkbenchDividerNSView, context: Context) {
         view.resize = resize
+        view.leadingTint = leadingTint
+        view.trailingTint = trailingTint
+        view.lineAtTrailingEdge = lineAtTrailingEdge
+        view.needsDisplay = true
     }
 }
 
 /// Native hit target for the workbench divider. SwiftUI gestures on a mostly
 /// transparent one-pixel Divider only receive exact-line mouse hits reliably.
-private final class WorkbenchDividerNSView: NSView {
+private final class WorkbenchDividerNSView: NSButton {
     var resize: ((CGFloat, Bool) -> Void)?
+    var leadingTint: NSColor = .textBackgroundColor
+    var trailingTint: NSColor = .textBackgroundColor
+    var lineAtTrailingEdge = false
     private var startX: CGFloat?
 
     override var isOpaque: Bool { false }
+    override var mouseDownCanMoveWindow: Bool { false }
     override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(PanelsState.dividerWidth), height: 1) }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        isBordered = false
+        title = ""
+        imagePosition = .noImage
+        focusRingType = .none
+        setButtonType(.momentaryChange)
+        setAccessibilityRole(.splitter)
         setAccessibilityLabel("调整工作区面板宽度")
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func draw(_ dirtyRect: NSRect) {
+        let midpoint = bounds.width / 2
+        leadingTint.setFill()
+        NSRect(x: 0, y: 0, width: midpoint, height: bounds.height).fill()
+        trailingTint.setFill()
+        NSRect(x: midpoint, y: 0, width: bounds.width - midpoint, height: bounds.height).fill()
         NSColor.separatorColor.setFill()
-        NSRect(x: 0, y: 0, width: 1, height: bounds.height).fill()
+        let lineX = lineAtTrailingEdge ? bounds.width - 1 : (bounds.width - 0.5) / 2
+        NSRect(x: lineX, y: 0, width: 0.5, height: bounds.height).fill()
     }
 
     override func resetCursorRects() {

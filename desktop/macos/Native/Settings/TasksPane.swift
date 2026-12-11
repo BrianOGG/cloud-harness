@@ -219,7 +219,14 @@ struct TasksPane: View {
     }
 
     var body: some View {
-        SettingsPage {
+        SettingsPage(actions: {
+            SettingsHeaderButton(model.loading ? "刷新中…" : "刷新", systemImage: "arrow.clockwise", help: "刷新（⌘R）") { Task { await model.loadAll() } }
+                .disabled(model.loading || model.mutating)
+                .keyboardShortcut("r")
+            SettingsHeaderButton("新建定时任务", systemImage: "plus", help: "新建定时任务") { editor = ScheduleEditorTarget(schedule: nil) }
+                .disabled(model.mutating)
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+        }) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("定时调用 Skill，并在同一收件箱中查看每次运行结果。").font(.subheadline).foregroundStyle(.secondary)
                 Text("时间按本机时区 \(TaskTime.zone) 展示；Cron 任务按各自配置的时区触发。").font(.caption).foregroundStyle(.secondary)
@@ -231,14 +238,6 @@ struct TasksPane: View {
             .pickerStyle(.segmented).labelsHidden().fixedSize()
             if let notice = model.notice { SettingsBanner(kind: .notice, text: notice) }
             if tab == "schedules" { schedules } else { inbox }
-        }
-        .toolbar {
-            ToolbarItemGroup {
-                Button(model.loading ? "刷新中…" : "刷新", systemImage: "arrow.clockwise") { Task { await model.loadAll() } }
-                    .disabled(model.loading || model.mutating).keyboardShortcut("r").help("刷新（⌘R）")
-                Button("新建定时任务", systemImage: "plus") { editor = ScheduleEditorTarget(schedule: nil) }
-                    .disabled(model.mutating).keyboardShortcut("n", modifiers: [.command, .shift]).help("新建定时任务")
-            }
         }
         .task { await model.loadAll() }
         .sheet(item: $editor) { target in

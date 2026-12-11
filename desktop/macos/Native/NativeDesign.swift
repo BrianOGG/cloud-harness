@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Shared macOS shell tokens. They intentionally stay close to the platform:
@@ -89,5 +90,41 @@ struct NativeQuietButtonStyle: ButtonStyle {
             .opacity(configuration.isPressed ? 0.75 : 1)
             .scaleEffect(!reduceMotion && configuration.isPressed ? 0.96 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// Transparent native drag surface placed behind the custom window chrome.
+/// SwiftUI content otherwise covers the hidden titlebar, so empty chrome areas
+/// must explicitly forward mouse drags to the window.
+struct WindowDragRegion: NSViewRepresentable {
+    func makeNSView(context: Context) -> WindowDragRegionNSView {
+        WindowDragRegionNSView()
+    }
+
+    func updateNSView(_ view: WindowDragRegionNSView, context: Context) {}
+}
+
+final class WindowDragRegionNSView: NSButton {
+    override var isOpaque: Bool { false }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        isBordered = false
+        title = ""
+        imagePosition = .noImage
+        focusRingType = .none
+        setButtonType(.momentaryChange)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        if event.clickCount == 2 {
+            window.zoom(nil)
+        } else {
+            window.performDrag(with: event)
+        }
     }
 }

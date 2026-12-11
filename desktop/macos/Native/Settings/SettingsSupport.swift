@@ -138,17 +138,87 @@ enum SettingsFormat {
 
 // MARK: Shared views
 
-/// Scrolling page body of one settings pane.
+/// Scrolling page body of one settings pane. Header controls stay inside the
+/// settings overlay rather than being hoisted into the workspace window toolbar.
 struct SettingsPage<Content: View>: View {
     @ViewBuilder var content: Content
+    var search: Binding<String>?
+    var prompt = "搜索"
+    var actions: AnyView?
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    init<Actions: View>(search: Binding<String>? = nil, prompt: String = "搜索", @ViewBuilder actions: () -> Actions, @ViewBuilder content: () -> Content) {
+        self.search = search
+        self.prompt = prompt
+        self.actions = AnyView(actions())
+        self.content = content()
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) { content }
-                .frame(maxWidth: 760, alignment: .leading)
-                .padding(24)
-                .frame(maxWidth: .infinity)
+        VStack(spacing: 0) {
+            if search != nil || actions != nil {
+                HStack(spacing: 7) {
+                    if let search {
+                        HStack(spacing: 4) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                            TextField(prompt, text: search)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.5))
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(width: 210, height: 28)
+                        .background(NativeDesign.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(NativeDesign.hairline.opacity(0.7), lineWidth: 0.5)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if let actions { actions }
+                }
+                .padding(.horizontal, 20)
+                .frame(height: 42)
+                Rectangle().fill(NativeDesign.hairline.opacity(0.7)).frame(height: 0.5)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) { content }
+                    .frame(maxWidth: 760, alignment: .leading)
+                    .padding(24)
+                    .frame(maxWidth: .infinity)
+            }
         }
+    }
+}
+
+struct SettingsHeaderButton: View {
+    let title: String
+    let systemImage: String
+    var help: String?
+    var action: () -> Void
+
+    init(_ title: String, systemImage: String, help: String? = nil, action: @escaping () -> Void) {
+        self.title = title
+        self.systemImage = systemImage
+        self.help = help
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .help(help ?? title)
     }
 }
 

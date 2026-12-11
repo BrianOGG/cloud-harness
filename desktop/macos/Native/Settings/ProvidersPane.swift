@@ -151,7 +151,14 @@ struct ProvidersPane: View {
     }
 
     var body: some View {
-        SettingsPage {
+        SettingsPage(search: $query, prompt: "搜索名称或模型", actions: {
+            SettingsHeaderButton("刷新", systemImage: "arrow.clockwise", help: "刷新模型服务（⌘R）") { Task { await model.reload(); await model.loadRoles() } }
+                .disabled(model.loading || model.mutating)
+                .keyboardShortcut("r")
+            SettingsHeaderButton("添加模型服务", systemImage: "plus", help: "添加模型服务") { add() }
+                .disabled(model.mutating)
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+        }) {
             if let error = model.error { SettingsBanner(kind: .error, text: error) }
             if let error = model.listError { SettingsBanner(kind: .error, text: error) { Task { await model.reload() } } }
             if let notice = model.notice { SettingsBanner(kind: .notice, text: notice) }
@@ -173,15 +180,6 @@ struct ProvidersPane: View {
             }
             Divider().padding(.vertical, 4)
             ModelRolesSection(model: model)
-        }
-        .searchable(text: $query, placement: .toolbar, prompt: "搜索名称或模型")
-        .toolbar {
-            ToolbarItemGroup {
-                Button("刷新", systemImage: "arrow.clockwise") { Task { await model.reload(); await model.loadRoles() } }
-                    .disabled(model.loading || model.mutating).help("刷新模型服务（⌘R）").keyboardShortcut("r")
-                Button("添加模型服务", systemImage: "plus") { add() }
-                    .disabled(model.mutating).help("添加模型服务").keyboardShortcut("n", modifiers: [.command, .shift])
-            }
         }
         .task { await model.load(); await model.loadRoles() }
         .sheet(item: $editor) { target in

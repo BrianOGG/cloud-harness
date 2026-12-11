@@ -375,7 +375,7 @@ struct RunsToolbarMenu: View {
     @Bindable var runs: RunsStore
 
     var body: some View {
-        Menu("会话操作", systemImage: "ellipsis.circle") {
+        Menu {
             Button("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left") { Task { await runs.compact() } }
                 .disabled(store.selection == nil || runs.compacting || runs.activeRoot != nil)
             Button("回滚上一轮对话…", systemImage: "arrow.uturn.backward") {
@@ -386,7 +386,17 @@ struct RunsToolbarMenu: View {
             Divider()
             Button("设定持久目标…", systemImage: "target") { runs.editingGoal = true }
                 .disabled(runs.goal?.open == true)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
         }
+        .accessibilityLabel("会话操作")
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
         .help(runs.compacting ? "正在压缩上下文…" : "压缩上下文、回滚、持久目标")
     }
 }

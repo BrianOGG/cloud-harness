@@ -147,7 +147,16 @@ struct MCPPane: View {
     init(store: WorkspaceStore) { _model = State(initialValue: MCPModel(api: store.api)) }
 
     var body: some View {
-        SettingsPage {
+        SettingsPage(search: $query, prompt: "搜索工具名称", actions: {
+            SettingsHeaderButton("发现 MCP", systemImage: "magnifyingglass", help: "在 MCP Registry 中发现服务") { discovering = true }
+                .disabled(model.busy)
+            SettingsHeaderButton("刷新状态", systemImage: "arrow.clockwise", help: "刷新状态（⌘R）") { Task { await model.update() } }
+                .disabled(model.busy)
+                .keyboardShortcut("r")
+            SettingsHeaderButton("添加 MCP 服务", systemImage: "plus", help: "添加 MCP 服务") { add() }
+                .disabled(model.busy || !model.access.canEdit)
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+        }) {
             if let error = model.error { SettingsBanner(kind: .error, text: error) }
             if let error = model.listError { SettingsBanner(kind: .error, text: error) { Task { await model.update() } } }
             if let notice = model.notice { SettingsBanner(kind: .notice, text: notice) }
@@ -170,16 +179,6 @@ struct MCPPane: View {
             }
             ForEach(model.servers) { server in
                 MCPServerCard(server: server, model: model, query: query, edit: { edit(server) }, delete: { deleting = server })
-            }
-        }
-        .searchable(text: $query, placement: .toolbar, prompt: "搜索工具名称")
-        .toolbar {
-            ToolbarItemGroup {
-                Button("发现 MCP", systemImage: "magnifyingglass") { discovering = true }.disabled(model.busy).help("在 MCP Registry 中发现服务")
-                Button("刷新状态", systemImage: "arrow.clockwise") { Task { await model.update() } }
-                    .disabled(model.busy).keyboardShortcut("r").help("刷新状态（⌘R）")
-                Button("添加 MCP 服务", systemImage: "plus") { add() }
-                    .disabled(model.busy || !model.access.canEdit).keyboardShortcut("n", modifiers: [.command, .shift]).help("添加 MCP 服务")
             }
         }
         .task { await model.load() }

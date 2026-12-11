@@ -84,7 +84,28 @@ struct SkillsPane: View {
     }
 
     var body: some View {
-        SettingsPage {
+        SettingsPage(search: $query, prompt: "搜索技能", actions: {
+            SettingsHeaderButton("发现技能", systemImage: "magnifyingglass", help: "在 ClawHub 中发现技能") { model.notice = nil; model.error = nil; discovering = true }
+                .disabled(model.busy)
+            SettingsHeaderButton("刷新", systemImage: "arrow.clockwise", help: "刷新（⌘R）") { Task { await model.load() } }
+                .disabled(model.busy || model.loading)
+                .keyboardShortcut("r")
+            Menu {
+                Button("新建技能") { begin(.new) }.keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("导入 SKILL.md…") { importing = true }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(model.busy)
+            .help("新建或导入技能")
+        }) {
             if let error = model.error { SettingsBanner(kind: .error, text: error) }
             if let notice = model.notice { SettingsBanner(kind: .notice, text: notice) }
             if model.loading && model.rows.isEmpty {
@@ -118,20 +139,6 @@ struct SkillsPane: View {
                     }
                 }
                 if filtered.isEmpty { ContentUnavailableView.search(text: query) }
-            }
-        }
-        .searchable(text: $query, placement: .toolbar, prompt: "搜索技能")
-        .toolbar {
-            ToolbarItemGroup {
-                Button("发现技能", systemImage: "magnifyingglass") { model.notice = nil; model.error = nil; discovering = true }
-                    .disabled(model.busy).help("在 ClawHub 中发现技能")
-                Button("刷新", systemImage: "arrow.clockwise") { Task { await model.load() } }
-                    .disabled(model.busy || model.loading).keyboardShortcut("r").help("刷新（⌘R）")
-                Menu("添加", systemImage: "plus") {
-                    Button("新建技能") { begin(.new) }.keyboardShortcut("n", modifiers: [.command, .shift])
-                    Button("导入 SKILL.md…") { importing = true }
-                }
-                .disabled(model.busy).help("新建或导入技能")
             }
         }
         .task { await model.load() }
