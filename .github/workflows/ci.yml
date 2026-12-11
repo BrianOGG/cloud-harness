@@ -124,14 +124,6 @@ jobs:
         env:
           CLOUD_HARNESS_SMOKE_EVIDENCE: ${{ runner.temp }}/desktop-smoke
         run: python3 scripts/test-macos-browser.py
-      - name: Upload Mac-native desktop evidence
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: macOS-desktop-smoke-evidence
-          path: ${{ runner.temp }}/desktop-smoke
-          if-no-files-found: warn
-          retention-days: 1
       - name: Check legacy smoke invocation without optional screenshots
         timeout-minutes: 3
         env:
@@ -153,6 +145,14 @@ jobs:
       - run: go test ./internal/tools -count=1 -v -run 'Seatbelt|CanonicalPath|RunCommand|GuardCommand'
         env:
           CLOUD_HARNESS_REQUIRE_SANDBOX: "1"
+      - name: Upload Mac-native desktop evidence
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macOS-desktop-smoke-evidence
+          path: ${{ runner.temp }}/desktop-smoke
+          if-no-files-found: warn
+          retention-days: 1
 
   go-cross-build:
     name: go / build ${{ matrix.goos }}/${{ matrix.goarch }}
