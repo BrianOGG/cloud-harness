@@ -883,8 +883,10 @@ func (r *chromiumRuntime) SetViewport(ctx context.Context, width, height int) er
 		// metrics-only change, even after a repaint nudge. Restarting the stream
 		// makes Chromium publish a fresh frame at the new viewport without
 		// navigating or mutating the page.
-		_ = r.conn.call(ctx, r.cdpSession, "Page.stopScreencast", nil, nil)
-		startErr := r.conn.call(ctx, r.cdpSession, "Page.startScreencast", map[string]any{
+		restartCtx, cancelRestart := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancelRestart()
+		_ = r.conn.call(restartCtx, r.cdpSession, "Page.stopScreencast", nil, nil)
+		startErr := r.conn.call(restartCtx, r.cdpSession, "Page.startScreencast", map[string]any{
 			"format": "jpeg", "quality": screencastJPEGQuality, "maxWidth": screencastMaxWidth, "maxHeight": screencastMaxHeight, "everyNthFrame": 1,
 		}, nil)
 		r.frameMu.Lock()
@@ -894,7 +896,7 @@ func (r *chromiumRuntime) SetViewport(ctx context.Context, width, height int) er
 		}
 		r.frameMu.Unlock()
 		if !active {
-			_ = r.conn.call(ctx, r.cdpSession, "Page.stopScreencast", nil, nil)
+			_ = r.conn.call(restartCtx, r.cdpSession, "Page.stopScreencast", nil, nil)
 		}
 	}
 	return nil
