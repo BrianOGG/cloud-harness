@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Conversation navigation modeled after DeepSeek Harness's compact sidebar:
-/// brand, one prominent New Session bar, a bounded search/tree region, dense
-/// 32pt rows, and a bottom settings/workspace foot instead of a stock List.
+/// Sidebar geometry and interaction copied from DeepSeek Harness's bundled source:
+/// 8pt outer padding, 12pt row leading padding inside a 3pt paint inset,
+/// 32pt rows, 14pt labels, 12pt radii, and a bottom "More" affordance.
 struct SidebarView: View {
     @Bindable var store: WorkspaceStore
     @State private var renaming: String?
@@ -11,6 +11,8 @@ struct SidebarView: View {
     @State private var deleting: SessionView?
     @State private var newChatHovered = false
     @State private var searchExpanded = false
+    @State private var workspaceExpanded = true
+    @State private var footerHovered = false
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -19,20 +21,40 @@ struct SidebarView: View {
         VStack(spacing: 0) {
             brandRow
             newChatButton
-                .padding(.horizontal, 12)
+                .padding(.leading, 4)
+                .padding(.trailing, 12)
                 .padding(.top, 2)
             navigationRows
-                .padding(.horizontal, 8)
+                .padding(.leading, 0)
+                .padding(.trailing, 8)
                 .padding(.top, 8)
             sectionHeader
-                .padding(.horizontal, 14)
+                .padding(.leading, 12)
+                .padding(.trailing, 8)
                 .padding(.top, 8)
-                .padding(.bottom, 2)
             sessionRegion
             footer
         }
-        .padding(.top, 6)
+        .padding(.top, -8)
         .background(NativeDesign.sidebar.opacity(0.001))
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { store.reportSidebarWidth(proxy.size.width) }
+                    .onChange(of: proxy.size.width) { _, width in store.reportSidebarWidth(width) }
+            }
+        }
+        .onChange(of: store.renameRequestID) { _, id in
+            guard let id, let session = store.visibleSessions.first(where: { $0.id == id }) else { return }
+            draft = store.title(for: session)
+            renaming = id
+            store.renameRequestID = nil
+        }
+        .onChange(of: store.deleteRequestID) { _, id in
+            guard let id, let session = store.visibleSessions.first(where: { $0.id == id }) else { return }
+            deleting = session
+            store.deleteRequestID = nil
+        }
         .confirmationDialog("删除“\(deleting.map(store.title(for:)) ?? "")”？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { session in
             Button("删除", role: .destructive) { Task { await store.delete(session.id) } }
             Button("取消", role: .cancel) {}
@@ -40,7 +62,7 @@ struct SidebarView: View {
     }
 
     private var brandRow: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 5) {
             Image(systemName: "cloud.fill")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.primary)
@@ -48,29 +70,29 @@ struct SidebarView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 5) {
                     Text("cloud")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
+                        .tracking(0.7)
                         .lineLimit(1)
                         .fixedSize()
                     Text("HARNESS")
-                        .font(.system(size: 7.5, weight: .bold))
-                        .tracking(0.7)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 2.5)
-                        .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .strokeBorder(NativeDesign.hairline.opacity(0.7), lineWidth: 0.5)
-                        }
+                        .font(.system(size: 6.5, weight: .medium))
+                        .tracking(0.4)
+                        .foregroundStyle(NativeDesign.canvas)
+                        .padding(.horizontal, 3)
+                        .frame(height: 10)
+                        .background(Color.primary, in: RoundedRectangle(cornerRadius: 2, style: .continuous))
                         .fixedSize()
                 }
                 Text("cloud")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
+                    .tracking(0.7)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
         }
-        .frame(height: 42)
-        .padding(.horizontal, 14)
+        .frame(height: 52)
+        .padding(.leading, 8)
+        .padding(.trailing, 8)
     }
 
     private var newChatButton: some View {
@@ -78,7 +100,7 @@ struct SidebarView: View {
             ZStack {
                 HStack(spacing: 6) {
                     Image(systemName: "square.and.pencil")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                     Text("新对话")
                         .font(.system(size: 14, weight: .medium))
                 }
@@ -94,12 +116,12 @@ struct SidebarView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 38)
             .foregroundStyle(.primary)
-            .background(colorScheme == .dark ? Color.white.opacity(newChatHovered ? 0.16 : 0.12) : NativeDesign.elevated.opacity(0.94), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(colorScheme == .dark ? Color.white.opacity(newChatHovered ? 0.14 : 0.10) : NativeDesign.elevated.opacity(0.94), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(NativeDesign.hairline.opacity(0.7), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(NativeDesign.hairline.opacity(0.75), lineWidth: 0.5)
             }
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { newChatHovered = $0 }
@@ -157,7 +179,7 @@ struct SidebarView: View {
                 .frame(width: 24, height: 30)
             TextField("搜索对话", text: $store.search)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(.system(size: 14))
                 .focused($searchFocused)
             Button {
                 if store.search.isEmpty {
@@ -180,7 +202,7 @@ struct SidebarView: View {
         .frame(height: 32)
         .frame(maxWidth: .infinity)
         .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(NativeDesign.hairline.opacity(0.85), lineWidth: 0.5)
         }
     }
@@ -211,60 +233,64 @@ struct SidebarView: View {
 
     private var sessionRegion: some View {
         List(selection: selectionBinding) {
-            SidebarWorkspaceRow(workspace: store.workspace)
+            SidebarWorkspaceRow(store: store, workspace: store.workspace, expanded: $workspaceExpanded)
                 .background(ListSelectionHider())
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
                 .listRowBackground(Color.clear)
-            if store.loadingSessions {
-                ProgressView().controlSize(.small)
+            if workspaceExpanded {
+                if store.loadingSessions {
+                    VStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                    }
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 48)
+                    .padding(.top, 80)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
                     .listRowBackground(Color.clear)
-            } else if store.visibleSessions.isEmpty {
-                VStack(spacing: 7) {
-                    Image(systemName: store.search.isEmpty ? "bubble.left" : "magnifyingglass")
-                        .font(.system(size: 20))
-                        .foregroundStyle(.quaternary)
-                    Text(store.search.isEmpty ? (store.showArchived ? "没有已归档的对话" : "还没有对话") : "没有匹配的对话")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.tertiary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 48)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
-                .listRowBackground(Color.clear)
-            } else {
-                ForEach(store.visibleSessions) { session in
-                    SidebarSessionRow(
-                        store: store,
-                        session: session,
-                        selected: store.selection == session.id,
-                        renaming: renaming == session.id,
-                        draft: $draft,
-                        time: Self.relativeTime(session.updatedAt),
-                        startRename: {
-                            draft = store.title(for: session)
-                            renaming = session.id
-                        },
-                        commitRename: { commitRename(session.id) },
-                        cancelRename: { renaming = nil },
-                        requestDelete: { deleting = session }
-                    )
-                    .tag(session.id)
+                } else if store.visibleSessions.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: store.search.isEmpty ? "bubble.left" : "magnifyingglass")
+                            .font(.system(size: 18))
+                            .foregroundStyle(.quaternary)
+                        Text(store.search.isEmpty ? "暂无对话" : "没有找到匹配的对话")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 80)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
                     .listRowBackground(Color.clear)
+                } else {
+                    ForEach(store.visibleSessions) { session in
+                        SidebarSessionRow(
+                            store: store,
+                            session: session,
+                            selected: store.selection == session.id,
+                            renaming: renaming == session.id,
+                            draft: $draft,
+                            time: Self.relativeTime(session.updatedAt),
+                            startRename: {
+                                draft = store.title(for: session)
+                                renaming = session.id
+                            },
+                            commitRename: { commitRename(session.id) },
+                            cancelRename: { renaming = nil },
+                            requestDelete: { deleting = session }
+                        )
+                        .tag(session.id)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+                        .listRowBackground(Color.clear)
+                    }
                 }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 2)
+        .padding(.leading, 0)
+        .padding(.trailing, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onDeleteCommand { deleting = store.selectedSession }
         .contextMenu(forSelectionType: String.self) { ids in
@@ -287,15 +313,36 @@ struct SidebarView: View {
     }
 
     private var footer: some View {
-        VStack(spacing: 0) {
-            Divider().opacity(0.35)
-            SidebarNavigationRow(title: "设置", systemImage: "gearshape") {
+        Button {
+            SidebarContextMenu.showSettings {
                 NativeSettings.show(store)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 20)
+                Text("更多")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 9)
+            .padding(.trailing, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 32)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .background(footerHovered ? NativeDesign.hoverFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 3)
+        .onHover { footerHovered = $0 }
+        .padding(.leading, 0)
+        .padding(.trailing, 8)
+        .padding(.vertical, 6)
     }
+
 
     private func commitRename(_ id: String) {
         store.rename(id, to: draft)
@@ -319,6 +366,36 @@ struct SidebarView: View {
         if interval < 86_400 { return "\(Int(interval / 3600))小时" }
         if interval < 604_800 { return "\(Int(interval / 86_400))天" }
         return date.formatted(.dateTime.month(.abbreviated).day())
+    }
+}
+
+/// Native contextual menu backing for sidebar rows whose visual layout must
+/// remain identical to the reference instead of adopting NSMenuItemButton's
+/// center-aligned SwiftUI Menu chrome.
+private enum SidebarContextMenu {
+    static func showSettings(action: @escaping () -> Void) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let item = NSMenuItem(title: "设置…", action: #selector(SidebarMenuTarget.perform(_:)), keyEquivalent: "")
+        item.target = SidebarMenuTarget.shared
+        item.representedObject = SidebarMenuAction(action)
+        item.isEnabled = true
+        menu.addItem(item)
+        guard let window = NSApp.keyWindow, let view = window.contentView else { return }
+        let location = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        menu.popUp(positioning: nil, at: location, in: view)
+    }
+}
+
+private final class SidebarMenuAction: NSObject {
+    let run: () -> Void
+    init(_ run: @escaping () -> Void) { self.run = run }
+}
+
+private final class SidebarMenuTarget: NSObject {
+    static let shared = SidebarMenuTarget()
+    @objc func perform(_ item: NSMenuItem) {
+        (item.representedObject as? SidebarMenuAction)?.run()
     }
 }
 
@@ -362,59 +439,123 @@ private struct SidebarNavigationRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 Image(systemName: systemImage)
                     .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(.secondary)
-                    .frame(width: 17, height: 20)
+                    .frame(width: 16, height: 20)
                 Text(title)
-                    .font(.system(size: 13.5))
+                    .font(.system(size: 14))
                     .foregroundStyle(.primary)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
+            .padding(.leading, 9)
+            .padding(.trailing, 8)
             .frame(height: 32)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(hovered ? NativeDesign.subtleFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(hovered ? NativeDesign.hoverFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 3)
         .onHover { hovered = $0 }
     }
 }
 
 private struct SidebarWorkspaceRow: View {
+    let store: WorkspaceStore
     let workspace: URL
+    @Binding var expanded: Bool
     @State private var hovered = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        Button {
-            NSWorkspace.shared.activateFileViewerSelecting([workspace])
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "folder.fill")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 17, height: 20)
-                Text(workspace.lastPathComponent)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Image(systemName: "arrow.up.forward")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .opacity(hovered ? 1 : 0)
+        ZStack(alignment: .trailing) {
+            Button {
+                withAnimation(.easeOut(duration: 0.14)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    leadingSlot
+                    Text(workspace.lastPathComponent)
+                        .font(.system(size: 14))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                }
+                .padding(.leading, 9)
+                .padding(.trailing, hovered && expanded ? 52 : 8)
+                .frame(height: 32)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 8)
-            .frame(height: 32)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            if hovered && expanded {
+                workspaceActions
+                    .padding(.trailing, 8)
+            }
         }
-        .buttonStyle(.plain)
-        .background(hovered ? NativeDesign.subtleFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(hovered ? NativeDesign.hoverFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 3)
         .onHover { hovered = $0 }
         .help(workspace.path)
+        .contextMenu {
+            Button("在 Finder 中显示") {
+                NSWorkspace.shared.activateFileViewerSelecting([workspace])
+            }
+            Button("拷贝路径") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(workspace.path, forType: .string)
+            }
+        }
+    }
+
+    private var leadingSlot: some View {
+        ZStack {
+            if hovered {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .foregroundStyle(.tertiary)
+            } else {
+                Image(systemName: expanded ? "folder.fill" : "folder")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(store.selection == nil ? Color.secondary : Color.accentColor)
+            }
+        }
+        .frame(width: 16, height: 20)
+    }
+
+    private var workspaceActions: some View {
+        HStack(spacing: 4) {
+            Menu {
+                Button("在 Finder 中显示") {
+                    NSWorkspace.shared.activateFileViewerSelecting([workspace])
+                }
+                Button("拷贝路径") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(workspace.path, forType: .string)
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            Button {
+                store.newChat()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("新建对话")
+        }
     }
 }
 
@@ -441,14 +582,14 @@ private struct SidebarSessionRow: View {
                 if renaming {
                     TextField("对话名称", text: $draft)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13.5))
+                        .font(.system(size: 14))
                         .focused($renameFocused)
                         .onAppear { renameFocused = true }
                         .onSubmit(commitRename)
                         .onExitCommand(perform: cancelRename)
                 } else {
                     Text(store.title(for: session))
-                        .font(.system(size: 13.5))
+                        .font(.system(size: 14))
                         .foregroundStyle(session.archivedAt == nil ? .primary : .secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -458,11 +599,11 @@ private struct SidebarSessionRow: View {
                     trailingResting
                 }
             }
-            .padding(.leading, 8)
-            .padding(.trailing, hovered || selected ? 2 : 8)
+            .padding(.leading, 9)
+            .padding(.trailing, hovered ? 2 : 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            if hovered || selected, !renaming {
+            if hovered, !renaming {
                 Menu {
                     Button("重命名…", action: startRename)
                     Button(session.archivedAt == nil ? "归档" : "取消归档") {
@@ -489,16 +630,17 @@ private struct SidebarSessionRow: View {
             }
         }
         .frame(height: 32)
-        .background(fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 3)
+        .contentShape(Rectangle())
         .onHover { hovered = $0 }
         .help(store.title(for: session))
         .accessibilityHint(accessibilityHint)
     }
 
     private var fill: Color {
-        if selected { return NativeDesign.hoverFill(colorScheme: colorScheme) }
-        return hovered ? NativeDesign.subtleFill(colorScheme: colorScheme) : .clear
+        if selected || hovered { return NativeDesign.hoverFill(colorScheme: colorScheme) }
+        return .clear
     }
 
     @ViewBuilder private var statusSlot: some View {
@@ -540,6 +682,4 @@ private struct SidebarSessionRow: View {
         default: return "打开对话"
         }
     }
-
-
 }

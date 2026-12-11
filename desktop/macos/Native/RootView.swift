@@ -33,21 +33,23 @@ struct RootView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
             SidebarView(store: store)
-                .navigationSplitViewColumnWidth(min: 160, ideal: 200, max: 300)
+                .navigationSplitViewColumnWidth(min: 264, ideal: 280, max: 420)
         } detail: {
             GeometryReader { proxy in
+                let sidebarWidth = columns == .detailOnly ? 0.0 : (store.sidebarWidth ?? 280)
+                let viewportWidth = proxy.size.width + sidebarWidth
                 Group {
-                    if let panels = WorkspacePanels.state(for: store), panels.visible, proxy.size.width >= 780 {
+                    if let panels = WorkspacePanels.state(for: store), panels.visible, panels.fits(in: proxy.size.width) {
                         HStack(spacing: 0) {
                             ChatView(store: store)
                                 .frame(minWidth: CGFloat(PanelsState.chatMinimumWidth), maxWidth: .infinity, maxHeight: .infinity)
                             EmbeddedPanelsView(panels: panels)
-                                .frame(width: panels.width(in: proxy.size.width), height: proxy.size.height)
+                                .frame(width: panels.width(viewportWidth: viewportWidth, detailWidth: proxy.size.width), height: proxy.size.height)
                                 .overlay(alignment: .leading) {
                                     WorkbenchDivider { translation, ended in
-                                        if panels.dragWidth == nil { panels.dragWidth = panels.width(in: proxy.size.width) }
-                                        let start = panels.dragWidth ?? panels.width(in: proxy.size.width)
-                                        panels.width = panels.clampedWidth(start - Double(translation), in: proxy.size.width)
+                                        if panels.dragWidth == nil { panels.dragWidth = panels.width(viewportWidth: viewportWidth, detailWidth: proxy.size.width) }
+                                        let start = panels.dragWidth ?? panels.width(viewportWidth: viewportWidth, detailWidth: proxy.size.width)
+                                        panels.width = panels.clampedWidth(start - Double(translation), viewportWidth: viewportWidth, detailWidth: proxy.size.width)
                                         if ended { panels.dragWidth = nil }
                                     }
                                     .frame(width: CGFloat(PanelsState.dividerWidth), height: proxy.size.height)
@@ -88,6 +90,12 @@ struct RootView: View {
             case "inspector": showInspector = true
             case "toggle-inspector": showInspector.toggle()
             case "stop": Task { await store.cancelActiveRun() }
+            case "rename-session": store.requestRenameSelected()
+            case "archive-session":
+                if let session = store.selectedSession {
+                    Task { await store.setArchived(session.id, session.archivedAt == nil) }
+                }
+            case "delete-session": store.requestDeleteSelected()
             default: break
             }
         }

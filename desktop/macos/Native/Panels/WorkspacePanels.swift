@@ -58,9 +58,12 @@ enum PanelTab: String, CaseIterable, Identifiable {
 @MainActor
 @Observable
 final class PanelsState {
-    static let minimumWidth = 340.0
-    static let maximumWidth = 560.0
-    static let chatMinimumWidth = 360.0
+    // DeepSeek Harness column geometry: the center protects 400pt, the right
+    // workbench clamps at 300pt, starts at 45% of the whole frame, and never exceeds 70%.
+    static let minimumWidth = 300.0
+    static let maximumRatio = 0.7
+    static let defaultRatio = 0.45
+    static let chatMinimumWidth = 400.0
     static let dividerWidth = 14.0
 
     let store: WorkspaceStore
@@ -84,17 +87,23 @@ final class PanelsState {
 
     func close() { visible = false }
 
-    func defaultWidth(in detailWidth: CGFloat) -> Double {
-        min(Self.maximumWidth, max(Self.minimumWidth, Double(detailWidth) * 0.36))
+    func fits(in detailWidth: CGFloat) -> Bool {
+        Double(detailWidth) - Self.chatMinimumWidth >= Self.minimumWidth
     }
 
-    func clampedWidth(_ width: Double, in detailWidth: CGFloat) -> Double {
+    func defaultWidth(viewportWidth: CGFloat) -> Double {
+        max(Self.minimumWidth, Double(viewportWidth) * Self.defaultRatio)
+    }
+
+    func clampedWidth(_ width: Double, viewportWidth: CGFloat, detailWidth: CGFloat) -> Double {
+        let proportionalMaximum = Double(viewportWidth) * Self.maximumRatio
         let available = Double(detailWidth) - Self.chatMinimumWidth
-        return min(Self.maximumWidth, max(Self.minimumWidth, min(width, available)))
+        let clamped = min(proportionalMaximum, max(Self.minimumWidth, width))
+        return min(clamped, available)
     }
 
-    func width(in detailWidth: CGFloat) -> Double {
-        clampedWidth(width ?? defaultWidth(in: detailWidth), in: detailWidth)
+    func width(viewportWidth: CGFloat, detailWidth: CGFloat) -> Double {
+        clampedWidth(width ?? defaultWidth(viewportWidth: viewportWidth), viewportWidth: viewportWidth, detailWidth: detailWidth)
     }
 
     func previewModel(session: String?) -> PreviewModel {

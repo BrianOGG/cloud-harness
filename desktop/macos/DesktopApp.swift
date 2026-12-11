@@ -428,7 +428,12 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(workspaceCommand(_:)) {
-            return page?.commandsAvailable == true && !checkingSwitch && window.attachedSheet == nil
+            guard page?.commandsAvailable == true, !checkingSwitch, window.attachedSheet == nil else { return false }
+            if let command = menuItem.representedObject as? String,
+               ["rename-session", "archive-session", "delete-session"].contains(command) {
+                return page?.hasSessionSelection == true
+            }
+            return true
         }
         return !checkingSwitch && !checkingUpdates && window.attachedSheet == nil && !quitting
     }
@@ -458,6 +463,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         let file = submenu("文件")
         command(file, "新对话", "n", "new-chat")
+        command(file, "重命名对话…", "", "rename-session")
+        command(file, "归档或取消归档对话", "", "archive-session")
+        command(file, "删除对话…", "", "delete-session")
+        file.addItem(.separator())
         file.addItem(withTitle: "打开工作区…", action: #selector(chooseWorkspace), keyEquivalent: "o").target = self
         file.addItem(withTitle: "最近工作区", action: nil, keyEquivalent: "").submenu = recentMenu
         refreshRecent()

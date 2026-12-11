@@ -24,6 +24,11 @@ final class WorkspaceStore {
     var errorMessage: String?
     var titles: [String: String]
     var drafts: [String: String] = [:]
+    /// Measured width of the split-view sidebar, used to mirror the reference three-column layout.
+    var sidebarWidth: Double?
+    /// One-shot sidebar edit requests posted by menu commands.
+    var renameRequestID: String?
+    var deleteRequestID: String?
 
     /// Lets a composer accessory start the run itself so it can add attached files and images.
     /// Sidebar keyboard navigation must not hand focus back to the composer after every row move.
@@ -43,9 +48,24 @@ final class WorkspaceStore {
         titles = UserDefaults.standard.dictionary(forKey: "nativeTitles." + workspace.path) as? [String: String] ?? [:]
     }
 
+    func reportSidebarWidth(_ width: CGFloat) {
+        let rounded = Double(width.rounded())
+        if sidebarWidth != rounded { sidebarWidth = rounded }
+    }
+
     func selectSession(_ id: String?, focusComposer: Bool = true) {
         focusComposerOnSelection = focusComposer
         selection = id
+    }
+
+    func requestRenameSelected() {
+        guard let selection else { return }
+        renameRequestID = selection
+    }
+
+    func requestDeleteSelected() {
+        guard let selection else { return }
+        deleteRequestID = selection
     }
 
     func shutdown() {
