@@ -89,23 +89,6 @@ struct BrowserFrame {
     let imageHeight: Double
 }
 
-struct ListeningPort: Decodable, Identifiable, Hashable {
-    let port: Int
-    var process: String?
-    let address: String
-
-    var id: Int { port }
-}
-
-struct PreviewStatus: Decodable {
-    let enabled: Bool
-    var publicUrl: String?
-    var previewUrl: String?
-    let activePort: Int
-    var activePath: String?
-    let listeningPorts: [ListeningPort]
-}
-
 struct SessionWorktreeStatus: Decodable, Equatable {
     let mode: String
     var state: String?
@@ -411,16 +394,6 @@ extension APIClient {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
-    }
-
-    // Port preview
-
-    func previewPorts(session: String?) async throws -> PreviewStatus {
-        try await panel("/v1/preview/ports" + Self.panelQuery([("session_id", session)]))
-    }
-
-    func setPreviewTarget(session: String?, port: Int, path: String) async throws -> PreviewStatus {
-        try await panel("/v1/preview/target", method: "PUT", body: Self.compact(["session_id": session, "port": port, "path": path.isEmpty ? "/" : path]))
     }
 
     // Session worktree

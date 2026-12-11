@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum PanelTab: String, CaseIterable, Identifiable {
-    case files, terminal, browser, preview, changes, file
+    case files, terminal, browser, changes, file
 
     var id: String { rawValue }
 
@@ -11,25 +11,18 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .files: "文件"
         case .terminal: "终端"
         case .browser: "浏览器"
-        case .preview: "端口预览"
         case .changes: "工作树"
         case .file: "文件内容"
         }
     }
 
-    var compactTitle: String {
-        switch self {
-        case .preview: "预览"
-        default: title
-        }
-    }
+    var compactTitle: String { title }
 
     var systemImage: String {
         switch self {
         case .files: "folder"
         case .terminal: "terminal"
         case .browser: "globe"
-        case .preview: "network"
         case .changes: "arrow.triangle.branch"
         case .file: "doc.text"
         }
@@ -40,9 +33,8 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .files: "1"
         case .terminal: "2"
         case .browser: "3"
-        case .preview: "4"
-        case .changes: "5"
-        case .file: "6"
+        case .changes: "4"
+        case .file: "5"
         }
     }
 
@@ -51,9 +43,8 @@ enum PanelTab: String, CaseIterable, Identifiable {
         case .files: "1"
         case .terminal: "2"
         case .browser: "3"
-        case .preview: "4"
-        case .changes: "5"
-        case .file: "6"
+        case .changes: "4"
+        case .file: "5"
         }
     }
 }
@@ -73,7 +64,6 @@ final class PanelsState {
     let store: WorkspaceStore
     let attachments: AttachmentsModel
     let fileEditor = FileEditorState()
-    @ObservationIgnored private var previewModels: [String: PreviewModel] = [:]
     var tab = PanelTab.files
     var openedFile: String?
     var visible = true
@@ -120,14 +110,6 @@ final class PanelsState {
 
     func width(viewportWidth: CGFloat, detailWidth: CGFloat) -> Double {
         clampedWidth(width ?? defaultWidth(viewportWidth: viewportWidth), viewportWidth: viewportWidth, detailWidth: detailWidth)
-    }
-
-    func previewModel(session: String?) -> PreviewModel {
-        let key = session ?? ""
-        if let model = previewModels[key] { return model }
-        let model = PreviewModel(api: store.api, session: session)
-        previewModels[key] = model
-        return model
     }
 }
 
@@ -252,7 +234,6 @@ struct EmbeddedPanelsView: View {
                 }
                 case .terminal: TerminalPanel(api: store.api, session: store.selection)
                 case .browser: BrowserPanel(api: store.api, session: store.selection)
-                case .preview: PreviewPanel(model: panels.previewModel(session: store.selection))
                 case .changes: WorktreePanel(api: store.api, session: store.selection)
                 case .file:
                     if let openedFile = panels.openedFile {
