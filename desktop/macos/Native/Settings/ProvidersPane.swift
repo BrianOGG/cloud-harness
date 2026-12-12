@@ -151,13 +151,15 @@ struct ProvidersPane: View {
     }
 
     var body: some View {
-        SettingsPage(search: $query, prompt: "搜索名称或模型", actions: {
+        SettingsPage(search: model.providers.isEmpty ? nil : $query, prompt: "搜索名称或模型", actions: {
             SettingsHeaderButton("刷新", systemImage: "arrow.clockwise", help: "刷新模型服务（⌘R）") { Task { await model.reload(); await model.loadRoles() } }
                 .disabled(model.loading || model.mutating)
                 .keyboardShortcut("r")
-            SettingsHeaderButton("添加模型服务", systemImage: "plus", help: "添加模型服务") { add() }
-                .disabled(model.mutating)
-                .keyboardShortcut("n", modifiers: [.command, .shift])
+            if !model.providers.isEmpty || model.listError != nil {
+                SettingsHeaderButton("添加模型服务", systemImage: "plus", help: "添加模型服务") { add() }
+                    .disabled(model.mutating)
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
         }) {
             if let error = model.error { SettingsBanner(kind: .error, text: error) }
             if let error = model.listError { SettingsBanner(kind: .error, text: error) { Task { await model.reload() } } }
@@ -165,13 +167,16 @@ struct ProvidersPane: View {
             if model.loading && model.providers.isEmpty {
                 ProgressView("正在加载模型服务…").frame(maxWidth: .infinity).padding(.vertical, 40)
             } else if model.providers.isEmpty && model.listError == nil {
-                ContentUnavailableView {
-                    Label("还没有自定义模型服务", systemImage: "cpu")
-                } description: {
-                    Text("接入服务并启用模型后，就能在对话中切换模型。")
-                } actions: {
+                SettingsEmptyState(
+                    title: "还没有自定义模型服务",
+                    systemImage: "cpu",
+                    detail: "接入服务并启用模型后，就能在对话中切换模型。"
+                ) {
                     Button("添加模型服务") { add() }.buttonStyle(.borderedProminent)
+                        .disabled(model.mutating)
+                        .keyboardShortcut("n", modifiers: [.command, .shift])
                 }
+                .padding(.vertical, 16)
             } else if filtered.isEmpty && !model.providers.isEmpty {
                 Text("没有匹配的模型服务。").foregroundStyle(.secondary)
             }
@@ -301,7 +306,7 @@ private struct ModelRolesSection: View {
     @Bindable var model: ProvidersModel
 
     var body: some View {
-        SettingsSectionTitle("角色路由", detail: "为不同任务角色指定主模型与 fallback 模型，留空表示不配置；fallback 需与主模型来自同一 provider。保存后不会改变当前会话的模型选择。")
+        SettingsSectionTitle("角色路由", detail: "按角色指定主模型和备用模型，两者需来自同一服务商。当前会话继续使用已选模型。")
         if model.rolesLoading && model.roles == nil {
             ProgressView("正在加载角色路由与模型列表…").controlSize(.small)
         } else if let error = model.rolesError {
@@ -309,11 +314,11 @@ private struct ModelRolesSection: View {
         } else if model.roleModels.isEmpty {
             SettingsCard {
                 Label("还没有可分配的模型", systemImage: "cpu").font(.headline)
-                Text("请先在模型服务中启用模型，再为角色配置主模型与 fallback 模型。").foregroundStyle(.secondary)
+                Text("请先在模型服务中启用模型，再为角色配置主模型和备用模型。").foregroundStyle(.secondary)
                 Button("刷新模型列表") { Task { await model.loadRoles() } }
             }
         } else if let roles = model.roles {
-            if roles.unconfigured { Text("尚未配置角色路由；留空表示不指定模型。").font(.callout).foregroundStyle(.secondary) }
+            if roles.unconfigured { Text("尚未配置角色路由。留空表示不指定模型。").font(.callout).foregroundStyle(.secondary) }
             ForEach(ModelRoles.definitions, id: \.key) { definition in
                 SettingsCard {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -323,7 +328,7 @@ private struct ModelRolesSection: View {
                     Text(definition.detail).font(.caption).foregroundStyle(.secondary)
                     HStack(spacing: 16) {
                         rolePicker("主模型", definition.path.appending(path: \.modelId), fallbackOf: nil)
-                        rolePicker("Fallback 模型", definition.path.appending(path: \.fallbackModelId), fallbackOf: roles[keyPath: definition.path].modelId)
+                        rolePicker("备用模型", definition.path.appending(path: \.fallbackModelId), fallbackOf: roles[keyPath: definition.path].modelId)
                     }
                 }
             }

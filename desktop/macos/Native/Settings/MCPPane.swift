@@ -147,15 +147,17 @@ struct MCPPane: View {
     init(store: WorkspaceStore) { _model = State(initialValue: MCPModel(api: store.api)) }
 
     var body: some View {
-        SettingsPage(search: $query, prompt: "搜索工具名称", actions: {
-            SettingsHeaderButton("发现 MCP", systemImage: "magnifyingglass", help: "在 MCP Registry 中发现服务") { discovering = true }
-                .disabled(model.busy)
+        SettingsPage(search: model.servers.isEmpty ? nil : $query, prompt: "搜索工具名称", actions: {
             SettingsHeaderButton("刷新状态", systemImage: "arrow.clockwise", help: "刷新状态（⌘R）") { Task { await model.update() } }
                 .disabled(model.busy)
                 .keyboardShortcut("r")
-            SettingsHeaderButton("添加 MCP 服务", systemImage: "plus", help: "添加 MCP 服务") { add() }
-                .disabled(model.busy || !model.access.canEdit)
-                .keyboardShortcut("n", modifiers: [.command, .shift])
+            if !model.servers.isEmpty || model.listError != nil {
+                SettingsHeaderButton("发现 MCP", systemImage: "globe", help: "在 MCP Registry 中发现服务") { discovering = true }
+                    .disabled(model.busy)
+                SettingsHeaderButton("添加 MCP 服务", systemImage: "plus", help: "添加 MCP 服务") { add() }
+                    .disabled(model.busy || !model.access.canEdit)
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
         }) {
             if let error = model.error { SettingsBanner(kind: .error, text: error) }
             if let error = model.listError { SettingsBanner(kind: .error, text: error) { Task { await model.update() } } }
@@ -167,12 +169,13 @@ struct MCPPane: View {
                 if model.busy {
                     ProgressView("正在读取服务…").frame(maxWidth: .infinity).padding(.vertical, 40)
                 } else if model.listError == nil {
-                    ContentUnavailableView {
-                        Label("暂无 MCP 服务", systemImage: "powerplug")
-                    } description: {
-                        Text("连接 MCP 服务，让对话可以调用它提供的工具。")
-                    } actions: {
+                    SettingsEmptyState(
+                        title: "暂无 MCP 服务",
+                        systemImage: "powerplug",
+                        detail: "连接 MCP 服务，让对话可以调用它提供的工具。"
+                    ) {
                         Button("添加 MCP 服务") { add() }.buttonStyle(.borderedProminent).disabled(!model.access.canEdit)
+                            .keyboardShortcut("n", modifiers: [.command, .shift])
                         Button("发现 MCP") { discovering = true }
                     }
                 }

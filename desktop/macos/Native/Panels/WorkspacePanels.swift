@@ -2,12 +2,14 @@ import AppKit
 import SwiftUI
 
 enum PanelTab: String, CaseIterable, Identifiable {
-    case files, terminal, browser, changes, file
+    case start, files, terminal, browser, changes, file, inspector
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .start: "开始"
+        case .inspector: "运行详情"
         case .files: "文件"
         case .terminal: "终端"
         case .browser: "浏览器"
@@ -16,10 +18,10 @@ enum PanelTab: String, CaseIterable, Identifiable {
         }
     }
 
-    var compactTitle: String { title }
-
     var systemImage: String {
         switch self {
+        case .start: "safari"
+        case .inspector: "list.bullet.rectangle"
         case .files: "folder"
         case .terminal: "terminal"
         case .browser: "globe"
@@ -28,18 +30,12 @@ enum PanelTab: String, CaseIterable, Identifiable {
         }
     }
 
-    var shortcut: KeyEquivalent {
-        switch self {
-        case .files: "1"
-        case .terminal: "2"
-        case .browser: "3"
-        case .changes: "4"
-        case .file: "5"
-        }
-    }
+    var shortcut: KeyEquivalent { KeyEquivalent(Character(shortcutLabel)) }
 
     var shortcutLabel: String {
         switch self {
+        case .start: "6"
+        case .inspector: "7"
         case .files: "1"
         case .terminal: "2"
         case .browser: "3"
@@ -64,9 +60,10 @@ final class PanelsState {
     let store: WorkspaceStore
     let attachments: AttachmentsModel
     let fileEditor = FileEditorState()
-    var tab = PanelTab.files
+    var tab = PanelTab.start
     var openedFile: String?
-    var visible = true
+    var visible = false
+    var compactPresented = false
     var width: Double?
     var dragWidth: Double?
 
@@ -80,7 +77,10 @@ final class PanelsState {
         visible = true
     }
 
-    func close() { visible = false }
+    func close() {
+        compactPresented = false
+        visible = false
+    }
 
     func openFile(_ path: String) {
         openedFile = path
@@ -195,29 +195,30 @@ struct EmbeddedPanelsView: View {
     var body: some View {
         let store = panels.store
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(visibleTabs) { tab in
-                    PanelTabButton(
-                        selection: $panels.tab,
-                        tab: tab,
-                        title: tab == .file ? panels.openedFile.map { ($0 as NSString).lastPathComponent } : nil,
-                        close: tab == .file ? { panels.closeFile() } : nil
-                    )
+            HStack(spacing: 3) {
+                if panels.tab == .start {
+                    Label("开始", systemImage: "safari")
+                        .font(.system(size: 13, weight: .medium))
+                        .padding(.leading, 10)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        tabs(compact: false)
+                        tabs(compact: true)
+                    }
                 }
-                Spacer(minLength: NativeDesign.space2)
-                Button("关闭面板", systemImage: "rectangle.righthalf") { panels.close() }
+                Spacer(minLength: 0)
+                Button("关闭工作台", systemImage: "sidebar.right") { panels.close() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(NativeQuietButtonStyle())
                     .font(.system(size: 12))
                     .frame(width: 28, height: 28)
-                    .accessibilityLabel("关闭工作区面板")
+                    .accessibilityLabel("关闭工作台")
                     .keyboardShortcut("0", modifiers: [.command, .option])
-                    .help("隐藏工作区面板（⌥⌘0）")
+                    .help("隐藏工作台（⌥⌘0）")
                     .padding(.trailing, 5)
             }
             .padding(.leading, 6)
-            .padding(.top, 12)
-            .frame(height: 52, alignment: .bottom)
+            .frame(height: 52)
             .background {
                 ZStack {
                     NativeDesign.canvas
@@ -229,6 +230,8 @@ struct EmbeddedPanelsView: View {
             }
             Group {
                 switch panels.tab {
+                case .start: WorkbenchStart(panels: panels)
+                case .inspector: NativeRegistry.inspector?(store)
                 case .files: FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments, editor: panels.fileEditor) { path in
                     panels.openFile(path)
                 }
@@ -249,54 +252,97 @@ struct EmbeddedPanelsView: View {
         .background(NativeDesign.canvas)
     }
 
-    private var visibleTabs: [PanelTab] {
-        var tabs = PanelTab.allCases.filter { $0 != .file }
-        if panels.openedFile != nil { tabs.append(.file) }
-        return tabs
+    private func tabs(compact: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(PanelTab.allCases) { tab in
+                if tab != .file || panels.openedFile != nil {
+                    let title = tab == .file ? ((panels.openedFile ?? "") as NSString).lastPathComponent : tab.title
+                    Button {
+                        panels.show(tab)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: tab.systemImage)
+                            if !compact && tab != .start {
+                                Text(title).lineLimit(1).truncationMode(.middle)
+                            }
+                        }
+                        .font(.system(size: 12.5, weight: panels.tab == tab ? .medium : .regular))
+                        .frame(minWidth: 18, minHeight: 30)
+                        .padding(.horizontal, compact ? 5 : 8)
+                        .foregroundStyle(panels.tab == tab ? .primary : .secondary)
+                        .background(panels.tab == tab ? Color.primary.opacity(0.08) : .clear,
+                                    in: RoundedRectangle(cornerRadius: NativeDesign.radiusSmall))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(NativeQuietButtonStyle())
+                    .keyboardShortcut(tab.shortcut, modifiers: [.command, .option])
+                    .accessibilityLabel(title)
+                    .accessibilityAddTraits(panels.tab == tab ? .isSelected : [])
+                    .help(title + "（⌥⌘" + tab.shortcutLabel + "）")
+                    if tab == .file {
+                        Button("关闭文件", systemImage: "xmark") { panels.closeFile() }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(NativeQuietButtonStyle())
+                            .frame(width: 24, height: 28)
+                            .help("关闭文件")
+                    }
+                }
+            }
+        }
+        .fixedSize()
     }
 }
 
-private struct PanelTabButton: View {
-    @Binding var selection: PanelTab
-    let tab: PanelTab
-    var title: String?
-    var close: (() -> Void)?
+private struct WorkbenchStart: View {
+    let panels: PanelsState
+    @State private var hovered: PanelTab?
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button {
-                selection = tab
-            } label: {
-                Label(title ?? tab.compactTitle, systemImage: tab.systemImage)
-                    .labelStyle(.titleAndIcon)
-                    .font(.system(size: 12.5, weight: selection == tab ? .medium : .regular))
-                    .foregroundStyle(selection == tab ? .primary : .secondary)
-                    .padding(.leading, 9)
-                    .padding(.trailing, close == nil ? 9 : 2)
-                    .frame(height: 38)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut(tab.shortcut, modifiers: [.command, .option])
-            if let close {
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                        .frame(width: 18, height: 38)
-                        .contentShape(Rectangle())
+        GeometryReader { bounds in
+            ScrollView {
+                VStack(spacing: 12) {
+                    entry(.files, "工作区文件", "浏览和编辑文件", .orange)
+                    entry(.terminal, "终端", "在工作区运行命令", .blue)
+                    entry(.browser, "浏览器", "浏览网页", .blue)
+                    entry(.changes, "工作树", "查看工作区更改", .secondary)
+                    if let file = panels.openedFile {
+                        entry(.file, (file as NSString).lastPathComponent, "继续编辑", .secondary)
+                    }
+                    entry(.inspector, "运行详情", "查看轨迹、用量和更改", .secondary)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("关闭" + (title ?? tab.title))
-                .padding(.trailing, 4)
+                .frame(maxWidth: 380)
+                .padding(20)
+                .frame(maxWidth: .infinity, minHeight: bounds.size.height)
             }
         }
-        .background(selection == tab ? Color.primary.opacity(0.1) : .clear)
-        .fixedSize()
-        .accessibilityRepresentation {
-            Button(title ?? tab.title) { selection = tab }
+    }
+
+    private func entry(_ tab: PanelTab, _ title: String, _ detail: String, _ tint: Color) -> some View {
+        Button {
+            panels.show(tab)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: tab.systemImage)
+                    .font(.system(size: 18))
+                    .foregroundStyle(tint)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    Text(detail).font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 2)
+                Text("⌥⌘" + tab.shortcutLabel).font(.callout).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(hovered == tab ? NativeDesign.hoverFill(colorScheme: colorScheme) : NativeDesign.subtleFill(colorScheme: colorScheme),
+                        in: RoundedRectangle(cornerRadius: NativeDesign.radiusMedium))
+            .contentShape(Rectangle())
         }
-        .help((title ?? tab.title) + "（⌥⌘" + tab.shortcutLabel + "）")
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 ? tab : nil }
+        .keyboardShortcut(tab.shortcut, modifiers: [.command, .option])
     }
 }
 

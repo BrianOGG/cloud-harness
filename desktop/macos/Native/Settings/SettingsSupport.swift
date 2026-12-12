@@ -140,58 +140,97 @@ enum SettingsFormat {
 
 /// Scrolling page body of one settings pane. Header controls stay inside the
 /// settings overlay rather than being hoisted into the workspace window toolbar.
-struct SettingsPage<Content: View>: View {
-    @ViewBuilder var content: Content
-    var search: Binding<String>?
-    var prompt = "搜索"
-    var actions: AnyView?
+struct SettingsPage<Actions: View, Content: View>: View {
+    @Environment(WorkspaceStore.self) private var store
+    private let search: Binding<String>?
+    private let prompt: String
+    private let actions: Actions
+    private let content: Content
 
-    init(@ViewBuilder content: () -> Content) {
+    init(search: Binding<String>? = nil, prompt: String = "搜索",
+         @ViewBuilder actions: () -> Actions, @ViewBuilder content: () -> Content) {
+        self.search = search
+        self.prompt = prompt
+        self.actions = actions()
         self.content = content()
     }
 
-    init<Actions: View>(search: Binding<String>? = nil, prompt: String = "搜索", @ViewBuilder actions: () -> Actions, @ViewBuilder content: () -> Content) {
-        self.search = search
-        self.prompt = prompt
-        self.actions = AnyView(actions())
-        self.content = content()
+    init(@ViewBuilder content: () -> Content) where Actions == EmptyView {
+        self.init(actions: { EmptyView() }, content: content)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if search != nil || actions != nil {
-                HStack(spacing: 7) {
-                    if let search {
-                        HStack(spacing: 4) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.tertiary)
-                            TextField(prompt, text: search)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 12.5))
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(width: 210, height: 28)
-                        .background(NativeDesign.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(NativeDesign.hairline.opacity(0.7), lineWidth: 0.5)
-                        }
-                    }
-                    Spacer(minLength: 8)
-                    if let actions { actions }
+            HStack(spacing: 6) {
+                Text(NativeRegistry.settingsPanes.first { $0.id == store.settingsPane }?.title ?? "")
+                    .font(.system(size: 17, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                actions
+                if Actions.self != EmptyView.self {
+                    Divider().frame(height: 16).padding(.horizontal, 4)
                 }
-                .padding(.horizontal, 20)
-                .frame(height: 42)
-                Rectangle().fill(NativeDesign.hairline.opacity(0.7)).frame(height: 0.5)
+                SettingsHeaderButton("关闭设置", systemImage: "xmark", help: "关闭设置（Esc）") {
+                    store.closeSettings()
+                }
+                .keyboardShortcut(.cancelAction)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) { content }
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .padding(24)
-                    .frame(maxWidth: .infinity)
+            .padding(.top, 6)
+            .padding(.leading, 24)
+            .padding(.trailing, 14)
+            .frame(height: 54)
+            if let search {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField(prompt, text: search)
+                        .textFieldStyle(.plain)
+                }
+                .font(.body)
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: NativeDesign.radiusSmall))
+                .padding(.horizontal, 24)
+                .padding(.top, 4)
+            }
+            GeometryReader { bounds in
+                let compact = bounds.size.height < 400
+                ScrollView {
+                    VStack(alignment: .leading, spacing: compact ? 10 : 18) { content }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 24)
+                        .padding(.top, search == nil ? 12 : 16)
+                        .padding(.bottom, compact ? 12 : 24)
+                        .frame(minHeight: bounds.size.height, alignment: .top)
+                }
             }
         }
+    }
+}
+
+/// Fill the space below filters and notices, growing the scrollable page
+/// when the description or actions need more room.
+struct SettingsEmptyState<Actions: View>: View {
+    let title: String
+    let systemImage: String
+    let detail: String
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 30))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(title).font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text(detail).font(.body).foregroundStyle(.secondary)
+            HStack(spacing: 10) { actions }
+                .padding(.top, 4)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 360)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -212,11 +251,10 @@ struct SettingsHeaderButton: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NativeQuietButtonStyle())
         .accessibilityLabel(title)
         .help(help ?? title)
     }
@@ -314,7 +352,7 @@ struct SettingsStatTile: View {
 struct SettingsStatGrid<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12)], spacing: 12) { content }
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 2), spacing: 12) { content }
     }
 }
 

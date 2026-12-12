@@ -223,13 +223,15 @@ struct TasksPane: View {
             SettingsHeaderButton(model.loading ? "刷新中…" : "刷新", systemImage: "arrow.clockwise", help: "刷新（⌘R）") { Task { await model.loadAll() } }
                 .disabled(model.loading || model.mutating)
                 .keyboardShortcut("r")
-            SettingsHeaderButton("新建定时任务", systemImage: "plus", help: "新建定时任务") { editor = ScheduleEditorTarget(schedule: nil) }
-                .disabled(model.mutating)
-                .keyboardShortcut("n", modifiers: [.command, .shift])
+            if tab != "schedules" || model.schedules?.isEmpty != true {
+                SettingsHeaderButton("新建定时任务", systemImage: "plus", help: "新建定时任务") { editor = ScheduleEditorTarget(schedule: nil) }
+                    .disabled(model.mutating)
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
         }) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("定时调用 Skill，并在同一收件箱中查看每次运行结果。").font(.subheadline).foregroundStyle(.secondary)
-                Text("时间按本机时区 \(TaskTime.zone) 展示；Cron 任务按各自配置的时区触发。").font(.caption).foregroundStyle(.secondary)
+                Text("按计划运行技能，在「运行记录」中查看结果。").font(.body).foregroundStyle(.secondary)
+                Text("时间显示为本机时区（\(TaskTime.zone)）。Cron 按任务时区触发。").font(.callout).foregroundStyle(.secondary)
             }
             Picker("任务中心视图", selection: $tab) {
                 Text("定时任务 \(model.schedules.map { String($0.count) } ?? "…")").tag("schedules")
@@ -257,12 +259,15 @@ struct TasksPane: View {
         }
         if let rows = model.schedules {
             if rows.isEmpty {
-                ContentUnavailableView {
-                    Label("还没有定时任务", systemImage: "calendar.badge.clock")
-                } description: {
-                    Text("选择已安装的 Skill，设置固定间隔或 Cron 表达式与任务要求，创建第一个定时任务。")
-                } actions: {
-                    Button("新建定时任务") { editor = ScheduleEditorTarget(schedule: nil) }.buttonStyle(.borderedProminent).disabled(model.mutating)
+                SettingsEmptyState(
+                    title: "还没有定时任务",
+                    systemImage: "calendar.badge.clock",
+                    detail: "选择已安装的技能，设置运行间隔或 Cron 表达式。"
+                ) {
+                    Button("新建定时任务") { editor = ScheduleEditorTarget(schedule: nil) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.mutating)
+                        .keyboardShortcut("n", modifiers: [.command, .shift])
                 }
             }
             ForEach(rows) { schedule in
@@ -279,11 +284,11 @@ struct TasksPane: View {
         }
         if let rows = model.inbox {
             if rows.isEmpty {
-                ContentUnavailableView {
-                    Label("暂无运行记录", systemImage: "tray")
-                } description: {
-                    Text("任务到达触发时间后，运行状态与失败原因会出现在这里。")
-                } actions: { Button("查看定时任务") { tab = "schedules" } }
+                SettingsEmptyState(
+                    title: "暂无运行记录",
+                    systemImage: "tray",
+                    detail: "任务触发后，你可以在这里查看运行状态和失败原因。"
+                ) { Button("查看定时任务") { tab = "schedules" } }
             } else {
                 SettingsCard {
                     ForEach(rows) { occurrence in
@@ -362,7 +367,7 @@ private struct OccurrenceRow: View {
 
     private var reason: String? {
         switch occurrence.status {
-        case "START_FAILED": return "失败原因：任务已到触发时间，但启动运行失败，未创建运行。请检查 Skill 是否仍可用；后续调度会按计划继续尝试。"
+        case "START_FAILED": return "失败原因：任务已到触发时间，但启动运行失败，未创建运行。请检查技能是否仍可用；后续调度会按计划继续尝试。"
         case "INTERRUPTED": return "失败原因：服务在启动或确认运行记录前中断，该时段不会自动补跑。"
         case "DENIED": return "失败原因：运行被策略拒绝。"
         default:
@@ -426,7 +431,7 @@ private struct ScheduleEditor: View {
     private var options: [(value: String, label: String)] {
         var result = (skills ?? []).map { (value: $0.name, label: $0.description?.isEmpty == false ? "\($0.name) · \($0.description!)" : $0.name) }
         if let schedule, !result.contains(where: { $0.value == schedule.skill }) {
-            result.insert((schedule.skill, "\(schedule.skill) · 当前任务（已不在 Skill 列表中）"), at: 0)
+            result.insert((schedule.skill, "\(schedule.skill) · 当前任务（已不在技能列表中）"), at: 0)
         }
         return result
     }
@@ -438,23 +443,23 @@ private struct ScheduleEditor: View {
             Form {
                 Section {
                     if skills == nil && skillsError == nil {
-                        LabeledContent("Skill") { ProgressView().controlSize(.small) }
+                        LabeledContent("技能") { ProgressView().controlSize(.small) }
                     } else {
-                        Picker("Skill", selection: $skill) {
-                            Text("选择已安装的 Skill").tag("")
+                        Picker("技能", selection: $skill) {
+                            Text("选择已安装的技能").tag("")
                             ForEach(options, id: \.value) { Text($0.label).tag($0.value) }
                         }
                         .disabled(options.isEmpty)
                     }
                     if let skillsError {
-                        SettingsBanner(kind: .error, text: "Skill 加载失败：" + skillsError) { Task { await loadSkills() } }
+                        SettingsBanner(kind: .error, text: "技能加载失败：" + skillsError) { Task { await loadSkills() } }
                     } else if skills?.isEmpty == true {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("尚未安装 Skill").fontWeight(.medium)
-                            Text("先安装一个 Skill，再为它创建定时任务。").foregroundStyle(.secondary)
+                            Text("尚未安装技能").fontWeight(.medium)
+                            Text("先安装一个技能，再为它创建定时任务。").foregroundStyle(.secondary)
                             HStack {
-                                Button("管理 Skills", action: openSkills)
-                                Button("重新加载 Skills") { Task { await loadSkills() } }
+                                Button("管理技能", action: openSkills)
+                                Button("重新加载技能") { Task { await loadSkills() } }
                             }
                         }
                     }
@@ -466,7 +471,7 @@ private struct ScheduleEditor: View {
                 } header: {
                     Text(schedule == nil ? "新建定时任务" : "编辑定时任务")
                 } footer: {
-                    Text("最多 4000 字；每次触发会将这段要求交给 Skill。修改触发规则会重新计算下次运行时间。").foregroundStyle(.secondary)
+                    Text("最多 4000 字；每次触发会将这段要求交给技能。修改触发规则会重新计算下次运行时间。").foregroundStyle(.secondary)
                 }
                 Section("触发方式") {
                     Picker("触发方式", selection: $trigger) {
@@ -517,7 +522,7 @@ private struct ScheduleEditor: View {
         guard !saving else { return }
         let expression = cron.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !skill.isEmpty else { error = "请选择 Skill。"; return }
+        guard !skill.isEmpty else { error = "请选择技能。"; return }
         guard !text.isEmpty else { error = "请填写任务要求。"; return }
         var value = ScheduleInput(skill: skill, prompt: text)
         if trigger == "cron" {

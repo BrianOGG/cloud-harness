@@ -143,7 +143,17 @@ struct TraceStep: Codable, Identifiable, Hashable {
     var calls: [TraceCall] { (batches ?? []).flatMap { $0.calls ?? [] } }
     var title: String {
         let name = [action ?? ""] + (batches ?? []).compactMap(\.action)
-        return name.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+        let actionName = name.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+        switch actionName.uppercased() {
+        case "ANSWER": return "回复"
+        case "RETRIEVE": return "检索"
+        case "EXECUTE": return "执行工具"
+        case "PLAN": return "制定计划"
+        case "ASK_USER": return "询问用户"
+        case "PROTOCOL_ERROR": return "协议错误"
+        case "COMPACT": return "压缩上下文"
+        default: return actionName
+        }
     }
 }
 

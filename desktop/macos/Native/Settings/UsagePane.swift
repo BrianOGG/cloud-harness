@@ -226,12 +226,13 @@ struct UsagePane: View {
                 Text("近 1 年").tag(365)
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
             .fixedSize()
             SettingsHeaderButton("刷新", systemImage: "arrow.clockwise", help: "刷新（⌘R）") { revision += 1 }
                 .disabled(model.loading)
                 .keyboardShortcut("r")
         }) {
-            Text("按本地日历统计模型 Token 消耗、缓存命中率与输出速度").font(.subheadline).foregroundStyle(.secondary)
+            Text("按本地日期统计 Token 用量、缓存命中率和输出速度。").font(.body).foregroundStyle(.secondary)
             if let error = model.error {
                 SettingsBanner(kind: .error, text: "模型用量加载失败：" + error) { revision += 1 }
             } else if let data = model.data {
@@ -247,14 +248,13 @@ struct UsagePane: View {
 
     @ViewBuilder private func empty(_ data: UsageResponse) -> some View {
         let filtered = !model.selectedModel.isEmpty
-        ContentUnavailableView {
-            Label(filtered ? "模型 \(model.selectedModel) 在近 \(data.days) 天内暂无用量记录" : "近 \(data.days) 天暂无模型用量记录", systemImage: "chart.bar.xaxis")
-        } description: {
-            Text(filtered ? "当前模型筛选没有匹配记录。清除筛选可查看全部模型的用量。" : "发起对话并完成模型调用后，这里会自动生成活动热力图与各模型消耗分布。")
-        } actions: {
+        SettingsEmptyState(
+            title: filtered ? "模型 \(model.selectedModel) 在近 \(data.days) 天内暂无用量记录" : "近 \(data.days) 天暂无模型用量记录",
+            systemImage: "chart.bar.xaxis",
+            detail: filtered ? "当前模型筛选没有匹配记录。清除筛选可查看全部模型的用量。" : "发起对话并完成模型调用后，这里会自动生成活动热力图与各模型消耗分布。"
+        ) {
             if filtered { Button("查看全部模型") { model.selectedModel = "" }.buttonStyle(.borderedProminent) }
             else if model.days != 365 { Button("查看近 1 年") { model.days = 365 }.buttonStyle(.borderedProminent) }
-            Button("刷新数据") { revision += 1 }
         }
     }
 

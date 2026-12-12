@@ -78,33 +78,41 @@ struct SkillsPane: View {
 
     init(store: WorkspaceStore) { _model = State(initialValue: SkillsModel(api: store.api)) }
 
+    private func discover() {
+        model.notice = nil
+        model.error = nil
+        discovering = true
+    }
+
     private var filtered: [ScopedSkill] {
         let text = query.trimmingCharacters(in: .whitespaces).lowercased()
         return text.isEmpty ? model.rows : model.rows.filter { ($0.name + " " + ($0.description ?? "")).lowercased().contains(text) }
     }
 
     var body: some View {
-        SettingsPage(search: $query, prompt: "搜索技能", actions: {
-            SettingsHeaderButton("发现技能", systemImage: "magnifyingglass", help: "在 ClawHub 中发现技能") { model.notice = nil; model.error = nil; discovering = true }
-                .disabled(model.busy)
+        SettingsPage(search: model.rows.isEmpty ? nil : $query, prompt: "搜索技能", actions: {
             SettingsHeaderButton("刷新", systemImage: "arrow.clockwise", help: "刷新（⌘R）") { Task { await model.load() } }
                 .disabled(model.busy || model.loading)
                 .keyboardShortcut("r")
-            Menu {
-                Button("新建技能") { begin(.new) }.keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("导入 SKILL.md…") { importing = true }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+            if !model.rows.isEmpty || model.listError != nil {
+                SettingsHeaderButton("发现技能", systemImage: "globe", help: "在 ClawHub 中发现技能", action: discover)
+                    .disabled(model.busy)
+                Menu {
+                    Button("新建技能") { begin(.new) }.keyboardShortcut("n", modifiers: [.command, .shift])
+                    Button("导入 SKILL.md…") { importing = true }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(model.busy)
+                .help("新建或导入技能")
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .disabled(model.busy)
-            .help("新建或导入技能")
         }) {
             if let error = model.error { SettingsBanner(kind: .error, text: error) }
             if let notice = model.notice { SettingsBanner(kind: .notice, text: notice) }
@@ -113,15 +121,18 @@ struct SkillsPane: View {
             } else if let error = model.listError {
                 SettingsBanner(kind: .error, text: error) { Task { await model.load() } }
             } else if model.rows.isEmpty {
-                ContentUnavailableView {
-                    Label("暂无技能", systemImage: "wand.and.stars")
-                } description: {
-                    Text("把常用指令保存为技能，在对话中输入 / 即可调用。")
-                } actions: {
-                    Button("新建技能") { begin(.new) }.buttonStyle(.borderedProminent)
-                    Button("导入 SKILL.md") { importing = true }
-                    Button("发现技能") { discovering = true }
+                SettingsEmptyState(
+                    title: "暂无技能",
+                    systemImage: "wand.and.stars",
+                    detail: "把常用指令保存为技能，在对话中输入 / 即可调用。"
+                ) {
+                    Button("新建技能") { begin(.new) }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut("n", modifiers: [.command, .shift])
+                    Button("导入技能") { importing = true }
+                    Button("发现技能", action: discover)
                 }
+                .disabled(model.busy)
             } else {
                 Text("在对话中输入 / 选择技能。项目技能优先于同名全局技能。").font(.subheadline).foregroundStyle(.secondary)
                 ForEach(["project", "global"], id: \.self) { scope in
@@ -138,7 +149,7 @@ struct SkillsPane: View {
                         }
                     }
                 }
-                if filtered.isEmpty { ContentUnavailableView.search(text: query) }
+                if filtered.isEmpty { ContentUnavailableView.search(text: query).frame(maxWidth: .infinity) }
             }
         }
         .task { await model.load() }

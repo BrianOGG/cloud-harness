@@ -6,7 +6,6 @@ struct ReasoningControl: View {
     let runs: RunsStore
     @State private var dragPosition: Double?
     @State private var showing = false
-    @Environment(\.colorScheme) private var colorScheme
 
     private struct Option: Hashable { let id: String; let label: String }
 
@@ -46,13 +45,14 @@ struct ReasoningControl: View {
                 showing.toggle()
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "brain").font(.system(size: 11))
-                    Text(options[shownIndex].label).font(.system(size: 11.5, weight: .medium))
+                    Image(systemName: "brain").font(.system(size: 14))
+                    if current != "default" && !unsupported {
+                        Text(options[shownIndex].label).font(.callout)
+                    }
                 }
                 .foregroundStyle(unsupported ? .tertiary : .secondary)
-                .padding(.horizontal, 9).padding(.vertical, 5)
-                .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: Capsule())
-                .contentShape(Capsule())
+                .frame(minWidth: 26, minHeight: 28)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(unsupported)
@@ -89,7 +89,7 @@ struct ReasoningControl: View {
                 let index = min(max(0, selectedIndex + delta), options.count - 1)
                 save(options[index].id)
             }
-            .help(unsupported ? "当前模型不支持调整推理强度" : "下一轮使用的推理强度")
+            .help(unsupported ? "当前模型不支持调整推理强度" : "推理强度 · " + options[shownIndex].label)
         }
     }
 

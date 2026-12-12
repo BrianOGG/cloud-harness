@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Sidebar geometry and interaction copied from DeepSeek Harness's bundled source:
 /// 8pt outer padding, 12pt row leading padding inside a 3pt paint inset,
-/// 32pt rows, 14pt labels, 12pt radii, and a bottom "More" affordance.
+/// 32pt rows, 14pt labels, 12pt radii, and a persistent settings shortcut.
 struct SidebarView: View {
     @Bindable var store: WorkspaceStore
     let collapse: () -> Void
@@ -13,7 +13,6 @@ struct SidebarView: View {
     @State private var newChatHovered = false
     @State private var searchExpanded = false
     @State private var workspaceExpanded = true
-    @State private var footerHovered = false
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -24,8 +23,7 @@ struct SidebarView: View {
             brandRow
                 .padding(.top, -12)
             newChatButton
-                .padding(.leading, 4)
-                .padding(.trailing, 12)
+                .padding(.horizontal, 10)
                 .padding(.top, 2)
             navigationRows
                 .padding(.leading, 0)
@@ -38,7 +36,6 @@ struct SidebarView: View {
             sessionRegion
             footer
         }
-        .background(NativeDesign.sidebar.opacity(0.001))
         .background {
             GeometryReader { proxy in
                 Color.clear
@@ -73,8 +70,9 @@ struct SidebarView: View {
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NativeQuietButtonStyle())
             .accessibilityLabel("收起侧栏")
+            .help("收起侧栏")
             .padding(.trailing, 8)
         }
         .frame(height: 52)
@@ -136,10 +134,10 @@ struct SidebarView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 38)
             .foregroundStyle(.primary)
-            .background(colorScheme == .dark ? Color.white.opacity(newChatHovered ? 0.14 : 0.10) : NativeDesign.elevated.opacity(0.94), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(colorScheme == .dark ? Color.white.opacity(newChatHovered ? 0.14 : 0.10) : NativeDesign.elevated.opacity(newChatHovered ? 0.65 : 0.94), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(NativeDesign.hairline.opacity(0.75), lineWidth: 0.5)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
             }
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
@@ -153,7 +151,7 @@ struct SidebarView: View {
             SidebarNavigationRow(title: "任务中心", systemImage: "calendar.badge.clock") {
                 NativeSettings.show(store, pane: NativeSettings.tasks)
             }
-            SidebarNavigationRow(title: "Skills", systemImage: "wand.and.stars") {
+            SidebarNavigationRow(title: "技能", systemImage: "wand.and.stars") {
                 NativeSettings.show(store, pane: NativeSettings.skills)
             }
             SidebarNavigationRow(title: "MCP 服务", systemImage: "powerplug") {
@@ -167,9 +165,9 @@ struct SidebarView: View {
             if searchExpanded || !store.search.isEmpty {
                 expandedSearch
             } else {
-                Text("工作区")
+                Text(store.showArchived ? "已归档" : "工作区")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Button {
@@ -229,8 +227,11 @@ struct SidebarView: View {
 
     private var viewOptions: some View {
         Menu {
-            Button("最近对话") { store.showArchived = false }
-            Button("已归档") { store.showArchived = true }
+            Picker("筛选对话", selection: $store.showArchived) {
+                Text("最近对话").tag(false)
+                Text("已归档").tag(true)
+            }
+            .pickerStyle(.inline)
         } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 11.5, weight: .medium))
@@ -333,35 +334,13 @@ struct SidebarView: View {
     }
 
     private var footer: some View {
-        Menu {
-            Button("设置…") { NativeSettings.show(store) }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 20)
-                Text("更多")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.primary)
-            }
-            .padding(.leading, 9)
-            .padding(.trailing, 8)
-            .frame(height: 32)
-            .contentShape(Rectangle())
+        SidebarNavigationRow(title: "设置", systemImage: "gearshape") {
+            NativeSettings.show(store)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(footerHovered ? NativeDesign.hoverFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, 3)
-        .onHover { footerHovered = $0 }
-        .padding(.leading, 0)
+        .help("设置（⌘,）")
         .padding(.trailing, 8)
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
     }
-
 
     private func commitRename(_ id: String) {
         store.rename(id, to: draft)
@@ -455,13 +434,14 @@ private struct SidebarWorkspaceRow: View {
     let store: WorkspaceStore
     let workspace: URL
     @Binding var expanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack(alignment: .trailing) {
             Button {
-                withAnimation(.easeOut(duration: 0.14)) { expanded.toggle() }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 6) {
                     leadingSlot

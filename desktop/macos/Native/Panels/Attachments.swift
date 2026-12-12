@@ -126,7 +126,6 @@ struct AttachmentControl: View {
     let store: WorkspaceStore
     @State private var picking = false
     @State private var targeted = false
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         if let model = WorkspacePanels.state(for: store)?.attachments {
@@ -138,13 +137,14 @@ struct AttachmentControl: View {
                 Button(store.planMode ? "关闭计划模式" : "计划模式", systemImage: "list.bullet.clipboard") { store.planMode.toggle() }
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 16))
                     .foregroundStyle(targeted ? Color.accentColor : .secondary)
                     .frame(width: 28, height: 28)
-                    .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: Circle())
+                    .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help("引用工作区文件或添加图片；也可以把文件拖到这里")
+            .accessibilityLabel("添加附件或切换计划模式")
+            .help("引用文件、添加图片或切换计划模式")
             .popover(isPresented: $picking, arrowEdge: .top) { ProjectFilePicker(store: store, model: model) }
             .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
                 for provider in providers {

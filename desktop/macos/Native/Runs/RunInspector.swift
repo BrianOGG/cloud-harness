@@ -162,6 +162,7 @@ private struct TracePanel: View {
                     }
                 }
                 .listStyle(.inset)
+                .scrollContentBackground(.hidden)
             }
         }
         .task(id: run.id) { await runs.loadTrace(run.id, force: true) }
@@ -171,6 +172,7 @@ private struct TracePanel: View {
 /// One tool call: name, target and status, expanding to arguments and result.
 struct ToolCallRow: View {
     let call: TraceCall
+    var approval: String?
     @State private var expanded = false
 
     private var summary: String {
@@ -184,6 +186,7 @@ struct ToolCallRow: View {
         let status = RunsFormat.callStatus(call.result?.ok == false ? "failed" : call.status)
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 6) {
+                Text(call.name).font(.callout.monospaced()).textSelection(.enabled)
                 if let arguments = call.arguments {
                     Text("参数").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     CodeBlock(language: "json", text: arguments.pretty)
@@ -200,10 +203,21 @@ struct ToolCallRow: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: status.symbol).foregroundStyle(status.tint).imageScale(.small)
-                Text(call.name).font(.system(.callout, design: .monospaced).weight(.medium))
-                Text(summary).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(summary.isEmpty ? call.name : summary)
+                        .font(.system(.callout, design: .monospaced))
+                        .lineLimit(2).truncationMode(.middle)
+                    if !summary.isEmpty && call.name != "run_command" {
+                        Text(call.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .padding(.vertical, 3)
+                if let approval {
+                    Text(approval).font(.caption).foregroundStyle(.secondary).fixedSize()
+                }
             }
             .accessibilityElement(children: .combine)
+            .help(summary.isEmpty ? call.name : summary)
         }
     }
 }

@@ -2,38 +2,29 @@ import SwiftUI
 
 /// One transcript message, plus the turn's tool calls before its reply and its actions after it.
 struct TranscriptRow: View {
-    let store: WorkspaceStore
     let runs: RunsStore
     let message: SessionMessage
-    @State private var hovering = false
+    let sameRun: [SessionMessage]
     @Environment(\.colorScheme) private var colorScheme
 
     private var run: RunDetail? { runs.detail(message.runId) }
-    private var sameRun: [SessionMessage] { store.messages.filter { $0.runId != nil && $0.runId == message.runId } }
-    /// The reply that ends a finished turn carries the turn's tool calls and actions.
-    private var closesTurn: Bool {
-        guard let run, run.parentId == nil, !run.active, message.role != "user" else { return false }
-        return sameRun.last?.id == message.id
-    }
-    private var opensWork: Bool {
-        guard let run, run.parentId == nil else { return false }
-        return sameRun.first { $0.role != "user" }?.id == message.id
-    }
-    /// Completion projections use `status=recorded` and carry the outcome in content;
-    /// failure and cancellation already carry their outcome in status.
-    private var runStatusOutcome: String {
-        if let run { return run.status.lowercased() }
-        let status = message.status.lowercased()
-        return status == "recorded" ? message.content.lowercased() : status
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if opensWork, let run { TurnWork(runs: runs, run: run) }
-            content
-            if closesTurn, let run { actions(run) }
+        // Anchor work and actions to the visible replies, including turns
+        // with only tool activity and no final assistant message.
+        let first = sameRun.first(where: \.isReply) ?? sameRun.first { $0.role != "user" }
+        let last = sameRun.last(where: \.isReply) ?? first
+        if message.role == "user" || message.id == first?.id || !message.isWorkEvent {
+            VStack(alignment: .leading, spacing: 10) {
+                if message.id == first?.id {
+                    TurnWork(runs: runs, run: run, approvals: ApprovalRecord.history(sameRun))
+                }
+                content
+                if message.id == last?.id, let run, run.parentId == nil, !run.active {
+                    actions(run)
+                }
+            }
         }
-        .onHover { hovering = $0 }
     }
 
     @ViewBuilder private var content: some View {
@@ -58,16 +49,13 @@ struct TranscriptRow: View {
         case (_, "response"), (_, "question"):
             MarkdownText(message.content)
                 .contextMenu { Button("拷贝") { RunsFormat.copy(message.content) } }
-        case (_, "approval_requested"):
-            Label(Self.approvalRequest(message.content), systemImage: "shield.lefthalf.filled")
-                .font(.callout).foregroundStyle(.orange)
-        case (_, "approval_decision"):
-            Label(message.content == "deny" ? "已拒绝" : "已批准", systemImage: message.content == "deny" ? "xmark.shield" : "checkmark.shield")
-                .font(.callout).foregroundStyle(message.content == "deny" ? .red : .green)
+        case (_, "approval_requested"), (_, "approval_decision"):
+            EmptyView()
         case (_, "run_status"):
-            if runStatusOutcome != "completed" {
-                Label(runStatusOutcome == "failed" ? "运行失败" : "运行已取消", systemImage: runStatusOutcome == "failed" ? "xmark.octagon" : "stop.circle")
-                    .font(.caption).foregroundStyle(runStatusOutcome == "failed" ? .red : .secondary)
+            if !message.isWorkEvent {
+                let failed = message.outcome == "failed"
+                Label(failed ? "运行失败" : "运行已停止", systemImage: failed ? "xmark.octagon" : "stop.circle")
+                    .font(.callout).foregroundStyle(failed ? .red : .secondary)
             }
         default:
             if !message.content.isEmpty {
@@ -78,33 +66,24 @@ struct TranscriptRow: View {
 
     private func actions(_ run: RunDetail) -> some View {
         let reply = sameRun.filter { $0.role != "user" && ($0.kind == "response" || $0.kind == "question") }.map(\.content).joined(separator: "\n\n")
-        return HStack(spacing: 10) {
+        return HStack(spacing: 4) {
             Button("拷贝回复", systemImage: "doc.on.doc") { RunsFormat.copy(reply.isEmpty ? (run.finalAnswer ?? "") : reply) }
                 .help("拷贝回复")
             Button("重试本轮", systemImage: "arrow.clockwise") { runs.rewind = RewindRequest(run: run, retry: true) }
                 .disabled(runs.activeRoot != nil).help("回滚并重试本轮")
             Button("运行详情", systemImage: "sidebar.trailing") { runs.inspect(run.id) }
-                .help("在检查器中查看这次运行")
+                .help("在工作台查看运行详情")
             if run.planMode == true, run.status == "COMPLETED", runs.reviewablePlan?.id != run.id {
                 PlanHistoryButton(runs: runs, plan: run)
             }
             if let metrics = Self.metrics(run.budget) {
-                Text(metrics).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                Text(metrics).font(.caption).monospacedDigit().foregroundStyle(.secondary).padding(.leading, 4)
             }
             Spacer()
         }
         .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle()).controlSize(.small)
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
-        .opacity(hovering || run.id == runs.latestRoot?.id ? 1 : 0.45)
-    }
-
-    static func approvalRequest(_ content: String) -> String {
-        if content.isEmpty { return "需要你的批准" }
-        if let tool = content.split(separator: " ", maxSplits: 3).last, content.hasPrefix("Approval requested for ") {
-            return "需要批准 " + tool
-        }
-        return "需要批准：" + content
     }
 
     /// Output tokens, generation speed and cache hit rate of the turn.
@@ -134,48 +113,121 @@ private struct PlanHistoryButton: View {
     }
 }
 
-/// The turn's tool calls, collapsed to one quiet row until opened.
+private extension SessionMessage {
+    var isReply: Bool { role != "user" && !isWorkEvent }
+    var outcome: String { (status == "recorded" ? content : status).lowercased() }
+    var isWorkEvent: Bool {
+        kind == "approval_requested" || kind == "approval_decision" || (kind == "run_status" && outcome == "completed")
+    }
+}
+
+private struct ApprovalRecord: Identifiable {
+    let id: String
+    var operation = ""
+    var decision: String?
+
+    var label: String {
+        switch decision {
+        case "deny", "denied": "已拒绝"
+        case "approve", "approved": "已批准"
+        case "expired": "已过期"
+        case "cancelled", "canceled": "已取消"
+        default: "审批记录"
+        }
+    }
+
+    static func history(_ messages: [SessionMessage]) -> [Self] {
+        // Both projections share msg_approval_<id>. Avoid pairing by position
+        // when requests overlap or only part of the history is loaded.
+        var order: [String] = []
+        var records: [String: Self] = [:]
+        for event in messages where event.kind == "approval_requested" || event.kind == "approval_decision" {
+            let request = event.kind == "approval_requested"
+            let suffix = request ? "_requested" : "_decision"
+            let key = event.id.hasSuffix(suffix) ? String(event.id.dropLast(suffix.count)) : event.id
+            if records[key] == nil { order.append(key) }
+            var record = records[key] ?? Self(id: key)
+            if request {
+                record.operation = event.content.replacingOccurrences(of: "Approval requested for ", with: "", options: .anchored)
+            } else {
+                record.decision = event.content
+            }
+            records[key] = record
+        }
+        return order.compactMap { records[$0] }
+    }
+}
+
+/// Live approval controls stay in the composer when this history is collapsed.
 private struct TurnWork: View {
     let runs: RunsStore
-    let run: RunDetail
+    let run: RunDetail?
+    let approvals: [ApprovalRecord]
     @State private var expanded = false
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let calls = runs.traces[run.id]?.calls ?? []
-        VStack(alignment: .leading, spacing: 6) {
-            if !calls.isEmpty {
+        let calls = run.flatMap { runs.traces[$0.id]?.calls } ?? []
+        VStack(alignment: .leading, spacing: 8) {
+            if !calls.isEmpty || !approvals.isEmpty {
                 Button {
-                    if reduceMotion { expanded.toggle() } else { withAnimation(.easeOut(duration: 0.14)) { expanded.toggle() } }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 7) {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.system(size: 10, weight: .medium))
                             .rotationEffect(.degrees(expanded ? 90 : 0))
-                        Image(systemName: "wrench.and.screwdriver").imageScale(.small)
-                        Text(label(calls)).lineLimit(1).truncationMode(.middle)
-                        if run.status == "RUNNING" { ProgressView().controlSize(.mini) }
+                        Label(label(calls), systemImage: "wrench.and.screwdriver")
+                        if run?.status == "RUNNING" { ProgressView().controlSize(.mini) }
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 9).padding(.vertical, 5)
-                    .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: Capsule())
-                    .contentShape(Capsule())
+                    .font(.callout.weight(.medium))
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NativeQuietButtonStyle())
+                .padding(.leading, -6)
+                .accessibilityValue(expanded ? "已展开" : "已折叠")
                 if expanded {
-                    VStack(alignment: .leading, spacing: 2) { ForEach(calls) { ToolCallRow(call: $0) } }
-                        .padding(.leading, 18).padding(.top, 2)
+                    history(calls)
+                        .padding(.leading, 16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
-        .task(id: run.id) { await runs.loadTrace(run.id) }
+        .task(id: run?.id) {
+            if let run { await runs.loadTrace(run.id) }
+        }
+    }
+
+    private func history(_ calls: [TraceCall]) -> some View {
+        // The API has no shared call ID. Only attach a decision to an exact,
+        // unambiguous command match; preserve repeated and legacy records separately.
+        let commands = calls.compactMap { $0.name == "run_command" ? $0.arguments?["command"] : nil }
+        let counts = Dictionary(grouping: commands, by: { $0 })
+        let records = Dictionary(grouping: approvals, by: \.operation)
+        let matched = records.filter { !$0.key.isEmpty && $0.value.count == 1 && counts[$0.key]?.count == 1 }
+        let remaining = approvals.filter { matched[$0.operation] == nil }
+        return VStack(alignment: .leading, spacing: 8) {
+            ForEach(calls) { call in
+                let command = call.name == "run_command" ? call.arguments?["command"] : nil
+                ToolCallRow(call: call, approval: command.flatMap { matched[$0]?.first?.label })
+            }
+            if !remaining.isEmpty && !calls.isEmpty { Divider() }
+            ForEach(remaining) { record in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(record.label).font(.callout).foregroundStyle(.secondary).fixedSize()
+                    Text(record.operation).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                }
+            }
+        }
     }
 
     private func label(_ calls: [TraceCall]) -> String {
-        let failed = calls.filter { $0.result?.ok == false }.count
-        let names = Array(NSOrderedSet(array: calls.map(\.name))).compactMap { $0 as? String }.prefix(3).joined(separator: "、")
-        return "\(calls.count) 次工具调用" + (failed > 0 ? "（\(failed) 次失败）" : "") + " · " + names
+        let failed = calls.filter { $0.result?.ok == false || $0.status.lowercased() == "failed" }.count
+        var parts: [String] = []
+        if !calls.isEmpty { parts.append("\(calls.count) 次工具调用") }
+        if failed > 0 { parts.append("\(failed) 次失败") }
+        if !approvals.isEmpty { parts.append("\(approvals.count) 条审批记录") }
+        return parts.joined(separator: " · ")
     }
 }
