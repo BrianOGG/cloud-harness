@@ -20,13 +20,18 @@ import (
 // path as a small stdio catalog. Resume starts a fresh manager and MCP session.
 func TestRemoteMCPCatalogResumeAndAudit(t *testing.T) {
 	var calls atomic.Int32
-	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
 		var f struct {
 			Method string
 			ID     int
 			Params struct{ Name string }
 		}
-		_ = json.NewDecoder(r.Body).Decode(&f)
+		if err := json.NewDecoder(r.Body).Decode(&f); err != nil {
+			t.Errorf("decode MCP request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		var result any
 		switch f.Method {
@@ -48,10 +53,11 @@ func TestRemoteMCPCatalogResumeAndAudit(t *testing.T) {
 			calls.Add(1)
 			result = map[string]any{"content": []map[string]string{{"type": "text", "text": "remote done"}}}
 		default:
-			t.Error("unexpected MCP request")
+			t.Errorf("unexpected MCP method %q", f.Method)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": f.ID, "result": result})
-	}))
+	})
+	remote := httptest.NewServer(mux)
 	defer remote.Close()
 	env := newMCPTestEnv(t, func(req mcpModelRequest) string {
 		if len(req.Tools) == 0 {
@@ -78,7 +84,7 @@ func TestRemoteMCPCatalogResumeAndAudit(t *testing.T) {
 			return mcpTextCompletion("completed")
 		}
 	}, func(string) []config.MCPServerConfig {
-		return []config.MCPServerConfig{{Name: "many", URL: remote.URL}}
+		return []config.MCPServerConfig{{Name: "many", URL: remote.URL + "/mcp"}}
 	})
 	status, wait, id, _ := env.run("find and invoke the last MCP tool")
 	if status != domain.RunWaiting || wait != domain.WaitApproval || calls.Load() != 0 {
