@@ -157,6 +157,12 @@ type mcpTestEnv struct {
 func newMCPTestEnv(t *testing.T, script func(mcpModelRequest) string, servers func(state string) []config.MCPServerConfig) *mcpTestEnv {
 	t.Helper()
 	root := t.TempDir()
+	// A live models.dev refresh can finish after the CLI returns and write
+	// into root during TempDir cleanup. Keep the scripted model offline.
+	cache := fmt.Sprintf(`{"schema_version":2,"fetched_at":%q,"providers":{"fixture":{"models":{"echo":{"id":"echo"}}}}}`, time.Now().UTC().Format(time.RFC3339))
+	if err := os.WriteFile(filepath.Join(root, "models-dev-cache.json"), []byte(cache), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	env := &mcpTestEnv{t: t, workspace: filepath.Join(root, "ws"), db: filepath.Join(root, "h.db"), state: filepath.Join(root, "mcp-state"), policyDir: root}
 	if err := os.MkdirAll(env.workspace, 0o755); err != nil {
 		t.Fatal(err)
