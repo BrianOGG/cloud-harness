@@ -44,8 +44,15 @@ function resolvePackageManifest(specifier) {
   return workspacePackageManifests.get(specifier)
 }
 
+function patchClientText(text) {
+  return text
+    .replaceAll('DSH Local Build', 'Cloud Harness')
+    .replaceAll('Into the Unknown', 'Cloud Harness')
+    .replaceAll('探索未至之境', 'Cloud Harness')
+}
+
 function copyPatchedClientJs(source, destination) {
-  writeFileSync(destination, readFileSync(source, 'utf8').replaceAll('DSH Local Build', 'Cloud Harness'))
+  writeFileSync(destination, patchClientText(readFileSync(source, 'utf8')))
 }
 
 function resolveClientExport(packagePath, pkg) {
@@ -160,11 +167,11 @@ const bootstrapEntries = plugins.map((plugin) => plugin.id).filter((id) => boots
 const applicationEntries = plugins.map((plugin) => plugin.id).filter((id) => !bootstrapIds.includes(id))
 
 function concatenate(name, ids) {
-  const text = ids.map((id) => {
+  const text = patchClientText(ids.map((id) => {
     const plugin = plugins.find((candidate) => candidate.id === id)
     if (plugin === undefined) throw new Error(`batch names unknown plugin ${id}`)
     return readFileSync(plugin.bundlePath, 'utf8')
-  }).join('\n;\n').replaceAll('DSH Local Build', 'Cloud Harness')
+  }).join('\n;\n'))
   writeFileSync(path.join(outRoot, 'boot', name), text)
   return `boot/${name}?rev=${rev}`
 }
