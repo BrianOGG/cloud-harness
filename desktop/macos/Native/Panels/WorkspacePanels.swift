@@ -274,7 +274,7 @@ struct EmbeddedPanelsView: View {
                                     in: RoundedRectangle(cornerRadius: NativeDesign.radiusSmall))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NativeQuietButtonStyle())
                     .keyboardShortcut(tab.shortcut, modifiers: [.command, .option])
                     .accessibilityLabel(title)
                     .accessibilityAddTraits(panels.tab == tab ? .isSelected : [])
@@ -283,7 +283,8 @@ struct EmbeddedPanelsView: View {
                         Button("关闭文件", systemImage: "xmark") { panels.closeFile() }
                             .labelStyle(.iconOnly)
                             .buttonStyle(NativeQuietButtonStyle())
-                            .frame(width: 18, height: 28)
+                            .frame(width: 24, height: 28)
+                            .help("关闭文件")
                     }
                 }
             }
@@ -302,13 +303,13 @@ private struct WorkbenchStart: View {
             ScrollView {
                 VStack(spacing: 12) {
                     entry(.files, "工作区文件", "浏览和编辑文件", .orange)
-                    entry(.changes, "工作树", "查看工作区更改", .secondary)
                     entry(.terminal, "终端", "在工作区运行命令", .blue)
                     entry(.browser, "浏览器", "浏览网页", .blue)
-                    entry(.inspector, "运行详情", "查看轨迹、用量和更改", .secondary)
+                    entry(.changes, "工作树", "查看工作区更改", .secondary)
                     if let file = panels.openedFile {
                         entry(.file, (file as NSString).lastPathComponent, "继续编辑", .secondary)
                     }
+                    entry(.inspector, "运行详情", "查看轨迹、用量和更改", .secondary)
                 }
                 .frame(maxWidth: 380)
                 .padding(20)

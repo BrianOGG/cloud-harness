@@ -82,31 +82,14 @@ struct SettingsOverlayView: View {
             ZStack {
                 Color.black.opacity(0.24)
                     .ignoresSafeArea()
-                    .onTapGesture { close() }
+                    .onTapGesture { store.closeSettings() }
                 HStack(spacing: 0) {
                     navigationRail
                         .frame(width: min(188, proxy.size.width * 0.24))
                         .frame(maxHeight: .infinity)
-                    VStack(spacing: 0) {
-                        HStack {
-                            Text(panes.first(where: { $0.id == store.settingsPane })?.title ?? "")
-                                .font(.system(size: 17, weight: .semibold))
-                                .accessibilityAddTraits(.isHeader)
-                            Spacer()
-                            Button("关闭", systemImage: "xmark") { close() }
-                                .labelStyle(.iconOnly)
-                                .buttonStyle(NativeQuietButtonStyle())
-                                .frame(width: 28, height: 28)
-                                .keyboardShortcut(.cancelAction)
-                                .accessibilityLabel("关闭设置")
-                        }
-                        .padding(.top, 6)
-                        .padding(.trailing, 14)
-                        .padding(.leading, 24)
-                        .frame(height: 54)
-                        content
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
+                    content
+                        .environment(store)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(width: max(520, min(800, proxy.size.width - 48)), height: min(800, proxy.size.height - min(96, proxy.size.height * 0.1)))
                 .background(NativeDesign.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -121,7 +104,7 @@ struct SettingsOverlayView: View {
         }
         .onAppear(perform: preparePane)
         .onDisappear(perform: persistPane)
-        .onExitCommand { close() }
+        .onExitCommand { store.closeSettings() }
     }
 
     private var navigationRail: some View {
@@ -147,7 +130,7 @@ struct SettingsOverlayView: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.primary.opacity(0.025))
+        .background(NativeDesign.sidebar)
         .overlay(alignment: .trailing) {
             Rectangle().fill(NativeDesign.hairline.opacity(0.55)).frame(width: 0.5)
         }
@@ -173,11 +156,6 @@ struct SettingsOverlayView: View {
     private func persistPane() {
         if let pane = store.settingsPane { UserDefaults.standard.set(pane, forKey: "nativeSettingsPane") }
     }
-
-    private func close() {
-        persistPane()
-        store.closeSettings()
-    }
 }
 
 private struct SettingsNavigationCell: View {
@@ -191,11 +169,11 @@ private struct SettingsNavigationCell: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: pane.systemImage)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 14, weight: selected ? .medium : .regular))
+                    .foregroundStyle(selected ? .primary : .secondary)
                     .frame(width: 18, height: 22)
                 Text(pane.title)
-                    .font(.system(size: 14))
+                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -219,25 +197,14 @@ private struct AppearancePane: View {
     @AppStorage("desktopTheme") private var theme = "system"
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("主题").font(.system(size: 16, weight: .semibold))
-                    Text("“跟随系统”会随 macOS 的外观设置自动切换。")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 14) {
-                    ThemeCard(id: "system", title: "跟随系统", systemImage: "circle.lefthalf.filled", selection: $theme)
-                    ThemeCard(id: "light", title: "浅色", systemImage: "sun.max", selection: $theme)
-                    ThemeCard(id: "dark", title: "深色", systemImage: "moon", selection: $theme)
-                }
+        SettingsPage {
+            SettingsSectionTitle("主题", detail: "选择「跟随系统」后，外观会随 macOS 自动切换。")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3)) {
+                ThemeCard(id: "system", title: "跟随系统", systemImage: "circle.lefthalf.filled", selection: $theme)
+                ThemeCard(id: "light", title: "浅色", systemImage: "sun.max", selection: $theme)
+                ThemeCard(id: "dark", title: "深色", systemImage: "moon", selection: $theme)
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(NativeDesign.canvas)
         .onAppear { apply(theme) }
         .onChange(of: theme) { _, value in apply(value) }
     }
@@ -256,6 +223,7 @@ private struct ThemeCard: View {
     let title: String
     let systemImage: String
     @Binding var selection: String
+    @State private var hovered = false
 
     var body: some View {
         Button {
@@ -273,15 +241,16 @@ private struct ThemeCard: View {
                 }
             }
             .padding(9)
-            .frame(width: 150)
+            .frame(maxWidth: .infinity)
             .background(NativeDesign.elevated, in: RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous)
-                    .strokeBorder(selection == id ? Color.accentColor : NativeDesign.hairline.opacity(0.6), lineWidth: selection == id ? 1.5 : 0.5)
+                    .strokeBorder(selection == id ? Color.accentColor : NativeDesign.hairline, lineWidth: selection == id || hovered ? 1.5 : 0.5)
             }
             .contentShape(RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous))
         }
         .buttonStyle(.plain)
+        .onHover { hovered = $0 }
         .accessibilityLabel(title)
         .accessibilityAddTraits(selection == id ? .isSelected : [])
     }
@@ -299,7 +268,7 @@ private struct ThemePreview: View {
                 half(dark: theme == "dark")
             }
         }
-        .frame(width: 132, height: 78)
+        .frame(height: 78)
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 9, style: .continuous)

@@ -137,7 +137,7 @@ struct MemoryPane: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-            Text("全局记忆会在所有项目和日常对话中自动生效；项目记忆仅对当前工作区隔离生效。归档记忆不参与召回，可随时恢复。").font(.caption).foregroundStyle(.secondary)
+            Text("全局偏好适用于所有对话，项目记忆仅在当前工作区生效。已归档记忆暂停使用，可随时恢复。").font(.callout).foregroundStyle(.secondary)
             if let notice = model.notice { SettingsBanner(kind: .notice, text: notice) }
             if let error = model.error { SettingsBanner(kind: .error, text: error) { Task { await model.load() } } }
             if model.loading && model.items.isEmpty {
@@ -148,7 +148,7 @@ struct MemoryPane: View {
                     systemImage: "archivebox",
                     detail: model.archived ? "AI 整理后的归档条目会保留在这里，便于审计与恢复。"
                          : model.filter == "global" ? "点击「添加记忆」，或在对话中告诉 Agent 你的习惯，它会在所有项目中持续遵守。"
-                         : "Agent 在对话中自动学习沉淀的习惯、决策与项目上下文会集中展示在这里，供你随时查看、提升为全局或清理。"
+                         : "在这里查看和管理对话中积累的习惯、决策和项目背景。"
                 ) {
                     if model.archived { Button("查看有效记忆") { model.archived = false } }
                     else {

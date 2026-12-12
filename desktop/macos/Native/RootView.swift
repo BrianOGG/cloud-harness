@@ -28,6 +28,11 @@ struct SettingsPane: Identifiable {
 struct RootView: View {
     @Bindable var store: WorkspaceStore
     @State private var sidebarDragWidth: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var sidebarAnimation: Animation? {
+        reduceMotion ? nil : .smooth(duration: 0.2)
+    }
     @AppStorage("desktopSidebarVisible") private var sidebarVisible = true
     @AppStorage("desktopSidebarWidth") private var sidebarWidth = 280.0
 
@@ -48,14 +53,14 @@ struct RootView: View {
                 HStack(spacing: 0) {
                     if sidebarVisible {
                         SidebarView(store: store) {
-                            withAnimation(.easeInOut(duration: 0.18)) { sidebarVisible = false }
+                            withAnimation(sidebarAnimation) { sidebarVisible = false }
                         }
                         .frame(width: max(0, sidebar - PanelsState.dividerWidth), height: proxy.size.height)
                         .background(NativeDesign.sidebar)
                         .zIndex(1)
                         WorkbenchDivider(leadingTint: NativeDesign.sidebarColor, trailingTint: .textBackgroundColor) { translation, ended in
-                            if sidebarDragWidth == nil { sidebarDragWidth = sidebarWidth }
-                            let start = sidebarDragWidth ?? sidebarWidth
+                            if sidebarDragWidth == nil { sidebarDragWidth = sidebar }
+                            let start = sidebarDragWidth ?? sidebar
                             sidebarWidth = clampedSidebarWidth(start + Double(translation))
                             store.reportSidebarWidth(CGFloat(sidebarWidth))
                             if ended { sidebarDragWidth = nil }
@@ -71,7 +76,7 @@ struct RootView: View {
                         .accessibilityLabel("调整侧栏宽度")
                     } else {
                         CollapsedSidebarRail(store: store) {
-                            withAnimation(.easeInOut(duration: 0.18)) { sidebarVisible = true }
+                            withAnimation(sidebarAnimation) { sidebarVisible = true }
                         }
                         .frame(width: sidebar, height: proxy.size.height)
                         .background(NativeDesign.sidebar)
@@ -124,7 +129,7 @@ struct RootView: View {
                         .zIndex(10)
                 }
             }
-            .animation(.easeOut(duration: 0.16), value: store.settingsVisible)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.settingsVisible)
             .onChange(of: panelWidth != nil) {
                 if panelWidth != nil { panels?.compactPresented = false }
             }
@@ -154,7 +159,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .nativeCommand)) { note in
             switch note.object as? String {
             case "new-chat": store.newChat()
-            case "sidebar": withAnimation { sidebarVisible.toggle() }
+            case "sidebar": withAnimation(sidebarAnimation) { sidebarVisible.toggle() }
             case "settings": NativeSettings.show(store)
             case "stop": Task { await store.cancelActiveRun() }
             case "rename-session": store.requestRenameSelected()
@@ -223,8 +228,9 @@ private struct CollapsedSidebarRail: View {
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NativeQuietButtonStyle())
             .accessibilityLabel("展开侧栏")
+            .help("展开侧栏")
             Button { store.newChat() } label: {
                 Image(systemName: "square.and.pencil")
                     .font(.system(size: 13, weight: .medium))
@@ -232,8 +238,9 @@ private struct CollapsedSidebarRail: View {
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NativeQuietButtonStyle())
             .accessibilityLabel("新对话")
+            .help("新对话（⌘N）")
             Spacer(minLength: 0)
             Button { NativeSettings.show(store) } label: {
                 Image(systemName: "gearshape")
@@ -242,7 +249,7 @@ private struct CollapsedSidebarRail: View {
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NativeQuietButtonStyle())
             .accessibilityLabel("设置")
             .help("设置（⌘,）")
             .padding(.bottom, 10)
@@ -281,7 +288,9 @@ private final class WorkbenchDividerNSView: NSButton {
     var leadingTint: NSColor = .textBackgroundColor
     var trailingTint: NSColor = .textBackgroundColor
     var lineAtTrailingEdge = false
-    private var startX: CGFloat?
+    private var startX: CGFloat? {
+        didSet { needsDisplay = true }
+    }
 
     override var isOpaque: Bool { false }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -306,9 +315,11 @@ private final class WorkbenchDividerNSView: NSButton {
         NSRect(x: 0, y: 0, width: midpoint, height: bounds.height).fill()
         trailingTint.setFill()
         NSRect(x: midpoint, y: 0, width: bounds.width - midpoint, height: bounds.height).fill()
-        NSColor.separatorColor.setFill()
-        let lineX = lineAtTrailingEdge ? bounds.width - 1 : (bounds.width - 0.5) / 2
-        NSRect(x: lineX, y: 0, width: 0.5, height: bounds.height).fill()
+        let dragging = startX != nil
+        let thickness: CGFloat = dragging ? 2 : 0.5
+        let lineX = lineAtTrailingEdge ? bounds.width - thickness : (bounds.width - thickness) / 2
+        (dragging ? NSColor.controlAccentColor : NSColor.separatorColor).setFill()
+        NSRect(x: lineX, y: 0, width: thickness, height: bounds.height).fill()
     }
 
     override func resetCursorRects() {

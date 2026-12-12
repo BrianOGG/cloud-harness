@@ -70,8 +70,9 @@ struct SidebarView: View {
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NativeQuietButtonStyle())
             .accessibilityLabel("收起侧栏")
+            .help("收起侧栏")
             .padding(.trailing, 8)
         }
         .frame(height: 52)
@@ -433,13 +434,14 @@ private struct SidebarWorkspaceRow: View {
     let store: WorkspaceStore
     let workspace: URL
     @Binding var expanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack(alignment: .trailing) {
             Button {
-                withAnimation(.easeOut(duration: 0.14)) { expanded.toggle() }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 6) {
                     leadingSlot

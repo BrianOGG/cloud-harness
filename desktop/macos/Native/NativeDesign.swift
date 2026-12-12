@@ -67,6 +67,7 @@ struct ComposerRoundButton: View {
     let help: String
     var enabled = true
     let action: () -> Void
+    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
@@ -74,25 +75,47 @@ struct ComposerRoundButton: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(NativeDesign.canvas)
                 .frame(width: 28, height: 28)
-                .background(enabled ? Color.primary : Color.primary.opacity(0.42), in: Circle())
+                .background(Color.primary.opacity(enabled ? 1 : 0.42), in: Circle())
+                .opacity(hovered && enabled ? 0.82 : 1)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+        .onHover { hovered = $0 }
         .accessibilityLabel(help)
         .help(help)
     }
 }
 
-/// Quiet icon button for dense transcript and inspector rows.
+/// Keep hover state local to each control, even when a whole row shares the style.
 struct NativeQuietButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(QuietButtonFeedback(pressed: configuration.isPressed))
+    }
+}
+
+private struct QuietButtonFeedback: ViewModifier {
+    let pressed: Bool
+    @State private var hovered = false
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(configuration.isPressed ? .primary : .secondary)
-            .opacity(configuration.isPressed ? 0.75 : 1)
-            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.96 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    func body(content: Content) -> some View {
+        let highlighted = enabled && (hovered || pressed)
+        content
+            .foregroundStyle(highlighted ? .primary : .secondary)
+            .frame(minWidth: 24, minHeight: 24)
+            .contentShape(Rectangle())
+            .background {
+                if highlighted {
+                    RoundedRectangle(cornerRadius: NativeDesign.radiusSmall, style: .continuous)
+                        .fill(Color.primary.opacity(pressed ? 0.14 : 0.07))
+                }
+            }
+            .opacity(enabled ? 1 : 0.45)
+            .scaleEffect(pressed && !reduceMotion ? 0.96 : 1)
+            .animation(reduceMotion || pressed ? nil : .easeOut(duration: 0.12), value: pressed)
+            .onHover { hovered = $0 }
     }
 }
 

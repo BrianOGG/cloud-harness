@@ -66,7 +66,7 @@ struct TranscriptRow: View {
 
     private func actions(_ run: RunDetail) -> some View {
         let reply = sameRun.filter { $0.role != "user" && ($0.kind == "response" || $0.kind == "question") }.map(\.content).joined(separator: "\n\n")
-        return HStack(spacing: 10) {
+        return HStack(spacing: 4) {
             Button("拷贝回复", systemImage: "doc.on.doc") { RunsFormat.copy(reply.isEmpty ? (run.finalAnswer ?? "") : reply) }
                 .help("拷贝回复")
             Button("重试本轮", systemImage: "arrow.clockwise") { runs.rewind = RewindRequest(run: run, retry: true) }
@@ -77,7 +77,7 @@ struct TranscriptRow: View {
                 PlanHistoryButton(runs: runs, plan: run)
             }
             if let metrics = Self.metrics(run.budget) {
-                Text(metrics).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                Text(metrics).font(.caption).monospacedDigit().foregroundStyle(.secondary).padding(.leading, 4)
             }
             Spacer()
         }
@@ -180,10 +180,12 @@ private struct TurnWork: View {
                         Label(label(calls), systemImage: "wrench.and.screwdriver")
                         if run?.status == "RUNNING" { ProgressView().controlSize(.mini) }
                     }
-                    .font(.callout).foregroundStyle(.secondary)
-                    .padding(.vertical, 4).contentShape(Rectangle())
+                    .font(.callout.weight(.medium))
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NativeQuietButtonStyle())
+                .padding(.leading, -6)
                 .accessibilityValue(expanded ? "已展开" : "已折叠")
                 if expanded {
                     history(calls)

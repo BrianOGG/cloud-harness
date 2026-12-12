@@ -230,8 +230,8 @@ struct TasksPane: View {
             }
         }) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("定时调用技能，并在同一收件箱中查看每次运行结果。").font(.subheadline).foregroundStyle(.secondary)
-                Text("时间按本机时区 \(TaskTime.zone) 展示；Cron 任务按各自配置的时区触发。").font(.caption).foregroundStyle(.secondary)
+                Text("按计划运行技能，在「运行记录」中查看结果。").font(.body).foregroundStyle(.secondary)
+                Text("时间显示为本机时区（\(TaskTime.zone)）。Cron 按任务时区触发。").font(.callout).foregroundStyle(.secondary)
             }
             Picker("任务中心视图", selection: $tab) {
                 Text("定时任务 \(model.schedules.map { String($0.count) } ?? "…")").tag("schedules")
@@ -262,7 +262,7 @@ struct TasksPane: View {
                 SettingsEmptyState(
                     title: "还没有定时任务",
                     systemImage: "calendar.badge.clock",
-                    detail: "选择已安装的技能，设置固定间隔或 Cron 表达式与任务要求，创建第一个定时任务。"
+                    detail: "选择已安装的技能，设置运行间隔或 Cron 表达式。"
                 ) {
                     Button("新建定时任务") { editor = ScheduleEditorTarget(schedule: nil) }
                         .buttonStyle(.borderedProminent)
@@ -287,7 +287,7 @@ struct TasksPane: View {
                 SettingsEmptyState(
                     title: "暂无运行记录",
                     systemImage: "tray",
-                    detail: "任务到达触发时间后，运行状态与失败原因会出现在这里。"
+                    detail: "任务触发后，你可以在这里查看运行状态和失败原因。"
                 ) { Button("查看定时任务") { tab = "schedules" } }
             } else {
                 SettingsCard {
