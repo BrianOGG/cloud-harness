@@ -53,7 +53,7 @@ struct ApprovalRequestView: View {
                 }
                 Spacer()
                 Button("运行详情", systemImage: "sidebar.trailing") { runs.inspect(run.id) }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).help("在检查器中查看这次运行")
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).help("在工作台查看运行详情")
             }
             ForEach(warnings, id: \.self) { warning in
                 Label(warning, systemImage: "exclamationmark.triangle.fill")

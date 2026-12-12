@@ -145,12 +145,14 @@ struct SettingsPage<Content: View>: View {
     var search: Binding<String>?
     var prompt = "搜索"
     var actions: AnyView?
+    var centerContent = false
 
     init(@ViewBuilder content: () -> Content) {
         self.content = content()
     }
 
-    init<Actions: View>(search: Binding<String>? = nil, prompt: String = "搜索", @ViewBuilder actions: () -> Actions, @ViewBuilder content: () -> Content) {
+    init<Actions: View>(search: Binding<String>? = nil, prompt: String = "搜索", centerContent: Bool = false, @ViewBuilder actions: () -> Actions, @ViewBuilder content: () -> Content) {
+        self.centerContent = centerContent
         self.search = search
         self.prompt = prompt
         self.actions = AnyView(actions())
@@ -171,25 +173,27 @@ struct SettingsPage<Content: View>: View {
                                 .font(.system(size: 12.5))
                         }
                         .padding(.horizontal, 8)
-                        .frame(width: 210, height: 28)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
                         .background(NativeDesign.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(NativeDesign.hairline.opacity(0.7), lineWidth: 0.5)
                         }
                     }
-                    Spacer(minLength: 8)
+                    if search == nil { Spacer(minLength: 8) }
                     if let actions { actions }
                 }
-                .padding(.horizontal, 20)
-                .frame(height: 42)
-                Rectangle().fill(NativeDesign.hairline.opacity(0.7)).frame(height: 0.5)
+                .padding(.horizontal, 24)
+                .frame(height: 40)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) { content }
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .padding(24)
-                    .frame(maxWidth: .infinity)
+            GeometryReader { bounds in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) { content }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(24)
+                        .frame(minHeight: bounds.size.height, alignment: centerContent ? .center : .top)
+                }
             }
         }
     }

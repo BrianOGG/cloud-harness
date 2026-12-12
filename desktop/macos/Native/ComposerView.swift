@@ -111,15 +111,19 @@ struct ComposerView: View {
         VStack(alignment: .leading, spacing: 0) {
             TextField(placeholder, text: draft, axis: .vertical)
                 .textFieldStyle(.plain)
-                .lineLimit(1...9)
+                .font(.system(size: 15))
+                .lineLimit(1...8)
+                .frame(minHeight: 42, alignment: .topLeading)
                 .focused($focused)
                 .onSubmit(submit)
                 .disabled(store.sending)
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
+                .padding(.horizontal, 17)
+                .padding(.top, 15)
+                .padding(.bottom, 10)
+                .contentShape(Rectangle())
+                .onTapGesture { focused = true }
 
-            HStack(spacing: NativeDesign.space2) {
+            HStack(spacing: 5) {
                 ForEach(Array(NativeRegistry.composerLeading.enumerated()), id: \.offset) { _, item in item(store) }
                 if store.planMode {
                     Button {
@@ -133,7 +137,31 @@ struct ComposerView: View {
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .fixedSize()
                     .help("计划模式已开启；点击关闭")
+                }
+                Spacer(minLength: NativeDesign.space2)
+                if !store.models.isEmpty {
+                    Menu {
+                        Button("默认模型") { setModel("") }
+                        ForEach(store.models) { model in
+                            Button(model.label) { setModel(model.id) }
+                        }
+                    } label: {
+                        Text(modelName)
+                            .font(.system(size: 13))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .foregroundStyle(.secondary)
+                            .frame(minHeight: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                    .frame(maxWidth: 140, alignment: .trailing)
+                    .layoutPriority(-1)
+                    .accessibilityLabel("模型")
+                    .accessibilityValue(modelName)
+                    .help("下一轮使用的模型 · " + modelName)
                 }
                 Menu {
                     ForEach(ApprovalMode.all) { mode in
@@ -147,28 +175,25 @@ struct ComposerView: View {
                         .help(mode.detail)
                     }
                 } label: {
-                    controlPill(ApprovalMode.all.first { $0.id == (store.preferences?.approvalMode ?? "ask") }?.label ?? "询问", systemImage: "shield")
+                    HStack(spacing: 4) {
+                        Image(systemName: "shield")
+                        if approvalMode.id != "ask" {
+                            Text(approvalMode.label).font(.callout)
+                        }
+                    }
+                    .foregroundStyle(approvalMode.id == "ask" ? Color.secondary : Color.primary)
+                    .frame(minWidth: 26, minHeight: 28)
+                    .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help("工具调用的审批方式")
+                .accessibilityLabel("审批方式")
+                .accessibilityValue(approvalMode.label)
+                .help(approvalMode.label + " · " + approvalMode.detail)
                 .confirmationDialog("启用完全自主？", isPresented: $confirmingFullAuto) {
                     Button("我了解风险，启用", role: .destructive) { setApprovalMode("full-auto") }
                     Button("取消", role: .cancel) {}
                 } message: {
                     Text("之后的对话将自动执行原本需要你确认的命令和文件写入；拒绝规则仍然生效。仅在你信任当前任务时使用。")
-                }
-                Spacer(minLength: NativeDesign.space2)
-                if !store.models.isEmpty {
-                    Menu {
-                        Button("默认模型") { setModel("") }
-                        ForEach(store.models) { model in
-                            Button(model.label) { setModel(model.id) }
-                        }
-                    } label: {
-                        controlPill(store.models.first { $0.id == (store.preferences?.modelId ?? "") }?.label ?? "默认模型", systemImage: "cpu")
-                    }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .help("下一轮使用的模型")
                 }
                 ForEach(Array(NativeRegistry.composerControls.enumerated()), id: \.offset) { _, item in item(store) }
                 if store.activeRun?.status == "RUNNING" {
@@ -181,10 +206,15 @@ struct ComposerView: View {
                         .keyboardShortcut(.return, modifiers: .command)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 9)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
         }
-        .nativeFloatingCard(radius: NativeDesign.radiusComposer)
+        .background(NativeDesign.elevated, in: RoundedRectangle(cornerRadius: NativeDesign.radiusComposer, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: NativeDesign.radiusComposer, style: .continuous)
+                .strokeBorder(Color.primary.opacity(focused ? 0.22 : 0.13), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
         .contentShape(RoundedRectangle(cornerRadius: NativeDesign.radiusComposer, style: .continuous))
     }
 
@@ -196,15 +226,12 @@ struct ComposerView: View {
         return min(180, max(36, CGFloat(lines) * 18 + 16))
     }
 
-    private func controlPill(_ title: String, systemImage: String) -> some View {
-        Label(title, systemImage: systemImage)
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .frame(maxWidth: 128)
-            .padding(.horizontal, 9).padding(.vertical, 5)
-            .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: Capsule())
-            .contentShape(Capsule())
+    private var modelName: String {
+        store.models.first { $0.id == (store.preferences?.modelId ?? "") }?.label ?? "默认模型"
+    }
+
+    private var approvalMode: ApprovalMode {
+        ApprovalMode.all.first { $0.id == (store.preferences?.approvalMode ?? "ask") } ?? ApprovalMode.all[0]
     }
 
     private func setModel(_ id: String) {

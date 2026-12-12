@@ -2,7 +2,7 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Entry points of the native Settings window: pane registration, presentation and navigation.
+/// Entry points of the native Settings overlay: pane registration, presentation and navigation.
 @MainActor
 enum NativeSettings {
     nonisolated static let providers = "settings.providers"
@@ -27,7 +27,7 @@ enum NativeSettings {
             SettingsPane(id: providers, title: "模型服务", systemImage: "cpu") { AnyView(ProvidersPane(store: $0)) },
             SettingsPane(id: usage, title: "模型用量", systemImage: "chart.bar.xaxis") { AnyView(UsagePane(store: $0)) },
             SettingsPane(id: memory, title: "记忆中心", systemImage: "bookmark") { AnyView(MemoryPane(store: $0)) },
-            SettingsPane(id: skills, title: "Skills", systemImage: "wand.and.stars") { AnyView(SkillsPane(store: $0)) },
+            SettingsPane(id: skills, title: "技能", systemImage: "wand.and.stars") { AnyView(SkillsPane(store: $0)) },
             SettingsPane(id: mcp, title: "MCP 服务", systemImage: "powerplug") { AnyView(MCPPane(store: $0)) },
             SettingsPane(id: tasks, title: "任务中心", systemImage: "calendar.badge.clock") { AnyView(TasksPane(store: $0)) },
             SettingsPane(id: observability, title: "观测", systemImage: "waveform.path.ecg") { AnyView(ObservabilityPane(store: $0)) },
@@ -85,10 +85,13 @@ struct SettingsOverlayView: View {
                     .onTapGesture { close() }
                 HStack(spacing: 0) {
                     navigationRail
-                        .frame(width: 188)
+                        .frame(width: min(188, proxy.size.width * 0.24))
                         .frame(maxHeight: .infinity)
                     VStack(spacing: 0) {
                         HStack {
+                            Text(panes.first(where: { $0.id == store.settingsPane })?.title ?? "")
+                                .font(.system(size: 17, weight: .semibold))
+                                .accessibilityAddTraits(.isHeader)
                             Spacer()
                             Button("关闭", systemImage: "xmark") { close() }
                                 .labelStyle(.iconOnly)
@@ -97,15 +100,15 @@ struct SettingsOverlayView: View {
                                 .keyboardShortcut(.cancelAction)
                                 .accessibilityLabel("关闭设置")
                         }
-                        .padding(.top, 18)
+                        .padding(.top, 6)
                         .padding(.trailing, 14)
-                        .padding(.leading, 10)
+                        .padding(.leading, 24)
                         .frame(height: 54)
                         content
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                .frame(width: max(520, min(800, proxy.size.width - 48)), height: max(420, min(800, proxy.size.height - 96)))
+                .frame(width: max(520, min(800, proxy.size.width - 48)), height: min(800, proxy.size.height - min(96, proxy.size.height * 0.1)))
                 .background(NativeDesign.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -127,8 +130,7 @@ struct SettingsOverlayView: View {
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(.primary)
                 .padding(.leading, 24)
-                .padding(.top, 22)
-                .padding(.bottom, 8)
+                .padding(.top, 6)
                 .frame(height: 54, alignment: .leading)
             ScrollView {
                 VStack(spacing: 4) {
@@ -200,9 +202,9 @@ private struct SettingsNavigationCell: View {
             }
             .padding(.leading, 12)
             .padding(.trailing, 16)
-            .frame(height: 40)
+            .frame(height: 36)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected || hovered ? NativeDesign.hoverFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(selected ? NativeDesign.hoverFill(colorScheme: colorScheme) : hovered ? NativeDesign.subtleFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -225,14 +227,14 @@ private struct AppearancePane: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                HStack(spacing: 14) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 14) {
                     ThemeCard(id: "system", title: "跟随系统", systemImage: "circle.lefthalf.filled", selection: $theme)
                     ThemeCard(id: "light", title: "浅色", systemImage: "sun.max", selection: $theme)
                     ThemeCard(id: "dark", title: "深色", systemImage: "moon", selection: $theme)
                 }
             }
-            .padding(28)
-            .frame(maxWidth: 680, alignment: .leading)
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .background(NativeDesign.canvas)

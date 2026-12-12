@@ -24,11 +24,17 @@ struct ChatView: View {
     }
 
     private var transcript: some View {
-        ScrollViewReader { proxy in
+        let turns = Dictionary(grouping: store.messages, by: \.runId)
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(store.messages) { message in
-                        if let row = NativeRegistry.transcriptRow { row(store, message) } else { MessageRow(message: message) }
+                        if let row = NativeRegistry.transcriptRow {
+                            let turn = message.runId == nil ? [message] : turns[message.runId] ?? [message]
+                            row(store, message, turn)
+                        } else {
+                            MessageRow(message: message)
+                        }
                     }
                     if !store.liveText.isEmpty {
                         MarkdownText(store.liveText)

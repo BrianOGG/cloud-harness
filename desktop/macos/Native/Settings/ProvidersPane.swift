@@ -151,13 +151,15 @@ struct ProvidersPane: View {
     }
 
     var body: some View {
-        SettingsPage(search: $query, prompt: "搜索名称或模型", actions: {
+        SettingsPage(search: model.providers.isEmpty ? nil : $query, prompt: "搜索名称或模型", actions: {
             SettingsHeaderButton("刷新", systemImage: "arrow.clockwise", help: "刷新模型服务（⌘R）") { Task { await model.reload(); await model.loadRoles() } }
                 .disabled(model.loading || model.mutating)
                 .keyboardShortcut("r")
-            SettingsHeaderButton("添加模型服务", systemImage: "plus", help: "添加模型服务") { add() }
-                .disabled(model.mutating)
-                .keyboardShortcut("n", modifiers: [.command, .shift])
+            if !model.providers.isEmpty || model.listError != nil {
+                SettingsHeaderButton("添加模型服务", systemImage: "plus", help: "添加模型服务") { add() }
+                    .disabled(model.mutating)
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
         }) {
             if let error = model.error { SettingsBanner(kind: .error, text: error) }
             if let error = model.listError { SettingsBanner(kind: .error, text: error) { Task { await model.reload() } } }
@@ -171,7 +173,10 @@ struct ProvidersPane: View {
                     Text("接入服务并启用模型后，就能在对话中切换模型。")
                 } actions: {
                     Button("添加模型服务") { add() }.buttonStyle(.borderedProminent)
+                        .disabled(model.mutating)
+                        .keyboardShortcut("n", modifiers: [.command, .shift])
                 }
+                .frame(maxWidth: .infinity)
             } else if filtered.isEmpty && !model.providers.isEmpty {
                 Text("没有匹配的模型服务。").foregroundStyle(.secondary)
             }

@@ -6,9 +6,8 @@ import SwiftUI
 /// radii, widths and type sizes keeps the app consistent.
 enum NativeDesign {
     static let contentWidth: CGFloat = 760
-    static let composerWidth: CGFloat = 720
+    static let composerWidth: CGFloat = 736
     static let emptyComposerWidth: CGFloat = 620
-    static let inspectorWidth: CGFloat = 340
 
     static let radiusSmall: CGFloat = 8
     static let radiusMedium: CGFloat = 12
@@ -23,7 +22,11 @@ enum NativeDesign {
     static let space6: CGFloat = 24
 
     static var canvas: Color { Color(nsColor: .textBackgroundColor) }
-    static var sidebar: Color { Color(nsColor: .underPageBackgroundColor) }
+    static let sidebarColor = NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return NSColor(srgbRed: dark ? 0.15 : 0.96, green: dark ? 0.15 : 0.96, blue: dark ? 0.16 : 0.97, alpha: 1)
+    }
+    static var sidebar: Color { Color(nsColor: sidebarColor) }
     static var elevated: Color { Color(nsColor: .controlBackgroundColor) }
     static var hairline: Color { Color(nsColor: .separatorColor) }
     static var tertiaryLabel: Color { Color(nsColor: .tertiaryLabelColor) }
@@ -63,19 +66,19 @@ struct ComposerRoundButton: View {
     let systemImage: String
     let help: String
     var enabled = true
-    var destructive = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(enabled ? AnyShapeStyle(NativeDesign.canvas) : AnyShapeStyle(.secondary))
+                .foregroundStyle(NativeDesign.canvas)
                 .frame(width: 28, height: 28)
-                .background(enabled ? Color.primary : NativeDesign.tertiaryLabel.opacity(0.18), in: Circle())
+                .background(enabled ? Color.primary : Color.primary.opacity(0.42), in: Circle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
+        .accessibilityLabel(help)
         .help(help)
     }
 }

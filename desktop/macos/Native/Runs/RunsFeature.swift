@@ -8,7 +8,7 @@ extension NativeRegistry {
     /// Extra controls in the composer's option row.
     static var composerControls: [(WorkspaceStore) -> AnyView] = []
     /// Replaces the plain transcript row.
-    static var transcriptRow: ((WorkspaceStore, SessionMessage) -> AnyView)?
+    static var transcriptRow: ((WorkspaceStore, SessionMessage, [SessionMessage]) -> AnyView)?
 }
 
 /// Phase 2: plan review, approvals, follow-ups and run details.
@@ -26,7 +26,9 @@ enum RunsFeature {
         NativeRegistry.blockedRunActions.append { store, run in AnyView(BudgetResumeAction(runs: RunsStore.of(store), run: run)) }
         NativeRegistry.blockedRunActions.append { store, run in AnyView(ReconcileAction(runs: RunsStore.of(store), run: run)) }
         NativeRegistry.approvalView = { store, run in AnyView(ApprovalRequestView(store: store, runs: RunsStore.of(store), run: run)) }
-        NativeRegistry.transcriptRow = { store, message in AnyView(TranscriptRow(store: store, runs: RunsStore.of(store), message: message)) }
+        NativeRegistry.transcriptRow = { store, message, turn in
+            AnyView(TranscriptRow(runs: RunsStore.of(store), message: message, sameRun: turn))
+        }
     }
 }
 
