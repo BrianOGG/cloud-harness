@@ -233,9 +233,9 @@ private struct AppearancePane: View {
                     ThemeCard(id: "dark", title: "深色", systemImage: "moon", selection: $theme)
                 }
             }
-            .padding(24)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(maxWidth: .infinity)
         }
         .background(NativeDesign.canvas)
         .onAppear { apply(theme) }

@@ -113,16 +113,18 @@ struct MemoryPane: View {
         @Bindable var model = model
         let status = model.statusItems
         let globals = status.filter(\.isGlobal).count
+        let showEmptyState = model.visible.isEmpty && model.error == nil && !(model.loading && model.items.isEmpty)
         SettingsPage(actions: {
             SettingsHeaderButton("AI 整理记忆", systemImage: "sparkles", help: "预览并应用 AI 整理建议") { consolidating = true }
             SettingsHeaderButton("刷新", systemImage: "arrow.clockwise", help: "刷新（⌘R）") { Task { await model.load() } }
                 .disabled(model.loading)
                 .keyboardShortcut("r")
-            SettingsHeaderButton("添加记忆", systemImage: "plus", help: "添加记忆") { add() }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
+            if model.archived || !showEmptyState {
+                SettingsHeaderButton("添加记忆", systemImage: "plus", help: "添加记忆") { add() }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
         }) {
-            Text("管理跨项目的个人习惯与约束，以及当前工作区自动沉淀的长期上下文。").font(.subheadline).foregroundStyle(.secondary)
-            HStack {
+            SettingsFlowLayout(spacing: 10) {
                 Picker("记忆状态筛选", selection: $model.archived) {
                     Text("有效记忆").tag(false)
                     Text("已归档").tag(true)
@@ -134,23 +136,26 @@ struct MemoryPane: View {
                     Text("当前项目 (\(status.count - globals))").tag("project")
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
-                Spacer()
             }
             Text("全局记忆会在所有项目和日常对话中自动生效；项目记忆仅对当前工作区隔离生效。归档记忆不参与召回，可随时恢复。").font(.caption).foregroundStyle(.secondary)
             if let notice = model.notice { SettingsBanner(kind: .notice, text: notice) }
             if let error = model.error { SettingsBanner(kind: .error, text: error) { Task { await model.load() } } }
             if model.loading && model.items.isEmpty {
                 ProgressView("正在加载记忆…").frame(maxWidth: .infinity).padding(.vertical, 40)
-            } else if model.visible.isEmpty && model.error == nil {
-                ContentUnavailableView {
-                    Label(model.archived ? "还没有已归档记忆" : model.filter == "global" ? "还没有全局偏好或约束" : "还没有项目记忆", systemImage: "archivebox")
-                } description: {
-                    Text(model.archived ? "AI 整理后的归档条目会保留在这里，便于审计与恢复。"
+            } else if showEmptyState {
+                SettingsEmptyState(
+                    title: emptyTitle,
+                    systemImage: "archivebox",
+                    detail: model.archived ? "AI 整理后的归档条目会保留在这里，便于审计与恢复。"
                          : model.filter == "global" ? "点击「添加记忆」，或在对话中告诉 Agent 你的习惯，它会在所有项目中持续遵守。"
-                         : "Agent 在对话中自动学习沉淀的习惯、决策与项目上下文会集中展示在这里，供你随时查看、提升为全局或清理。")
-                } actions: {
+                         : "Agent 在对话中自动学习沉淀的习惯、决策与项目上下文会集中展示在这里，供你随时查看、提升为全局或清理。"
+                ) {
                     if model.archived { Button("查看有效记忆") { model.archived = false } }
-                    else { Button("添加记忆") { add() }.buttonStyle(.borderedProminent) }
+                    else {
+                        Button("添加记忆") { add() }
+                            .buttonStyle(.borderedProminent)
+                            .keyboardShortcut("n", modifiers: [.command, .shift])
+                    }
                 }
             }
             ForEach(model.visible) { row in
@@ -165,6 +170,15 @@ struct MemoryPane: View {
         .deleteConfirmation({ (_: ProjectMemory) in "删除记忆？" },
                             message: "将永久删除「\(deleting.map { String($0.content.prefix(80)) } ?? "此记忆")」。此操作无法撤销；如果只是暂时不想使用，建议先在 AI 整理中软归档。",
                             item: $deleting) { item in Task { await model.remove(item) } }
+    }
+
+    private var emptyTitle: String {
+        if model.archived { return "还没有已归档记忆" }
+        switch model.filter {
+        case "global": return "还没有全局偏好或约束"
+        case "project": return "还没有项目记忆"
+        default: return "还没有记忆"
+        }
     }
 
     private func add() {
@@ -530,6 +544,7 @@ private struct MemoryConsolidation: View {
             ContentUnavailableView {
                 Label("整理记录加载失败", systemImage: "exclamationmark.triangle")
             } description: { Text(error + "。请检查服务连接后重试。") } actions: { Button("重新加载整理记录") { Task { await model.loadJobs() } } }
+            .frame(maxWidth: .infinity)
         } else {
             ContentUnavailableView {
                 Label("还没有整理预览", systemImage: "sparkles")
@@ -538,6 +553,7 @@ private struct MemoryConsolidation: View {
             } actions: {
                 Button(model.busy ? "正在创建…" : "生成整理预览") { Task { await model.startPreview() } }.buttonStyle(.borderedProminent).disabled(model.busy)
             }
+            .frame(maxWidth: .infinity)
         }
     }
 

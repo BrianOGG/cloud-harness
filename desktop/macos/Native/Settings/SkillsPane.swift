@@ -90,7 +90,7 @@ struct SkillsPane: View {
     }
 
     var body: some View {
-        SettingsPage(search: model.rows.isEmpty ? nil : $query, prompt: "搜索技能", centerContent: model.rows.isEmpty, actions: {
+        SettingsPage(search: model.rows.isEmpty ? nil : $query, prompt: "搜索技能", actions: {
             SettingsHeaderButton("刷新", systemImage: "arrow.clockwise", help: "刷新（⌘R）") { Task { await model.load() } }
                 .disabled(model.busy || model.loading)
                 .keyboardShortcut("r")
@@ -121,21 +121,18 @@ struct SkillsPane: View {
             } else if let error = model.listError {
                 SettingsBanner(kind: .error, text: error) { Task { await model.load() } }
             } else if model.rows.isEmpty {
-                ContentUnavailableView {
-                    Label("暂无技能", systemImage: "wand.and.stars")
-                } description: {
-                    Text("把常用指令保存为技能，在对话中输入 / 即可调用。")
-                } actions: {
-                    HStack(spacing: 10) {
-                        Button("新建技能") { begin(.new) }
-                            .buttonStyle(.borderedProminent)
-                            .keyboardShortcut("n", modifiers: [.command, .shift])
-                        Button("导入技能") { importing = true }
-                        Button("发现技能", action: discover)
-                    }
-                    .disabled(model.busy)
+                SettingsEmptyState(
+                    title: "暂无技能",
+                    systemImage: "wand.and.stars",
+                    detail: "把常用指令保存为技能，在对话中输入 / 即可调用。"
+                ) {
+                    Button("新建技能") { begin(.new) }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut("n", modifiers: [.command, .shift])
+                    Button("导入技能") { importing = true }
+                    Button("发现技能", action: discover)
                 }
-                .frame(maxWidth: .infinity)
+                .disabled(model.busy)
             } else {
                 Text("在对话中输入 / 选择技能。项目技能优先于同名全局技能。").font(.subheadline).foregroundStyle(.secondary)
                 ForEach(["project", "global"], id: \.self) { scope in
@@ -152,7 +149,7 @@ struct SkillsPane: View {
                         }
                     }
                 }
-                if filtered.isEmpty { ContentUnavailableView.search(text: query) }
+                if filtered.isEmpty { ContentUnavailableView.search(text: query).frame(maxWidth: .infinity) }
             }
         }
         .task { await model.load() }

@@ -223,9 +223,11 @@ struct TasksPane: View {
             SettingsHeaderButton(model.loading ? "刷新中…" : "刷新", systemImage: "arrow.clockwise", help: "刷新（⌘R）") { Task { await model.loadAll() } }
                 .disabled(model.loading || model.mutating)
                 .keyboardShortcut("r")
-            SettingsHeaderButton("新建定时任务", systemImage: "plus", help: "新建定时任务") { editor = ScheduleEditorTarget(schedule: nil) }
-                .disabled(model.mutating)
-                .keyboardShortcut("n", modifiers: [.command, .shift])
+            if tab != "schedules" || model.schedules?.isEmpty != true {
+                SettingsHeaderButton("新建定时任务", systemImage: "plus", help: "新建定时任务") { editor = ScheduleEditorTarget(schedule: nil) }
+                    .disabled(model.mutating)
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
         }) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("定时调用技能，并在同一收件箱中查看每次运行结果。").font(.subheadline).foregroundStyle(.secondary)
@@ -257,12 +259,15 @@ struct TasksPane: View {
         }
         if let rows = model.schedules {
             if rows.isEmpty {
-                ContentUnavailableView {
-                    Label("还没有定时任务", systemImage: "calendar.badge.clock")
-                } description: {
-                    Text("选择已安装的技能，设置固定间隔或 Cron 表达式与任务要求，创建第一个定时任务。")
-                } actions: {
-                    Button("新建定时任务") { editor = ScheduleEditorTarget(schedule: nil) }.buttonStyle(.borderedProminent).disabled(model.mutating)
+                SettingsEmptyState(
+                    title: "还没有定时任务",
+                    systemImage: "calendar.badge.clock",
+                    detail: "选择已安装的技能，设置固定间隔或 Cron 表达式与任务要求，创建第一个定时任务。"
+                ) {
+                    Button("新建定时任务") { editor = ScheduleEditorTarget(schedule: nil) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.mutating)
+                        .keyboardShortcut("n", modifiers: [.command, .shift])
                 }
             }
             ForEach(rows) { schedule in
@@ -279,11 +284,11 @@ struct TasksPane: View {
         }
         if let rows = model.inbox {
             if rows.isEmpty {
-                ContentUnavailableView {
-                    Label("暂无运行记录", systemImage: "tray")
-                } description: {
-                    Text("任务到达触发时间后，运行状态与失败原因会出现在这里。")
-                } actions: { Button("查看定时任务") { tab = "schedules" } }
+                SettingsEmptyState(
+                    title: "暂无运行记录",
+                    systemImage: "tray",
+                    detail: "任务到达触发时间后，运行状态与失败原因会出现在这里。"
+                ) { Button("查看定时任务") { tab = "schedules" } }
             } else {
                 SettingsCard {
                     ForEach(rows) { occurrence in

@@ -145,14 +145,12 @@ struct SettingsPage<Content: View>: View {
     var search: Binding<String>?
     var prompt = "搜索"
     var actions: AnyView?
-    var centerContent = false
 
     init(@ViewBuilder content: () -> Content) {
         self.content = content()
     }
 
-    init<Actions: View>(search: Binding<String>? = nil, prompt: String = "搜索", centerContent: Bool = false, @ViewBuilder actions: () -> Actions, @ViewBuilder content: () -> Content) {
-        self.centerContent = centerContent
+    init<Actions: View>(search: Binding<String>? = nil, prompt: String = "搜索", @ViewBuilder actions: () -> Actions, @ViewBuilder content: () -> Content) {
         self.search = search
         self.prompt = prompt
         self.actions = AnyView(actions())
@@ -188,14 +186,42 @@ struct SettingsPage<Content: View>: View {
                 .frame(height: 40)
             }
             GeometryReader { bounds in
+                let compact = bounds.size.height < 400
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) { content }
+                    VStack(alignment: .leading, spacing: compact ? 10 : 18) { content }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(24)
-                        .frame(minHeight: bounds.size.height, alignment: centerContent ? .center : .top)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, compact ? 12 : 24)
+                        .frame(minHeight: bounds.size.height, alignment: .top)
                 }
             }
         }
+    }
+}
+
+/// Fill the space below filters and notices, growing the scrollable page
+/// when the description or actions need more room.
+struct SettingsEmptyState<Actions: View>: View {
+    let title: String
+    let systemImage: String
+    let detail: String
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 30))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(title).font(.system(size: 17, weight: .semibold))
+            Text(detail).font(.callout).foregroundStyle(.secondary)
+            HStack(spacing: 10) { actions }
+                .padding(.top, 4)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 360)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -318,7 +344,7 @@ struct SettingsStatTile: View {
 struct SettingsStatGrid<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12)], spacing: 12) { content }
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 2), spacing: 12) { content }
     }
 }
 

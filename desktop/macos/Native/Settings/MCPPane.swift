@@ -147,7 +147,7 @@ struct MCPPane: View {
     init(store: WorkspaceStore) { _model = State(initialValue: MCPModel(api: store.api)) }
 
     var body: some View {
-        SettingsPage(search: model.servers.isEmpty ? nil : $query, prompt: "搜索工具名称", centerContent: model.servers.isEmpty, actions: {
+        SettingsPage(search: model.servers.isEmpty ? nil : $query, prompt: "搜索工具名称", actions: {
             SettingsHeaderButton("刷新状态", systemImage: "arrow.clockwise", help: "刷新状态（⌘R）") { Task { await model.update() } }
                 .disabled(model.busy)
                 .keyboardShortcut("r")
@@ -169,16 +169,15 @@ struct MCPPane: View {
                 if model.busy {
                     ProgressView("正在读取服务…").frame(maxWidth: .infinity).padding(.vertical, 40)
                 } else if model.listError == nil {
-                    ContentUnavailableView {
-                        Label("暂无 MCP 服务", systemImage: "powerplug")
-                    } description: {
-                        Text("连接 MCP 服务，让对话可以调用它提供的工具。")
-                    } actions: {
+                    SettingsEmptyState(
+                        title: "暂无 MCP 服务",
+                        systemImage: "powerplug",
+                        detail: "连接 MCP 服务，让对话可以调用它提供的工具。"
+                    ) {
                         Button("添加 MCP 服务") { add() }.buttonStyle(.borderedProminent).disabled(!model.access.canEdit)
                             .keyboardShortcut("n", modifiers: [.command, .shift])
                         Button("发现 MCP") { discovering = true }
                     }
-                    .frame(maxWidth: .infinity)
                 }
             }
             ForEach(model.servers) { server in

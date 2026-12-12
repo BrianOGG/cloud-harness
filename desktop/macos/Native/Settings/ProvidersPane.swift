@@ -167,16 +167,16 @@ struct ProvidersPane: View {
             if model.loading && model.providers.isEmpty {
                 ProgressView("正在加载模型服务…").frame(maxWidth: .infinity).padding(.vertical, 40)
             } else if model.providers.isEmpty && model.listError == nil {
-                ContentUnavailableView {
-                    Label("还没有自定义模型服务", systemImage: "cpu")
-                } description: {
-                    Text("接入服务并启用模型后，就能在对话中切换模型。")
-                } actions: {
+                SettingsEmptyState(
+                    title: "还没有自定义模型服务",
+                    systemImage: "cpu",
+                    detail: "接入服务并启用模型后，就能在对话中切换模型。"
+                ) {
                     Button("添加模型服务") { add() }.buttonStyle(.borderedProminent)
                         .disabled(model.mutating)
                         .keyboardShortcut("n", modifiers: [.command, .shift])
                 }
-                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
             } else if filtered.isEmpty && !model.providers.isEmpty {
                 Text("没有匹配的模型服务。").foregroundStyle(.secondary)
             }
