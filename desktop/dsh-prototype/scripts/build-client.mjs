@@ -10,7 +10,8 @@ const outRoot = path.resolve(here, '../generated')
 const dshRoot = path.resolve(process.env.DSH_ROOT ?? path.resolve(here, '../../../../deepseek-harness'))
 const rev = 'cloud-dsh-prototype'
 const bootstrapIds = ['@deepseek-ai/dsh-client-modules']
-const omittedPluginIds = new Set(['@deepseek-ai/dsh-client-ui-schedule'])
+const omittedPluginIds = new Set([])
+const cloudMarkPath = 'M4 0H20Q24 0 24 4V20Q24 24 20 24H4Q0 24 0 20V4Q0 0 4 0ZM18.14 7.70A7.5 7.5 0 1 0 18.14 16.30L15.69 14.58A4.5 4.5 0 1 1 15.69 9.42ZM8.4 9.8Q8.4 8.9 9.3 8.9Q10.2 8.9 10.2 9.8V12.8Q10.2 13.7 9.3 13.7Q8.4 13.7 8.4 12.8ZM12.3 9.8Q12.3 8.9 13.2 8.9Q14.1 8.9 14.1 9.8V12.8Q14.1 13.7 13.2 13.7Q12.3 13.7 12.3 12.8ZM17.0 10.1Q17.0 9.3 17.8 9.3H19.4Q20.2 9.3 20.2 10.1V11.7Q20.2 12.5 19.4 12.5H17.8Q17.0 12.5 17.0 11.7Z'
 
 for (const required of [
   'apps/web/dist/index.html',
@@ -49,6 +50,9 @@ function patchClientText(text) {
     .replaceAll('DSH Local Build', 'Cloud Harness')
     .replaceAll('Into the Unknown', 'Cloud Harness')
     .replaceAll('探索未至之境', 'Cloud Harness')
+    .replaceAll('const FISH_LOGO_VIEWBOX={width:23.16,height:17.04}', 'const FISH_LOGO_VIEWBOX={width:24,height:24}')
+    .replace(/const FISH_LOGO_PATH=`[^`]+`/, `const FISH_LOGO_PATH=\`${cloudMarkPath}\``)
+    .replaceAll('d:FISH_LOGO_PATH,fill:`currentColor`', 'd:FISH_LOGO_PATH,fill:`currentColor`,fillRule:`evenodd`')
 }
 
 function copyPatchedClientJs(source, destination) {
@@ -147,6 +151,13 @@ rmSync(outRoot, { recursive: true, force: true })
 mkdirSync(path.join(outRoot, 'boot'), { recursive: true })
 cpSync(path.join(dshRoot, 'apps/web/dist'), outRoot, { recursive: true })
 copyFileSync(path.resolve(here, '../src/adapter.js'), path.join(outRoot, 'adapter.js'))
+copyFileSync(path.resolve(here, '../src/cloud-panel.js'), path.join(outRoot, 'cloud-panel.js'))
+copyFileSync(path.resolve(here, '../assets/cloud-harness-logo.svg'), path.join(outRoot, 'cloud-harness-logo.svg'))
+copyFileSync(path.resolve(here, '../assets/cloud-harness-logo.svg'), path.join(outRoot, 'favicon.svg'))
+copyFileSync(path.resolve(here, '../assets/cloud-harness-logo.svg'), path.join(outRoot, 'favicon-dark.svg'))
+for (const icon of ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
+  copyFileSync(path.resolve(here, '../assets', icon), path.join(outRoot, icon))
+}
 
 for (const plugin of plugins) {
   if (!existsSync(plugin.bundlePath)) throw new Error(`missing built client bundle ${plugin.bundlePath}`)
@@ -198,6 +209,7 @@ const graph = {
 const html = readFileSync(path.join(outRoot, 'index.html'), 'utf8').replace(/<title>[^<]*<\/title>/i, '<title>Cloud Harness</title>')
 const rows = [
   { kind: 'script-src', placement: 'head', src: 'adapter.js' },
+  { kind: 'script-src', placement: 'head', src: 'cloud-panel.js' },
   ...bootInjections(graph),
 ]
 writeFileSync(path.join(outRoot, 'index.html'), renderIndexInjections(html, rows))
