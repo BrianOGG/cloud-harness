@@ -12,3 +12,6 @@
 
 # Private user-managed provider credentials
 compatible-providers.json
+
+# Generated DeepSeek Harness prototype client assembly
+desktop/dsh-prototype/generated/
