@@ -39,31 +39,50 @@ struct MessageRow: View {
                 return "请求批准 · " + message.content.dropFirst(prefix.count)
             }
             return message.content
-        case "run_status" where message.status == "cancelled": return "已停止 · 未完成的回复未保存"
+        case "run_status" where message.status == "cancelled": return "已停止"
         case "run_status" where message.status == "failed": return "运行失败 · \(message.content)"
         default: return nil
         }
     }
 }
 
-private struct Reply: View {
+struct Reply: View {
     let text: String
 
     var body: some View {
-        let parts = text.components(separatedBy: "```")
+        let parts = ReplyBlock.parse(text)
         VStack(alignment: .leading, spacing: 12) {
             ForEach(parts.indices, id: \.self) { index in
-                if index.isMultiple(of: 2) {
-                    let content = parts[index].trimmingCharacters(in: .newlines)
-                    if !content.isEmpty {
-                        Text(inline(content)).lineSpacing(5)
+                switch parts[index] {
+                case .text(let content):
+                    Text(inline(content)).lineSpacing(5)
+                case .quote(let content):
+                    Text(inline(content)).lineSpacing(4)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 14)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(.quaternary).frame(width: 3)
+                        }
+                case .table(let rows):
+                    ScrollView(.horizontal) {
+                        Grid(alignment: .topLeading, horizontalSpacing: 20, verticalSpacing: 10) {
+                            ForEach(rows.indices, id: \.self) { row in
+                                GridRow {
+                                    ForEach(rows[row].indices, id: \.self) { column in
+                                        Text(inline(rows[row][column]))
+                                            .fontWeight(row == 0 ? .semibold : .regular)
+                                            .frame(maxWidth: 220, alignment: .leading)
+                                    }
+                                }
+                                Divider().gridCellUnsizedAxes(.horizontal)
+                            }
+                        }
+                        .font(.subheadline)
                     }
-                } else {
-                    let lines = parts[index].split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-                    let code = String(lines.last ?? "").trimmingCharacters(in: .newlines)
+                case .code(let language, let code):
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text(lines.count == 2 ? String(lines[0]) : "").font(.caption)
+                            Text(language).font(.caption)
                             Spacer()
                             Button("复制代码", systemImage: "doc.on.doc") { UIPasteboard.general.string = code }
                                 .labelStyle(.iconOnly)

@@ -129,7 +129,7 @@ private struct Timeline: View {
                             } else if chat.live.isEmpty {
                                 ProgressView("正在处理…").font(.subheadline).foregroundStyle(.secondary)
                             } else {
-                                Text(verbatim: chat.live).lineSpacing(5)
+                                Reply(text: chat.live)
                             }
                         }
                         Color.clear.frame(height: 1).id("bottom")

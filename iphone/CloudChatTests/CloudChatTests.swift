@@ -2,10 +2,30 @@ import XCTest
 @testable import CloudChat
 
 final class CloudChatTests: XCTestCase {
+    func testCodeBodyPreservesEmbeddedFences() {
+        let code = "printf '```\\n'\n```\necho done"
+        let source = "````sh\n\(code)\n````\n~~~swift\nprint(1)\n~~~"
+        XCTAssertEqual(ReplyBlock.parse(source), [
+            .code(language: "sh", body: code),
+            .code(language: "swift", body: "print(1)")
+        ])
+        XCTAssertEqual(ReplyBlock.parse("```sh\nprintf '```\\n'\necho done\n```"),
+                       [.code(language: "sh", body: "printf '```\\n'\necho done")])
+    }
+
+    func testReplyTableAndQuote() {
+        let source = "进度\n|状态|备注|\n|---|:---:|\n|完成|正常|\n\n> 第一行\n> 第二行"
+        XCTAssertEqual(ReplyBlock.parse(source), [
+            .text("进度"), .table([["状态", "备注"], ["完成", "正常"]]), .quote("第一行\n第二行")
+        ])
+    }
+
     func testCancelledStatusFollowsItsTurnAndDoesNotDuplicateServerMessage() throws {
-        let data = Data(#"{"id":"r","status":"CANCELLED","version":2}"#.utf8)
-        let run = try JSONDecoder().decode(Run.self, from: data)
-        let input = Message(id: "a", sessionId: "s", createdAt: "1", runId: "r", role: "user",
+        let data = Data(#"{"id":"r","turn_id":"t","status":"CANCELLED","version":2}"#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let run = try decoder.decode(Run.self, from: data)
+        let input = Message(id: "a", sessionId: "s", createdAt: "1", runId: nil, turnId: "t", role: "user",
                             kind: "input", content: "hello", status: "recorded")
         let next = Message(id: "b", sessionId: "s", createdAt: "3", runId: "other", role: "user",
                            kind: "input", content: "continue", status: "recorded")

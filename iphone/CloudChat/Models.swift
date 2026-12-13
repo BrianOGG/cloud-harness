@@ -57,6 +57,7 @@ struct Message: Decodable, Identifiable {
     let sessionId: String
     let createdAt: String
     let runId: String?
+    var turnId: String?
     let role: String
     let kind: String
     let content: String
@@ -65,6 +66,7 @@ struct Message: Decodable, Identifiable {
 
 struct Run: Decodable, Identifiable {
     let id: String
+    let turnId: String?
     let parentId: String?
     let status: String
     let waitReason: String?
