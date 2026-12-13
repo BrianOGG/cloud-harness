@@ -1,0 +1,176 @@
+import Foundation
+
+struct Transcript {
+    var messages: [Message] = []
+    var cursor = "0.0"
+
+    struct Page: Decodable {
+        let messages: [Message]
+        let sync: String
+        let more: Bool
+        let reset: Bool
+    }
+
+    mutating func merge(_ page: Page, session: String) throws {
+        guard page.messages.allSatisfy({ $0.sessionId == session }) else {
+            throw CloudError("云端返回的消息与当前对话不匹配。")
+        }
+        cursor = page.sync
+        if page.reset { messages.removeAll() }
+        guard !page.messages.isEmpty else { return }
+        var rows = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+        for message in page.messages { rows[message.id] = message }
+        messages = rows.values.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+    }
+}
+
+struct LiveReply {
+    private(set) var text = ""
+    private var event = ""
+    private var completed = false
+
+    // The Go stream emits a single JSON data line per event.
+    mutating func accept(_ line: String) throws {
+        if line.hasPrefix("event:") {
+            event = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+        } else if line.hasPrefix("data:") {
+            switch event {
+            case "stream.delta":
+                struct Delta: Decodable { let text: String }
+                let delta = try JSONDecoder().decode(Delta.self, from: Data(line.dropFirst(5).utf8))
+                if completed { text = "" }
+                completed = false
+                text.append(delta.text)
+            case "stream.reset": text = ""
+            case "model.completed": completed = true
+            default: break
+            }
+            event = ""
+        }
+    }
+}
+
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+struct CloudAPI {
+    let connection: Connection
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.timeoutIntervalForRequest = 30
+        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }()
+
+    private var decoder: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }
+
+    func request(_ path: String, query: [URLQueryItem] = [], post: [String: String]? = nil) throws -> URLRequest {
+        var url = connection.endpoint.appending(path: "v1/" + path)
+        if !query.isEmpty { url.append(queryItems: query) }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(connection.token)", forHTTPHeaderField: "Authorization")
+        if let post {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(post)
+        }
+        return request
+    }
+
+    private func validate(_ response: URLResponse, data: Data? = nil) throws {
+        struct Envelope: Decodable {
+            struct Detail: Decodable { let message: String }
+            let error: Detail
+        }
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        switch http.statusCode {
+        case 200..<300: return
+        case 401: throw CloudError("令牌无效，请检查云端连接。")
+        case 403: throw CloudError("服务器拒绝访问，请核对地址和访问权限。")
+        case 300..<400: throw CloudError("请直接填写重定向后的服务地址。")
+        default:
+            let detail = data.flatMap { try? decoder.decode(Envelope.self, from: $0) }
+            throw CloudError(detail?.error.message ?? "请求失败（HTTP \(http.statusCode)）")
+        }
+    }
+
+    private func data(_ request: URLRequest) async throws -> Data {
+        let (data, response) = try await Self.session.data(for: request)
+        try validate(response, data: data)
+        return data
+    }
+
+    func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        let body = try await data(request(path, query: query))
+        return try decoder.decode(T.self, from: body)
+    }
+
+    func create(workspace: String?) async throws -> String {
+        struct Created: Decodable { let id: String }
+        let body = try await data(request("sessions", post: workspace.map { ["workspace": $0] } ?? [:]))
+        return try decoder.decode(Created.self, from: body).id
+    }
+
+    func mutate(_ path: String, fields: [String: String]) async throws -> Run {
+        let query = path.hasSuffix("/cancel") ? [] : [URLQueryItem(name: "wait", value: "0")]
+        let body = try await data(request(path, query: query, post: fields))
+        return try decoder.decode(Run.self, from: body)
+    }
+
+    func runs(_ id: String) async throws -> [Run] {
+        let body = try await data(request("sessions/\(id)/runs"))
+        var rows = try decoder.decode([Run].self, from: body)
+        // Keep the original argument keys, including arbitrary tool-specific names.
+        if rows.contains(where: { $0.pendingInvocation != nil }),
+           let raw = try JSONSerialization.jsonObject(with: body) as? [[String: Any]] {
+            for index in rows.indices where rows[index].pendingInvocation != nil {
+                guard let invocation = raw[index]["pending_invocation"] as? [String: Any],
+                      let args = invocation["arguments"] else { continue }
+                let json = try JSONSerialization.data(withJSONObject: args, options: [
+                    .prettyPrinted, .sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed
+                ])
+                rows[index].pendingInvocation?.details = String(decoding: json, as: UTF8.self)
+            }
+        }
+        return rows
+    }
+
+    func sync(_ id: String, previous: Transcript) async throws -> Transcript {
+        var snapshot = previous
+        var seen = Set<String>()
+        while seen.insert(snapshot.cursor).inserted {
+            try Task.checkCancellation()
+            let page: Transcript.Page = try await get("sessions/\(id)/messages", query: [
+                URLQueryItem(name: "sync", value: snapshot.cursor),
+                URLQueryItem(name: "limit", value: "200")
+            ])
+            try snapshot.merge(page, session: id)
+            if !page.more { return snapshot }
+        }
+        throw CloudError("云端返回了重复的消息游标。")
+    }
+
+    func stream(_ id: String, update: @MainActor (String) -> Void) async throws {
+        var request = try request("runs/\(id)/events")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await Self.session.bytes(for: request)
+        try validate(response)
+        var reply = LiveReply()
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            try reply.accept(line)
+            if line.hasPrefix("data:") { await update(reply.text) }
+        }
+    }
+}
