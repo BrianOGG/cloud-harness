@@ -66,7 +66,11 @@ final class Chat {
                 ready = true
                 error = nil
                 failures = 0
-                guard let active = root else { return }
+                guard let active = root else {
+                    // Other clients can start work while this conversation stays open.
+                    try await Task.sleep(for: .seconds(10))
+                    continue
+                }
                 // While generating, check only this run. Child waits can change independently.
                 repeat {
                     try await Task.sleep(for: .seconds(3))
