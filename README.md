@@ -100,6 +100,7 @@ The conversation composer exposes approval modes for the next run: `ask`, `safe`
 - **Memory**: global and project memory, recall, asynchronous learning, manual editing, and previewed long-term consolidation.
 - **MCP and skills**: local stdio and remote Streamable HTTP MCP servers, OAuth where supported, skill discovery/import, and scheduled skill tasks.
 - **macOS and iOS clients**: the macOS app packages the Go host with a native SwiftUI workspace; [ios/README.md](ios/README.md) documents the remote iOS client.
+- **Cloud Chat for iPhone**: [open the standalone SwiftUI project](iphone/README.md) for chat, live updates and approvals on a remote Linux host.
 
 ## Development requirements
 

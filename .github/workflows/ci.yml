@@ -202,6 +202,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Build and test on an iOS simulator
         run: scripts/test-ios.sh
+      - name: Test the standalone iPhone cloud client
+        working-directory: iphone
+        run: |
+          device=$(xcrun simctl list devices available | sed -nE 's/^ +iPhone[^(]*\(([0-9A-F-]{36})\).*/\1/p' | head -1)
+          xcodebuild test -project CloudChat.xcodeproj -scheme CloudChat \
+            -destination "platform=iOS Simulator,id=$device" CODE_SIGNING_ALLOWED=NO
 
   dev-release-tag:
     name: release / tag dev patch release
