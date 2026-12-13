@@ -143,6 +143,27 @@ struct CloudAPI {
         return try decoder.decode(T.self, from: body)
     }
 
+    func write<Body: Encodable>(_ method: String, _ path: String, body: Body) async throws -> Data {
+        var request = try request(path)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        request.httpBody = try encoder.encode(body)
+        return try await data(request)
+    }
+
+    func action(_ method: String, _ path: String) async throws {
+        var request = try request(path)
+        request.httpMethod = method
+        _ = try await data(request)
+    }
+
+    func post<Body: Encodable, Result: Decodable>(_ path: String, body: Body) async throws -> Result {
+        let response = try await write("POST", path, body: body)
+        return try decoder.decode(Result.self, from: response)
+    }
+
     func create(workspace: String?) async throws -> String {
         struct Created: Decodable { let id: String }
         let body = try await data(request("sessions", post: workspace.map { ["workspace": $0] } ?? [:]))

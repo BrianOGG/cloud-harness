@@ -6,7 +6,8 @@ final class Chat {
     let api: CloudAPI
     private(set) var id: String?
     var workspace: String?
-    var modelOverride: String?
+    private(set) var modelOverride: String?
+    var effortOverride: Effort?
     private(set) var preferences: Preferences?
     private(set) var transcript = Transcript()
     private(set) var runs: [Run] = []
@@ -25,6 +26,15 @@ final class Chat {
     }
 
     var modelId: String { modelOverride ?? preferences?.modelId ?? "default" }
+    var effort: Effort {
+        effortOverride ?? preferences?.reasoningEffort.flatMap(Effort.init(rawValue:)) ?? .standard
+    }
+
+    func choose(_ model: Model) {
+        guard modelId != model.id, modelId != model.legacyId else { return }
+        modelOverride = model.id
+        effortOverride = .standard
+    }
     var root: Run? { runs.last { $0.active && $0.parentId == nil } }
     var pending: Run? {
         runs.last { $0.waiting && ["USER", "APPROVAL"].contains($0.waitReason ?? "") } ?? root
@@ -126,9 +136,11 @@ final class Chat {
             guard let id else { return }
             var fields = ["message": message]
             fields["model_id"] = modelOverride
+            fields["reasoning_effort"] = effortOverride?.rawValue
             _ = try await api.mutate("sessions/\(id)/runs", fields: fields)
             draft = ""
             modelOverride = nil
+            effortOverride = nil
         }
     }
 

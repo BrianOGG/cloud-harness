@@ -2,6 +2,64 @@ import XCTest
 @testable import CloudChat
 
 final class CloudChatTests: XCTestCase {
+    func testUsageChartIncludesInactiveDates() throws {
+        let data = Data(#"""
+        {"start_date":"2024-02-28","end_date":"2024-03-01",
+         "summary":{"total_tokens":23,"input_tokens":20,"output_tokens":3,"cached_tokens":0,
+                    "reasoning_tokens":0,"model_calls":1,"active_days":1,"estimated_cost_usd":null},
+         "daily":[{"date":"2024-03-01","total_tokens":23}],"by_model":[]}
+        """#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let report = try decoder.decode(UsageReport.self, from: data)
+        XCTAssertEqual(report.calendarDays.map(\.date), ["2024-02-28", "2024-02-29", "2024-03-01"])
+        XCTAssertEqual(report.calendarDays.map(\.totalTokens), [0, 0, 23])
+    }
+
+    func testReasoningControlsMatchAdvertisedCapabilities() throws {
+        let data = Data(#"""
+        [
+          {"id":"a","name":"A","model":"a","thinking":"unsupported"},
+          {"id":"b","name":"B","model":"b","thinking":"supported","reasoning_type":"toggle"},
+          {"id":"c","name":"C","model":"c","thinking":"supported","reasoning_type":"effort",
+           "reasoning_values":["minimal","medium","xhigh","none","max"]},
+          {"id":"d","name":"D","model":"d","thinking":"unknown"}
+        ]
+        """#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let models = try decoder.decode([Model].self, from: data)
+        XCTAssertTrue(models[0].efforts.isEmpty)
+        XCTAssertEqual(models[1].efforts, [.off, .standard])
+        XCTAssertEqual(models[1].effortLabel(.standard), "开启")
+        XCTAssertEqual(models[2].efforts, [.standard, .off, .minimal, .medium, .xhigh, .max])
+        XCTAssertEqual(models[2].effortLabel(.low), "极低")
+        XCTAssertEqual(models[3].efforts, [.standard, .off, .low, .medium, .high])
+    }
+
+    func testModelServiceEditPreservesMetadataAndOmitsStoredKey() throws {
+        let data = Data(#"""
+        {"id":"demo","name":"Demo","base_url":"https://demo.example/v1","has_api_key":true,
+         "model":"a","models":["a"],"protocol":"openai","protocol_source":"auto",
+         "catalog":[{"id":"a","context_window":12000,"input_cost":1.25,"reasoning_values":["low"]}]}
+        """#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        var service = try decoder.decode(ModelService.self, from: data)
+        service.enable("b")
+        service.enable("b")
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let body = try JSONSerialization.jsonObject(with: encoder.encode(service)) as? [String: Any]
+        XCTAssertNil(body?["api_key"])
+        XCTAssertNil(body?["has_api_key"])
+        XCTAssertEqual(body?["base_url"] as? String, "https://demo.example/v1")
+        XCTAssertEqual(body?["models"] as? [String], ["a", "b"])
+        let item = (body?["catalog"] as? [[String: Any]])?.first
+        XCTAssertEqual(item?["input_cost"] as? Double, 1.25)
+        XCTAssertEqual(item?["context_window"] as? Int, 12000)
+    }
+
     func testCodeBodyPreservesEmbeddedFences() {
         let code = "printf '```\\n'\n```\necho done"
         let source = "````sh\n\(code)\n````\n~~~swift\nprint(1)\n~~~"

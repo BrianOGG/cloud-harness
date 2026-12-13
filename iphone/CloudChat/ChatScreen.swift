@@ -6,6 +6,8 @@ struct ChatScreen: View {
     @State private var chat: Chat
     @State private var history = false
     @State private var options = false
+    @State private var settings = false
+    @State private var choosingModel = false
     @State private var models: [Model] = []
     @State private var catalogFailure: String?
     @Environment(\.scenePhase) private var phase
@@ -24,13 +26,16 @@ struct ChatScreen: View {
                     Composer(chat: chat, options: $options)
                 }
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(.visible, for: .navigationBar)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("历史对话", systemImage: "line.3.horizontal") { history = true }
+                        Button("历史对话", systemImage: "sidebar.left") { history = true }
                             .disabled(chat.busy)
                     }
                     ToolbarItem(placement: .principal) { modelMenu }
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("设置", systemImage: "gearshape") { settings = true }
+                            .disabled(chat.busy)
                         Button("新对话", systemImage: "square.and.pencil") {
                             chat = Chat(api: api)
                         }
@@ -50,6 +55,17 @@ struct ChatScreen: View {
                     WorkspaceSheet(chat: chat)
                         .presentationDetents([.medium, .large])
                 }
+                .sheet(isPresented: $settings, onDismiss: {
+                    Task { await loadModels() }
+                }) {
+                    CloudSettings(api: api, disconnect: disconnect)
+                }
+                .sheet(isPresented: $choosingModel) {
+                    ModelChooser(chat: chat, models: models, selected: selected, failure: catalogFailure,
+                                 refresh: loadModels)
+                        .presentationDetents([.medium, .large])
+                        .presentationDragIndicator(.visible)
+                }
                 .task { await loadModels() }
         }
         .environment(\.locale, Locale(identifier: "zh-Hans"))
@@ -59,32 +75,24 @@ struct ChatScreen: View {
     }
 
     private var modelMenu: some View {
-        Menu {
-            Section("下次发送时使用") {
-                ForEach(models) { model in
-                    Button {
-                        chat.modelOverride = model.id
-                    } label: {
-                        if selected?.id == model.id {
-                            Label(model.name, systemImage: "checkmark")
-                        } else {
-                            Text(model.name)
-                        }
-                    }
+        Button { choosingModel = true } label: {
+            VStack(spacing: 1) {
+                HStack(spacing: 5) {
+                    Text(selected?.label ?? (chat.modelId == "default" ? "Cloud Harness" : chat.modelId))
+                        .font(.headline)
+                    Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
+                }
+                if let selected, !selected.efforts.isEmpty {
+                    Text("思考 · \(selected.effortLabel(chat.effort))")
+                        .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                 }
             }
-            if let catalogFailure { Text(catalogFailure) }
-            Button("刷新模型", systemImage: "arrow.clockwise") { Task { await loadModels() } }
-        } label: {
-            HStack(spacing: 5) {
-                Text(chat.modelId == "default" ? "Cloud Harness" : selected?.label ?? chat.modelId)
-                    .font(.headline).lineLimit(1)
-                Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(.secondary)
-            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
             .frame(minHeight: 44)
         }
-        .accessibilityLabel("选择模型，当前为 \(selected?.name ?? chat.modelId)")
-        .disabled(!chat.ready || chat.busy || chat.root != nil)
+        .accessibilityHint("选择模型和思考强度")
+        .disabled(!chat.ready || chat.busy)
     }
 
     private var selected: Model? {
@@ -230,14 +238,24 @@ private struct Composer: View {
                 Text(chat.preferences?.workMode == "plan" ? "计划模式" : "审批模式 · \(mode)")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                Button(chat.answering ? "停止运行" : "云端工作区", systemImage: chat.answering ? "stop.fill" : "folder") {
-                    if chat.answering {
+            if chat.answering {
+                HStack {
+                    Label("等待回答", systemImage: "bubble.left")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
                         Task { await chat.stop() }
-                    } else {
-                        options = true
+                    } label: {
+                        Label("停止任务", systemImage: "stop.circle")
+                            .frame(minHeight: 44)
                     }
+                    .disabled(chat.busy)
                 }
+                .font(.subheadline)
+                .padding(.horizontal, 10)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                Button("云端工作区", systemImage: "folder") { options = true }
                     .labelStyle(.iconOnly)
                     .font(.title3)
                     .frame(width: 46, height: 46)
