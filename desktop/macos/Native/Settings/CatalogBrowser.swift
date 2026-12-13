@@ -39,12 +39,10 @@ struct CatalogBrowser: View {
     var body: some View {
         NavigationStack(path: $path) {
             results
-                .navigationTitle(kind.title)
-                .navigationSubtitle(kind.source)
                 .navigationDestination(for: CatalogEntry.self) { detail($0) }
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭", action: close) } }
         }
-        .frame(width: 640, height: 560)
+        .workspaceSheet(width: 640, height: 560)
         .task(id: search) { await load() }
     }
 
@@ -71,6 +69,10 @@ struct CatalogBrowser: View {
     private var results: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(kind.title).font(.headline).accessibilityAddTraits(.isHeader)
+                    Text(kind.source).font(.callout).foregroundStyle(.secondary)
+                }
                 HStack {
                     TextField("搜索 " + kind.source, text: $draft, prompt: Text(kind == .skills ? "搜索技能名称或用途" : "搜索服务名称"))
                         .textFieldStyle(.roundedBorder).onSubmit { run(draft) }
@@ -98,10 +100,15 @@ struct CatalogBrowser: View {
                 } else {
                     List(items) { entry in
                         NavigationLink(value: entry) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.heading).fontWeight(.medium)
-                                Text(entry.identity + (entry.version?.isEmpty == false ? " · " + entry.version! : "")).font(.caption).foregroundStyle(.secondary)
-                                if let text = entry.description, !text.isEmpty { Text(text).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.heading).fontWeight(.medium)
+                                    Text(entry.identity + (entry.version?.isEmpty == false ? " · " + entry.version! : "")).font(.caption).foregroundStyle(.secondary)
+                                    if let text = entry.description, !text.isEmpty { Text(text).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
+                                }
+                                Spacer(minLength: 6)
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
                             }
                             .padding(.vertical, 2)
                         }

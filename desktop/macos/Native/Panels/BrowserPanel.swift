@@ -34,7 +34,7 @@ final class BrowserModel {
         if !status.enabled { return "此服务未启用内置浏览器。" }
         if !status.available { return "主机未安装 Chromium 或 Chrome。" }
         if status.starting == true { return "正在启动浏览器。" }
-        if !status.active { return "浏览器尚未打开页面。输入网址开始，或等待 Agent 打开页面。" }
+        if !status.active { return "输入网址，或等待 Agent 打开网页。" }
         if !status.ready { return "正在连接浏览器。" }
         return hasFrame ? nil : "等待浏览器画面。"
     }
@@ -213,7 +213,7 @@ struct BrowserPanel: View {
         if let session {
             BrowserSessionView(model: BrowserModel(api: api, session: session))
         } else {
-            ContentUnavailableView("没有选中的对话", systemImage: "globe", description: Text("选择一个会话后，才能使用会话浏览器。"))
+            ContentUnavailableView("没有选中的对话", systemImage: "globe", description: Text("选择对话后即可浏览网页。"))
         }
     }
 }
@@ -226,24 +226,33 @@ private struct BrowserSessionView: View {
         @Bindable var model = model
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Button("后退", systemImage: "chevron.left") { Task { await model.navigateHistory(back: true) } }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(model.status?.active != true)
-                    .keyboardShortcut("[", modifiers: .command).help("后退（⌘[，会接管浏览器控制）")
-                Button("前进", systemImage: "chevron.right") { Task { await model.navigateHistory(back: false) } }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(model.status?.active != true)
-                    .keyboardShortcut("]", modifiers: .command).help("前进（⌘]，会接管浏览器控制）")
-                Button("重新载入", systemImage: "arrow.clockwise") { Task { await model.navigate() } }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(model.address.isEmpty || model.navigating)
-                    .keyboardShortcut("r", modifiers: .command).help("重新载入（⌘R）")
+                if model.status?.active == true {
+                    Button("后退", systemImage: "chevron.left") { Task { await model.navigateHistory(back: true) } }
+                        .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle())
+                        .keyboardShortcut("[", modifiers: .command).help("后退（⌘[，会接管浏览器控制）")
+                    Button("前进", systemImage: "chevron.right") { Task { await model.navigateHistory(back: false) } }
+                        .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle())
+                        .keyboardShortcut("]", modifiers: .command).help("前进（⌘]，会接管浏览器控制）")
+                    Button("重新载入", systemImage: "arrow.clockwise") { Task { await model.navigate() } }
+                        .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle()).disabled(model.address.isEmpty || model.navigating)
+                        .keyboardShortcut("r", modifiers: .command).help("重新载入（⌘R）")
+                }
                 TextField("输入网址", text: $model.address)
-                    .textFieldStyle(.roundedBorder).focused($addressFocused)
+                    .textFieldStyle(.plain).focused($addressFocused)
+                    .padding(.horizontal, 8).frame(height: 28)
+                    .background(NativeDesign.canvas, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(addressFocused ? Color.accentColor.opacity(0.75) : NativeDesign.hairline)
+                            .allowsHitTesting(false)
+                    }
                     .onSubmit { Task { await model.navigate() } }
                     .onChange(of: addressFocused) { model.setEditing(addressFocused) }
                 if model.navigating { ProgressView().controlSize(.small) }
                 if model.controlling {
                     Button("交还控制", systemImage: "hand.raised.slash") { Task { await model.releaseControl() } }
                         .help("把浏览器交还给 Agent")
-                } else {
+                } else if model.status?.active == true {
                     Button("接管控制", systemImage: "hand.point.up.left") { Task { await model.takeControl() } }
                         .disabled(model.status?.ready != true).help("接管后可用鼠标和键盘直接操作页面")
                 }
@@ -253,20 +262,24 @@ private struct BrowserSessionView: View {
             if let error = model.error { PanelError(message: error) }
             Divider()
             ZStack {
-                Color(nsColor: .underPageBackgroundColor)
+                NativeDesign.canvas
                 BrowserSurface(model: model)
                 if let message = model.message {
-                    ContentUnavailableView("会话浏览器", systemImage: "globe", description: Text(message)).background(.background)
+                    ContentUnavailableView("浏览器", systemImage: "globe", description: Text(message))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(NativeDesign.canvas)
                 }
             }
-            HStack(spacing: 6) {
-                Image(systemName: model.controlling ? "person.fill" : "cpu").foregroundStyle(model.controlling ? Color.accentColor : .secondary)
-                Text(model.controlling ? "你正在控制浏览器，Agent 的浏览器操作会等待你交还。" : "Agent 控制中；画面实时同步。")
-                Spacer()
-                if let title = model.status?.title, !title.isEmpty { Text(title).lineLimit(1) }
+            if model.message == nil || model.controlling {
+                HStack(spacing: 6) {
+                    Image(systemName: model.controlling ? "person.fill" : "cpu").foregroundStyle(model.controlling ? Color.accentColor : .secondary)
+                    Text(model.controlling ? "你正在控制浏览器，Agent 的浏览器操作会等待你交还。" : "Agent 控制中；画面实时同步。")
+                    Spacer()
+                    if let title = model.status?.title, !title.isEmpty { Text(title).lineLimit(1) }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, 12).padding(.vertical, 5).background(.bar)
             }
-            .font(.caption).foregroundStyle(.secondary)
-            .padding(.horizontal, 12).padding(.vertical, 5).background(.bar)
         }
         .onAppear { model.start() }
         .onDisappear { model.leave() }

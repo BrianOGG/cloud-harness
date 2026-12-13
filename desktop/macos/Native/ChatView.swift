@@ -7,11 +7,12 @@ struct ChatView: View {
     var body: some View {
         Group {
             if store.selection == nil {
-                VStack(spacing: NativeDesign.space5) {
-                    Spacer(minLength: 40)
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
                     WelcomeView(store: store)
+                        .padding(.bottom, NativeDesign.space5)
                     ComposerView(store: store, centered: true)
-                    Spacer(minLength: 80)
+                    Spacer(minLength: NativeDesign.space5)
                 }
             } else {
                 VStack(spacing: 0) {

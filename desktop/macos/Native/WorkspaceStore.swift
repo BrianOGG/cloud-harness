@@ -125,6 +125,16 @@ final class WorkspaceStore {
         loadingSessions = false
     }
 
+    static func suggestedTitle(_ message: String) -> String {
+        let line = message.split(whereSeparator: \.isNewline).first ?? ""
+        guard line.count > 80 else { return String(line) }
+        let prefix = line.prefix(79)
+        if let space = prefix.lastIndex(where: \.isWhitespace), prefix[..<space].count >= 60 {
+            return String(prefix[..<space]) + "…"
+        }
+        return String(prefix) + "…"
+    }
+
     func rename(_ id: String, to title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         titles[id] = trimmed.isEmpty ? nil : trimmed
@@ -205,7 +215,7 @@ final class WorkspaceStore {
                 selection = created
                 id = created
                 createdSession = true
-                if titles[created] == nil { rename(created, to: String(message.prefix(40))) }
+                if titles[created] == nil { rename(created, to: Self.suggestedTitle(message)) }
             }
             guard let id else { return false }
             if let run = blockedRun, run.waitReason == "USER" {

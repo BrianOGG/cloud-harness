@@ -223,7 +223,7 @@ struct TasksPane: View {
             SettingsHeaderButton(model.loading ? "刷新中…" : "刷新", systemImage: "arrow.clockwise", help: "刷新（⌘R）") { Task { await model.loadAll() } }
                 .disabled(model.loading || model.mutating)
                 .keyboardShortcut("r")
-            if tab != "schedules" || model.schedules?.isEmpty != true {
+            if model.schedules?.isEmpty != true {
                 SettingsHeaderButton("新建定时任务", systemImage: "plus", help: "新建定时任务") { editor = ScheduleEditorTarget(schedule: nil) }
                     .disabled(model.mutating)
                     .keyboardShortcut("n", modifiers: [.command, .shift])
@@ -233,11 +233,10 @@ struct TasksPane: View {
                 Text("按计划运行技能，在「运行记录」中查看结果。").font(.body).foregroundStyle(.secondary)
                 Text("时间显示为本机时区（\(TaskTime.zone)）。Cron 按任务时区触发。").font(.callout).foregroundStyle(.secondary)
             }
-            Picker("任务中心视图", selection: $tab) {
-                Text("定时任务 \(model.schedules.map { String($0.count) } ?? "…")").tag("schedules")
-                Text("运行记录 \(model.inbox.map { String($0.count) } ?? "…")").tag("inbox")
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            SettingsSegments(title: "任务中心视图", selection: $tab, options: [
+                ("schedules", "定时任务 (\(model.schedules.map { String($0.count) } ?? "…"))"),
+                ("inbox", "运行记录 (\(model.inbox.map { String($0.count) } ?? "…"))")
+            ])
             if let notice = model.notice { SettingsBanner(kind: .notice, text: notice) }
             if tab == "schedules" { schedules } else { inbox }
         }
@@ -288,7 +287,7 @@ struct TasksPane: View {
                     title: "暂无运行记录",
                     systemImage: "tray",
                     detail: "任务触发后，你可以在这里查看运行状态和失败原因。"
-                ) { Button("查看定时任务") { tab = "schedules" } }
+                ) { EmptyView() }
             } else {
                 SettingsCard {
                     ForEach(rows) { occurrence in
@@ -463,8 +462,12 @@ private struct ScheduleEditor: View {
                             }
                         }
                     }
-                    LabeledContent("任务要求") {
-                        TextEditor(text: $prompt).frame(minHeight: 96)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("任务要求")
+                        TextEditor(text: $prompt)
+                            .accessibilityLabel("任务要求")
+                            .multilineTextAlignment(.leading)
+                            .frame(minHeight: 96)
                             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.separator))
                             .onChange(of: prompt) { _, value in if value.count > 4000 { prompt = String(value.prefix(4000)) } }
                     }
@@ -474,30 +477,37 @@ private struct ScheduleEditor: View {
                     Text("最多 4000 字；每次触发会将这段要求交给技能。修改触发规则会重新计算下次运行时间。").foregroundStyle(.secondary)
                 }
                 Section("触发方式") {
-                    Picker("触发方式", selection: $trigger) {
-                        Text("固定间隔").tag("interval")
-                        Text("Cron 表达式").tag("cron")
-                    }
-                    .pickerStyle(.segmented).labelsHidden()
+                    SettingsSegments(title: "触发方式", selection: $trigger, options: [
+                        ("interval", "固定间隔"), ("cron", "Cron 表达式")
+                    ])
                     .onChange(of: trigger) { _, _ in error = nil }
                     if trigger == "interval" {
-                        TextField("运行间隔（分钟）", text: $minutes).monospacedDigit()
-                        Text("允许 1–525600 分钟，从保存时刻起计。").font(.caption).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 6) {
+                            TextField("运行间隔（分钟）", text: $minutes)
+                                .monospacedDigit().formField("运行间隔（分钟）")
+                            Text("允许 1–525600 分钟，从保存时刻起计。").font(.caption).foregroundStyle(.secondary)
+                        }
                     } else {
-                        TextField("Cron 表达式", text: $cron, prompt: Text("0 9 * * 1-5")).font(.body.monospaced()).autocorrectionDisabled()
-                        Text("5 段：分 时 日 月 周。服务停机期间错过的时段只补跑一次。").font(.caption).foregroundStyle(.secondary)
-                        HStack {
-                            ForEach(TaskTime.presets, id: \.value) { preset in
-                                Button(preset.label) { cron = preset.value }.controlSize(.small)
-                                    .tint(cron.trimmingCharacters(in: .whitespaces) == preset.value ? .accentColor : nil)
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("Cron 表达式", text: $cron, prompt: Text("0 9 * * 1-5"))
+                                .font(.body.monospaced()).autocorrectionDisabled().formField("Cron 表达式")
+                            Text("5 段：分 时 日 月 周。服务停机期间错过的时段只补跑一次。").font(.caption).foregroundStyle(.secondary)
+                            SettingsFlowLayout {
+                                ForEach(TaskTime.presets, id: \.value) { preset in
+                                    Button(preset.label) { cron = preset.value }.controlSize(.small)
+                                        .tint(cron.trimmingCharacters(in: .whitespaces) == preset.value ? .accentColor : nil)
+                                }
                             }
                         }
-                        Picker("时区", selection: $timezone) { ForEach(zones, id: \.self) { Text($0).tag($0) } }
-                        Text("表达式按该时区的本地时间触发，夏令时自动换算。").font(.caption).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Picker("时区", selection: $timezone) { ForEach(zones, id: \.self) { Text($0).tag($0) } }
+                            Text("表达式按该时区的本地时间触发，夏令时自动换算。").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
             .formStyle(.grouped)
+            .scrollIndicators(.visible)
             .disabled(saving)
             Divider()
             HStack {
@@ -509,7 +519,7 @@ private struct ScheduleEditor: View {
             }
             .padding(12)
         }
-        .frame(width: 560, height: 600)
+        .workspaceSheet(width: 560, height: trigger == "cron" ? 720 : 600)
         .task { await loadSkills() }
     }
 

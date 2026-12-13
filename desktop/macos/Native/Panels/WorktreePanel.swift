@@ -54,7 +54,7 @@ struct WorktreePanel: View {
         if let session {
             WorktreeSessionView(model: WorktreeModel(api: api, session: session))
         } else {
-            ContentUnavailableView("没有选中的对话", systemImage: "arrow.triangle.branch", description: Text("选择一个会话以查看它的工作树状态与差异。"))
+            ContentUnavailableView("没有选中的对话", systemImage: "arrow.triangle.branch", description: Text("选择对话后可查看工作树和更改。"))
         }
     }
 }
@@ -67,22 +67,20 @@ private struct WorktreeSessionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.status != nil {
+            if model.isolated {
                 HStack(spacing: 8) {
                     if model.busy { ProgressView().controlSize(.small) }
-                    Button("刷新", systemImage: "arrow.clockwise") { Task { await model.reload() } }
-                        .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
-                        .keyboardShortcut("r", modifiers: .command).disabled(model.busy).help("刷新状态与差异（⌘R）")
                     Spacer()
-                    if model.isolated {
-                        Button("保留") { Task { await model.apply("retain") } }
-                            .controlSize(.small).disabled(model.disabled || model.status?.state == "retained").help("保留工作树，稍后再决定")
-                        Button("合并") { confirming = "merge" }
-                            .controlSize(.small).disabled(model.disabled).help("合并到当前分支")
-                        Button("丢弃") { confirming = "discard" }
-                            .controlSize(.small).disabled(model.busy || model.status?.active == true || (model.status?.closed == true && model.status?.cleanupPending != true))
-                            .help(model.status?.cleanupPending == true ? "清理剩余工作树" : "丢弃工作树")
-                    }
+                    Button("刷新", systemImage: "arrow.clockwise") { Task { await model.reload() } }
+                        .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle())
+                        .keyboardShortcut("r", modifiers: .command).disabled(model.busy).help("刷新状态与差异（⌘R）")
+                    Button("保留") { Task { await model.apply("retain") } }
+                        .controlSize(.small).disabled(model.disabled || model.status?.state == "retained").help("保留工作树，稍后再决定")
+                    Button("合并") { confirming = "merge" }
+                        .controlSize(.small).disabled(model.disabled).help("合并到当前分支")
+                    Button("丢弃") { confirming = "discard" }
+                        .controlSize(.small).disabled(model.busy || model.status?.active == true || (model.status?.closed == true && model.status?.cleanupPending != true))
+                        .help(model.status?.cleanupPending == true ? "清理剩余工作树" : "丢弃工作树")
                 }
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(.bar)
@@ -94,7 +92,15 @@ private struct WorktreeSessionView: View {
                 Divider()
                 changes
             } else if model.status != nil {
-                ContentUnavailableView("此对话直接使用工作区", systemImage: "folder", description: Text("没有隔离工作树；更改直接写入当前工作区。"))
+                ContentUnavailableView("直接使用工作区", systemImage: "folder", description: Text("此对话的更改会直接写入当前工作区。"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contextMenu {
+                        Button("刷新") { Task { await model.reload() } }.disabled(model.busy)
+                    }
+                    .background {
+                        Button("刷新") { Task { await model.reload() } }
+                            .keyboardShortcut("r").disabled(model.busy).hidden()
+                    }
             } else if model.error == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {

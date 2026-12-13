@@ -6,6 +6,8 @@ import SwiftUI
 /// 32pt rows, 14pt labels, 12pt radii, and a persistent settings shortcut.
 struct SidebarView: View {
     @Bindable var store: WorkspaceStore
+    var shortWindow = false
+    var onNewChat: (() -> Void)?
     let collapse: () -> Void
     @State private var renaming: String?
     @State private var draft = ""
@@ -20,15 +22,13 @@ struct SidebarView: View {
     var body: some View {
         VStack(spacing: 0) {
             topStrip
-            brandRow
-                .padding(.top, -12)
+            if !shortWindow {
+                brandRow
+                    .padding(.top, -12)
+            }
             newChatButton
                 .padding(.horizontal, 10)
                 .padding(.top, 2)
-            navigationRows
-                .padding(.leading, 0)
-                .padding(.trailing, 8)
-                .padding(.top, 8)
             sectionHeader
                 .padding(.leading, 12)
                 .padding(.trailing, 8)
@@ -43,14 +43,19 @@ struct SidebarView: View {
                     .onChange(of: proxy.size.width) { _, width in store.reportSidebarWidth(width) }
             }
         }
-        .onChange(of: store.renameRequestID) { _, id in
-            guard let id, let session = store.visibleSessions.first(where: { $0.id == id }) else { return }
+        .onChange(of: store.renameRequestID, initial: true) { _, id in
+            guard let id, let session = store.sessions.first(where: { $0.id == id }) else { return }
+            if !store.visibleSessions.contains(where: { $0.id == id }) {
+                closeSearch()
+                store.showArchived = session.archivedAt != nil
+            }
+            workspaceExpanded = true
             draft = store.title(for: session)
             renaming = id
             store.renameRequestID = nil
         }
-        .onChange(of: store.deleteRequestID) { _, id in
-            guard let id, let session = store.visibleSessions.first(where: { $0.id == id }) else { return }
+        .onChange(of: store.deleteRequestID, initial: true) { _, id in
+            guard let id, let session = store.sessions.first(where: { $0.id == id }) else { return }
             deleting = session
             store.deleteRequestID = nil
         }
@@ -114,7 +119,10 @@ struct SidebarView: View {
     }
 
     private var newChatButton: some View {
-        Button { store.newChat() } label: {
+        Button {
+            store.newChat()
+            onNewChat?()
+        } label: {
             ZStack {
                 HStack(spacing: 6) {
                     Image(systemName: "square.and.pencil")
@@ -146,20 +154,6 @@ struct SidebarView: View {
         .help("新对话（⌘N）")
     }
 
-    private var navigationRows: some View {
-        VStack(spacing: 2) {
-            SidebarNavigationRow(title: "任务中心", systemImage: "calendar.badge.clock") {
-                NativeSettings.show(store, pane: NativeSettings.tasks)
-            }
-            SidebarNavigationRow(title: "技能", systemImage: "wand.and.stars") {
-                NativeSettings.show(store, pane: NativeSettings.skills)
-            }
-            SidebarNavigationRow(title: "MCP 服务", systemImage: "powerplug") {
-                NativeSettings.show(store, pane: NativeSettings.mcp)
-            }
-        }
-    }
-
     private var sectionHeader: some View {
         HStack(spacing: 4) {
             if searchExpanded || !store.search.isEmpty {
@@ -172,7 +166,6 @@ struct SidebarView: View {
                 Spacer(minLength: 0)
                 Button {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { searchExpanded = true }
-                    searchFocused = true
                 } label: {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11.5, weight: .medium))
@@ -180,10 +173,10 @@ struct SidebarView: View {
                         .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NativeQuietButtonStyle())
                 .help("搜索对话")
-                viewOptions
             }
+            viewOptions
         }
         .frame(height: 36)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: searchExpanded || !store.search.isEmpty)
@@ -195,33 +188,37 @@ struct SidebarView: View {
                 .font(.system(size: 11.5))
                 .foregroundStyle(.tertiary)
                 .frame(width: 24, height: 30)
-            TextField("搜索对话", text: $store.search)
+            TextField(store.showArchived ? "搜索已归档对话" : "搜索对话", text: $store.search)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .focused($searchFocused)
-            Button {
-                if store.search.isEmpty {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { searchExpanded = false }
-                } else {
-                    store.search = ""
-                    searchFocused = true
-                }
-            } label: {
-                Image(systemName: store.search.isEmpty ? "chevron.left" : "xmark.circle.fill")
+                .onAppear { searchFocused = true }
+                .onExitCommand { closeSearch() }
+            Button(action: closeSearch) {
+                Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.tertiary)
                     .frame(width: 24, height: 30)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .help(store.search.isEmpty ? "收起搜索" : "清除搜索")
+            .buttonStyle(NativeQuietButtonStyle())
+            .help("结束搜索（Esc）")
         }
         .padding(.horizontal, 3)
         .frame(height: 32)
         .frame(maxWidth: .infinity)
+        .background(NativeDesign.elevated, in: RoundedRectangle(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(NativeDesign.hairline.opacity(0.85), lineWidth: 0.5)
+                .strokeBorder(searchFocused ? Color.accentColor.opacity(0.75) : NativeDesign.hairline, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func closeSearch() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            store.search = ""
+            searchExpanded = false
         }
     }
 
@@ -235,11 +232,12 @@ struct SidebarView: View {
         } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(store.showArchived ? Color.accentColor : Color.secondary)
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(NativeQuietButtonStyle())
         .menuIndicator(.hidden)
         .fixedSize()
         .help(store.showArchived ? "正在查看已归档" : "筛选对话")
@@ -338,8 +336,8 @@ struct SidebarView: View {
             NativeSettings.show(store)
         }
         .help("设置（⌘,）")
-        .padding(.trailing, 8)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 10)
     }
 
     private func commitRename(_ id: String) {
@@ -638,8 +636,8 @@ private struct SidebarSessionRow: View {
                 .foregroundStyle(.orange)
         } else if !time.isEmpty {
             Text(time)
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 

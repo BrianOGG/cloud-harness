@@ -266,12 +266,14 @@ private struct SkillEditor: View {
                 footer
             }
         }
-        .frame(width: 620, height: 600)
+        .workspaceSheet(width: 620, height: 600)
         .confirmationDialog("删除\(SkillScope.label(doc?.scope ?? "project"))技能 \(doc?.name ?? "") 的 SKILL.md？", isPresented: $confirming, titleVisibility: .visible) {
             Button("确认删除", role: .destructive) { Task { await remove() } }
             Button("取消删除", role: .cancel) {}
         } message: { Text("目录中的其他文件会保留。") }
     }
+
+    @Environment(\.workspaceWindowSize) private var window
 
     private var form: some View {
         Form {
@@ -285,7 +287,7 @@ private struct SkillEditor: View {
                     }
                 }
                 if imported == nil && doc?.truncated != true {
-                    TextField("名称", text: $name, prompt: Text("review-code")).disabled(doc != nil).autocorrectionDisabled()
+                    TextField("名称", text: $name, prompt: Text("review-code")).disabled(doc != nil).autocorrectionDisabled().formField("名称")
                 }
                 Picker("作用域", selection: $scope) {
                     ForEach(SkillScope.options, id: \.id) { Text($0.label).tag($0.id) }
@@ -298,9 +300,14 @@ private struct SkillEditor: View {
                 Section("文件内容") { SettingsCodeBlock(text: imported, maxHeight: 320) }
             } else {
                 Section {
-                    TextField("简介", text: $description)
-                    LabeledContent("Markdown 指令") {
-                        TextEditor(text: $bodyText).font(.body.monospaced()).frame(minHeight: 220)
+                    TextField("简介", text: $description, prompt: Text("简述技能用途")).formField("简介")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Markdown 指令")
+                        TextEditor(text: $bodyText)
+                            .font(.body.monospaced())
+                            .accessibilityLabel("Markdown 指令")
+                            .multilineTextAlignment(.leading)
+                            .frame(minHeight: max(130, min(600, window.height - 64) - 290))
                             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.separator))
                     }
                     if doc != nil, !header.isEmpty { DisclosureGroup("原始元数据") { SettingsCodeBlock(text: header) } }
@@ -316,9 +323,9 @@ private struct SkillEditor: View {
             if let doc, !doc.truncated { Button("删除", role: .destructive) { confirming = true }.disabled(busy) }
             if let error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).font(.callout).lineLimit(3) }
             Spacer()
-            Button("返回列表", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+            Button(doc?.truncated == true ? "关闭" : "取消", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
             if doc?.truncated != true {
-                Button(busy ? "正在保存…" : "保存") { Task { await save() } }.keyboardShortcut(.defaultAction).disabled(busy || !valid)
+                Button(busy ? "正在保存…" : "保存技能") { Task { await save() } }.keyboardShortcut(.defaultAction).disabled(busy || !valid)
             }
         }
         .padding(12)

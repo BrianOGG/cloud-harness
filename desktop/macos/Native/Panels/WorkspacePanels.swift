@@ -35,12 +35,12 @@ enum PanelTab: String, CaseIterable, Identifiable {
     var shortcutLabel: String {
         switch self {
         case .start: "6"
-        case .inspector: "7"
+        case .inspector: "5"
         case .files: "1"
         case .terminal: "2"
         case .browser: "3"
         case .changes: "4"
-        case .file: "5"
+        case .file: "7"
         }
     }
 }
@@ -163,7 +163,8 @@ private struct WorkspaceSwitcher: View {
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(NativeQuietButtonStyle())
         .menuIndicator(.hidden)
         .fixedSize()
         .help(store.workspace.path)
@@ -191,6 +192,7 @@ private struct WorkspaceSwitcher: View {
 /// Embedded right-hand workbench: one tab per panel, following the selected session.
 struct EmbeddedPanelsView: View {
     @Bindable var panels: PanelsState
+    var overlay = false
 
     var body: some View {
         let store = panels.store
@@ -200,14 +202,16 @@ struct EmbeddedPanelsView: View {
                     Label("开始", systemImage: "safari")
                         .font(.system(size: 13, weight: .medium))
                         .padding(.leading, 10)
+                } else if overlay {
+                    toolPicker
                 } else {
                     ViewThatFits(in: .horizontal) {
-                        tabs(compact: false)
-                        tabs(compact: true)
+                        tabs
+                        toolPicker
                     }
                 }
                 Spacer(minLength: 0)
-                Button("关闭工作台", systemImage: "sidebar.right") { panels.close() }
+                Button("关闭工作台", systemImage: overlay ? "xmark" : "sidebar.right") { panels.close() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(NativeQuietButtonStyle())
                     .font(.system(size: 12))
@@ -217,7 +221,7 @@ struct EmbeddedPanelsView: View {
                     .help("隐藏工作台（⌥⌘0）")
                     .padding(.trailing, 5)
             }
-            .padding(.leading, 6)
+            .padding(.leading, overlay ? 84 : 6)
             .frame(height: 52)
             .background {
                 ZStack {
@@ -252,23 +256,48 @@ struct EmbeddedPanelsView: View {
         .background(NativeDesign.canvas)
     }
 
-    private func tabs(compact: Bool) -> some View {
+    private var toolPicker: some View {
+        HStack {
+            Menu {
+                ForEach(PanelTab.allCases) { tab in
+                    if tab != .file || panels.openedFile != nil {
+                        Button(tab.title, systemImage: tab == panels.tab ? "checkmark" : tab.systemImage) {
+                            panels.show(tab)
+                        }
+                        .keyboardShortcut(tab.shortcut, modifiers: [.command, .option])
+                    }
+                }
+            } label: {
+                Label(panels.tab.title, systemImage: panels.tab.systemImage)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .padding(.leading, 8)
+            .help("切换工具")
+            if panels.tab == .file {
+                Button("关闭文件", systemImage: "xmark.circle") { panels.closeFile() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(NativeQuietButtonStyle())
+                    .help("关闭文件")
+            }
+        }
+    }
+
+    private var tabs: some View {
         HStack(spacing: 2) {
             ForEach(PanelTab.allCases) { tab in
-                if tab != .file || panels.openedFile != nil {
+                if tab != .start && (tab != .file || panels.openedFile != nil) {
                     let title = tab == .file ? ((panels.openedFile ?? "") as NSString).lastPathComponent : tab.title
                     Button {
                         panels.show(tab)
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: tab.systemImage)
-                            if !compact && tab != .start {
-                                Text(title).lineLimit(1).truncationMode(.middle)
-                            }
+                            Text(title).lineLimit(1).truncationMode(.middle)
                         }
                         .font(.system(size: 12.5, weight: panels.tab == tab ? .medium : .regular))
                         .frame(minWidth: 18, minHeight: 30)
-                        .padding(.horizontal, compact ? 5 : 8)
+                        .padding(.horizontal, 8)
                         .foregroundStyle(panels.tab == tab ? .primary : .secondary)
                         .background(panels.tab == tab ? Color.primary.opacity(0.08) : .clear,
                                     in: RoundedRectangle(cornerRadius: NativeDesign.radiusSmall))
@@ -290,6 +319,11 @@ struct EmbeddedPanelsView: View {
             }
         }
         .fixedSize()
+        .background {
+            Button("开始") { panels.show(.start) }
+                .keyboardShortcut(PanelTab.start.shortcut, modifiers: [.command, .option])
+                .hidden()
+        }
     }
 }
 
@@ -302,14 +336,14 @@ private struct WorkbenchStart: View {
         GeometryReader { bounds in
             ScrollView {
                 VStack(spacing: 12) {
-                    entry(.files, "工作区文件", "浏览和编辑文件", .orange)
-                    entry(.terminal, "终端", "在工作区运行命令", .blue)
-                    entry(.browser, "浏览器", "浏览网页", .blue)
-                    entry(.changes, "工作树", "查看工作区更改", .secondary)
+                    entry(.files, "工作区文件", "浏览和编辑文件")
+                    entry(.terminal, "终端", "在工作区运行命令")
+                    entry(.browser, "浏览器", "浏览网页")
+                    entry(.changes, "工作树", "查看工作区更改")
+                    entry(.inspector, "运行详情", "查看轨迹、用量和更改")
                     if let file = panels.openedFile {
-                        entry(.file, (file as NSString).lastPathComponent, "继续编辑", .secondary)
+                        entry(.file, (file as NSString).lastPathComponent, "继续编辑")
                     }
-                    entry(.inspector, "运行详情", "查看轨迹、用量和更改", .secondary)
                 }
                 .frame(maxWidth: 380)
                 .padding(20)
@@ -318,14 +352,14 @@ private struct WorkbenchStart: View {
         }
     }
 
-    private func entry(_ tab: PanelTab, _ title: String, _ detail: String, _ tint: Color) -> some View {
+    private func entry(_ tab: PanelTab, _ title: String, _ detail: String) -> some View {
         Button {
             panels.show(tab)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: tab.systemImage)
                     .font(.system(size: 18))
-                    .foregroundStyle(tint)
+                    .foregroundStyle(.secondary)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(.middle)

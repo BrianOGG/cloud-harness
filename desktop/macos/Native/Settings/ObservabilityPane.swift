@@ -44,7 +44,7 @@ struct DoctorCheck: Decodable, Identifiable {
     static let labels = [
         "config": "配置", "mcp": "MCP 服务", "database": "数据库", "workspace": "工作区", "project_rules": "项目规则",
         "policy": "策略", "git": "Git", "shadow_repository": "快照仓库", "worktrees": "隔离工作区", "provider": "模型服务",
-        "failed_runs": "失败运行", "oracle": "Oracle 咨询", "overall": "总览",
+        "workspace_trust": "工作区信任", "failed_runs": "失败运行", "oracle": "Oracle 咨询", "overall": "总览",
     ]
 
     var title: String {
@@ -84,11 +84,14 @@ struct DoctorText {
         (#"^skipped because workspace is unavailable$"#, { _ in DoctorText(text: "工作区不可用，已跳过此项") }),
         (#"^directory is enterable; mode=(\d+)$"#, { m in DoctorText(text: "目录可访问（权限 \(m[1])）") }),
         (#"^git executable not found"#, { _ in DoctorText(text: "未找到 git，工作区快照不可用") }),
-        (#"^git executable available at (.+)$"#, { m in DoctorText(text: "git 可用：\(m[1])") }),
+        (#"^git executable available at (.+)$"#, { _ in DoctorText(text: "Git 可用") }),
+        (#"^cannot reconcile Git worktrees:"#, { _ in DoctorText(text: "无法核对 Git 工作树状态") }),
+        (#"^no retained worktrees$"#, { _ in DoctorText(text: "无保留的工作树") }),
+        (#"^no failed runs recorded$"#, { _ in DoctorText(text: "暂无失败运行") }),
         (#"^not initialized$"#, { _ in DoctorText(text: "尚未初始化") }),
         (#"^HEAD is readable$"#, { _ in DoctorText(text: "快照仓库可读") }),
         (#"^AGENTS\.md: none$"#, { _ in DoctorText(text: "未发现 AGENTS.md") }),
-        (#"^schema version (\d+) \(current \d+\); WAL (\w+); foreign_key_check clean$"#, { m in DoctorText(text: "数据库结构为最新版本 \(m[1])，WAL \(m[2])，外键检查通过") }),
+        (#"^schema version (\d+) \(current \d+\); WAL (\w+); foreign_key_check clean$"#, { m in DoctorText(text: "数据库结构为最新版本 \(m[1])，WAL \(m[2] == "enabled" ? "已启用" : m[2])，外键检查通过") }),
         (#"^schema version (\d+), expected (\d+)"#, { m in DoctorText(text: "数据库结构版本为 \(m[1])，需要 \(m[2])；请重启服务完成迁移") }),
         (#"^consultations=(\d+) estimated_cost_usd=(\S+) budget_failures=(\d+)$"#, { m in DoctorText(text: "咨询 \(m[1]) 次，预估费用 $\(m[2])，预算失败 \(m[3]) 次") }),
     ]
@@ -299,8 +302,17 @@ private struct DoctorRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: check.symbol).foregroundStyle(check.tint).accessibilityLabel(check.stateLabel)
             Text(check.title).frame(width: 96, alignment: .leading)
-            Text(text.text).foregroundStyle(.secondary).textSelection(.enabled).help(check.detail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if text.text == check.detail || check.detail.contains("/") {
+                DisclosureGroup(text.text == check.detail ? "检查结果：" + check.stateLabel : text.text) {
+                    Text(check.detail).textSelection(.enabled).font(.caption.monospaced())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .foregroundStyle(.secondary)
+            } else {
+                Text(text.text).foregroundStyle(.secondary).textSelection(.enabled).help(check.detail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let label = text.fixLabel, let pane = text.fixPane, check.status != "ok" {
                 Button(label) { NativeSettings.show(store, pane: pane) }.buttonStyle(.link)
             }

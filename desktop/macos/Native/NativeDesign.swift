@@ -154,3 +154,31 @@ final class WindowDragRegionNSView: NSButton {
         }
     }
 }
+
+extension EnvironmentValues {
+    @Entry var workspaceWindowSize = CGSize(width: 1180, height: 780)
+}
+
+private struct WorkspaceSheetFrame: ViewModifier {
+    @Environment(\.workspaceWindowSize) private var window
+    let width: CGFloat
+    let height: CGFloat
+
+    func body(content: Content) -> some View {
+        content.frame(width: min(width, max(1, window.width - 48)),
+                      height: min(height, max(1, window.height - 64)))
+    }
+}
+
+extension View {
+    func workspaceSheet(width: CGFloat, height: CGFloat) -> some View {
+        modifier(WorkspaceSheetFrame(width: width, height: height))
+    }
+
+    func formField(_ label: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(label).frame(width: 116, alignment: .leading)
+            self.labelsHidden().multilineTextAlignment(.leading).textFieldStyle(.roundedBorder)
+        }
+    }
+}

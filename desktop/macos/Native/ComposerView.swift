@@ -129,7 +129,7 @@ struct ComposerView: View {
                     Button {
                         store.planMode = false
                     } label: {
-                        Label("计划", systemImage: "list.bullet.clipboard")
+                        Text("计划")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(Color.accentColor)
                             .padding(.horizontal, 9).padding(.vertical, 5)
@@ -140,13 +140,20 @@ struct ComposerView: View {
                     .fixedSize()
                     .help("计划模式已开启；点击关闭")
                 }
-                Spacer(minLength: NativeDesign.space2)
+                Spacer(minLength: 0)
                 if !store.models.isEmpty {
                     Menu {
-                        Button("默认模型") { setModel("") }
-                        ForEach(store.models) { model in
-                            Button(model.label) { setModel(model.id) }
+                        Picker("模型", selection: Binding(
+                            get: { store.preferences?.modelId ?? "" },
+                            set: setModel
+                        )) {
+                            Text("默认模型").tag("")
+                            ForEach(store.models) { model in
+                                Text(model.label).tag(model.id)
+                            }
                         }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
                     } label: {
                         Text(modelName)
                             .font(.system(size: 13))
@@ -156,24 +163,21 @@ struct ComposerView: View {
                             .frame(minHeight: 28)
                             .contentShape(Rectangle())
                     }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                    .frame(maxWidth: 140, alignment: .trailing)
+                    .menuStyle(.borderlessButton).menuIndicator(.visible)
+                    .frame(maxWidth: 150, alignment: .trailing)
                     .layoutPriority(-1)
                     .accessibilityLabel("模型")
                     .accessibilityValue(modelName)
                     .help("下一轮使用的模型 · " + modelName)
                 }
                 Menu {
-                    ForEach(ApprovalMode.all) { mode in
-                        Button(mode.label) {
-                            if mode.id == "full-auto", store.preferences?.approvalMode != "full-auto" {
-                                confirmingFullAuto = true
-                            } else {
-                                setApprovalMode(mode.id)
-                            }
+                    Picker("审批方式", selection: Binding(get: { approvalMode.id }, set: requestApprovalMode)) {
+                        ForEach(ApprovalMode.all) { mode in
+                            Text(mode.label).tag(mode.id).help(mode.detail)
                         }
-                        .help(mode.detail)
                     }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "shield")
@@ -185,7 +189,7 @@ struct ComposerView: View {
                     .frame(minWidth: 26, minHeight: 28)
                     .contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
                 .accessibilityLabel("审批方式")
                 .accessibilityValue(approvalMode.label)
                 .help(approvalMode.label + " · " + approvalMode.detail)
@@ -238,6 +242,15 @@ struct ComposerView: View {
         var next = store.preferences ?? SessionPreferences(approvalMode: "ask", modelId: "", reasoningEffort: nil)
         next.modelId = id
         store.savePreferences(next)
+    }
+
+    private func requestApprovalMode(_ id: String) {
+        guard id != approvalMode.id else { return }
+        if id == "full-auto" {
+            confirmingFullAuto = true
+        } else {
+            setApprovalMode(id)
+        }
     }
 
     private func setApprovalMode(_ mode: String) {

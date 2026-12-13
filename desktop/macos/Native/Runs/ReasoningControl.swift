@@ -38,7 +38,7 @@ struct ReasoningControl: View {
     }
 
     var body: some View {
-        Group {
+        if !unsupported && options.count > 1 {
             let selectedIndex = max(0, options.firstIndex { $0.id == current } ?? 0)
             let shownIndex = dragPosition.map { min(max(0, Int($0.rounded())), options.count - 1) } ?? selectedIndex
             Button {
@@ -46,16 +46,15 @@ struct ReasoningControl: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "brain").font(.system(size: 14))
-                    if current != "default" && !unsupported {
+                    if current != "default" {
                         Text(options[shownIndex].label).font(.callout)
                     }
                 }
-                .foregroundStyle(unsupported ? .tertiary : .secondary)
+                .foregroundStyle(.secondary)
                 .frame(minWidth: 26, minHeight: 28)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(unsupported)
+            .buttonStyle(NativeQuietButtonStyle())
             .popover(isPresented: $showing, arrowEdge: .top) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -73,6 +72,7 @@ struct ReasoningControl: View {
                             dragPosition = nil
                         }
                     }
+                    .labelsHidden()
                     HStack {
                         Text(options.first?.label ?? "").font(.caption2).foregroundStyle(.tertiary)
                         Spacer()
@@ -89,7 +89,7 @@ struct ReasoningControl: View {
                 let index = min(max(0, selectedIndex + delta), options.count - 1)
                 save(options[index].id)
             }
-            .help(unsupported ? "当前模型不支持调整推理强度" : "推理强度 · " + options[shownIndex].label)
+            .help("推理强度 · " + options[shownIndex].label)
         }
     }
 

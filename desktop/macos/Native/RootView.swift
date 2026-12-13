@@ -27,6 +27,7 @@ struct SettingsPane: Identifiable {
 
 struct RootView: View {
     @Bindable var store: WorkspaceStore
+    @State private var compactSidebarPresented = false
     @State private var sidebarDragWidth: Double?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -36,13 +37,26 @@ struct RootView: View {
     @AppStorage("desktopSidebarVisible") private var sidebarVisible = true
     @AppStorage("desktopSidebarWidth") private var sidebarWidth = 280.0
 
+    private func toggleSidebar(compact: Bool) {
+        withAnimation(sidebarAnimation) {
+            if compact {
+                WorkspacePanels.state(for: store)?.close()
+                compactSidebarPresented.toggle()
+            } else {
+                sidebarVisible.toggle()
+            }
+        }
+    }
+
     private func clampedSidebarWidth(_ width: Double) -> Double {
         min(420, max(264, width))
     }
 
     var body: some View {
         GeometryReader { proxy in
-            let sidebar = sidebarVisible ? min(clampedSidebarWidth(sidebarWidth), max(264, proxy.size.width - PanelsState.chatMinimumWidth)) : 56.0
+            let compact = proxy.size.width < 640
+            let inlineSidebar = !compact && sidebarVisible
+            let sidebar = inlineSidebar ? min(clampedSidebarWidth(sidebarWidth), max(264, proxy.size.width - PanelsState.chatMinimumWidth)) : 0.0
             let detailWidth = max(0.0, Double(proxy.size.width) - sidebar)
             let panels = WorkspacePanels.state(for: store)
             let panelWidth: Double? = {
@@ -51,8 +65,8 @@ struct RootView: View {
             }()
             ZStack {
                 HStack(spacing: 0) {
-                    if sidebarVisible {
-                        SidebarView(store: store) {
+                    if inlineSidebar {
+                        SidebarView(store: store, shortWindow: proxy.size.height < 460) {
                             withAnimation(sidebarAnimation) { sidebarVisible = false }
                         }
                         .frame(width: max(0, sidebar - PanelsState.dividerWidth), height: proxy.size.height)
@@ -74,16 +88,12 @@ struct RootView: View {
                             .ignoresSafeArea(edges: .top)
                         }
                         .accessibilityLabel("调整侧栏宽度")
-                    } else {
-                        CollapsedSidebarRail(store: store) {
-                            withAnimation(sidebarAnimation) { sidebarVisible = true }
-                        }
-                        .frame(width: sidebar, height: proxy.size.height)
-                        .background(NativeDesign.sidebar)
                     }
 
                     HStack(spacing: 0) {
-                        CenterColumnView(store: store, panelVisible: panelWidth != nil) {
+                        CenterColumnView(store: store, panelVisible: panelWidth != nil, expand: inlineSidebar ? nil : {
+                            toggleSidebar(compact: compact)
+                        }) {
                             panels?.visible = true
                             panels?.compactPresented = panels?.fits(in: detailWidth) == false
                         }
@@ -102,23 +112,27 @@ struct RootView: View {
                     }
                     .frame(width: detailWidth, height: proxy.size.height)
                     .background(NativeDesign.canvas)
-                    .overlay(alignment: .leading) {
-                        if !sidebarVisible {
-                            Rectangle()
-                                .fill(NativeDesign.hairline.opacity(0.8))
-                                .frame(width: 0.5, height: proxy.size.height)
-                        }
-                    }
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
-                .disabled(store.settingsVisible || panels?.compactPresented == true)
-                .accessibilityHidden(store.settingsVisible || panels?.compactPresented == true)
+                .disabled(store.settingsVisible || compactSidebarPresented || panels?.compactPresented == true)
+                .accessibilityHidden(store.settingsVisible || compactSidebarPresented || panels?.compactPresented == true)
+
+                if compactSidebarPresented {
+                    Color.black.opacity(0.24).onTapGesture { compactSidebarPresented = false }
+                    SidebarView(store: store, shortWindow: proxy.size.height < 460, onNewChat: { compactSidebarPresented = false }) {
+                        withAnimation(sidebarAnimation) { compactSidebarPresented = false }
+                    }
+                    .frame(width: 264)
+                    .background(NativeDesign.sidebar)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(.move(edge: .leading))
+                    .onChange(of: store.selection) { compactSidebarPresented = false }
+                    .onExitCommand { compactSidebarPresented = false }
+                }
 
                 if let panels, panels.compactPresented, panelWidth == nil {
-                    Color.black.opacity(0.24).ignoresSafeArea().onTapGesture { panels.close() }
-                    EmbeddedPanelsView(panels: panels)
-                        .frame(width: min(480, proxy.size.width - 56))
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    EmbeddedPanelsView(panels: panels, overlay: true)
+                        .onExitCommand { panels.close() }
                         .disabled(store.settingsVisible)
                         .accessibilityHidden(store.settingsVisible)
                 }
@@ -129,11 +143,24 @@ struct RootView: View {
                         .zIndex(10)
                 }
             }
+            .environment(\.workspaceWindowSize, proxy.size)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.settingsVisible)
+            .onChange(of: compact) { compactSidebarPresented = false }
+            .onChange(of: store.settingsVisible) { compactSidebarPresented = false }
+            .onChange(of: panels?.compactPresented) { compactSidebarPresented = false }
+            .onChange(of: store.renameRequestID ?? store.deleteRequestID) { _, id in
+                if id != nil && !inlineSidebar && !compactSidebarPresented {
+                    toggleSidebar(compact: compact)
+                }
+            }
             .onChange(of: panelWidth != nil) {
                 if panelWidth != nil { panels?.compactPresented = false }
             }
             .onReceive(NotificationCenter.default.publisher(for: .nativeCommand)) { note in
+                if note.object as? String == "sidebar" {
+                    toggleSidebar(compact: compact)
+                    return
+                }
                 guard let panels, let command = note.object as? String,
                       command == "inspector" || command == "toggle-inspector" else { return }
                 if command == "toggle-inspector", panels.tab == .inspector, panelWidth != nil || panels.compactPresented {
@@ -144,6 +171,7 @@ struct RootView: View {
                 }
             }
         }
+        .ignoresSafeArea(.container, edges: .top)
         .navigationTitle(store.selectedSession.map(store.title(for:)) ?? "新对话")
         .task { await store.start() }
         .task(id: store.selection) { await store.open(store.selection) }
@@ -158,8 +186,9 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .nativeCommand)) { note in
             switch note.object as? String {
-            case "new-chat": store.newChat()
-            case "sidebar": withAnimation(sidebarAnimation) { sidebarVisible.toggle() }
+            case "new-chat":
+                compactSidebarPresented = false
+                store.newChat()
             case "settings": NativeSettings.show(store)
             case "stop": Task { await store.cancelActiveRun() }
             case "rename-session": store.requestRenameSelected()
@@ -179,28 +208,50 @@ struct RootView: View {
 private struct CenterColumnView: View {
     @Bindable var store: WorkspaceStore
     let panelVisible: Bool
+    let expand: (() -> Void)?
     let openPanel: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Text(store.selectedSession.map(store.title(for:)) ?? "新对话")
+                if let expand {
+                    Button(action: expand) {
+                        Image(systemName: "sidebar.left")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(NativeQuietButtonStyle())
+                    .accessibilityLabel("展开侧栏")
+                    .help("展开侧栏")
+                    Button("新对话", systemImage: "square.and.pencil") { store.newChat() }
+                        .help("新对话（⌘N）")
+                    Button("设置", systemImage: "gearshape") { NativeSettings.show(store) }
+                        .help("设置（⌘,）")
+                }
+                let title = store.selectedSession.map(store.title(for:)) ?? "新对话"
+                Text(title)
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(.tail)
+                    .help(title)
                 Spacer(minLength: 8)
                 ForEach(Array(NativeRegistry.toolbarItems.enumerated()), id: \.offset) { _, item in
                     item(store)
                 }
                 if !panelVisible {
                     Button("工作台", systemImage: "sidebar.right", action: openPanel)
+                        .labelStyle(.titleAndIcon)
                         .buttonStyle(NativeQuietButtonStyle())
                         .fixedSize()
                         .keyboardShortcut("0", modifiers: [.command, .option])
                         .help("打开工作台（⌥⌘0）")
                 }
             }
-            .padding(.leading, 14)
+            .labelStyle(.iconOnly)
+            .buttonStyle(NativeQuietButtonStyle())
+            .padding(.leading, expand == nil ? 14 : 84)
             .padding(.trailing, 16)
             .frame(height: 52)
             .background(WindowDragRegion())
@@ -208,51 +259,6 @@ private struct CenterColumnView: View {
                 Rectangle().fill(NativeDesign.hairline.opacity(0.55)).frame(height: 0.5)
             }
             ChatView(store: store)
-        }
-    }
-}
-
-/// DeepSeek Harness's collapsed sidebar is a 56pt rail, not a disappeared column.
-private struct CollapsedSidebarRail: View {
-    @Bindable var store: WorkspaceStore
-    let expand: () -> Void
-
-    var body: some View {
-        VStack(spacing: 4) {
-            Color.clear.frame(height: 52)
-                .background(WindowDragRegion())
-            Button(action: expand) {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(NativeQuietButtonStyle())
-            .accessibilityLabel("展开侧栏")
-            .help("展开侧栏")
-            Button { store.newChat() } label: {
-                Image(systemName: "square.and.pencil")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(NativeQuietButtonStyle())
-            .accessibilityLabel("新对话")
-            .help("新对话（⌘N）")
-            Spacer(minLength: 0)
-            Button { NativeSettings.show(store) } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(NativeQuietButtonStyle())
-            .accessibilityLabel("设置")
-            .help("设置（⌘,）")
-            .padding(.bottom, 10)
         }
     }
 }
@@ -316,7 +322,7 @@ private final class WorkbenchDividerNSView: NSButton {
         trailingTint.setFill()
         NSRect(x: midpoint, y: 0, width: bounds.width - midpoint, height: bounds.height).fill()
         let dragging = startX != nil
-        let thickness: CGFloat = dragging ? 2 : 0.5
+        let thickness: CGFloat = dragging ? 2 : 1
         let lineX = lineAtTrailingEdge ? bounds.width - thickness : (bounds.width - thickness) / 2
         (dragging ? NSColor.controlAccentColor : NSColor.separatorColor).setFill()
         NSRect(x: lineX, y: 0, width: thickness, height: bounds.height).fill()

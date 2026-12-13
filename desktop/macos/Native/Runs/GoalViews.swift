@@ -208,7 +208,7 @@ struct GoalEditorSheet: View {
 
     private var title: String {
         switch mode {
-        case .create: return "持久目标"
+        case .create: return "设定持久目标"
         case .edit: return "编辑目标"
         case .limits: return "提高上限并继续"
         }
@@ -217,22 +217,38 @@ struct GoalEditorSheet: View {
     var body: some View {
         let errors = attempted ? checked.errors : [:]
         VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.headline).padding(.horizontal, 20).padding(.top, 16)
             Form {
                 if mode != .limits {
                     Section {
-                        TextField("目标", text: $objective, prompt: Text("描述要完成的结果"), axis: .vertical).lineLimit(4...8)
-                        note("\(objective.count)/4000", errors["objective"])
-                        TextField("完成标准", text: $criteria, prompt: Text("可选。每行一条；系统会分别检查"), axis: .vertical).lineLimit(3...6)
-                        note("每行会作为一条独立标准检查", errors["criteria"])
+                        VStack(alignment: .leading, spacing: 5) {
+                            TextField("目标", text: $objective, prompt: Text("描述要完成的结果"), axis: .vertical).lineLimit(4...8)
+                                .formField("目标")
+                            note("\(objective.count)/4000", errors["objective"])
+                        }
+                        VStack(alignment: .leading, spacing: 5) {
+                            TextField("完成标准", text: $criteria, prompt: Text("可选。每行一条；系统会分别检查"), axis: .vertical).lineLimit(3...6)
+                                .formField("完成标准")
+                            note("每行会作为一条独立标准检查", errors["criteria"])
+                        }
                     }
                 }
                 Section("上限") {
-                    TextField("轮次上限", text: $turns, prompt: Text("20"))
-                    note("1–200 轮" + (mode == .limits && goal != nil ? "；需高于已用 \(goal!.turnsUsed)" : ""), errors["turns"])
-                    TextField("时间上限（分钟）", text: $minutes, prompt: Text("120"))
-                    note("1–1440 分钟" + (mode == .limits && goal != nil ? "；已用 \(RunsFormat.seconds(goal!.secondsUsed))" : ""), errors["minutes"])
-                    TextField("tokens 上限", text: $tokens, prompt: Text("200 万"))
-                    note("1 万–5000 万，可写“200 万”" + (mode == .limits && goal != nil ? "；已用 \(RunsFormat.tokens(goal!.tokensUsed))" : ""), errors["tokens"])
+                    VStack(alignment: .leading, spacing: 5) {
+                        TextField("轮次上限", text: $turns, prompt: Text("20"))
+                            .formField("轮次上限")
+                        note("1–200 轮" + (mode == .limits && goal != nil ? "；需高于已用 \(goal!.turnsUsed)" : ""), errors["turns"])
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        TextField("时间上限（分钟）", text: $minutes, prompt: Text("120"))
+                            .formField("时间上限（分钟）")
+                        note("1–1440 分钟" + (mode == .limits && goal != nil ? "；已用 \(RunsFormat.seconds(goal!.secondsUsed))" : ""), errors["minutes"])
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        TextField("tokens 上限", text: $tokens, prompt: Text("200 万"))
+                            .formField("tokens 上限")
+                        note("1 万–5000 万，可写“200 万”" + (mode == .limits && goal != nil ? "；已用 \(RunsFormat.tokens(goal!.tokensUsed))" : ""), errors["tokens"])
+                    }
                 }
                 if !failure.isEmpty {
                     Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout)
@@ -247,12 +263,12 @@ struct GoalEditorSheet: View {
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
                 Button(busy ? (mode == .create ? "正在开始…" : "正在保存…") : mode == .create ? "开始目标" : mode == .limits ? "保存并继续" : "保存目标") { save() }
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(busy)
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(busy || (mode != .limits && objective.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
             .padding(12)
         }
-        .frame(width: 520)
-        .navigationTitle(title)
+        .workspaceSheet(width: 540, height: mode == .limits ? 356 : 596)
         .onAppear(perform: load)
     }
 

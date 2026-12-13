@@ -75,8 +75,8 @@ struct ProviderEditor: View {
         VStack(spacing: 0) {
             Form {
                 Section(provider == nil ? "添加模型服务" : "编辑模型服务") {
-                    TextField("显示名称", text: $name)
-                    TextField("Base URL", text: $baseURL, prompt: Text("https://api.example.com/v1"))
+                    TextField("显示名称", text: $name, prompt: Text("例如 OpenAI")).formField("显示名称")
+                    TextField("Base URL", text: $baseURL, prompt: Text("https://api.example.com/v1")).formField("Base URL")
                         .help("仅支持 HTTPS 或本机回环 HTTP")
                         .onChange(of: baseURL) { old, new in
                             invalidate()
@@ -85,7 +85,7 @@ struct ProviderEditor: View {
                             fetchedAt = nil
                         }
                         .onSubmit { Task { await detect() } }
-                    SecureField("API key", text: $key, prompt: Text(keyPrompt))
+                    SecureField("API key", text: $key, prompt: Text(keyPrompt)).formField("API key")
                         .onChange(of: key) { _, _ in invalidate() }
                         .onSubmit { Task { await detect() } }
                     HStack {
@@ -107,7 +107,8 @@ struct ProviderEditor: View {
                 }
                 Section("模型") {
                     HStack {
-                        TextField("模型", text: $modelQuery, prompt: Text("搜索名称或输入模型 ID")).onSubmit(addModel)
+                        TextField("模型", text: $modelQuery, prompt: Text("搜索名称或输入模型 ID"))
+                            .labelsHidden().textFieldStyle(.roundedBorder).onSubmit(addModel)
                         Button("添加并勾选", action: addModel).disabled(modelQuery.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                     if all.isEmpty {
@@ -132,7 +133,7 @@ struct ProviderEditor: View {
             }
             .padding(12)
         }
-        .frame(width: 600, height: 620)
+        .workspaceSheet(width: 600, height: catalog.isEmpty && all.isEmpty ? 460 : 620)
     }
 
     @ViewBuilder private func row(_ item: CatalogModel) -> some View {
@@ -327,7 +328,7 @@ private struct ModelSpecEditor: View {
                 }
             }
             LabeledContent("思考能力") {
-                Picker("思考能力", selection: Binding(get: { reasoningMode }, set: { mode in
+                SettingsSegments(title: "思考能力", selection: Binding(get: { reasoningMode }, set: { mode in
                     update { next in
                         switch mode {
                         case "unsupported": next.thinking = "unsupported"; next.reasoningType = nil; next.reasoningValues = nil
@@ -338,13 +339,9 @@ private struct ModelSpecEditor: View {
                         default: next.thinking = "unknown"; next.reasoningType = nil; next.reasoningValues = nil
                         }
                     }
-                })) {
-                    Text("自动").tag("unknown")
-                    Text("不支持").tag("unsupported")
-                    Text("开关").tag("toggle")
-                    Text("多档位").tag("effort")
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                }), options: [
+                    ("unknown", "自动"), ("unsupported", "不支持"), ("toggle", "开关"), ("effort", "多档位")
+                ])
             }
             if reasoningMode == "effort" {
                 LabeledContent("思考档位") {

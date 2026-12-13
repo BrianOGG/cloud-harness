@@ -34,6 +34,7 @@ struct PlanReviewSheet: View {
     let plan: RunDetail
     @Environment(\.dismiss) private var dismiss
     @State private var feedback = ""
+    @Environment(\.workspaceWindowSize) private var window
     @FocusState private var writing: Bool
 
     private var text: String { plan.finalAnswer ?? "" }
@@ -63,7 +64,7 @@ struct PlanReviewSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("修改意见").font(.callout.weight(.medium))
                 TextEditor(text: $feedback)
-                    .font(.body).focused($writing).frame(height: 84)
+                    .font(.body).focused($writing).frame(height: window.height < 500 ? 46 : 84)
                     .scrollContentBackground(.hidden).padding(6)
                     .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                     .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
@@ -94,6 +95,6 @@ struct PlanReviewSheet: View {
             }
             .padding(12)
         }
-        .frame(minWidth: 640, idealWidth: 760, minHeight: 560, idealHeight: 680)
+        .workspaceSheet(width: 760, height: 680)
     }
 }

@@ -220,14 +220,9 @@ struct UsagePane: View {
     var body: some View {
         @Bindable var model = model
         SettingsPage(actions: {
-            Picker("统计时间范围", selection: $model.days) {
-                Text("30 天").tag(30)
-                Text("90 天").tag(90)
-                Text("近 1 年").tag(365)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
+            SettingsSegments(title: "统计时间范围", selection: $model.days, options: [
+                (30, "30 天"), (90, "90 天"), (365, "近 1 年")
+            ])
             SettingsHeaderButton("刷新", systemImage: "arrow.clockwise", help: "刷新（⌘R）") { revision += 1 }
                 .disabled(model.loading)
                 .keyboardShortcut("r")
@@ -290,10 +285,8 @@ struct UsagePane: View {
                 Text("\(data.startDate) ~ \(data.endDate)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
                 filterChip
                 Spacer()
-                Picker("热力图指标", selection: $model.metric) {
-                    ForEach(UsageMetric.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                SettingsSegments(title: "热力图指标", selection: $model.metric,
+                                 options: UsageMetric.allCases.map { ($0, $0.label) })
             }
             Chart(grid.cells) { cell in
                 RectangleMark(xStart: .value("周", Double(cell.week) + 0.08), xEnd: .value("周", Double(cell.week) + 0.92),

@@ -107,9 +107,10 @@ enum RunsFormat {
         }
     }
 
-    static func copy(_ text: String) {
+    @discardableResult
+    static func copy(_ text: String) -> Bool {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        return NSPasteboard.general.setString(text, forType: .string)
     }
 }
 

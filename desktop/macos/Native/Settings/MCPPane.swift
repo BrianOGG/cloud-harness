@@ -357,7 +357,7 @@ private struct MCPEditor: View {
                         }
                     }
                     if !(local && !localForm) {
-                        TextField("服务名称", text: $name, prompt: Text(local ? "例如 local_docs" : "例如 docs")).disabled(target.editing)
+                        TextField("服务名称", text: $name, prompt: Text(local ? "例如 local_docs" : "例如 docs")).disabled(target.editing).formField("服务名称")
                     }
                     if local && localForm { localFields } else if !local && !target.isOperator { remoteFields }
                 }
@@ -385,13 +385,14 @@ private struct MCPEditor: View {
             }
             .padding(12)
         }
-        .frame(width: 560, height: 520)
+        .workspaceSheet(width: 560, height: 520)
     }
 
     @ViewBuilder private var localFields: some View {
         LabeledContent("可执行文件") {
             HStack {
                 TextField("可执行文件", text: $command, prompt: Text("/opt/homebrew/bin/npx")).labelsHidden().autocorrectionDisabled()
+                    .multilineTextAlignment(.leading).textFieldStyle(.roundedBorder)
                     .font(.body.monospaced())
                 Button("选择…", action: pick)
             }
@@ -404,16 +405,16 @@ private struct MCPEditor: View {
     }
 
     @ViewBuilder private var remoteFields: some View {
-        TextField("远程 MCP URL", text: $url, prompt: Text("https://example.com/mcp")).autocorrectionDisabled()
+        TextField("远程 MCP URL", text: $url, prompt: Text("https://example.com/mcp")).autocorrectionDisabled().formField("远程 MCP URL")
         Picker("认证方式", selection: $auth) {
             Text("无需认证").tag("none")
             Text("OAuth（公开客户端）").tag("oauth")
             if !target.editing { Text("环境令牌（运维配置）").tag("token_env") }
         }
         if auth == "oauth" {
-            TextField("授权服务器 URL", text: $issuer).autocorrectionDisabled()
-            TextField("公开客户端 ID", text: $client).autocorrectionDisabled()
-            TextField("权限范围（空格分隔，可选）", text: $scopes).autocorrectionDisabled()
+            TextField("授权服务器 URL", text: $issuer).autocorrectionDisabled().formField("授权服务器 URL")
+            TextField("公开客户端 ID", text: $client).autocorrectionDisabled().formField("公开客户端 ID")
+            TextField("权限范围（空格分隔，可选）", text: $scopes).autocorrectionDisabled().formField("权限范围（空格分隔，可选）")
             LabeledContent("注册时填写的回调地址") {
                 HStack {
                     Text(callback).font(.callout.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle)

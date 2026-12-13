@@ -125,17 +125,16 @@ struct MemoryPane: View {
             }
         }) {
             SettingsFlowLayout(spacing: 10) {
+                SettingsSegments(title: "记忆范围筛选", selection: $model.filter, options: [
+                    ("all", "全部 (\(status.count))"),
+                    ("global", "全局偏好 (\(globals))"),
+                    ("project", "当前项目 (\(status.count - globals))")
+                ])
                 Picker("记忆状态筛选", selection: $model.archived) {
                     Text("有效记忆").tag(false)
                     Text("已归档").tag(true)
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                Picker("记忆范围筛选", selection: $model.filter) {
-                    Text("全部 (\(status.count))").tag("all")
-                    Text("全局偏好 (\(globals))").tag("global")
-                    Text("当前项目 (\(status.count - globals))").tag("project")
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .pickerStyle(.menu).labelsHidden().fixedSize().frame(height: 28)
             }
             Text("全局偏好适用于所有对话，项目记忆仅在当前工作区生效。已归档记忆暂停使用，可随时恢复。").font(.callout).foregroundStyle(.secondary)
             if let notice = model.notice { SettingsBanner(kind: .notice, text: notice) }
@@ -320,7 +319,7 @@ private struct MemoryEditor: View {
             }
             .padding(12)
         }
-        .frame(width: 520, height: 440)
+        .workspaceSheet(width: 520, height: 440)
     }
 
     private func save() async {
@@ -487,7 +486,7 @@ private struct MemoryConsolidation: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("AI 整理记忆").font(.title3.weight(.semibold))
                 Text("先预览可审计建议，再由你勾选并确认应用。整理过程不会自动改写记忆。").font(.callout).foregroundStyle(.secondary)
-                HStack {
+                SettingsFlowLayout(spacing: 8) {
                     Picker("整理范围", selection: $model.scope) { ForEach(MemoryText.consolidationScopes, id: \.id) { Text($0.label).tag($0.id) } }.fixedSize()
                     if !model.jobs.isEmpty {
                         Picker("整理记录", selection: Binding(get: { model.job?.id ?? "" }, set: { model.select($0) })) {
@@ -495,7 +494,6 @@ private struct MemoryConsolidation: View {
                         }
                         .fixedSize()
                     }
-                    Spacer()
                 }
                 .disabled(model.busy || running)
                 .padding(.top, 6)
@@ -520,7 +518,7 @@ private struct MemoryConsolidation: View {
             }
             .padding(12)
         }
-        .frame(width: 680, height: 620)
+        .workspaceSheet(width: 680, height: 620)
         .task(id: model.scope) { await model.loadJobs() }
         .task(id: (model.job?.id ?? "") + (running ? ":running" : "")) { await model.poll() }
         .confirmationDialog("应用 \(model.selected.count) 项记忆整理？", isPresented: $confirming, titleVisibility: .visible) {

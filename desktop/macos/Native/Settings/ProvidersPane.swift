@@ -17,6 +17,7 @@ final class ProvidersModel {
 
     var roleModels: [RoleModel] = []
     var roles: ModelRoles?
+    private(set) var savedRoles: ModelRoles?
     var rolesLoading = true
     var rolesError: String?
     var rolesSaveError: String?
@@ -110,6 +111,7 @@ final class ProvidersModel {
             async let models = api.roleModels()
             async let roles = api.modelRoles()
             (roleModels, self.roles) = try await (models, roles)
+            savedRoles = self.roles
         } catch { if !isCancellation(error) { rolesError = settingsErrorText(error) } }
         rolesLoading = false
     }
@@ -121,10 +123,12 @@ final class ProvidersModel {
         rolesNotice = nil
         do {
             roles = try await api.saveModelRoles(draft)
+            savedRoles = roles
             rolesNotice = "角色路由已保存"
         } catch let failure as APIError where failure.status == 409 {
             rolesSaveError = "角色路由配置版本冲突，请重新加载最新配置后重试。"
             if let latest = try? await api.modelRoles() {
+                savedRoles = latest
                 roles?.version = latest.version
                 rolesSaveError = "角色路由配置已被其他页面更新。已加载最新版本（v\(latest.version)），请核对后重新保存。"
             }
@@ -183,8 +187,18 @@ struct ProvidersPane: View {
             ForEach(filtered) { provider in
                 ProviderCard(provider: provider, model: model, edit: { editor = ProviderEditorTarget(provider: provider) }, delete: { deleting = provider })
             }
-            Divider().padding(.vertical, 4)
-            ModelRolesSection(model: model)
+            if model.rolesError != nil || model.savedRoles?.unconfigured == false || !model.providers.isEmpty {
+                Divider().padding(.vertical, 4)
+                SettingsSectionTitle("角色路由")
+                ModelRolesSection(model: model)
+            } else if !model.roleModels.isEmpty {
+                DisclosureGroup("角色路由（可用模型 \(model.roleModels.count)）") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ModelRolesSection(model: model)
+                    }
+                    .padding(.top, 8)
+                }
+            }
         }
         .task { await model.load(); await model.loadRoles() }
         .sheet(item: $editor) { target in
@@ -306,7 +320,6 @@ private struct ModelRolesSection: View {
     @Bindable var model: ProvidersModel
 
     var body: some View {
-        SettingsSectionTitle("角色路由", detail: "按角色指定主模型和备用模型，两者需来自同一服务商。当前会话继续使用已选模型。")
         if model.rolesLoading && model.roles == nil {
             ProgressView("正在加载角色路由与模型列表…").controlSize(.small)
         } else if let error = model.rolesError {
@@ -318,13 +331,11 @@ private struct ModelRolesSection: View {
                 Button("刷新模型列表") { Task { await model.loadRoles() } }
             }
         } else if let roles = model.roles {
-            if roles.unconfigured { Text("尚未配置角色路由。留空表示不指定模型。").font(.callout).foregroundStyle(.secondary) }
+            Text("主模型和备用模型需来自同一服务商。留空表示不指定模型，当前对话继续使用已选模型。")
+                .font(.callout).foregroundStyle(.secondary)
             ForEach(ModelRoles.definitions, id: \.key) { definition in
                 SettingsCard {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(definition.label).font(.headline)
-                        Text(definition.key).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    }
+                    Text(definition.label).font(.headline)
                     Text(definition.detail).font(.caption).foregroundStyle(.secondary)
                     HStack(spacing: 16) {
                         rolePicker("主模型", definition.path.appending(path: \.modelId), fallbackOf: nil)
@@ -336,7 +347,8 @@ private struct ModelRolesSection: View {
             if let error = model.rolesSaveError { SettingsBanner(kind: .error, text: error) { Task { await model.loadRoles() } } }
             if let notice = model.rolesNotice { SettingsBanner(kind: .notice, text: notice) }
             Button(model.rolesSaving ? "保存中…" : "保存角色路由") { Task { await model.saveRoles() } }
-                .disabled(model.rolesSaving)
+                .disabled(model.rolesSaving || model.rolesLoading || roles == model.savedRoles)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 
@@ -354,6 +366,6 @@ private struct ModelRolesSection: View {
                 Text("\(selected?.label ?? value)（\(selected == nil ? "已不可用" : "供应商不同")）").tag(value)
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -142,6 +142,8 @@ enum SettingsFormat {
 /// settings overlay rather than being hoisted into the workspace window toolbar.
 struct SettingsPage<Actions: View, Content: View>: View {
     @Environment(WorkspaceStore.self) private var store
+    @Environment(\.compactSettingsNavigation) private var compactNavigation
+    @State private var scrolled = false
     private let search: Binding<String>?
     private let prompt: String
     private let actions: Actions
@@ -162,9 +164,25 @@ struct SettingsPage<Actions: View, Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Text(NativeRegistry.settingsPanes.first { $0.id == store.settingsPane }?.title ?? "")
-                    .font(.system(size: 17, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
+                let title = NativeRegistry.settingsPanes.first { $0.id == store.settingsPane }?.title ?? "设置"
+                if compactNavigation {
+                    Picker("设置页面", selection: Bindable(store).settingsPane) {
+                        ForEach(NativeRegistry.settingsPanes) { pane in
+                            Label(pane.title, systemImage: pane.systemImage).tag(pane.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .controlSize(.large)
+                    .fixedSize()
+                    .accessibilityLabel("切换设置页面")
+                    .accessibilityValue(title)
+                    .help("切换设置页面")
+                } else {
+                    Text(title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                }
                 Spacer(minLength: 8)
                 actions
                 if Actions.self != EmptyView.self {
@@ -202,6 +220,12 @@ struct SettingsPage<Actions: View, Content: View>: View {
                         .padding(.top, search == nil ? 12 : 16)
                         .padding(.bottom, compact ? 12 : 24)
                         .frame(minHeight: bounds.size.height, alignment: .top)
+                        .onGeometryChange(for: Bool.self) { proxy in
+                            proxy.frame(in: .scrollView).minY < -1
+                        } action: { scrolled = $0 }
+                }
+                .overlay(alignment: .top) {
+                    if scrolled { Divider() }
                 }
             }
         }
@@ -224,13 +248,53 @@ struct SettingsEmptyState<Actions: View>: View {
                 .accessibilityHidden(true)
             Text(title).font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
             Text(detail).font(.body).foregroundStyle(.secondary)
-            HStack(spacing: 10) { actions }
-                .padding(.top, 4)
+            if Actions.self != EmptyView.self {
+                HStack(spacing: 10) { actions }
+                    .padding(.top, 4)
+            }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: 360)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct SettingsSegments<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let options: [(value: Value, label: String)]
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.value) { option in
+                let selected = selection == option.value
+                Button {
+                    selection = option.value
+                } label: {
+                    Text(option.label).font(.callout)
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(scheme == .dark ? Color.white.opacity(0.15) : Color.white)
+                                    .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(NativeQuietButtonStyle())
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .fixedSize()
+        .padding(2)
+        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
     }
 }
 

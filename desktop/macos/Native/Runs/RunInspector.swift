@@ -22,7 +22,7 @@ struct RunInspector: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
         } else {
-            ContentUnavailableView("运行详情", systemImage: "sidebar.trailing", description: Text("发送消息后，这里显示运行的轨迹、用量与文件更改。"))
+            ContentUnavailableView("运行详情", systemImage: "list.bullet.rectangle", description: Text("发送消息后，这里显示运行的轨迹、用量与文件更改。"))
         }
     }
 
@@ -153,11 +153,15 @@ private struct TracePanel: View {
             } else {
                 List {
                     ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
-                        Section("步骤 \(index + 1)" + (step.title.isEmpty ? "" : " · " + step.title)) {
-                            if step.calls.isEmpty {
-                                Text("模型回复，无工具调用").font(.callout).foregroundStyle(.secondary)
+                        let title = "步骤 \(index + 1)" + (step.title.isEmpty ? "" : " · " + step.title)
+                        if step.calls.isEmpty {
+                            Text(title + " · 模型回复，无工具调用")
+                                .font(.callout).foregroundStyle(.secondary)
+                                .listRowSeparator(.hidden)
+                        } else {
+                            Section(title) {
+                                ForEach(step.calls) { ToolCallRow(call: $0).listRowSeparator(.hidden) }
                             }
-                            ForEach(step.calls) { ToolCallRow(call: $0) }
                         }
                     }
                 }
@@ -240,13 +244,13 @@ private struct BudgetPanel: View {
                 meter("脚本调用", "terminal", budget.usedScriptCalls, budget.maxScriptCalls)
                 meter("子任务", "arrow.triangle.branch", budget.usedChildRuns, budget.maxChildRuns)
             }
-            Section("Token") {
+            Section {
                 gauge("Token", "number", Double(tokens), Double(budget.maxTokens ?? 0),
                       RunsFormat.count(tokens), (budget.maxTokens ?? 0) > 0 ? RunsFormat.count(budget.maxTokens ?? 0) : "不限")
                     .help("总量为输入 + 输出；输入已包含缓存读写，推理是输出的一部分。")
                 ForEach(breakdown(budget), id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
             }
-            Section("预估费用") {
+            Section {
                 gauge("预估费用", "dollarsign.circle", cost, budget.maxCostUsd ?? 0,
                       estimated ? RunsFormat.usd(cost) : (budget.usedModelCalls ?? 0) > 0 ? "费用未知" : "暂无用量",
                       (budget.maxCostUsd ?? 0) > 0 ? RunsFormat.usd(budget.maxCostUsd ?? 0) : "不限")
@@ -271,7 +275,10 @@ private struct BudgetPanel: View {
                 Text(usedText + " / " + limitText).monospacedDigit().foregroundStyle(ratio >= 1 ? .red : .secondary)
             }
             .font(.callout)
-            if limit > 0 { ProgressView(value: ratio).tint(ratio >= 1 ? .red : ratio >= 0.8 ? .orange : .accentColor) }
+            if limit > 0 {
+                ProgressView(value: ratio)
+                    .tint(ratio <= 0 ? Color.clear : ratio >= 1 ? .red : ratio >= 0.8 ? .orange : .accentColor)
+            }
         }
         .accessibilityElement(children: .combine)
     }

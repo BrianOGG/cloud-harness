@@ -278,7 +278,7 @@ final class RunsStore {
         if id == nil {
             let created = try await api.createSession()
             await store.reloadSessions()
-            if let objective = body["objective"] as? String { store.rename(created, to: String(objective.prefix(40))) }
+            if let objective = body["objective"] as? String { store.rename(created, to: WorkspaceStore.suggestedTitle(objective)) }
             store.selection = created
             id = created
         }

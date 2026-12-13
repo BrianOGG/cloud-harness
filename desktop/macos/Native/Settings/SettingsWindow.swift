@@ -68,9 +68,10 @@ enum NativeSettings {
     }
 }
 
-/// Centered in-window settings surface, modeled on DeepSeek Harness: a dimmed
-/// mask inside the same window, an 800pt panel, a 188pt navigation rail, and
-/// a compact close control. It deliberately does not create a child window.
+extension EnvironmentValues {
+    @Entry var compactSettingsNavigation = false
+}
+
 struct SettingsOverlayView: View {
     @Bindable var store: WorkspaceStore
     @Environment(\.colorScheme) private var colorScheme
@@ -79,19 +80,24 @@ struct SettingsOverlayView: View {
 
     var body: some View {
         GeometryReader { proxy in
+            let compact = proxy.size.width < 700 || proxy.size.height < 450
             ZStack {
                 Color.black.opacity(0.24)
                     .ignoresSafeArea()
                     .onTapGesture { store.closeSettings() }
                 HStack(spacing: 0) {
-                    navigationRail
-                        .frame(width: min(188, proxy.size.width * 0.24))
-                        .frame(maxHeight: .infinity)
+                    if !compact {
+                        navigationRail
+                            .frame(width: min(188, proxy.size.width * 0.24))
+                            .frame(maxHeight: .infinity)
+                    }
                     content
                         .environment(store)
+                        .environment(\.compactSettingsNavigation, compact)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(width: max(520, min(800, proxy.size.width - 48)), height: min(800, proxy.size.height - min(96, proxy.size.height * 0.1)))
+                .frame(width: min(800, proxy.size.width - (compact ? 24 : 48)),
+                       height: min(800, proxy.size.height - max(52, min(96, proxy.size.height * 0.1))))
                 .background(NativeDesign.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)

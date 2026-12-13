@@ -52,7 +52,7 @@ struct ApprovalRequestView: View {
                         .padding(.horizontal, 6).padding(.vertical, 1).background(.quaternary, in: Capsule())
                 }
                 Spacer()
-                Button("运行详情", systemImage: "sidebar.trailing") { runs.inspect(run.id) }
+                Button("运行详情", systemImage: "list.bullet.rectangle") { runs.inspect(run.id) }
                     .labelStyle(.iconOnly).buttonStyle(.borderless).help("在工作台查看运行详情")
             }
             ForEach(warnings, id: \.self) { warning in

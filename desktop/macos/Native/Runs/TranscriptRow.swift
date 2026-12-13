@@ -5,6 +5,7 @@ struct TranscriptRow: View {
     let runs: RunsStore
     let message: SessionMessage
     let sameRun: [SessionMessage]
+    @State private var copiedAt: Date?
     @Environment(\.colorScheme) private var colorScheme
 
     private var run: RunDetail? { runs.detail(message.runId) }
@@ -67,11 +68,20 @@ struct TranscriptRow: View {
     private func actions(_ run: RunDetail) -> some View {
         let reply = sameRun.filter { $0.role != "user" && ($0.kind == "response" || $0.kind == "question") }.map(\.content).joined(separator: "\n\n")
         return HStack(spacing: 4) {
-            Button("拷贝回复", systemImage: "doc.on.doc") { RunsFormat.copy(reply.isEmpty ? (run.finalAnswer ?? "") : reply) }
-                .help("拷贝回复")
+            Button("拷贝回复", systemImage: copiedAt == nil ? "doc.on.doc" : "checkmark") {
+                if RunsFormat.copy(reply.isEmpty ? (run.finalAnswer ?? "") : reply) {
+                    copiedAt = Date()
+                }
+            }
+            .help(copiedAt == nil ? "拷贝回复" : "已拷贝")
+            .task(id: copiedAt) {
+                guard copiedAt != nil else { return }
+                try? await Task.sleep(for: .milliseconds(1500))
+                if !Task.isCancelled { copiedAt = nil }
+            }
             Button("重试本轮", systemImage: "arrow.clockwise") { runs.rewind = RewindRequest(run: run, retry: true) }
                 .disabled(runs.activeRoot != nil).help("回滚并重试本轮")
-            Button("运行详情", systemImage: "sidebar.trailing") { runs.inspect(run.id) }
+            Button("运行详情", systemImage: "list.bullet.rectangle") { runs.inspect(run.id) }
                 .help("在工作台查看运行详情")
             if run.planMode == true, run.status == "COMPLETED", runs.reviewablePlan?.id != run.id {
                 PlanHistoryButton(runs: runs, plan: run)

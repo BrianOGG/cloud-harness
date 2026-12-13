@@ -115,9 +115,9 @@ struct TerminalPanel: View {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 Button("重新启动", systemImage: "arrow.clockwise") { model.connect(restart: true) }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small).help("重新启动 Shell")
+                    .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle()).help("重新启动 Shell")
                 Button("结束", systemImage: "xmark.circle") { model.end() }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small).help("结束 Shell").disabled(model.status != .running)
+                    .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle()).help("结束 Shell").disabled(model.status != .running)
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(.bar)
@@ -134,6 +134,7 @@ struct TerminalPanel: View {
             default: EmptyView()
             }
             TerminalSurface(model: model)
+                .padding(10)
                 .overlay { if model.status == .connecting { ProgressView() } }
         }
         .onAppear { model.connect() }

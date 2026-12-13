@@ -393,8 +393,9 @@ struct RunsToolbarMenu: View {
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
-        .accessibilityLabel("会话操作")
-        .menuStyle(.borderlessButton)
+        .accessibilityLabel("对话操作")
+        .menuStyle(.button)
+        .buttonStyle(NativeQuietButtonStyle())
         .menuIndicator(.hidden)
         .fixedSize()
         .help(runs.compacting ? "正在压缩上下文…" : "压缩上下文、回滚、持久目标")
