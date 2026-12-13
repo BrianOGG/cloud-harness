@@ -17,6 +17,31 @@ final class Chat {
     private(set) var ready: Bool
     private(set) var error: String?
     var draft = ""
+    var answer = ""
+    var attachments: [Attachment] = []
+    var importing = false
+    var skill: String?
+    var plan = false
+    var approvalOverride: ApprovalMode?
+    private(set) var uploadProgress: Double?
+
+    var approval: ApprovalMode {
+        approvalOverride ?? preferences.flatMap { ApprovalMode(rawValue: $0.approvalMode) } ?? .ask
+    }
+
+    func add(_ items: [Attachment]) throws {
+        try Attachment.validate(attachments + items)
+        attachments += items
+    }
+
+    func bindWorkspace() async throws {
+        guard id == nil, !busy else { return }
+        busy = true
+        defer { busy = false }
+        id = try await api.create(workspace: workspace)
+        ready = false
+        revision += 1
+    }
 
     init(api: CloudAPI, conversation: Conversation? = nil) {
         self.api = api
@@ -41,7 +66,10 @@ final class Chat {
     }
     var answering: Bool { pending?.waitReason == "USER" }
     var canSend: Bool {
-        ready && !busy && (root == nil || answering) && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard ready, !busy, !importing else { return false }
+        if answering { return !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return root == nil && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                || !attachments.isEmpty || skill != nil)
     }
 
     func refresh() {
@@ -70,7 +98,7 @@ final class Chat {
                 runs = rows
                 if oldPending?.waitReason == "USER",
                    oldPending?.version != pending?.version || oldPending?.id != pending?.id {
-                    draft = ""
+                    answer = ""
                 }
                 transcript = messages
                 ready = true
@@ -126,7 +154,7 @@ final class Chat {
 
     func submit() async {
         guard canSend else { return }
-        let message = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = (answering ? answer : draft).trimmingCharacters(in: .whitespacesAndNewlines)
         if let run = pending, answering {
             await respond(run, fields: ["answer": message])
             return
@@ -134,11 +162,16 @@ final class Chat {
         await perform {
             if id == nil { id = try await api.create(workspace: workspace) }
             guard let id else { return }
-            var fields = ["message": message]
-            fields["model_id"] = modelOverride
-            fields["reasoning_effort"] = effortOverride?.rawValue
-            _ = try await api.mutate("sessions/\(id)/runs", fields: fields)
+            let turn = TurnRequest(message: message, modelId: modelOverride, reasoningEffort: effortOverride?.rawValue,
+                                   approvalMode: approvalOverride?.rawValue, plan: plan, skill: skill)
+            if attachments.contains(where: { $0.data != nil }) { uploadProgress = 0 }
+            defer { uploadProgress = nil }
+            try await api.send(turn, session: id, attachments: attachments) { self.uploadProgress = $0 }
             draft = ""
+            attachments = []
+            skill = nil
+            plan = false
+            approvalOverride = nil
             modelOverride = nil
             effortOverride = nil
         }
@@ -153,7 +186,7 @@ final class Chat {
                 throw CloudError("这项请求已更新，请刷新对话。")
             }
             _ = try await api.mutate("runs/\(run.id)/responses", fields: fields)
-            if fields["answer"] != nil { draft = "" }
+            if fields["answer"] != nil { answer = "" }
         }
     }
 
@@ -161,6 +194,20 @@ final class Chat {
         guard let root else { return }
         await perform {
             _ = try await api.mutate("runs/\(root.id)/cancel", fields: [:])
+            answer = ""
+        }
+    }
+
+    func implement(_ run: Run) async {
+        guard let id, ready, root == nil, run.planMode == true, run.status == "COMPLETED" else { return }
+        await perform {
+            let turn = TurnRequest(message: "开始实施", modelId: modelOverride,
+                                   reasoningEffort: effortOverride?.rawValue,
+                                   approvalMode: approvalOverride?.rawValue, planRunId: run.id)
+            try await api.send(turn, session: id, attachments: []) { _ in }
+            modelOverride = nil
+            effortOverride = nil
+            approvalOverride = nil
         }
     }
 

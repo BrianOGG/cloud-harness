@@ -6,17 +6,22 @@ struct CloudSettings: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirm = false
     @State private var error: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    HStack(spacing: 14) {
+                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                                                             : AnyLayout(HStackLayout(spacing: 14))
+                    layout {
                         HarnessMark(size: 42)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Cloud Harness").font(.headline)
-                            Text(api.connection.endpoint.absoluteString)
+                            Text(verbatim: api.connection.endpoint.absoluteString)
                                 .font(.footnote).foregroundStyle(.secondary)
+                                .lineLimit(2).truncationMode(.middle).minimumScaleFactor(0.7)
+                                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                                 .textSelection(.enabled)
                         }
                     }
@@ -38,7 +43,7 @@ struct CloudSettings: View {
                         SettingsLabel("MCP 服务", "cable.connector", .teal)
                     }
                     NavigationLink { SkillsPage(api: api) } label: {
-                        SettingsLabel("技能 · Skills", "square.stack.3d.up", .orange)
+                        SettingsLabel("技能", "square.stack.3d.up", .orange)
                     }
                 }
                 Section {
@@ -47,7 +52,7 @@ struct CloudSettings: View {
                     }
                 }
                 Section {
-                    Button("断开云端连接", role: .destructive) { confirm = true }
+                    Button("断开云端连接", systemImage: "power", role: .destructive) { confirm = true }
                     if let error { Text(error).foregroundStyle(.red) }
                 }
             }
@@ -64,6 +69,23 @@ struct CloudSettings: View {
                     } catch { self.error = error.localizedDescription }
                 }
             }
+        }
+    }
+}
+
+struct CancelEdit: View {
+    let dirty: Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirm = false
+
+    var body: some View {
+        Button("取消") {
+            if dirty { confirm = true }
+            else { dismiss() }
+        }
+        .confirmationDialog("放弃未保存的修改？", isPresented: $confirm, titleVisibility: .visible) {
+            Button("放弃修改", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
         }
     }
 }

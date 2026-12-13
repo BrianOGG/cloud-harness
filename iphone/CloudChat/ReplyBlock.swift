@@ -2,6 +2,8 @@ import Foundation
 
 enum ReplyBlock: Equatable {
     case text(String)
+    case heading(level: Int, title: String)
+    case listItem(depth: Int, marker: String, text: String)
     case code(language: String, body: String)
     case quote(String)
     case table([[String]])
@@ -30,6 +32,14 @@ enum ReplyBlock: Equatable {
                 }
                 blocks.append(.code(language: info, body: lines[start..<index].joined(separator: "\n")))
                 if index < lines.count { index += 1 }
+            } else if let heading = heading(line) {
+                flush()
+                blocks.append(heading)
+                index += 1
+            } else if let item = listItem(line) {
+                flush()
+                blocks.append(item)
+                index += 1
             } else if line.hasPrefix(">") {
                 flush()
                 var quote = [String]()
@@ -57,6 +67,32 @@ enum ReplyBlock: Equatable {
         }
         flush()
         return blocks
+    }
+
+    private static func listItem(_ line: String) -> ReplyBlock? {
+        let indent = line.prefix { $0 == " " || $0 == "\t" }
+        let item = line.dropFirst(indent.count)
+        guard let first = item.first, "-*+".contains(first) || first.isNumber,
+              let separator = item.firstIndex(where: \.isWhitespace) else { return nil }
+        let prefix = item[..<separator]
+        let marker: String
+        if first.isNumber {
+            guard prefix.last == "." || prefix.last == ")", prefix.dropLast().allSatisfy(\.isNumber) else { return nil }
+            marker = String(prefix)
+        } else {
+            guard prefix.count == 1 else { return nil }
+            marker = "•"
+        }
+        let body = item[separator...].drop(while: \.isWhitespace)
+        guard !body.isEmpty else { return nil }
+        let depth = indent.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) } / 2
+        return .listItem(depth: depth, marker: marker, text: String(body))
+    }
+
+    private static func heading(_ line: String) -> ReplyBlock? {
+        let count = line.prefix(while: { $0 == "#" }).count
+        guard (1...6).contains(count), line.dropFirst(count).first == " " else { return nil }
+        return .heading(level: count, title: String(line.dropFirst(count + 1)))
     }
 
     private static func fence(_ line: String) -> (String, String)? {

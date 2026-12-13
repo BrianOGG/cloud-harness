@@ -5,6 +5,7 @@ struct SkillSummary: Decodable, Identifiable {
     let effective: Bool
 
     var id: String { "\(scope)/\(name)" }
+    var scopeLabel: String { scope == "project" ? "项目" : "全局" }
     var path: String { "skill-definitions/\(id)" }
 }
 
@@ -105,30 +106,48 @@ private struct SkillEditor: View {
     @State private var summary = ""
     @State private var confirm = false
     @State private var action = SettingsAction()
-    @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .body) private var editorHeight = 300.0
+
+    private var dirty: Bool {
+        content != (document?.content ?? "") || !name.isEmpty || !summary.isEmpty
+    }
 
     private var editable: Bool { document?.editable ?? true }
     private var valid: Bool {
         if skill != nil { return content != document?.content && !content.isEmpty }
-        return !name.isEmpty && !summary.isEmpty && !content.isEmpty
+        return [name, summary, content].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     var body: some View {
         Form {
-            if skill == nil {
+            if let skill {
+                Section {
+                    LabeledContent("适用范围", value: skill.scopeLabel)
+                    if !skill.effective {
+                        Label("已被项目同名技能覆盖", systemImage: "info.circle")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            } else {
                 Section {
                     Picker("适用范围", selection: $scope) {
                         Text("项目").tag("project")
                         Text("全局").tag("global")
                     }
-                    TextField("名称，例如 review", text: $name)
-                    TextField("一句话描述用途", text: $summary)
+                    LabeledContent("名称") { TextField("例如 review", text: $name).multilineTextAlignment(.trailing) }
+                    TextField("一句话描述用途", text: $summary, axis: .vertical).lineLimit(1...4)
                 }
             }
             Section(skill == nil ? "技能指令 · Markdown" : "SKILL.md") {
                 if editable {
                     MarkdownEditor(text: $content)
-                        .frame(height: 320)
+                        .frame(height: max(220, editorHeight))
+                        .overlay(alignment: .topLeading) {
+                            if content.isEmpty {
+                                Text("写下技能的执行步骤…").font(.subheadline).foregroundStyle(.tertiary)
+                                    .padding(.top, 8).padding(.leading, 5).allowsHitTesting(false)
+                            }
+                        }
                 } else {
                     Text(document?.truncated == true ? "内容过长，仅显示预览" : "只读")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -137,7 +156,8 @@ private struct SkillEditor: View {
             }
             if let skill, let revision = document?.revision, editable {
                 Button("删除技能", role: .destructive) { confirm = true }
-                    .confirmationDialog("从云端删除「\(skill.name)」？", isPresented: $confirm, titleVisibility: .visible) {
+                    .confirmationDialog("删除\(skill.scopeLabel)技能「\(skill.name)」？", isPresented: $confirm,
+                                        titleVisibility: .visible) {
                         Button("删除技能", role: .destructive) {
                             action.run {
                                 _ = try await api.write("DELETE", skill.path, body: ["revision": revision])
@@ -152,7 +172,7 @@ private struct SkillEditor: View {
         .navigationTitle(skill?.name ?? "新建技能")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button(editable ? "取消" : "关闭") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { CancelEdit(dirty: dirty) }
             if editable {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") { save() }.disabled(!valid)
@@ -160,6 +180,8 @@ private struct SkillEditor: View {
             }
         }
         .settingsAction(action)
+        .interactiveDismissDisabled(dirty || action.busy)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private func save() {

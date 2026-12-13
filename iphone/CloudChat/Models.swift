@@ -8,8 +8,19 @@ struct Conversation: Decodable, Identifiable {
     let updatedAt: String
     let latestRunStatus: String?
 
+    var updatedDate: Date? {
+        (try? Date(updatedAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+            ?? (try? Date(updatedAt, strategy: .iso8601))
+    }
+
     var label: String {
-        if let title, !title.isEmpty { return title }
+        if let title, !title.isEmpty {
+            if title.hasPrefix("文件 · "), let first = title.split(whereSeparator: \.isNewline).first,
+               let name = first.split(separator: "/").last, first.contains("/") {
+                return "文件 · \(name)"
+            }
+            return title.split(whereSeparator: \.isNewline).first.map(String.init) ?? title
+        }
         return "对话 · " + String(id.suffix(6))
     }
 }
@@ -25,6 +36,7 @@ struct Model: Decodable, Identifiable {
     let providerId: String?
     let providerName: String?
     let thinking: String?
+    let supportsImages: Bool?
     let reasoningType: String?
     let reasoningValues: [String]?
 
@@ -98,6 +110,34 @@ struct Preferences: Decodable {
     let workMode: String?
 }
 
+// The service appends a final paragraph of attachment labels to visibleInput.
+struct UserInput {
+    let text: String
+    var files: [String] = []
+    var images: String?
+
+    init(_ content: String) {
+        let divider = content.range(of: "\n\n", options: .backwards)
+        let labels = content[(divider?.upperBound ?? content.startIndex)...]
+        let lines = labels.components(separatedBy: "\n")
+        guard lines.allSatisfy({ line in
+            if line.hasPrefix("文件 · ") { return line.count > "文件 · ".count }
+            return line == lines.last && line.range(of: #"^图片 · \d+ 张$"#, options: .regularExpression) != nil
+        }) else {
+            text = content
+            return
+        }
+        text = divider.map { String(content[..<$0.lowerBound]) } ?? ""
+        for line in lines {
+            if line.hasPrefix("文件 · ") {
+                files.append(String(line.dropFirst("文件 · ".count)))
+            } else {
+                images = line
+            }
+        }
+    }
+}
+
 struct Message: Decodable, Identifiable {
     let id: String
     let sessionId: String
@@ -117,12 +157,25 @@ struct Run: Decodable, Identifiable {
     let status: String
     let waitReason: String?
     let question: String?
+    let planMode: Bool?
     var pendingInvocation: Invocation?
     let workspace: String?
     let version: Int
 
     var active: Bool { status == "RUNNING" || status == "WAITING" }
     var waiting: Bool { status == "WAITING" }
+
+    var answerChoices: [(label: String, value: String)] {
+        (question ?? "").split(whereSeparator: \.isNewline).compactMap { line in
+            let label = line.trimmingCharacters(in: .whitespaces)
+            guard let marker = label.range(of: #"^(?:\d+[.)]|[-*])\s+"#, options: .regularExpression) else {
+                return nil
+            }
+            let text = String(label[marker.upperBound...])
+            let value = text.replacingOccurrences(of: #"\s*[（(]推荐[）)]$"#, with: "", options: .regularExpression)
+            return value.isEmpty ? nil : (text, value)
+        }
+    }
 }
 
 struct Invocation: Decodable {

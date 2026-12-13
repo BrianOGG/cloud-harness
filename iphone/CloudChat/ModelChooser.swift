@@ -8,6 +8,7 @@ struct ModelChooser: View {
     let refresh: () async -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var matches: [Model] {
         models.filter { query.isEmpty || [$0.label, $0.source, $0.model, $0.name].joined(separator: " ")
@@ -41,17 +42,22 @@ struct ModelChooser: View {
                                 }
                             }
                         } label: {
-                            HStack {
+                            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
+                                                                     : AnyLayout(HStackLayout())
+                            layout {
                                 Label(selected.toggleOnly ? "思考" : "思考强度", systemImage: "brain")
-                                Spacer()
-                                Text(selected.effortLabel(chat.effort)).foregroundStyle(.secondary)
-                                Image(systemName: "chevron.up.chevron.down").font(.caption.bold())
+                                if !typeSize.isAccessibilitySize { Spacer() }
+                                HStack {
+                                    Text(selected.effortLabel(chat.effort)).foregroundStyle(.secondary)
+                                    Image(systemName: "chevron.up.chevron.down").font(.caption.bold())
+                                }
                             }
                             .frame(minHeight: 34)
                         }
                     }
+                    .disabled(chat.busy || chat.root != nil || !chat.ready)
                 }
-                Section("对话模型") {
+                Section("此对话 · 下次发送时保存") {
                     if models.count > 6 {
                         TextField("搜索模型或服务", text: $query)
                             .autocorrectionDisabled()
@@ -66,8 +72,19 @@ struct ModelChooser: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(model.label).font(.body.weight(.medium))
                                     let subtitle = model.id == "default" ? "\(model.source) · 云端默认" : model.source
-                                    Text(subtitle)
-                                        .font(.footnote).foregroundStyle(.secondary)
+                                    ViewThatFits(in: .horizontal) {
+                                        HStack(spacing: 8) {
+                                            Text(subtitle)
+                                            if model.supportsImages == true {
+                                                Label("支持图片", systemImage: "photo")
+                                            }
+                                        }
+                                        VStack(alignment: .leading) {
+                                            Text(subtitle)
+                                            if model.supportsImages == true { Label("支持图片", systemImage: "photo") }
+                                        }
+                                    }
+                                    .font(.footnote).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 if model.id == selected?.id {
@@ -78,10 +95,10 @@ struct ModelChooser: View {
                             .padding(.vertical, 4)
                         }
                         .accessibilityAddTraits(model.id == selected?.id ? .isSelected : [])
+                        .disabled(chat.busy || chat.root != nil || !chat.ready)
                     }
                 }
             }
-            .disabled(chat.busy || chat.root != nil || !chat.ready)
             .refreshable { await refresh() }
             .navigationTitle("模型与思考")
             .navigationBarTitleDisplayMode(.inline)

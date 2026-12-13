@@ -44,7 +44,7 @@ struct MemoriesPage: View {
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 if filtered.isEmpty {
-                    ContentUnavailableView("暂无匹配的记忆", systemImage: "brain")
+                    ContentUnavailableView(query.isEmpty ? (archived ? "暂无归档记忆" : "暂无记忆") : "没有匹配的记忆", systemImage: "brain")
                         .listRowBackground(Color.clear)
                 }
                 ForEach(filtered) { entry in
@@ -154,34 +154,41 @@ private struct UsageDetails: View {
                     Text("Token 总量").font(.subheadline).foregroundStyle(.secondary)
                     Text(summary.totalTokens.formatted())
                         .font(.largeTitle.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
-                    if let index, points.indices.contains(index) {
-                        let day = points[index]
-                        Text("\(day.date) · \(day.totalTokens.formatted()) Token")
-                            .font(.caption).monospacedDigit()
+                    Text("\(report.startDate) 至 \(report.endDate)").font(.footnote).foregroundStyle(.secondary)
+                    if summary.totalTokens == 0 {
+                        Label("这段时间暂无用量", systemImage: "chart.bar")
+                            .foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 100)
                     } else {
-                        Text("\(report.startDate) 至 \(report.endDate)").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Chart(points.indices, id: \.self) { day in
-                        BarMark(x: .value("天", day), y: .value("Token", points[day].totalTokens))
-                            .cornerRadius(points.count <= 30 ? 2 : 0)
-                            .foregroundStyle(Color.teal.opacity(index == nil || index == day ? 1 : 0.3))
-                            .accessibilityLabel(points[day].date)
-                        if index == day {
-                            RuleMark(x: .value("选中日期", day)).foregroundStyle(.secondary)
+                        Chart(points.indices, id: \.self) { day in
+                            BarMark(x: .value("天", day), y: .value("Token", points[day].totalTokens))
+                                .cornerRadius(points.count <= 30 ? 2 : 0)
+                                .foregroundStyle(Color.teal.opacity(index == nil || index == day ? 1 : 0.3))
+                                .accessibilityLabel(points[day].date)
+                                .accessibilityValue("\(points[day].totalTokens.formatted()) Token")
+                            if index == day {
+                                RuleMark(x: .value("选中日期", day)).foregroundStyle(.secondary)
+                            }
                         }
-                    }
-                    .chartXScale(range: .plotDimension(startPadding: 22, endPadding: 22))
-                    .chartXAxis {
-                        AxisMarks(values: [0, points.count / 2, points.count - 1]) { value in
-                            if let day = value.as(Int.self), points.indices.contains(day) {
-                                AxisValueLabel(anchor: .top, collisionResolution: .disabled) {
-                                    Text(String(points[day].date.suffix(5)))
+                        .chartXScale(range: .plotDimension(startPadding: 22, endPadding: 22))
+                        .chartXAxis {
+                            AxisMarks(values: [0, points.count / 2, points.count - 1]) { value in
+                                if let day = value.as(Int.self), points.indices.contains(day) {
+                                    AxisValueLabel(anchor: .top, collisionResolution: .disabled) {
+                                        Text(String(points[day].date.suffix(5)))
+                                    }
                                 }
                             }
                         }
+                        .chartXSelection(value: $index)
+                        .frame(height: 125)
+                        if let index, points.indices.contains(index) {
+                            let day = points[index]
+                            Text("\(day.date) 当日用量 · \(day.totalTokens.formatted()) Token")
+                                .font(.footnote).monospacedDigit()
+                        } else {
+                            Text("轻点或拖动查看当日用量").font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
-                    .chartXSelection(value: $index)
-                    .frame(height: 125)
                 }
                 .padding(.vertical, 8)
                 LabeledContent("模型调用", value: summary.modelCalls.formatted())
@@ -207,7 +214,11 @@ private struct UsageDetails: View {
                             if let provider = row.providerName {
                                 Text(provider).font(.caption).foregroundStyle(.secondary)
                             }
-                            ProgressView(value: row.share).tint(.teal)
+                            HStack {
+                                ProgressView(value: row.share).tint(.teal)
+                                Text(row.share.formatted(.percent.precision(.fractionLength(1))))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                         .padding(.vertical, 4)
                     }

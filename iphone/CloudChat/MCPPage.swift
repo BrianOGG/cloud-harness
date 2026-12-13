@@ -19,8 +19,8 @@ struct MCPServer: Decodable, Identifiable {
     }
 }
 
-struct MCPConfig: Codable {
-    struct OAuth: Codable {
+struct MCPConfig: Codable, Equatable {
+    struct OAuth: Codable, Equatable {
         var issuer = ""
         var clientId = ""
         var redirectUri = ""
@@ -30,6 +30,23 @@ struct MCPConfig: Codable {
     var url: String?
     var readonly = true
     var oauth: OAuth?
+
+    var validationError: String? {
+        func validURL(_ value: String) -> Bool {
+            guard let address = URL(string: value), let scheme = address.scheme?.lowercased(),
+                  let host = address.host(), !host.isEmpty else { return false }
+            return scheme == "https" || scheme == "http"
+        }
+        guard name.range(of: #"^[A-Za-z0-9_-]{1,64}$"#, options: .regularExpression) != nil else {
+            return "名称限 1 至 64 个字母、数字、下划线或短横线。"
+        }
+        guard validURL(url ?? "") else { return "请填写完整的服务地址。" }
+        guard let oauth else { return nil }
+        guard validURL(oauth.issuer) else { return "请填写完整的授权服务器地址。" }
+        guard !oauth.clientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "请填写客户端 ID。" }
+        guard validURL(oauth.redirectUri) else { return "请填写完整的回调地址。" }
+        return nil
+    }
 }
 
 struct MCPPage: View {
@@ -81,7 +98,7 @@ struct MCPPage: View {
                     let config: MCPConfig = try await api.get(server.path)
                     return config
                 } content: { config in
-                    MCPEditor(api: api, server: server, config: config, saved: reload)
+                    MCPEditor(api: api, server: server, config: config, saved: reload, original: config)
                 }
             }
         }
@@ -115,13 +132,16 @@ struct MCPPage: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text(server.status).font(.subheadline)
+                Label(server.status, systemImage: server.state == "running" ? "checkmark.circle" : "circle.dashed")
+                    .font(.footnote.weight(.medium))
                     .foregroundStyle(server.state == "running" ? Color.green : Color.secondary)
             }
             .padding(.vertical, 4)
             if let error = server.error, !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
             ForEach(server.warnings ?? [], id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
-            if let tools = server.tools, !tools.isEmpty {
+            if server.state == "running" && server.tools?.isEmpty != false {
+                Text("当前服务未提供工具").font(.footnote).foregroundStyle(.secondary)
+            } else if let tools = server.tools, !tools.isEmpty {
                 DisclosureGroup("工具 · \(tools.count)") {
                     ForEach(tools, id: \.self) { Text($0).font(.system(.footnote, design: .monospaced)) }
                 }
@@ -130,13 +150,19 @@ struct MCPPage: View {
                 Link("在云端网页版完成 OAuth 授权", destination: api.connection.endpoint.appending(path: "ui/"))
             }
             HStack(spacing: 18) {
-                Button(server.state == "running" ? "重新连接" : "连接") { change(server, "connect") }
+                Button { change(server, "connect") } label: {
+                    Text(server.state == "running" ? "重新连接" : "连接").frame(minWidth: 44, minHeight: 44)
+                }
                 if server.state != "disconnected" {
-                    Button("断开") { disconnect = server }
+                    Button(role: .destructive) { disconnect = server } label: {
+                        Text("断开").frame(minWidth: 44, minHeight: 44)
+                    }
                 }
                 Spacer()
                 if access.canEdit && (!server.managed || access.canEditOperator) {
-                    Button("编辑", systemImage: "slider.horizontal.3") { editing = server }
+                    Button { editing = server } label: {
+                        Label("编辑", systemImage: "slider.horizontal.3").frame(minHeight: 44)
+                    }
                 }
             }
             .buttonStyle(.borderless)
@@ -152,18 +178,25 @@ private struct MCPEditor: View {
     let saved: () -> Void
     @State private var action = SettingsAction()
     @State private var confirm = false
-    @Environment(\.dismiss) private var dismiss
+    var original = MCPConfig()
+    private var dirty: Bool { config != original }
 
     private var managed: Bool { server?.managed == true }
 
     var body: some View {
         Form {
             Section {
-                TextField("服务名称", text: $config.name).disabled(server != nil)
+                if let server {
+                    LabeledContent("名称", value: server.name)
+                } else {
+                    LabeledContent("名称") {
+                        TextField("服务名称", text: $config.name).multilineTextAlignment(.trailing)
+                    }
+                }
                 if !managed {
-                    TextField("服务地址 · https://…", text: Binding(
+                    field("服务地址", value: Binding(
                         get: { config.url ?? "" }, set: { config.url = $0 }
-                    )).keyboardType(.URL)
+                    ), address: true)
                 }
                 Toggle("只读", isOn: $config.readonly)
             } footer: {
@@ -181,10 +214,10 @@ private struct MCPEditor: View {
                         ) : nil
                     }))
                     if let oauth = Binding($config.oauth) {
-                        TextField("签发方地址", text: oauth.issuer).keyboardType(.URL)
-                        TextField("客户端 ID", text: oauth.clientId)
-                        TextField("回调地址", text: oauth.redirectUri).keyboardType(.URL)
-                        TextField("授权范围，用逗号分隔", text: Binding(
+                        field("授权服务器地址", value: oauth.issuer, address: true)
+                        field("客户端 ID", value: oauth.clientId)
+                        field("回调地址", value: oauth.redirectUri, address: true)
+                        field("授权范围（可选，逗号分隔）", value: Binding(
                             get: { oauth.wrappedValue.scopes?.joined(separator: ",") ?? "" },
                             set: { value in
                                 oauth.wrappedValue.scopes = value.components(separatedBy: ",")
@@ -192,6 +225,10 @@ private struct MCPEditor: View {
                             }
                         ))
                     }
+                }
+                if dirty, let problem = config.validationError {
+                    Label(problem, systemImage: "info.circle")
+                        .font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
                 }
             }
             if let server {
@@ -212,7 +249,7 @@ private struct MCPEditor: View {
         .navigationTitle(server == nil ? "添加 MCP 服务" : "编辑 MCP 服务")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { CancelEdit(dirty: dirty) }
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") {
                     action.run {
@@ -223,9 +260,20 @@ private struct MCPEditor: View {
                         saved()
                     }
                 }
-                .disabled(config.name.isEmpty || (!managed && (config.url ?? "").isEmpty))
+                .disabled(!dirty || (!managed && config.validationError != nil))
             }
         }
         .settingsAction(action)
+        .interactiveDismissDisabled(dirty || action.busy)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func field(_ title: String, value: Binding<String>, address: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.footnote).foregroundStyle(.secondary)
+            TextField(address ? "https://…" : title, text: value, axis: .vertical)
+                .accessibilityLabel(title)
+                .lineLimit(1...4).keyboardType(address ? .URL : .default)
+        }
     }
 }

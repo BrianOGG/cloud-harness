@@ -4,9 +4,29 @@ struct Transcript {
     var messages: [Message] = []
     var cursor = "0.0"
 
+    private var groupedApprovals: [Message] {
+        // SQLite uses the approval ID for both rows. Backfilled decisions may sort before requests.
+        var requests: [String: Message] = [:]
+        for row in messages where row.kind == "approval_requested" && row.id.hasSuffix("_requested") {
+            requests[String(row.id.dropLast("_requested".count)) + "_decision"] = row
+        }
+        guard !requests.isEmpty else { return messages }
+        var paired: Set<String> = []
+        var rows = messages
+        for (index, row) in messages.enumerated() where row.kind == "approval_decision" {
+            guard let request = requests[row.id], request.runId == row.runId else { continue }
+            paired.insert(request.id)
+            rows[index] = Message(id: row.id, sessionId: row.sessionId, createdAt: row.createdAt,
+                                  runId: row.runId, turnId: row.turnId, role: "system", kind: "approval_result",
+                                  content: request.content, status: row.content)
+        }
+        return rows.filter { !paired.contains($0.id) }
+    }
+
     // Some runs finish without a run_status message. Derive a display row after
     // their last visible message, keeping the server's sync snapshot untouched.
     func displayMessages(runs: [Run]) -> [Message] {
+        let messages = groupedApprovals
         let cancelled = runs.filter { $0.status == "CANCELLED" && $0.parentId == nil }
         var missing = Set(cancelled.map(\.id))
         guard !missing.isEmpty else { return messages }
@@ -104,7 +124,15 @@ struct CloudAPI {
 
     func request(_ path: String, query: [URLQueryItem] = [], post: [String: String]? = nil) throws -> URLRequest {
         var url = connection.endpoint.appending(path: "v1/" + path)
-        if !query.isEmpty { url.append(queryItems: query) }
+        if !query.isEmpty {
+            var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            components?.queryItems = query
+            // Go's net/url treats a literal plus in a query as a space.
+            let encoded = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+            components?.percentEncodedQuery = encoded
+            guard let resolved = components?.url else { throw URLError(.badURL) }
+            url = resolved
+        }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(connection.token)", forHTTPHeaderField: "Authorization")
         if let post {
@@ -143,8 +171,9 @@ struct CloudAPI {
         return try decoder.decode(T.self, from: body)
     }
 
-    func write<Body: Encodable>(_ method: String, _ path: String, body: Body) async throws -> Data {
-        var request = try request(path)
+    func write<Body: Encodable>(_ method: String, _ path: String, body: Body,
+                                query: [URLQueryItem] = []) async throws -> Data {
+        var request = try request(path, query: query)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let encoder = JSONEncoder()
@@ -168,6 +197,10 @@ struct CloudAPI {
         struct Created: Decodable { let id: String }
         let body = try await data(request("sessions", post: workspace.map { ["workspace": $0] } ?? [:]))
         return try decoder.decode(Created.self, from: body).id
+    }
+
+    func rawFile(query: [URLQueryItem]) async throws -> Data {
+        try await data(request("workspace-files/raw", query: query))
     }
 
     func mutate(_ path: String, fields: [String: String]) async throws -> Run {

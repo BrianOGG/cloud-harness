@@ -2,6 +2,150 @@ import XCTest
 @testable import CloudChat
 
 final class CloudChatTests: XCTestCase {
+    func testApprovalGroupingKeepsDifferentRunsSeparate() {
+        func row(_ id: String, _ run: String, _ kind: String, _ value: String) -> Message {
+            Message(id: id, sessionId: "s", createdAt: "1", runId: run, role: "system",
+                    kind: kind, content: value, status: "recorded")
+        }
+        let transcript = Transcript(messages: [
+            row("1_requested", "a", "approval_requested", "write_file"),
+            row("1_decision", "a", "approval_decision", "approve"),
+            row("2_decision", "a", "approval_decision", "deny"),
+            row("2_requested", "a", "approval_requested", "write_file"),
+            row("3_requested", "b", "approval_requested", "write_file"),
+            row("3_decision", "a", "approval_decision", "deny")
+        ])
+        let rows = transcript.displayMessages(runs: [])
+        XCTAssertEqual(rows.map(\.kind), ["approval_result", "approval_result", "approval_requested", "approval_decision"])
+        XCTAssertEqual(rows.prefix(2).map(\.status), ["approve", "deny"])
+        XCTAssertEqual(transcript.messages.count, 6)
+    }
+
+    func testListsKeepIndentAndCode() {
+        XCTAssertEqual(ReplyBlock.parse("1. First\n  - Nested\n~~~\n- raw\n~~~"), [
+            .listItem(depth: 0, marker: "1.", text: "First"), .listItem(depth: 1, marker: "•", text: "Nested"),
+            .code(language: "", body: "- raw")
+        ])
+    }
+
+    func testRoleKeepsCompatibleFallback() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let data = Data(#"""
+        [{"id":"a","name":"A","model":"a","provider_id":"one"},
+         {"id":"b","name":"B","model":"b","provider_id":"one"},
+         {"id":"c","name":"C","model":"c","provider_id":"two"}]
+        """#.utf8)
+        let models = try decoder.decode([Model].self, from: data)
+        var choice = RoleSettings.Choice(modelId: "a", fallbackModelId: "b")
+        XCTAssertFalse(choice.clearIncompatibleFallback(in: models))
+        XCTAssertEqual(choice.fallbackModelId, "b")
+        choice.modelId = "c"
+        XCTAssertTrue(choice.clearIncompatibleFallback(in: models))
+        XCTAssertTrue(choice.fallbackModelId.isEmpty)
+    }
+
+    func testMCPFieldsAndModelOrigin() {
+        var config = MCPConfig(name: "docs", url: "https://example.org/mcp")
+        XCTAssertNil(config.validationError)
+        config.oauth = .init(redirectUri: "https://example.org/callback")
+        XCTAssertNotNil(config.validationError)
+        config.oauth?.issuer = "https://auth.example.org"
+        XCTAssertNotNil(config.validationError)
+        config.oauth?.clientId = "mobile"
+        XCTAssertNil(config.validationError)
+        var model = ModelService()
+        model.baseUrl = "https://Example.org/v1"
+        let origin = model.origin
+        XCTAssertNotNil(origin)
+        model.baseUrl = "https://example.org:443/v2"
+        XCTAssertEqual(model.origin, origin)
+        model.baseUrl = "https://example.org:9999/v1"
+        XCTAssertNotEqual(model.origin, origin)
+    }
+
+    func testInputPreservesParagraphsAndOpensOriginalPath() {
+        let path = "Uploads/\(UUID().uuidString)/资料 + 说明.md"
+        let body = "文件 · 使用说明\n\n请读这份文件"
+        let input = UserInput("\(body)\n\n文件 · \(path)\n文件 · 目录/其他.swift\n图片 · 2 张")
+        XCTAssertEqual(input.text, body)
+        XCTAssertEqual(input.files, [path, "目录/其他.swift"])
+        XCTAssertEqual(input.images, "图片 · 2 张")
+        XCTAssertEqual(UserInput(body).text, body)
+        XCTAssertEqual(UserInput("文件 · \(path)").files, [path])
+    }
+
+    func testAttachmentHistoryUsesFilename() throws {
+        let title = "文件 · Uploads/\(UUID().uuidString)/资料 + 说明.md\n图片 · 1 张"
+        let row = Conversation(id: "session", title: title, workspace: nil, archivedAt: nil,
+                               updatedAt: "2026-12-13T05:37:10.456Z", latestRunStatus: "COMPLETED")
+        XCTAssertEqual(row.label, "文件 · 资料 + 说明.md")
+        XCTAssertNotNil(row.updatedDate)
+    }
+
+    func testAttachmentPathsAndLimits() throws {
+        let first = try Attachment(file: "测试+1.md", data: Data())
+        let second = try Attachment(file: "测试+1.md", data: Data("内容".utf8))
+        XCTAssertNotEqual(first.path, second.path)
+        XCTAssertTrue(first.path?.hasSuffix("/测试+1.md") == true)
+        XCTAssertThrowsError(try Attachment(file: "../a", data: Data()))
+        XCTAssertThrowsError(try Attachment(file: "a", data: Data(count: 20 * 1024 * 1024 + 1)))
+        let references = (0..<10).map { Attachment(reference: "src/\($0).swift") }
+        XCTAssertNoThrow(try Attachment.validate(references))
+        XCTAssertThrowsError(try Attachment.validate(references + [first]))
+        XCTAssertThrowsError(try Attachment.validate([first, first]))
+    }
+
+    func testImageAttachmentValidation() async throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 5, height: 5)).pngData { context in
+            context.fill(CGRect(x: 0, y: 0, width: 5, height: 5))
+        }
+        let item = try await Attachment.photo(image)
+        XCTAssertNotNil(item.thumbnail)
+        XCTAssertNil(item.path)
+        XCTAssertEqual(item.data, image)
+        XCTAssertThrowsError(try Attachment.validate(Array(repeating: item, count: 11)))
+    }
+
+    func testTurnRequestMatchesCloudKeys() throws {
+        var turn = TurnRequest(message: "", modelId: "model", reasoningEffort: "high",
+                               approvalMode: "ask", plan: true, skill: "review")
+        turn.files = ["src/a b.swift"]
+        turn.imageIds = ["img_1"]
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(turn)) as? [String: Any])
+        XCTAssertEqual(json["files"] as? [String], turn.files)
+        XCTAssertEqual(json["image_ids"] as? [String], turn.imageIds)
+        XCTAssertEqual(json["approval_mode"] as? String, "ask")
+        XCTAssertEqual(json["reasoning_effort"] as? String, "high")
+        XCTAssertEqual(json["plan"] as? Bool, true)
+        XCTAssertNil(json["plan_run_id"])
+    }
+
+    func testFollowUpChoicesAndMarkdownHeading() throws {
+        let data = Data(#"{"id":"r","status":"WAITING","version":1,"question":"地区？\n1. cn-shanghai（推荐）\n2) us-west"}"#.utf8)
+        let run = try JSONDecoder().decode(Run.self, from: data)
+        XCTAssertEqual(run.answerChoices.map(\.value), ["cn-shanghai", "us-west"])
+        XCTAssertEqual(ReplyBlock.parse("## 标题\n#123\n~~~\n# 原文\n~~~"), [
+            .heading(level: 2, title: "标题"), .text("#123"), .code(language: "", body: "# 原文")
+        ])
+    }
+
+    @MainActor
+    func testDraftCanSendFileWithoutText() throws {
+        let api = CloudAPI(connection: try Connection(address: "https://example.org", token: "test"))
+        let chat = Chat(api: api)
+        XCTAssertFalse(chat.canSend)
+        try chat.add([Attachment(reference: "README.md")])
+        XCTAssertTrue(chat.canSend)
+        chat.importing = true
+        XCTAssertFalse(chat.canSend)
+        chat.importing = false
+        chat.attachments.removeAll()
+        XCTAssertFalse(chat.canSend)
+    }
+
     func testUsageChartIncludesInactiveDates() throws {
         let data = Data(#"""
         {"start_date":"2024-02-28","end_date":"2024-03-01",
@@ -108,6 +252,13 @@ final class CloudChatTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
         XCTAssertEqual(request.httpMethod, "POST")
+        let path = "项目 + 文档/a%2B&b#1.swift"
+        let url = try XCTUnwrap(api.request("workspace-files/raw", query: [
+            .init(name: "path", value: path), .init(name: "q", value: "C++")
+        ]).url)
+        XCTAssertFalse(url.absoluteString.contains("+"))
+        XCTAssertTrue(url.absoluteString.contains("C%2B%2B"))
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, path)
     }
 
     func testStreamKeepsCompletedTextUntilNextResponse() throws {
