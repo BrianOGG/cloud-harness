@@ -2,6 +2,21 @@ import XCTest
 @testable import CloudChat
 
 final class CloudChatTests: XCTestCase {
+    func testCancelledStatusFollowsItsTurnAndDoesNotDuplicateServerMessage() throws {
+        let data = Data(#"{"id":"r","status":"CANCELLED","version":2}"#.utf8)
+        let run = try JSONDecoder().decode(Run.self, from: data)
+        let input = Message(id: "a", sessionId: "s", createdAt: "1", runId: "r", role: "user",
+                            kind: "input", content: "hello", status: "recorded")
+        let next = Message(id: "b", sessionId: "s", createdAt: "3", runId: "other", role: "user",
+                           kind: "input", content: "continue", status: "recorded")
+        var history = Transcript(messages: [input, next])
+        let rows = history.displayMessages(runs: [run])
+        XCTAssertEqual(rows.map(\.status), ["recorded", "cancelled", "recorded"])
+        XCTAssertEqual(history.messages.count, 2)
+        history.messages.insert(rows[1], at: 1)
+        XCTAssertEqual(history.displayMessages(runs: [run]).count, 3)
+    }
+
     func testEndpointAndRequest() throws {
         for address in ["http://example.org", "https://me@example.org", "https://example.org/?key=test",
                         "https://example.org/#chat", "example.org"] {

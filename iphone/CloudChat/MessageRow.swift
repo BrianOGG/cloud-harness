@@ -33,8 +33,13 @@ struct MessageRow: View {
     private var status: String? {
         switch message.kind {
         case "approval_decision": return message.content == "approve" ? "已批准" : "已拒绝"
-        case "approval_requested": return message.content
-        case "run_status" where message.status == "cancelled": return "已停止"
+        case "approval_requested":
+            let prefix = "Approval requested for "
+            if message.content.hasPrefix(prefix) {
+                return "请求批准 · " + message.content.dropFirst(prefix.count)
+            }
+            return message.content
+        case "run_status" where message.status == "cancelled": return "已停止 · 未完成的回复未保存"
         case "run_status" where message.status == "failed": return "运行失败 · \(message.content)"
         default: return nil
         }

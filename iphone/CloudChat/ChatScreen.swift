@@ -118,7 +118,7 @@ private struct Timeline: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 22) {
-                        ForEach(chat.transcript.messages) { message in
+                        ForEach(chat.transcript.displayMessages(runs: chat.runs)) { message in
                             if !coveredByApproval(message) {
                                 MessageRow(message: message)
                             }
@@ -247,6 +247,8 @@ private struct Composer: View {
                 HStack(alignment: .bottom, spacing: 4) {
                     TextField(chat.answering ? "输入回答" : "发送消息", text: $chat.draft, axis: .vertical)
                         .focused($focused)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
                         .lineLimit(1...6)
                         .padding(.leading, 17)
                         .padding(.vertical, 15)

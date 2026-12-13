@@ -4,6 +4,26 @@ struct Transcript {
     var messages: [Message] = []
     var cursor = "0.0"
 
+    // Some runs finish without a run_status message. Derive a display row after
+    // their last visible message, keeping the server's sync snapshot untouched.
+    func displayMessages(runs: [Run]) -> [Message] {
+        var missing = Set(runs.filter { $0.status == "CANCELLED" }.map(\.id))
+        guard !missing.isEmpty else { return messages }
+        for message in messages where message.kind == "run_status" {
+            if let id = message.runId { missing.remove(id) }
+        }
+        var result: [Message] = []
+        for message in messages.reversed() {
+            if let id = message.runId, missing.remove(id) != nil {
+                result.append(Message(id: "cancelled-\(id)", sessionId: message.sessionId,
+                                      createdAt: message.createdAt, runId: id, role: "system",
+                                      kind: "run_status", content: "CANCELLED", status: "cancelled"))
+            }
+            result.append(message)
+        }
+        return result.reversed()
+    }
+
     struct Page: Decodable {
         let messages: [Message]
         let sync: String
