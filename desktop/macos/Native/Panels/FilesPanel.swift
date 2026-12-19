@@ -126,7 +126,8 @@ final class FilesModel {
                     result = NSImage(data: data).map { .image($0, entry) } ?? .other(entry)
                 } else {
                     let file = try await api.fileContent(session: session, path: entry.path)
-                    result = file.content != nil && file.binary != true ? .text(file) : .other(entry)
+                    let hasText = file.content != nil && file.binary != true
+                    result = hasText || file.invalidUtf8 == true ? .text(file) : .other(entry)
                 }
                 if !Task.isCancelled { preview = result }
             } catch {
@@ -530,7 +531,7 @@ struct FilesPanel: View {
                 if case .text(let file) = model.preview {
                     if editor.editingPath == file.path {
                         toolButton("checkmark", help: editor.saving ? "正在保存…" : "保存编辑") { saveEdit(file) }
-                            .disabled(editor.saving || file.truncated == true)
+                            .disabled(editor.saving || file.readOnlyReason != nil)
                         toolButton("xmark", help: "取消编辑") {
                             editor.clear()
                             model.error = nil
@@ -538,10 +539,10 @@ struct FilesPanel: View {
                         }
                             .disabled(editor.saving)
                     } else {
-                        toolButton("square.and.pencil", help: file.truncated == true ? "文件过大，不能在线编辑截断内容" : "编辑此文本文件") {
+                        toolButton("square.and.pencil", help: file.readOnlyReason ?? "编辑此文本文件") {
                             editor.begin(path: file.path, session: model.session, content: file.content ?? "")
                         }
-                        .disabled(file.truncated == true)
+                        .disabled(file.readOnlyReason != nil)
                     }
                 }
                 toolButton("eye", help: "快速查看") { model.look(entry) }
@@ -732,7 +733,7 @@ struct FilesPanel: View {
     }
 
     private func saveEdit(_ file: WorkspaceFileContent) {
-        guard editor.sessionID == model.session, editor.editingPath == file.path,
+        guard file.readOnlyReason == nil, editor.sessionID == model.session, editor.editingPath == file.path,
               !editor.saving, let entry = model.entry(file.path) else { return }
         let draft = editor.draft
         let originalHash = editor.originalHash
@@ -763,7 +764,10 @@ struct FilesPanel: View {
             ContentUnavailableView("无法预览", systemImage: "exclamationmark.triangle", description: Text(message))
         case .text(let file):
             VStack(spacing: 0) {
-                let html = file.kind == "html" && file.truncated != true
+                if let reason = file.readOnlyReason {
+                    Text(reason).font(.caption).foregroundStyle(.secondary).padding(6)
+                }
+                let html = file.kind == "html" && file.readOnlyReason == nil
                 if html && editor.editingPath != file.path {
                     HStack(spacing: 2) {
                         ForEach([false, true], id: \.self) { source in
@@ -784,16 +788,16 @@ struct FilesPanel: View {
                 }
                 if editor.editingPath == file.path {
                     TextEditor(text: Binding(get: { editor.draft }, set: { editor.draft = $0 }))
+                        .disabled(file.readOnlyReason != nil)
                         .font(.system(.body, design: .monospaced))
                         .padding(8)
                         .background(Color(nsColor: .textBackgroundColor))
+                } else if file.binary == true {
+                    ContentUnavailableView("无法显示文本", systemImage: "doc", description: Text("可使用“快速查看”打开原文件。"))
                 } else if html && !showSource {
                     HTMLPreview(file: file, api: model.api, session: model.session)
                         .id(file.path)
                 } else {
-                    if file.truncated == true {
-                        Text("文件过大，仅显示部分代码").font(.caption).foregroundStyle(.secondary).padding(6)
-                    }
                     ScrollView([.vertical, .horizontal]) {
                         let source = file.content ?? ""
                         let count = source.utf8.reduce(1) { $1 == 10 ? $0 + 1 : $0 }

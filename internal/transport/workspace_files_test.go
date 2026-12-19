@@ -47,6 +47,44 @@ func TestWorkspaceConcurrentUploadAndSave(t *testing.T) {
 	}
 }
 
+func TestWorkspaceFilePreviewEncoding(t *testing.T) {
+	dir := t.TempDir()
+	server := Server{WorkspaceRoots: &workspaceroot.Roots{Default: canonicalWorkspacePath(dir)}}
+	for _, tc := range []struct {
+		path                       string
+		content                    string
+		invalid, binary, truncated bool
+	}{
+		{"legacy.md", "# caf\xe9", true, false, false},
+		{"legacy.html", "<p>\xff</p>", true, false, false},
+		{"legacy.svg", "<text>\xff</text>", true, false, false},
+		{"legacy.txt", "caf\xe9", true, true, false},
+		{"late.txt", strings.Repeat("a", 8192) + "\xff", true, true, false},
+		{"unicode.txt", strings.Repeat("a", 8191) + "界", false, false, false},
+		{"valid.md", "原文含有 �", false, false, false},
+		{"large.md", strings.Repeat("a", maxWorkspacePreviewBytes-1) + "界", false, false, true},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(dir, tc.path), []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/v1/workspace-files/content?path="+tc.path, nil)
+			server.workspaceFileContent(rec, req)
+			var got WorkspaceFileContentResponse
+			if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusOK || got.InvalidUTF8 != tc.invalid || got.Binary != tc.binary || got.Truncated != tc.truncated {
+				t.Fatalf("status=%d invalid=%t binary=%t truncated=%t", rec.Code, got.InvalidUTF8, got.Binary, got.Truncated)
+			}
+			if !tc.invalid && !tc.truncated && got.Content != tc.content {
+				t.Fatal("valid UTF-8 content changed")
+			}
+		})
+	}
+}
+
 func TestWorkspaceFilesBrowsePreviewDownloadAndCRUD(t *testing.T) {
 	base := t.TempDir()
 	ws := filepath.Join(base, "workspace")

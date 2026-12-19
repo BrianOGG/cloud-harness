@@ -52,17 +52,18 @@ type WorkspaceTreeResponse struct {
 
 // WorkspaceFileContentResponse is returned by GET /v1/workspace-files/content.
 type WorkspaceFileContentResponse struct {
-	Workspace  string `json:"workspace"`
-	Path       string `json:"path"`
-	Name       string `json:"name"`
-	Size       int64  `json:"size"`
-	ModTime    string `json:"mod_time"`
-	MimeType   string `json:"mime_type"`
-	Kind       string `json:"kind"`
-	Content    string `json:"content,omitempty"`
-	Truncated  bool   `json:"truncated,omitempty"`
-	Binary     bool   `json:"binary,omitempty"`
-	PreviewURL string `json:"preview_url,omitempty"`
+	Workspace   string `json:"workspace"`
+	Path        string `json:"path"`
+	Name        string `json:"name"`
+	Size        int64  `json:"size"`
+	ModTime     string `json:"mod_time"`
+	MimeType    string `json:"mime_type"`
+	Kind        string `json:"kind"`
+	Content     string `json:"content,omitempty"`
+	Truncated   bool   `json:"truncated,omitempty"`
+	Binary      bool   `json:"binary,omitempty"`
+	InvalidUTF8 bool   `json:"invalid_utf8,omitempty"`
+	PreviewURL  string `json:"preview_url,omitempty"`
 }
 
 func (s *Server) resolveWorkspaceRoot(ctx context.Context, sessionID string) (string, error) {
@@ -403,7 +404,11 @@ func (s *Server) workspaceFileContent(w http.ResponseWriter, r *http.Request) {
 		if truncated {
 			buf = buf[:maxWorkspacePreviewBytes]
 		}
-		if kind == "text" && looksBinary(buf) {
+		// JSON replaces invalid bytes with U+FFFD. Detect that loss before
+		// encoding, without mistaking a truncated final rune for a bad file.
+		resp.InvalidUTF8 = !truncated && !utf8.Valid(buf)
+		sample := buf[:min(len(buf), 8192)]
+		if kind == "text" && (bytes.IndexByte(sample, 0) >= 0 || resp.InvalidUTF8 || (truncated && !utf8.Valid(sample))) {
 			resp.Kind = "binary"
 			resp.Binary = true
 		} else {
@@ -416,20 +421,6 @@ func (s *Server) workspaceFileContent(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, resp)
-}
-
-func looksBinary(data []byte) bool {
-	if len(data) == 0 {
-		return false
-	}
-	sample := data
-	if len(sample) > 8192 {
-		sample = sample[:8192]
-	}
-	if bytes.IndexByte(sample, 0) >= 0 {
-		return true
-	}
-	return !utf8.Valid(sample)
 }
 
 func (s *Server) workspaceFileRaw(w http.ResponseWriter, r *http.Request) {

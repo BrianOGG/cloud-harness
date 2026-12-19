@@ -34,6 +34,13 @@ struct WorkspaceFileContent: Decodable {
     var content: String?
     var truncated: Bool?
     var binary: Bool?
+    var invalidUtf8: Bool?
+
+    var readOnlyReason: String? {
+        if invalidUtf8 == true { return "只读 · 文件含有非 UTF-8 字节，请转换为 UTF-8 后再编辑。" }
+        if truncated == true { return "只读 · 文件过大，仅显示部分内容。" }
+        return nil
+    }
 }
 
 struct ProjectFileMatches: Decodable {
