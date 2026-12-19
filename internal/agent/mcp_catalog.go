@@ -66,8 +66,8 @@ func searchMCPTools(ctx context.Context, raw json.RawMessage) (json.RawMessage, 
 // Page only the model-facing schema list. The search executor receives this
 // same filtered registry, and never calls an MCP server. Selection is bounded
 // to the most recent page, restored from checkpoints, and re-filtered here.
-func (m *Manager) offerMCPTools(plan planToolRegistry, selected []string, goalLinked ...bool) []provider.ToolDefinition {
-	specs := m.filteredRegistry(plan, goalLinked...)
+func (m *Manager) offerMCPTools(st *loopState) []provider.ToolDefinition {
+	specs := m.filteredRegistry(st.planTools, st.goalID != "")
 	count := 0
 	canSearch := false
 	for _, spec := range specs {
@@ -84,8 +84,15 @@ func (m *Manager) offerMCPTools(plan planToolRegistry, selected []string, goalLi
 		if spec.Name == searchMCPName && !deferred {
 			continue
 		}
-		if deferred && strings.HasPrefix(spec.Name, "mcp.") && !slices.Contains(selected, spec.Name) {
+		if deferred && strings.HasPrefix(spec.Name, "mcp.") && !slices.Contains(st.mcpSelected, spec.Name) {
 			continue
+		}
+		if spec.Name == "run_command" {
+			if st.approvalMode == "full-auto" {
+				spec.Description += " In this run, cwd may be an absolute directory outside the workspace."
+			} else {
+				spec.Description += " In this run, cwd must stay inside the workspace."
+			}
 		}
 		params := tools.CleanSchema(spec.Parameters)
 		if len(params) == 0 {

@@ -162,8 +162,8 @@ func TestRepoMapDisabledAndEmptyWorkspace(t *testing.T) {
 			}
 			if tc.disable {
 				want := []provider.Message{
-					{Role: "system", Content: sessionSystem("ask", "")},
-					{Role: "system", Content: toolDigest("ask")},
+					{Role: "system", Content: sessionSystem("")},
+					{Role: "system", Content: toolDigest},
 					{Role: "user", Content: "hello", TimeTag: contextpkg.FormatMessageTimeTag(run.CreatedAt, time.Time{})},
 				}
 				if !reflect.DeepEqual(mock.Requests[0].Messages, want) {

@@ -40,7 +40,7 @@ func TestMCPSearchUsesFilteredRegistry(t *testing.T) {
 		if len(matches.Names) != 0 {
 			t.Fatal("search exposed hidden tool")
 		}
-		for _, def := range m.offerMCPTools(plan, []string{hidden}) {
+		for _, def := range m.offerMCPTools(&loopState{planTools: plan, mcpSelected: []string{hidden}}) {
 			if def.Name == hidden {
 				t.Fatal("stale selection exposed hidden tool")
 			}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
@@ -49,14 +50,34 @@ type ProfileProvider struct {
 	Role          string
 	Model         string
 	FallbackModel string
+	// SystemForModel renders the executor's opening message for the active route.
+	SystemForModel func(model string) string
 	// BeforeAttempt can deny a call before any request is sent. additional is
 	// true for each retry and the first fallback attempt within a completion.
 	BeforeAttempt func(ctx context.Context, additional bool) error
 	OnFallback    func(context.Context, FallbackEvent) error
 }
 
-func (p *ProfileProvider) Complete(ctx context.Context, req Request) (domain.ModelResponse, error) {
+func (p *ProfileProvider) routedRequest(req Request) Request {
 	req.Model = p.Model
+	if p.SystemForModel == nil || len(req.Messages) == 0 || req.Messages[0].Role != "system" {
+		return req
+	}
+	system := p.SystemForModel(p.Model)
+	if req.Messages[0].Content != system {
+		// The caller retains its messages for later attempts and checkpoints.
+		req.Messages = slices.Clone(req.Messages)
+		req.Messages[0].Content = system
+		if len(req.Prefix) > 0 {
+			req.Prefix = slices.Clone(req.Prefix)
+			req.Prefix[0].Content = system
+		}
+	}
+	return req
+}
+
+func (p *ProfileProvider) Complete(ctx context.Context, req Request) (domain.ModelResponse, error) {
+	req = p.routedRequest(req)
 	req.singleAttempt = true
 	var lastErr error
 	for retry := 0; ; retry++ {
@@ -99,8 +120,7 @@ func (p *ProfileProvider) Complete(ctx context.Context, req Request) (domain.Mod
 		if err := p.beforeAttempt(ctx, true); err != nil {
 			return domain.ModelResponse{}, err
 		}
-		req.Model = p.Model
-		resp, err = p.Provider.Complete(ctx, req)
+		resp, err = p.Provider.Complete(ctx, p.routedRequest(req))
 		return resp, completionError(err)
 	}
 }
