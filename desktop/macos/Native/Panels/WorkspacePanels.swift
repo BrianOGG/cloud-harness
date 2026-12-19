@@ -59,10 +59,17 @@ final class PanelsState {
 
     let store: WorkspaceStore
     let attachments: AttachmentsModel
-    let fileEditor = FileEditorState()
+    @ObservationIgnored private var editors: [String?: FileEditorState] = [:]
+    var fileEditor: FileEditorState {
+        let session = store.selection
+        if let existing = editors[session] { return existing }
+        let editor = FileEditorState()
+        editors[session] = editor
+        return editor
+    }
     var tab = PanelTab.start
     var openedFile: String?
-    var pendingFile: String?
+    var pendingFile: (path: String, editor: FileEditorState)?
     var browserDestination: URL?
     var visible = false
     var compactPresented = false
@@ -87,7 +94,7 @@ final class PanelsState {
     func openFile(_ path: String) {
         if fileEditor.saving { return }
         if let editing = fileEditor.editingPath, editing != path || fileEditor.sessionID != store.selection {
-            pendingFile = path
+            pendingFile = (path, fileEditor)
             return
         }
         openedFile = path
@@ -229,15 +236,17 @@ struct EmbeddedPanelsView: View {
         }
         .background(NativeDesign.canvas)
         .confirmationDialog("放弃未保存的编辑并切换文件？", isPresented: Binding(
-            get: { panels.pendingFile != nil },
+            get: { panels.pendingFile?.editor === panels.fileEditor },
             set: { if !$0 { panels.pendingFile = nil } }
-        ), presenting: panels.pendingFile) { path in
+        ), presenting: panels.pendingFile) { pending in
             Button("放弃并切换", role: .destructive) {
-                panels.fileEditor.clear()
-                panels.openFile(path)
+                guard pending.editor === panels.fileEditor, !pending.editor.saving else { return }
+                pending.editor.clear()
+                panels.openFile(pending.path)
             }
             Button("取消", role: .cancel) {}
         }
+        .onChange(of: store.selection) { panels.pendingFile = nil }
     }
 
     private var toolPicker: some View {

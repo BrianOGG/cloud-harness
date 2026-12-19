@@ -725,12 +725,14 @@ struct FilesPanel: View {
     }
 
     private func saveEdit(_ file: WorkspaceFileContent) {
-        guard let entry = model.entry(file.path) else { return }
+        guard editor.sessionID == model.session, editor.editingPath == file.path,
+              !editor.saving, let entry = model.entry(file.path) else { return }
+        let draft = editor.draft
         editor.saving = true
         Task {
             do {
-                try await model.saveText(editor.draft, to: entry)
-                editor.clear()
+                try await model.saveText(draft, to: entry)
+                if editor.draft == draft { editor.clear() }
                 model.showPreview()
             } catch { model.error = panelMessage(error) }
             editor.saving = false
