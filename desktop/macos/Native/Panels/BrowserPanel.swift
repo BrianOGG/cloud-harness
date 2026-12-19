@@ -11,7 +11,8 @@ final class BrowserModel {
     var error: String?
     var navigating = false
     var hasFrame = false
-    var zoom = 100
+    private(set) var zoom = 100
+    private(set) var maximumZoom = 175
     /// Present while this window holds control of the page.
     var token: String?
     @ObservationIgnored weak var view: BrowserFrameView?
@@ -94,7 +95,7 @@ final class BrowserModel {
     func setEditing(_ editing: Bool) { self.editing = editing }
 
     func setZoom(_ value: Int) {
-        zoom = min(175, max(75, value))
+        zoom = min(maximumZoom, max(75, value))
         viewportDidResize(desiredViewport)
     }
 
@@ -102,6 +103,9 @@ final class BrowserModel {
     /// sending every AppKit layout pass would make dragging the divider jittery.
     func viewportDidResize(_ size: NSSize) {
         guard size.width >= 240, size.height >= 240 else { return }
+        // Keep both CSS dimensions above Chromium's minimum at every zoom step.
+        maximumZoom = min(175, Int(min(size.width, size.height) / 240 * 4) * 25)
+        zoom = min(zoom, maximumZoom)
         desiredViewport = size
         viewportTask?.cancel()
         viewportTask = Task { [weak self] in
@@ -248,7 +252,7 @@ private struct BrowserSessionView: View {
                     .labelStyle(.iconOnly).disabled(model.zoom <= 75)
                 Button("\(model.zoom)%") { model.setZoom(100) }.monospacedDigit().help("恢复原始大小")
                 Button("放大", systemImage: "plus") { model.setZoom(model.zoom + 25) }
-                    .labelStyle(.iconOnly).disabled(model.zoom >= 175)
+                    .labelStyle(.iconOnly).disabled(model.zoom >= model.maximumZoom)
             }
             Divider()
             Button("复制网址", systemImage: "link") {
