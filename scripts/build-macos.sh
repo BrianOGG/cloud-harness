@@ -24,48 +24,18 @@ plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 
 # The native SwiftUI workspace uses Observation and inspector APIs from macOS 14.
 minimum="$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
-native_arch="$(uname -m)"
-universal="${CLOUD_HARNESS_UNIVERSAL:-0}"
+archive="Cloud-Harness-macOS-arm64.zip"
 
-build_helper() {
-  local arch="$1" output="$2"
-  local goarch="$arch"
-  if [[ "$arch" == "x86_64" ]]; then
-    goarch=amd64
-  fi
-  (
-    cd "$root"
-    if [[ -n "${CLOUD_HARNESS_BUILD_TAGS:-}" ]]; then
-      set -- -tags "$CLOUD_HARNESS_BUILD_TAGS"
-    else
-      set --
-    fi
-    GOOS=darwin GOARCH="$goarch" CGO_ENABLED=0 go build "$@" -trimpath \
-      -ldflags="-s -w -X main.version=$build_version" \
-      -o "$output" ./cmd/cloud-harness
-  )
-}
+(
+  cd "$root"
+  GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -tags "${CLOUD_HARNESS_BUILD_TAGS:-}" -trimpath \
+    -ldflags="-s -w -X main.version=$build_version" \
+    -o "$app/Contents/Helpers/cloud-harness" ./cmd/cloud-harness
+)
 
-build_swift() {
-  local arch="$1" output="$2"
-  xcrun swiftc -O -target "$arch-apple-macosx$minimum" \
-    "$root"/desktop/macos/*.swift "$root"/desktop/macos/Native/*.swift "$root"/desktop/macos/Native/*/*.swift \
-    -framework AppKit -framework SwiftUI -framework WebKit -framework Security -o "$output"
-}
-
-if [[ "$universal" == "1" ]]; then
-  build_helper arm64 "$staging/helper-arm64"
-  build_helper x86_64 "$staging/helper-x86_64"
-  lipo -create -output "$app/Contents/Helpers/cloud-harness" "$staging/helper-arm64" "$staging/helper-x86_64"
-  build_swift arm64 "$staging/CloudHarness-arm64"
-  build_swift x86_64 "$staging/CloudHarness-x86_64"
-  lipo -create -output "$app/Contents/MacOS/CloudHarness" "$staging/CloudHarness-arm64" "$staging/CloudHarness-x86_64"
-  archive="Cloud-Harness-macOS-universal.zip"
-else
-  build_helper "$native_arch" "$app/Contents/Helpers/cloud-harness"
-  build_swift "$native_arch" "$app/Contents/MacOS/CloudHarness"
-  archive="Cloud-Harness-$native_arch.zip"
-fi
+xcrun swiftc -O -target "arm64-apple-macosx$minimum" \
+  "$root"/desktop/macos/*.swift "$root"/desktop/macos/Native/*.swift "$root"/desktop/macos/Native/*/*.swift \
+  -framework AppKit -framework SwiftUI -framework WebKit -framework Security -o "$app/Contents/MacOS/CloudHarness"
 
 for binary in "$app/Contents/MacOS/CloudHarness" "$app/Contents/Helpers/cloud-harness"; do
   if ! xcrun vtool -show-build "$binary" | awk -v max="$minimum" '

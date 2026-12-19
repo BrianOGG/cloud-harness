@@ -38,11 +38,10 @@
 
 ## 验证
 
-在本目录运行以下命令，将设备 ID 换成 `xcrun simctl list devices available` 中的 iPhone UUID。
+在仓库根目录运行以下命令。脚本默认选择第一台可用的 iPhone 模拟器，也可通过 `IOS_SIMULATOR_ID` 指定设备 UUID。
 
 ```sh
-xcodebuild test -project CloudChat.xcodeproj -scheme CloudChat \
-  -destination "platform=iOS Simulator,id=$IOS_SIMULATOR_ID"
+scripts/test-ios.sh
 ```
 
 单元测试覆盖服务地址与请求、事件流重置、增量消息合并、工作区选择、取消状态、代码块、表格和引语。保留 Xcode 默认的模拟器签名，确保钥匙串可用。Debug 模拟器另支持 `http://127.0.0.1:19421`，可配合仓库的演示模型和单独启动的 Go 服务验证审批与追问。真机和 Release 构建使用 HTTPS。

@@ -8,7 +8,7 @@ No model provider is configured by default. Add an OpenAI-compatible API in the 
 
 ## Install and update
 
-Linux installs the command-line program; macOS installs both the CLI and the universal desktop app:
+On Linux the installer sets up the CLI. On Macs with Apple silicon it installs both the CLI and the desktop app.
 
 ```bash
 curl -fsSL https://github.com/BrianOGG/cloud-harness/releases/latest/download/install.sh | sh
@@ -21,7 +21,7 @@ cloud-harness update --check   # check only
 cloud-harness update           # update Linux/macOS CLI installs
 ```
 
-The macOS app also has **Cloud Harness → 检查更新…**. Windows archives are updated manually from the release page. See [release artifacts](docs/release.md).
+To switch from the universal Mac app to the Apple silicon build, run the installer above once. Subsequent updates are available under **Cloud Harness → 检查更新…**. Windows archives are updated manually from the release page. See [release artifacts](docs/release.md).
 
 ## Quick start
 
@@ -99,7 +99,7 @@ The conversation composer exposes approval modes for the next run: `ask`, `safe`
 - **Worktrees**: optional isolated Git worktrees for runs, with diff, merge, and discard lifecycle commands.
 - **Memory**: global and project memory, recall, asynchronous learning, manual editing, and previewed long-term consolidation.
 - **MCP and skills**: local stdio and remote Streamable HTTP MCP servers, OAuth where supported, skill discovery/import, and scheduled skill tasks.
-- **macOS and iOS clients**: the macOS app packages the Go host with a native SwiftUI workspace; [ios/README.md](ios/README.md) documents the remote iOS client.
+- **macOS client**: the macOS app packages the Go host with a native SwiftUI workspace.
 - **Cloud Chat for iPhone**: [open the standalone SwiftUI project](iphone/README.md) for chat, live updates and approvals on a remote Linux host.
 
 ## Development requirements
@@ -153,7 +153,7 @@ internal/storage/sqlite    SQLite persistence, migrations, WAL, FTS5
 internal/transport         HTTP API, SSE, Web UI backend
 internal/security          policy, grants, trust, redaction, classification
 desktop/macos              native macOS shell
-ios                        iOS remote client
+iphone                     Cloud Chat remote client for iPhone
 migrations                 database schema migrations
 web                        Web UI source and embedded build output
 docs                       user, architecture, policy, API, release, and eval documentation

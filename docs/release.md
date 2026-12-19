@@ -1,6 +1,6 @@
 # Release artifacts
 
-Cloud Harness releases provide Linux and macOS command-line programs, a universal macOS desktop app, Windows CLI archives, and a container image.
+Cloud Harness releases provide Linux and macOS command-line programs, a macOS desktop app, Windows CLI archives, and a container image. Both macOS downloads require Apple silicon (arm64).
 
 ## Installing
 
@@ -23,7 +23,9 @@ curl -fsSL https://github.com/BrianOGG/cloud-harness/releases/latest/download/in
 curl -fsSL https://github.com/BrianOGG/cloud-harness/releases/latest/download/install.sh | sh -s -- --dir "$HOME/bin"
 ```
 
-The installer verifies every archive against the release `checksums.txt` before installing it. The CLI is installed to `~/.local/bin/cloud-harness` unless `--dir` or `CLOUD_HARNESS_INSTALL_DIR` chooses another directory. On macOS the universal app supports both Apple silicon and Intel Macs and is installed in `/Applications` when writable, otherwise `~/Applications`.
+The installer verifies every archive against the release `checksums.txt` before installing it. The CLI is installed to `~/.local/bin/cloud-harness` unless `--dir` or `CLOUD_HARNESS_INSTALL_DIR` chooses another directory. On macOS the app is installed in `/Applications` when writable, otherwise `~/Applications`.
+
+To migrate from the universal app on Apple silicon, quit Cloud Harness and run the latest installer once from a native arm64 shell, or install the arm64 DMG. The older in-app updater looks for the previous universal archive name. The arm64 app can update itself from then on.
 
 ### Database location in v0.0.3+
 
@@ -48,9 +50,13 @@ Downgrading or replacing release assets is not treated as an update. Checksum ve
 
 ## Dev-based release cadence
 
-After a push to `dev` passes the complete CI workflow, the `dev-release-tag` job creates the next patch tag and starts the release workflow. The first dev release is `v0.0.1`; subsequent validated dev updates become `v0.0.2`, `v0.0.3`, and so on. If a commit already has a release tag, no duplicate release is created.
+After the selected checks pass on `dev`, the `dev-release-tag` job creates the next patch tag and starts the release workflow. If a commit already has a release tag, the workflow reuses it.
 
-The tag job compares the unreleased `dev` range since the latest reachable semver tag before choosing a version. If that range only changes documentation files, the push does not create a dev release: documentation includes Markdown/reStructuredText documents, `README`/`CHANGELOG`/`LICENSE`/`NOTICE`/`CONTRIBUTING`/`SECURITY` files, and files under `docs/`. Any other changed path is treated as release-relevant, so mixed documentation/code pushes and uncertain file types still release normally. Comparing since the latest release, rather than only since the previous push, prevents unreleased code from being stranded when consecutive dev pushes queue or replace CI runs.
+PRs test the merge preview. Client-only changes run the corresponding platform checks, including Go embed tests for the Web UI. Go changes run standard tests and race tests for changed packages and their transitive importers. Shared runtime, storage, schema, dependency and unclassified changes trigger the full race suite. Manual CI runs include all checks. The nightly schedule targets the full race suite on `dev` at 02:37 Asia/Shanghai. GitHub activates schedules only when the workflow is present on the default branch.
+
+The `dev` workflow can reuse successful checks from a same-repository PR when the head, base commit and tested Git tree match. If the verification record is missing, it runs the selected checks again. Earlier unreleased changes are included in the validation range. Publishing requires success from every selected job.
+
+The tag job compares the unreleased `dev` range since the latest reachable semver tag before choosing a version. It skips releases for changes confined to documentation, `iphone/` and `scripts/test-ios.sh`. Documentation includes Markdown/reStructuredText documents, `README`/`CHANGELOG`/`LICENSE`/`NOTICE`/`CONTRIBUTING`/`SECURITY` files, and files under `docs/`. Any other changed path triggers a release, including earlier unreleased code from superseded pushes.
 
 The `release` workflow also runs on manually pushed `v*` tags and through `workflow_dispatch` for validation. Only tag refs publish GitHub release assets or push container images.
 
@@ -66,11 +72,10 @@ Cross-build release targets with `CGO_ENABLED=0` because SQLite is pure Go. The 
 
 - `cloud-harness-linux-amd64.tar.gz`
 - `cloud-harness-linux-arm64.tar.gz`
-- `cloud-harness-darwin-amd64.tar.gz`
 - `cloud-harness-darwin-arm64.tar.gz`
 - `cloud-harness-windows-amd64.zip`
-- `Cloud-Harness-macOS-universal.zip`
-- `Cloud-Harness-macOS-universal.dmg`
+- `Cloud-Harness-macOS-arm64.zip`
+- `Cloud-Harness-macOS-arm64.dmg`
 - `install.sh`
 - `checksums.txt`
 
@@ -80,10 +85,10 @@ Build the macOS app locally on a Mac:
 scripts/build-macos.sh
 ```
 
-For a universal release build:
+To set the release version:
 
 ```bash
-CLOUD_HARNESS_UNIVERSAL=1 CLOUD_HARNESS_VERSION=0.0.1 scripts/build-macos.sh
+CLOUD_HARNESS_VERSION=0.0.1 scripts/build-macos.sh
 ```
 
 The build embeds the version in both the CLI helper and `Info.plist`, verifies the minimum macOS version, signs the app, validates the signature, and creates both zip and DMG archives. Without signing configuration it uses ad-hoc signing, which keeps the app locally runnable but is not Apple notarization; users may need to approve the app in macOS privacy and security settings on first launch.
@@ -93,7 +98,7 @@ For a Developer ID release, set the signing identity and a `notarytool` keychain
 ```bash
 export CLOUD_HARNESS_SIGN_IDENTITY='Developer ID Application: Example, Inc. (TEAMID)'
 export CLOUD_HARNESS_NOTARY_PROFILE='cloud-harness-notary'
-CLOUD_HARNESS_UNIVERSAL=1 scripts/build-macos.sh
+scripts/build-macos.sh
 ```
 
 The signed build enables the hardened runtime. When both variables are present the script submits the app archive for Apple notarization, staples the app, rebuilds the zip, then notarizes and staples the DMG. If either variable is absent the script still produces local zip and DMG artifacts and prints the missing signing or notarization configuration.

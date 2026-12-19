@@ -9,7 +9,7 @@ scripts/build-macos.sh
 open "bin/macos/Cloud Harness.app"
 ```
 
-打包脚本构建当前架构的应用、ZIP 和 DMG。应用包含 Go 服务和已提交的 Web 生产构建，运行时只需要 macOS 14 或更新系统。修改 Web 源码后，先在 `web/` 运行 `npm ci && npm run build`。CI 在 macOS runner 上通过打包后的原生窗口加载工作区，并将 ZIP 上传到 **Cloud-Harness-macOS** 构建产物。未配置证书时开发版使用 ad-hoc 签名；配置 `CLOUD_HARNESS_SIGN_IDENTITY` 和 `CLOUD_HARNESS_NOTARY_PROFILE` 后，同一脚本执行 Developer ID hardened-runtime 签名、Apple 公证、票据装订并生成 DMG。
+打包脚本构建 Apple 芯片（arm64）版应用、ZIP 和 DMG。应用包含 Go 服务和已提交的 Web 生产构建，运行时只需要 macOS 14 或更新系统。修改 Web 源码后，先在 `web/` 运行 `npm ci && npm run build`。CI 在 macOS runner 上通过打包后的原生窗口加载工作区，并将 ZIP 上传到 **Cloud-Harness-macOS** 构建产物。未配置证书时开发版使用 ad-hoc 签名；配置 `CLOUD_HARNESS_SIGN_IDENTITY` 和 `CLOUD_HARNESS_NOTARY_PROFILE` 后，同一脚本执行 Developer ID hardened-runtime 签名、Apple 公证、票据装订并生成 DMG。
 
 ## 窗口与运行时
 
@@ -28,7 +28,7 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 
 **M2 现状（已实现）。** 桌面应用中新填写的模型服务 API key 写入登录钥匙串（服务名 `com.cloudharness.provider-key`），`compatible-providers.json` 只保留 `key_storage: keychain` 引用；已有的文件密钥可在设置页“移入钥匙串”，钥匙串不可用时回退到 0600 文件。远程 MCP 授权在系统浏览器完成后，通过 `cloudharness://mcp` 回到应用并刷新连接状态；该链接不携带任何数据。本地 MCP 的可执行文件在桌面应用中用原生面板选择并保存绝对路径，所在目录自动加入子进程 PATH；Web 部署仍只能由运维在配置文件中修改命令。签名、公证与 DMG 流水线已并入 M3 构建脚本，真正的 Apple 公证仍取决于 Developer ID 证书和 notarytool 凭据。
 
-从零到可分发内测版的原估计为 **11–18 个工程日**。最低系统版本定为 macOS 14。Apple Silicon 和 Intel 的分发包需分别构建并验收。Apple 开发者账号、签名证书和公证权限在 M3 前准备；M0–M2 可使用本地开发签名推进。首个公开版先做手动升级，后续根据分发范围决定是否加入签名自动更新。
+从零到可分发内测版的原估计为 **11–18 个工程日**。最低系统版本定为 macOS 14。分发包面向 Apple 芯片（arm64）。Apple 开发者账号、签名证书和公证权限在 M3 前准备；M0–M2 可使用本地开发签名推进。首个公开版先做手动升级，后续根据分发范围决定是否加入签名自动更新。
 
 ## 三个需要先跑通的边界
 
@@ -44,7 +44,7 @@ DeepSeek Harness 的官方桌面版在原生窗口内运行完整 Web 应用，�
 
 ## 原生界面
 
-桌面端主工作区使用 SwiftUI/AppKit 原生界面，最低系统版本为 macOS 14；默认构建当前机器架构，设置 `CLOUD_HARNESS_UNIVERSAL=1` 可构建 Apple Silicon + Intel universal 包。源码在 `desktop/macos/Native/`：
+桌面端主工作区使用 SwiftUI/AppKit 原生界面，最低系统版本为 macOS 14，构建目标为 Apple 芯片（arm64）。源码在 `desktop/macos/Native/`：
 
 - `APIClient.swift`、`Models.swift`：通过回环地址和本次启动的 bearer 访问随包服务，含运行事件流。
 - `WorkspaceStore.swift`：一个工作区的全部界面状态；视图只读状态，只有 store 调接口。

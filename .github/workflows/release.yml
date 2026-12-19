@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/pkg dist/stage
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+          for target in linux/amd64 linux/arm64 darwin/arm64 windows/amd64; do
             goos="${target%/*}"
             goarch="${target#*/}"
             ext=""
@@ -98,17 +98,16 @@ jobs:
           set -euo pipefail
           echo "version=${RELEASE_REF#v}" >> "$GITHUB_OUTPUT"
           echo "commit=${RELEASE_SHA:0:12}" >> "$GITHUB_OUTPUT"
-      - name: Build universal macOS app
+      - name: Build macOS app for Apple silicon
         env:
           CLOUD_HARNESS_VERSION: ${{ steps.release.outputs.version }}
           CLOUD_HARNESS_COMMIT: ${{ steps.release.outputs.commit }}
-          CLOUD_HARNESS_UNIVERSAL: "1"
         run: scripts/build-macos.sh release-dist
       - name: Upload macOS app
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: macos-dist
-          path: release-dist/Cloud-Harness-macOS-universal.*
+          path: release-dist/Cloud-Harness-macOS-arm64.*
           if-no-files-found: error
           retention-days: 1
 
