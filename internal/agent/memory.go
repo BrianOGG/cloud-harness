@@ -149,9 +149,11 @@ func (m *Manager) indexDoc(ctx context.Context, sourceID, sessionID, text, kind 
 		return
 	}
 	meta, _ := json.Marshal(map[string]string{"kind": kind, "classification": string(class)})
-	_ = m.Store.IndexHistory(ctx, storage.HistoryDoc{
+	if err := m.Store.IndexHistory(ctx, storage.HistoryDoc{
 		SourceID: sourceID, SessionID: sessionID, RawText: text, Metadata: meta, CreatedAt: m.now(),
-	})
+	}); err != nil {
+		log.Printf("IndexHistory failed: %s", security.Redact(err.Error()))
+	}
 }
 
 // CompactSession replaces the visible session history with one durable
@@ -622,10 +624,12 @@ func (m *Manager) injectPlan(ctx context.Context, run storage.Run, messages []pr
 	}
 	m.chargeUsage(ctx, run.ID, usage)
 	if visible, blob, splitErr := domain.SplitForStorage(resp); splitErr == nil {
-		_ = m.Store.SaveModelResponse(ctx, storage.StoredResponse{
+		if err := m.Store.SaveModelResponse(ctx, storage.StoredResponse{
 			ID: domain.NewID("rsp_"), RunID: run.ID, Provider: resp.Provider, Complete: resp.Complete,
 			Usage: usage, Items: visible, Opaque: blob, Action: domain.ActionPlan, CreatedAt: m.now(),
-		})
+		}); err != nil {
+			log.Printf("SaveModelResponse failed: %s", security.Redact(err.Error()))
+		}
 	}
 	resources, err := contextpkg.ParsePlan(resp.Text())
 	if err != nil {
@@ -676,6 +680,11 @@ func maybeCompact(messages []provider.Message, prefixN, userAt, limit int, refs 
 	}))
 	for i := range compacted {
 		compacted[i].Images = messages[i].Images
+		compacted[i].ContinuationProvider = messages[i].ContinuationProvider
+		compacted[i].Continuation = messages[i].Continuation
+		for j := range compacted[i].ToolCalls {
+			compacted[i].ToolCalls[j].Ordinal = messages[i].ToolCalls[j].Ordinal
+		}
 	}
 	return compacted
 }

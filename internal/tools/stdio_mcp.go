@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BrianOGG/cloud-harness/internal/childproc"
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 )
@@ -88,7 +89,7 @@ func (c *mcpConn) reap() {
 			_ = c.stdin.Close()
 		}
 		if c.cmd != nil {
-			_ = killGroup(c.cmd)
+			_ = childproc.Kill(c.cmd)
 			_ = c.cmd.Wait()
 		}
 	})
@@ -272,8 +273,7 @@ func (s *StdioMCP) ensureProcessLocked() (*mcpConn, error) {
 
 	cmd := exec.CommandContext(s.ctx, s.command, s.args...)
 	cmd.Env = commandDirOnPath(buildSafeEnv(), s.command)
-	applySysProc(cmd)
-	cmd.Cancel = func() error { return killGroup(cmd) }
+	childproc.Configure(cmd)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

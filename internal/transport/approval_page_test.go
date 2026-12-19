@@ -123,7 +123,13 @@ func TestApprovalPageNotificationToResume(t *testing.T) {
 					t.Errorf("unexpected notification request: %s %s", r.Method, r.URL.Path)
 				}
 				var notice push
-				if err := json.NewDecoder(r.Body).Decode(&notice); err != nil {
+				if tc.channel == "ntfy" {
+					body, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Error(err)
+					}
+					notice.Summary, notice.ApprovalURL, _ = strings.Cut(string(body), "\n")
+				} else if err := json.NewDecoder(r.Body).Decode(&notice); err != nil {
 					t.Errorf("decode notification: %v", err)
 				}
 				w.WriteHeader(http.StatusNoContent)
@@ -192,7 +198,7 @@ func TestApprovalPageNotificationToResume(t *testing.T) {
 				t.Fatal("waiting notification did not arrive")
 			}
 			path := "/ui?run=" + url.QueryEscape(waiting.ID)
-			if notice.ApprovalURL != server.URL+path || notice.RunID != waiting.ID || notice.EventType != tc.event || notice.Summary != tc.summary {
+			if notice.ApprovalURL != server.URL+path || (tc.channel != "ntfy" && (notice.RunID != waiting.ID || notice.EventType != tc.event)) || notice.Summary != tc.summary {
 				t.Fatalf("waiting notification: %+v", notice)
 			}
 			if tc.channel == "bark" && notice.URL != notice.ApprovalURL {

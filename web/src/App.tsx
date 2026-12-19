@@ -93,7 +93,8 @@ const DEFAULT_PREFERENCES: SessionPreferences = { model_id: '', approval_mode: '
 const NARROW = '(max-width: 860px)';
 
 import { EventPanel, TracePanel } from './RunDrawerPanels';
-import { createSessionError, sendRunError, sessionTitle, sleep, useSessionMessages, useStored } from './sessionState';
+import { getStored, persist } from './storage';
+import { useStoredTable, createSessionError, sendRunError, sessionTitle, sleep, useSessionMessages, useStored } from './sessionState';
 
 export default function App() {
   const appearanceControl = useWorkspaceAppearance();
@@ -114,7 +115,7 @@ export default function App() {
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
   const drawer = useRef<HTMLDialogElement>(null);
   const openSidebarButton = useRef<HTMLButtonElement>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_KEY) !== 'closed' && !window.matchMedia(NARROW).matches);
+  const [sidebarOpen, setSidebarOpen] = useState(() => getStored(SIDEBAR_KEY) !== 'closed' && !window.matchMedia(NARROW).matches);
   const [sessions, setSessions] = useState<SessionView[]>([]);
   const sessionsRef = useRef<SessionView[]>([]);
   useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
@@ -132,14 +133,14 @@ export default function App() {
   const [rewindModal, setRewindModal] = useState<RewindModalState | null>(null);
   const [rewindPreviewing, setRewindPreviewing] = useState(false);
   const [runs, setRuns] = useState<Record<string, RunView[]>>({});
-  const [titles, setTitles] = useStored<Record<string, string>>(TITLES_KEY, {});
+  const [titles, setTitles] = useStoredTable<string>(TITLES_KEY, item => typeof item === 'string');
   const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null);
-  const [sessionMeta, setSessionMeta] = useStored<Record<string, SessionMeta>>(SESSION_META_KEY, {});
+  const [sessionMeta, setSessionMeta] = useStoredTable<SessionMeta>(SESSION_META_KEY, item => Boolean(item && typeof item === 'object' && (item.title == null || typeof item.title === 'string')));
   const sessionLabel = useCallback((session: SessionView | undefined) => sessionMeta[session?.id || '']?.title || sessionTitle(session, session ? titles[session.id] : undefined), [sessionMeta, titles]);
   const [linkedRun, setLinkedRun] = useState(() => new URLSearchParams(window.location.search).get('run'));
   const [linkFailure, setLinkFailure] = useState<{ id: string; message: string } | null>(null);
   const [linkRetry, setLinkRetry] = useState(0);
-  const [activeSession, setActiveSession] = useState<string | null>(() => new URLSearchParams(window.location.search).get('session') || (linkedRun ? null : localStorage.getItem(SESSION_KEY)));
+  const [activeSession, setActiveSession] = useState<string | null>(() => new URLSearchParams(window.location.search).get('session') || (linkedRun ? null : getStored(SESSION_KEY)));
   const [sessionLinkId, setSessionLinkId] = useState<string | null>(() => {
     const id = new URLSearchParams(window.location.search).get('session');
     return id && !trustedSessionIds.has(id) ? id : null;
@@ -202,9 +203,13 @@ export default function App() {
   const [perRunDefault, setPerRunDefault] = useState(false);
   const [online, setOnline] = useState<boolean | null>(null);
   const [error, setError] = useState('');
-  const [drafts, setDrafts] = useStored<Record<string, string>>(DRAFTS_KEY, {});
+  const [drafts, setDrafts] = useStoredTable<string>(DRAFTS_KEY, item => typeof item === 'string');
   const [draftContexts, setDraftContexts] = useState<Record<string, DraftContext>>(loadDraftContexts);
-  useEffect(() => saveDraftContexts(draftContexts), [draftContexts]);
+  const previousContexts = useRef(draftContexts);
+  useEffect(() => {
+    saveDraftContexts(draftContexts, previousContexts.current);
+    previousContexts.current = draftContexts;
+  }, [draftContexts]);
   const draftContext = draftContexts[draftKey] ?? emptyContext;
   const setSessionContext = (key: string, context: DraftContext) =>
     setDraftContexts(previous => ({ ...previous, [key]: context }));
@@ -257,8 +262,8 @@ export default function App() {
     sessionValidationRequest.current = null;
     // Save inside the selection action: a reload must not beat a passive
     // effect, and an old effect must not overwrite a newer selection.
-    if (sessionId) localStorage.setItem(SESSION_KEY, sessionId);
-    else localStorage.removeItem(SESSION_KEY);
+    if (sessionId) persist(SESSION_KEY, sessionId);
+    else persist(SESSION_KEY, null);
     if (activeSessionRef.current !== sessionId) {
       selectionVersion.current++;
       setLoadedPreferences(null);
@@ -566,7 +571,7 @@ export default function App() {
     const query = window.matchMedia(NARROW);
     const onChange = () => {
       setNarrow(query.matches);
-      setSidebarOpen(!query.matches && localStorage.getItem(SIDEBAR_KEY) !== 'closed');
+      setSidebarOpen(!query.matches && getStored(SIDEBAR_KEY) !== 'closed');
     };
     query.addEventListener('change', onChange);
     return () => query.removeEventListener('change', onChange);
@@ -574,7 +579,7 @@ export default function App() {
 
   const toggleSidebar = useCallback((open: boolean) => {
     setSidebarOpen(open);
-    if (!window.matchMedia(NARROW).matches) localStorage.setItem(SIDEBAR_KEY, open ? 'open' : 'closed');
+    if (!window.matchMedia(NARROW).matches) persist(SIDEBAR_KEY, open ? 'open' : 'closed');
   }, []);
 
   useLayoutEffect(() => {
@@ -628,33 +633,47 @@ export default function App() {
   }, [loadedSession, sessionRevision, refreshRuns, forgetMissingSession, connectionRevision]);
 
   // Follow every run of the open session that has not finished: one event
-  // stream each, plus a poll of the run view once a second.
+  // stream each, with a poll when the stream is quiet or buffered.
   useEffect(() => {
-    if (!followKey) return;
+    if (!followKey || online === false) return;
+    const disconnected = new Set<string>();
+    const terminal = (reason: unknown) => reason instanceof ApiError && [401, 403, 404].includes(reason.status);
     const ids = followKey.split(',');
     const controller = new AbortController();
     const follow = async (runId: string) => {
+      let failures = 0;
       while (!controller.signal.aborted) {
         // A new connection starts with the text so far of the response in
         // progress. Keep its segment identity and replace, rather than append,
         // the first replayed delta.
         setLiveReply(runId, prepareLiveReconnect(liveNow.current[runId]));
         try {
-          await api.streamEvents(runId, lastSeq.current[runId] || 0, (event) => onEvent(runId, event), controller.signal, {
-            onOpen: () => { if (!controller.signal.aborted) setEventRead(runId, { phase: 'live' }); },
+          await api.streamEvents(runId, lastSeq.current[runId] || 0, (event) => {
+            failures = 0;
+            disconnected.delete(runId);
+            onEvent(runId, event);
+          }, controller.signal, {
+            onOpen: () => {
+              disconnected.delete(runId);
+              if (!controller.signal.aborted) setEventRead(runId, { phase: 'live' });
+            },
           });
+          if (controller.signal.aborted) return;
+          const run = await refreshRun(runId);
+          if (!isActive(run)) return;
         } catch (reason) {
-          if (!controller.signal.aborted) setEventRead(runId, { phase: 'failed', error: errorText(reason) });
+          if (controller.signal.aborted) return;
+          setEventRead(runId, { phase: 'failed', error: errorText(reason) });
+          disconnected.add(runId);
+          if (terminal(reason)) return;
         }
-        if (controller.signal.aborted) return;
-        const run = await refreshRun(runId).catch(() => null);
-        if (run && !isActive(run)) return;
-        await sleep(600);
+        await sleep(Math.min(30000, 1000 * 2 ** failures++));
       }
     };
     for (const runId of ids) void follow(runId);
     const stopPolling = startVisiblePolling(() => {
       for (const runId of ids) {
+        if (disconnected.has(runId) || Date.now() - (streamedAt.current[runId] || 0) < 2000) continue;
         refreshRun(runId).then((run) => {
           const changed = seenVersion.current[runId] !== run.version;
           seenVersion.current[runId] = run.version;
@@ -668,7 +687,7 @@ export default function App() {
       stopPolling();
       void refreshSessions();
     };
-  }, [followKey, onEvent, pullEvents, refreshRun, refreshSessions, setLiveReply, setEventRead]);
+  }, [followKey, online, connectionRevision, onEvent, pullEvents, refreshRun, refreshSessions, setLiveReply, setEventRead]);
 
   // Titles are a UI preference; turn output uses the authoritative root run final_answer.
   useEffect(() => {
@@ -683,6 +702,17 @@ export default function App() {
     if (!inspected || !inspectedStatus) return;
     loadEvents({ id: inspected, status: inspectedStatus });
   }, [inspected, inspectedStatus, loadEvents]);
+
+  useEffect(() => {
+    const node = threadRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (stickToBottom.current && !focusRun.current) node.scrollTop = node.scrollHeight;
+    });
+    observer.observe(node);
+    if (node.firstElementChild) observer.observe(node.firstElementChild);
+    return () => observer.disconnect();
+  }, [loadedSession, view]);
 
   // Keep the newest content in view unless the reader scrolled up.
   useEffect(() => {
@@ -1147,7 +1177,7 @@ export default function App() {
   const startBrowserResize = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const startX = event.clientX;
-    const startWidth = browserWidth;
+    const startWidth = event.currentTarget.parentElement?.getBoundingClientRect().width || browserWidth;
     setBrowserResizing(true);
     const onMove = (moveEvent: PointerEvent) => {
       const maxWidth = Math.max(460, Math.floor(window.innerWidth * 0.68));
@@ -1359,6 +1389,11 @@ export default function App() {
       await api.deleteSession(target.id);
       setPendingDelete(null);
       setSessions(previous => previous.filter(item => item.id !== target.id));
+      setSessionMeta(previous => {
+        const next = { ...previous };
+        delete next[target.id];
+        return next;
+      });
       setTitles(previous => {
         if (!(target.id in previous)) return previous;
         const next = { ...previous };
@@ -1615,7 +1650,7 @@ export default function App() {
   const Sidebar = narrow ? 'dialog' : 'aside';
   return (
     <EventReads.Provider value={eventReads}><WorkspaceLinkContext.Provider value={workspaceLinks}><div className={`app ${sidebarOpen ? 'with-sidebar' : 'collapsed'} ${inspectedRun && view === 'chat' ? 'with-inspector' : ''} ${showBrowserDock ? 'with-browser' : ''} ${browserResizing ? 'resizing-browser' : ''}`}>
-      <Sidebar id="workspace-sidebar" className="sidebar" aria-label="对话列表" hidden={!sidebarOpen}
+      <Sidebar id="workspace-sidebar" className="sidebar" aria-label="对话列表" hidden={narrow && !sidebarOpen} inert={!sidebarOpen} aria-hidden={!sidebarOpen}
         ref={node => { drawer.current = narrow ? node as HTMLDialogElement : null; }}
         onCancel={event => { event.preventDefault(); toggleSidebar(false); }}
         onClick={event => {
@@ -1644,7 +1679,7 @@ export default function App() {
         </div>}
         <div className="side-scroll">
         <div className="session-list">
-          {listState === 'error' && <div className="sidebar-empty" role="alert">会话加载失败：{listError}
+          {online !== false && listState === 'error' && <div className="sidebar-empty" role="alert">会话加载失败：{listError}
             <button type="button" className="ghost-button" onClick={() => { setListState('loading'); void refreshSessions(); }}>重试</button>
           </div>}
           {listState === 'loading' && <div className="sidebar-empty" role="status">
@@ -1706,7 +1741,7 @@ export default function App() {
             <button type="button" ref={openSidebarButton} className="icon-btn" aria-controls="workspace-sidebar" aria-expanded={false} aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar" size={16} /></button>
             <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" size={16} /></button>
           </>}
-          <h1>{view === 'settings' ? '设置' : activeSession && missingSession === activeSession ? '对话不存在' : activeSession ? <SecretText text={sessionLabel(sessionSummary)} /> : '新对话'}</h1>
+          <h1>{view === 'settings' ? '设置' : activeSession && missingSession === activeSession ? '对话不存在' : activeSession ? <SecretText text={sessionSummary ? sessionLabel(sessionSummary) : sessionMeta[activeSession]?.title || titles[activeSession] || "正在打开对话…"} /> : '新对话'}</h1>
           {view === 'chat' && loadedSession && <CompactionControl key={loadedSession} sessionId={loadedSession} onCompleted={refreshHistory} />}
           {view === 'chat' && (!activeSession || loadedSession) && <BrowserEntry
             sessionId={loadedSession || undefined}
@@ -1717,8 +1752,9 @@ export default function App() {
           />}
         </header>
 
-        {(error || submitError) && <div className="flash" role="alert"><Icon name="alert" /><span>{error || submitError}</span><button type="button" className="icon-button" aria-label="关闭提示" onClick={() => error ? setError('') : setSubmitError(draftKey, '')}><Icon name="close" size={14} /></button></div>}
-        {view === 'chat' && activeSession && !loadedSession && <div className="flash" role={missingSession === activeSession || listState === 'error' ? 'alert' : 'status'} data-session-link-state={missingSession === activeSession ? 'missing' : listState === 'error' ? 'error' : 'loading'}>
+        {online === false && <div className="flash" role="status">与服务的连接已断开，正在尝试重新连接…</div>}
+        {online !== false && (error || submitError) && <div className="flash" role="alert"><Icon name="alert" /><span>{error || submitError}</span><button type="button" className="icon-button" aria-label="关闭提示" onClick={() => error ? setError('') : setSubmitError(draftKey, '')}><Icon name="close" size={14} /></button></div>}
+        {online !== false && view === 'chat' && activeSession && !loadedSession && <div className="flash" role={missingSession === activeSession || listState === 'error' ? 'alert' : 'status'} data-session-link-state={missingSession === activeSession ? 'missing' : listState === 'error' ? 'error' : 'loading'}>
           <Icon name={missingSession === activeSession || listState === 'error' ? 'alert' : 'refresh'} />
           <span>{missingSession === activeSession ? '对话不存在或已被删除。' : listState === 'error' ? `无法验证对话：${listError}` : '正在打开对话…'}</span>
           {missingSession === activeSession
@@ -1779,7 +1815,7 @@ export default function App() {
             setAwayFromBottom(!stickToBottom.current);
           }}>
             <div className="thread-inner">
-              <SessionHistory messages={history.messages} runs={activeRuns} goalRuns={sessionGoal.runs} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} canRewind={canRewindSession} canRetry={canRewindSession && !modelBlocked} canImplementPlan={!busy && !modelBlocked && !answering} dockedApprovalRunId={workMode === 'goal' && !openGoal ? undefined : pendingApproval?.run.id} loading={history.loading} error={history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />
+              <SessionHistory messages={history.messages} runs={activeRuns} goalRuns={sessionGoal.runs} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} canRewind={canRewindSession} canRetry={canRewindSession && !modelBlocked} canImplementPlan={!busy && !modelBlocked && !answering} dockedApprovalRunId={workMode === 'goal' && !openGoal ? undefined : pendingApproval?.run.id} loading={history.loading} error={online === false ? '' : history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />
               {optimistic && <PendingTurn text={optimistic.text} />}
             </div>
           </div>
@@ -1841,7 +1877,8 @@ export default function App() {
       </>}
 
       {inspectedRun && view === 'chat' && (
-        <RunInspector onClose={closeInspector} trigger={inspectorTrigger}>
+        <RunInspector onClose={closeInspector} trigger={inspectorTrigger} width={browserWidth}>
+          <div className="browser-resize-handle" onPointerDown={startBrowserResize} onDoubleClick={() => setBrowserWidth(DEFAULT_BROWSER_WIDTH)} />
           <div className="inspector-head">
             <div className="inspector-tabs" role="tablist" aria-label="运行详情分屏">
               <button

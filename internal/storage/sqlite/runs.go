@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
+	"log"
 	"strings"
 	"time"
 
@@ -156,32 +156,11 @@ func (db *DB) DeleteSession(ctx context.Context, id string) (err error) {
 		return err
 	}
 
-	var imageKeys []string
 	var imageTable int
 	if err = tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='tool_image_artifacts'`).Scan(&imageTable); err != nil {
 		return err
 	}
 	if imageTable == 1 {
-		rows, qErr := tx.QueryContext(ctx, `SELECT storage_key FROM tool_image_artifacts WHERE run_id IN (SELECT id FROM _delete_session_runs)`)
-		if qErr != nil {
-			err = qErr
-			return err
-		}
-		for rows.Next() {
-			var key string
-			if err = rows.Scan(&key); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			imageKeys = append(imageKeys, key)
-		}
-		if err = rows.Err(); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		if err = rows.Close(); err != nil {
-			return err
-		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM tool_image_artifacts WHERE run_id IN (SELECT id FROM _delete_session_runs)`); err != nil {
 			return err
 		}
@@ -278,11 +257,7 @@ func (db *DB) DeleteSession(ctx context.Context, id string) (err error) {
 		return err
 	}
 
-	for _, key := range imageKeys {
-		if full, pathErr := db.artifactPath(key); pathErr == nil {
-			_ = os.Remove(full)
-		}
-	}
+	db.cleanupImages(context.WithoutCancel(ctx))
 	return nil
 }
 
@@ -416,9 +391,31 @@ func (db *DB) ListRuns(ctx context.Context, sessionID string) ([]storage.Run, er
 // ListRunsByStatus reads all matching runs across sessions without the interactive
 // ListRuns limit. It does not change run state or acquire leases.
 func (db *DB) ListRunsByStatus(ctx context.Context, status domain.RunStatus) ([]storage.Run, error) {
-	rows, err := db.sql.QueryContext(ctx, `
-		SELECT id, parent_run_id, parent_invocation_id, session_id, turn_id, workspace_id, workspace_path, project_id, status, wait_reason, budget_json, version, final_answer, error_json, created_at, updated_at, worktree_base_sha, worktree_branch, worktree_path, plan_mode, plan_source_run_id, worktree_state
-		FROM runs WHERE status = ? ORDER BY created_at ASC, id ASC`, status)
+	return db.statusRuns(ctx, status, nil, false)
+}
+
+func (db *DB) ListExpiredRunningRuns(ctx context.Context, now time.Time) ([]storage.Run, error) {
+	return db.statusRuns(ctx, domain.RunRunning, &now, false)
+}
+
+// ListRecoveryCandidates isolates malformed rows during automatic startup.
+// Interactive reads and explicit recovery still report decoding errors.
+func (db *DB) ListRecoveryCandidates(ctx context.Context, status domain.RunStatus, now time.Time) ([]storage.Run, error) {
+	if status == domain.RunRunning {
+		return db.statusRuns(ctx, status, &now, true)
+	}
+	return db.statusRuns(ctx, status, nil, true)
+}
+
+func (db *DB) statusRuns(ctx context.Context, status domain.RunStatus, expiredAt *time.Time, skipMalformed bool) ([]storage.Run, error) {
+	query := `SELECT r.id, r.parent_run_id, r.parent_invocation_id, r.session_id, r.turn_id, r.workspace_id, r.workspace_path, r.project_id, r.status, r.wait_reason, r.budget_json, r.version, r.final_answer, r.error_json, r.created_at, r.updated_at, r.worktree_base_sha, r.worktree_branch, r.worktree_path, r.plan_mode, r.plan_source_run_id, r.worktree_state
+        FROM runs r WHERE r.status = ?`
+	args := []any{status}
+	if expiredAt != nil {
+		query += ` AND NOT EXISTS (SELECT 1 FROM run_leases l WHERE l.run_id=r.id AND l.expires_at>?)`
+		args = append(args, formatTime(*expiredAt))
+	}
+	rows, err := db.sql.QueryContext(ctx, query+" ORDER BY r.created_at ASC, r.id ASC", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -427,28 +424,10 @@ func (db *DB) ListRunsByStatus(ctx context.Context, status domain.RunStatus) ([]
 	for rows.Next() {
 		r, err := scanRun(rows, "")
 		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-func (db *DB) ListExpiredRunningRuns(ctx context.Context, now time.Time) ([]storage.Run, error) {
-	rows, err := db.sql.QueryContext(ctx, `
-		SELECT r.id, r.parent_run_id, r.parent_invocation_id, r.session_id, r.turn_id, r.workspace_id, r.workspace_path, r.project_id, r.status, r.wait_reason, r.budget_json, r.version, r.final_answer, r.error_json, r.created_at, r.updated_at, r.worktree_base_sha, r.worktree_branch, r.worktree_path, r.plan_mode, r.plan_source_run_id, r.worktree_state
-		FROM runs r
-		LEFT JOIN run_leases l ON l.run_id = r.id
-		WHERE r.status = ? AND (l.run_id IS NULL OR l.expires_at <= ?)
-		ORDER BY r.created_at ASC`, domain.RunRunning, formatTime(now))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []storage.Run
-	for rows.Next() {
-		r, err := scanRun(rows, "")
-		if err != nil {
+			if skipMalformed && ctx.Err() == nil {
+				log.Printf("deferring recovery of malformed %s run %q (%T)", status, r.ID, err)
+				continue
+			}
 			return nil, err
 		}
 		out = append(out, r)
@@ -480,6 +459,56 @@ func (db *DB) CompareAndSwapRun(ctx context.Context, next storage.Run, expectedV
 	if n != 1 {
 		return domain.E(domain.CodeConflict, "run version conflict").WithRef(next.ID)
 	}
+	return nil
+}
+
+// CreateChild publishes the reservation, turn, child and both audit events
+// together. Notify subscribers only after both streams are durable.
+func (db *DB) CreateChild(ctx context.Context, turn storage.Turn, child storage.Run, created, started storage.Event) error {
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var ancestor string
+	if err := tx.QueryRowContext(ctx, "SELECT parent_run_id FROM runs WHERE id = ?", child.ParentRunID).Scan(&ancestor); err != nil {
+		return mapErr(err, child.ParentRunID, db.path)
+	}
+	for _, id := range []string{ancestor, child.ParentRunID} {
+		if id == "" {
+			continue
+		}
+		budget, err := loadBudget(ctx, tx, id, db.path)
+		if err != nil {
+			return err
+		}
+		next, err := budget.Charge(domain.ChargeChild, 1)
+		if err != nil {
+			return err
+		}
+		if err := saveBudget(ctx, tx, id, next, formatTime(db.now())); err != nil {
+			return err
+		}
+	}
+	if err := insertTurn(ctx, tx, turn); err != nil {
+		return err
+	}
+	if err := insertRun(ctx, tx, child); err != nil {
+		return err
+	}
+	childSeq, err := insertEvent(ctx, tx, created)
+	if err != nil {
+		return err
+	}
+	parentSeq, err := insertEvent(ctx, tx, started)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.eventCommitted(child.ID, childSeq)
+	db.eventCommitted(child.ParentRunID, parentSeq)
 	return nil
 }
 
@@ -923,7 +952,14 @@ func saveBudget(ctx context.Context, tx *sql.Tx, runID string, b domain.Budget, 
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE runs SET budget_json = ?, updated_at = ? WHERE id = ?`, string(raw), when, runID)
+	result, err := tx.ExecContext(ctx, "UPDATE runs SET budget_json = ?, updated_at = ? WHERE id = ?", string(raw), when, runID)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count == 0 {
+		return domain.E(domain.CodeNotFound, "run not found").WithRef(runID)
+	}
 	return err
 }
 
@@ -938,8 +974,9 @@ func (db *DB) RunModelLatencyMS(ctx context.Context, runID string) (int64, error
 	return total, err
 }
 
-func (db *DB) ReleaseLease(ctx context.Context, runID, owner string) error {
-	_, err := db.sql.ExecContext(ctx, `DELETE FROM run_leases WHERE run_id = ? AND owner_id = ?`, runID, owner)
+// Keep the expired generation so re-acquiring with the same owner never reuses it.
+func (db *DB) ReleaseLease(ctx context.Context, runID, owner string, version int64) error {
+	_, err := db.sql.ExecContext(ctx, `UPDATE run_leases SET expires_at = '0001-01-01T00:00:00Z' WHERE run_id = ? AND owner_id = ? AND lease_version = ?`, runID, owner, version)
 	return err
 }
 
@@ -947,35 +984,18 @@ func (db *DB) AppendEvent(ctx context.Context, ev storage.Event) (int64, error) 
 	if !ev.Persistent {
 		return 0, domain.E(domain.CodeInvalidArgument, "ephemeral events are not stored")
 	}
-	conn, err := db.sql.Conn(ctx)
+	tx, err := db.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = conn.Close() }()
-	// MAX(seq)+1 is a read-modify-write. Acquire SQLite's write lock before
-	// reading so another process cannot allocate the same sequence or force a
-	// deferred transaction to fail with SQLITE_BUSY_SNAPSHOT. Read transactions
-	// elsewhere remain deferred and continue to work on query-only databases.
-	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
-		return 0, err
-	}
-	committed := false
-	defer func() {
-		if committed {
-			return
-		}
-		rollbackCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_, _ = conn.ExecContext(rollbackCtx, `ROLLBACK`)
-	}()
-	seq, err := insertEvent(ctx, conn, ev)
+	defer func() { _ = tx.Rollback() }()
+	seq, err := insertEvent(ctx, tx, ev)
 	if err != nil {
 		return 0, err
 	}
-	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	committed = true
 	db.eventCommitted(ev.RunID, seq)
 	return seq, nil
 }
@@ -1099,7 +1119,7 @@ func scanRun(sc scanner, id string, path ...string) (storage.Run, error) {
 	var workspacePath sql.NullString
 	err := sc.Scan(&r.ID, &r.ParentRunID, &r.ParentInvocationID, &r.SessionID, &r.TurnID, &r.WorkspaceID, &workspacePath, &r.ProjectID, &status, &reason, &budget, &r.Version, &r.FinalAnswer, &errJSON, &created, &updated, &r.WorktreeBaseSHA, &r.WorktreeBranch, &r.WorktreePath, &r.PlanMode, &r.PlanSourceRunID, &r.WorktreeState)
 	if err != nil {
-		return storage.Run{}, mapErr(err, id, path...)
+		return storage.Run{ID: r.ID}, mapErr(err, id, path...)
 	}
 	if workspacePath.Valid {
 		r.WorkspacePath = workspacePath.String
@@ -1108,13 +1128,13 @@ func scanRun(sc scanner, id string, path ...string) (storage.Run, error) {
 	r.WaitReason = domain.WaitReason(reason)
 	if budget != "" {
 		if err := json.Unmarshal([]byte(budget), &r.Budget); err != nil {
-			return storage.Run{}, err
+			return storage.Run{ID: r.ID}, err
 		}
 	}
 	if errJSON != "" && errJSON != "null" {
 		var de domain.Error
 		if err := json.Unmarshal([]byte(errJSON), &de); err != nil {
-			return storage.Run{}, err
+			return storage.Run{ID: r.ID}, err
 		}
 		if de.Code != "" {
 			r.Error = &de
@@ -1338,27 +1358,7 @@ func (db *DB) PruneRuns(ctx context.Context, before time.Time) (storage.PruneRun
 	if err = tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='tool_image_artifacts'`).Scan(&imageTable); err != nil {
 		return result, err
 	}
-	var imageKeys []string
 	if imageTable == 1 {
-		imageRows, err := tx.QueryContext(ctx, `SELECT storage_key FROM tool_image_artifacts WHERE run_id IN (SELECT id FROM _prune_run_ids)`)
-		if err != nil {
-			return result, err
-		}
-		for imageRows.Next() {
-			var key string
-			if err = imageRows.Scan(&key); err != nil {
-				_ = imageRows.Close()
-				return result, err
-			}
-			imageKeys = append(imageKeys, key)
-		}
-		if err = imageRows.Err(); err != nil {
-			_ = imageRows.Close()
-			return result, err
-		}
-		if err = imageRows.Close(); err != nil {
-			return result, err
-		}
 		if err = del("tool_image_artifacts", `DELETE FROM tool_image_artifacts WHERE run_id IN (SELECT id FROM _prune_run_ids)`); err != nil {
 			return result, err
 		}
@@ -1444,11 +1444,7 @@ func (db *DB) PruneRuns(ctx context.Context, before time.Time) (storage.PruneRun
 		return result, err
 	}
 
-	for _, key := range imageKeys {
-		if full, pathErr := db.artifactPath(key); pathErr == nil {
-			_ = os.Remove(full)
-		}
-	}
+	db.cleanupImages(context.WithoutCancel(ctx))
 
 	// 9. Best-effort PRAGMA wal_checkpoint(TRUNCATE) after commit
 	var busy, logPages, checkpointedPages int

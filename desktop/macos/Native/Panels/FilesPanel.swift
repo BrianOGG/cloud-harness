@@ -655,11 +655,19 @@ struct FilesPanel: View {
                         .background(Color(nsColor: .textBackgroundColor))
                 } else {
                     ScrollView([.vertical, .horizontal]) {
-                        Text(file.content ?? "")
-                            .font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                            .fixedSize(horizontal: true, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                        let source = file.content ?? ""
+                        let count = source.utf8.reduce(1) { $1 == 10 ? $0 + 1 : $0 }
+                        HStack(alignment: .top, spacing: 12) {
+                            Text((1...count).map(String.init).joined(separator: "\n"))
+                                .multilineTextAlignment(.trailing).foregroundStyle(.secondary)
+                            Divider()
+                            Text(highlightedCode(source)).textSelection(.enabled)
+                        }
+                        .font(.system(.body, design: .monospaced))
+                        .fixedSize(horizontal: true, vertical: true)
+                        .padding(12)
                     }
+                    .defaultScrollAnchor(.topLeading)
                     .background(Color(nsColor: .textBackgroundColor))
                 }
             }

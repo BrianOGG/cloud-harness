@@ -358,6 +358,7 @@ type Store interface {
 	ListMessages(ctx context.Context, sessionID string, after *MessageCursor, limit int) (MessagePage, error)
 	SyncMessages(ctx context.Context, sessionID string, generation, revision int64, limit int) (MessageSyncPage, error)
 	CreateRun(ctx context.Context, r Run) error
+	CreateChild(ctx context.Context, turn Turn, child Run, created, started Event) error
 	CreateRunWithImages(context.Context, Run, *SessionPreferencesUpdate, map[string][]byte) error
 	RunImage(ctx context.Context, runID, sha256 string) ([]byte, error)
 	CreateRunWithPreferences(ctx context.Context, r Run, change *SessionPreferencesUpdate) error
@@ -373,7 +374,7 @@ type Store interface {
 	AcquireLease(ctx context.Context, runID, owner string, now, expires time.Time) (Lease, error)
 	HeartbeatLease(ctx context.Context, runID, owner string, version int64, now, expires time.Time) error
 	RequireLease(ctx context.Context, runID, owner string, version int64, now time.Time) error
-	ReleaseLease(ctx context.Context, runID, owner string) error
+	ReleaseLease(ctx context.Context, runID, owner string, version int64) error
 	AppendEvent(ctx context.Context, ev Event) (int64, error)
 	ListEvents(ctx context.Context, runID string, afterSeq int64) ([]Event, error)
 	SaveModelResponse(ctx context.Context, rec StoredResponse) error

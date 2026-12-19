@@ -44,7 +44,9 @@ func TestUpdateInstallsCLIAsset(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	t.Setenv("CLOUD_HARNESS_UPDATE_LATEST_URL", server.URL+"/latest")
+	previous := updateLatestEndpoint
+	updateLatestEndpoint = func(string) string { return server.URL + "/latest" }
+	t.Cleanup(func() { updateLatestEndpoint = previous })
 
 	target := filepath.Join(t.TempDir(), "cloud-harness")
 	if err := os.WriteFile(target, []byte("old\n"), 0o755); err != nil {
@@ -110,7 +112,10 @@ func TestInstallMacAppUpdateReplacesBundle(t *testing.T) {
 	if got := appBundlePath(helper); got != target {
 		t.Fatalf("appBundlePath=%q, want %q", got, target)
 	}
-	if err := installMacAppUpdate(archivePath, helper); err != nil {
+	if err := replaceMacApp(archivePath, helper, func(string) error { return os.ErrInvalid }); err == nil {
+		t.Fatal("accepted invalid signature")
+	}
+	if err := replaceMacApp(archivePath, helper, func(string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(helper)

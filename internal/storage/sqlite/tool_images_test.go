@@ -89,6 +89,27 @@ func TestToolImageArtifactFileMetadataReadAndPrune(t *testing.T) {
 	}
 }
 
+func TestToolImageCleanupRetriesAfterCommit(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t)
+	_, _, a := commitImageFixture(t, db)
+	// Simulate a process exit immediately after metadata deletion.
+	if _, err := db.sql.ExecContext(ctx, "DELETE FROM tool_image_artifacts WHERE id=?", a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(a.Path); err != nil {
+		t.Fatal(err)
+	}
+	db.cleanupImages(ctx)
+	if _, err := os.Stat(a.Path); !os.IsNotExist(err) {
+		t.Fatalf("file survived cleanup: %v", err)
+	}
+	var count int
+	if err := db.sql.QueryRowContext(ctx, "SELECT COUNT(*) FROM tool_image_cleanup").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("queued=%d, err=%v", count, err)
+	}
+}
+
 func TestStageToolImageHonorsImageLimit(t *testing.T) {
 	db := openTest(t)
 	db.SetToolImageRoot(t.TempDir())

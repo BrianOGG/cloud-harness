@@ -223,6 +223,7 @@ func (m *Manager) ensureTools() {
 }
 
 type loopState struct {
+	responseItems   []domain.ResponseItem
 	ruleScope       *rules.Scope
 	modelID         string
 	model           string
@@ -474,6 +475,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		}); err != nil {
 			return storage.Run{}, err
 		}
+		st.responseItems = resp.Items
 		if text := domain.IndexableText(resp.Items); text != "" && !domain.ContainsOpaqueBytes([]byte(text), resp.Items) {
 			m.indexDoc(ctx, responseID, run.SessionID, text, "model")
 		}
@@ -934,7 +936,7 @@ func (m *Manager) executeStarted(ctx context.Context, run storage.Run, st *loopS
 		return nil, err
 	}
 	st.setVersion(inv.ID, nextVer)
-	if text := string(data); !domain.ContainsOpaqueBytes([]byte(text), nil) {
+	if text := string(data); !domain.ContainsOpaqueBytes(data, st.responseItems) {
 		m.indexDoc(ctx, inv.ID, run.SessionID, text, "tool")
 		if st != nil {
 			st.setToolRef(inv.ProviderCallID, inv.ID)

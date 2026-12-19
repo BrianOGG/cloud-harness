@@ -505,7 +505,8 @@ try {
     assert.equal(container.querySelector('.history-user .history-actions'), null);
     const time = container.querySelector<HTMLTimeElement>('.user-message-time')!;
     assert.equal(time.tabIndex, 0);
-    assert.ok(time.title.includes('11月27日') && time.title.includes('04:00') && time.title.includes('上海时间'));
+    const local = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    assert.equal(time.title, local.format(new Date(input.created_at)) + '（' + local.resolvedOptions().timeZone + '）');
     time.focus(); assert.equal(document.activeElement, time);
     assert.equal(time.dateTime, input.created_at);
     assert.doesNotMatch(container.textContent!, /最终答复尚未生成|实际生效|运行快照|run_root|0 次审批/);
@@ -696,7 +697,7 @@ try {
     const fetch = globalThis.fetch;
     const media = new dom.window.EventTarget() as MediaQueryList;
     Object.assign(media, { matches: true });
-    window.matchMedia = query => query.includes('1180') ? media : matchMedia(query);
+    window.matchMedia = query => query.includes('1099') ? media : matchMedia(query);
     let modal = false;
     Object.assign(dom.window.HTMLDialogElement.prototype, {
       showModal() { this.open = true; modal = true; },
@@ -754,9 +755,9 @@ try {
       await act(async () => { media.dispatchEvent(new Event('change')); });
       assert.equal(modal, false);
       const sidebar = container.querySelector<HTMLElement>('#workspace-sidebar')!;
-      const previouslyHidden = sidebar.hidden;
+      const previouslyHidden = sidebar.hasAttribute('inert');
       await act(async () => window.dispatchEvent(new dom.window.CustomEvent('workspace-command', { detail: 'sidebar' })));
-      assert.equal(sidebar.hidden, !previouslyHidden, 'a modeless inspector permits native commands');
+      assert.equal(sidebar.hasAttribute('inert'), !previouslyHidden, 'a modeless inspector permits native commands');
       await act(async () => window.dispatchEvent(new dom.window.CustomEvent('workspace-command', { detail: 'sidebar' })));
       await back(() => close.dispatchEvent(new dom.window.KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
       await click(trigger);

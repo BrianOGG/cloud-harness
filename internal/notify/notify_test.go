@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,6 +32,14 @@ func TestChannelProtocols(t *testing.T) {
 				if got := r.Header.Get("Authorization"); got != tt.wantAuth {
 					t.Errorf("authorization=%q, want %q", got, tt.wantAuth)
 				}
+				if tt.typ == "ntfy" {
+					data, err := io.ReadAll(r.Body)
+					if err != nil || string(data) != event.Summary+"\n"+event.ApprovalURL {
+						t.Errorf("notification: %q, %v", data, err)
+					}
+					requests <- nil
+					return
+				}
 				var body map[string]any
 				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 					t.Errorf("decode payload: %v", err)
@@ -56,6 +65,9 @@ func TestChannelProtocols(t *testing.T) {
 			}
 			select {
 			case body := <-requests:
+				if tt.typ == "ntfy" {
+					return
+				}
 				if body["run_id"] != event.RunID || body["event_type"] != event.EventType || body["status"] != event.Status || body["summary"] != event.Summary || body["approval_url"] != event.ApprovalURL {
 					t.Fatalf("payload=%#v", body)
 				}

@@ -43,7 +43,6 @@
 | `src/components/ui/segmented-control.tsx` | `SegmentedControl` | `@radix-ui/react-radio-group` + `motion/react` | 带弹簧滑块的分段切换控件 |
 | `src/components/ui/dialog.tsx` | `Dialog*` | `@radix-ui/react-dialog` | 居中毛玻璃遮罩模态对话框 |
 | `src/components/ui/alert-dialog.tsx` | `AlertDialog*` | `@radix-ui/react-alert-dialog` | 不可逆/高风险操作二次确认弹窗 |
-| `src/components/ui/sheet.tsx` | `Sheet*` | `@radix-ui/react-dialog` | 左/右侧滑出抽屉容器 |
 | `src/components/ui/popover.tsx` | `Popover*` | `@radix-ui/react-popover` | 浮层弹出菜单与详情气泡 |
 | `src/components/ui/tabs.tsx` | `Tabs*` | `@radix-ui/react-tabs` | 语义化标签页切换 |
 | `src/components/ui/tooltip.tsx` | `Tooltip*` | `@radix-ui/react-tooltip` | 悬停/聚焦文字提示气泡 |

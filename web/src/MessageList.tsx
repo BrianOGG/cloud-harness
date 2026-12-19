@@ -16,7 +16,7 @@ const kindLabels: Record<SessionMessage['kind'], string> = {
 };
 
 const timeFormat = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
 });
 
 function factLabel(message: SessionMessage) {
@@ -53,7 +53,7 @@ export const MessageList = memo(function MessageList({ messages, rewindMessageId
             <li key={message.id} className={`history-message history-${message.role}`} data-message-id={message.id} data-run-id={message.run_id ?? undefined} data-kind={message.kind} data-status={message.status}>
               {!user && <div className="history-meta">
                 {!system && <span>{kindLabels[message.kind]}</span>}
-                {validTime && <time dateTime={message.created_at} title={displayedTime + '（上海时间）'}>{displayedTime}</time>}
+                {validTime && <time dateTime={message.created_at} title={displayedTime + '（' + timeFormat.resolvedOptions().timeZone + '）'}>{displayedTime}</time>}
               </div>}
               {user
                 ? <div className="user-row">
@@ -70,7 +70,7 @@ export const MessageList = memo(function MessageList({ messages, rewindMessageId
                       </button>
                     </div>
                   )}
-                  <UserText text={message.content}>{validTime && <time className="user-message-time" dateTime={message.created_at} title={displayedTime + '（上海时间）'} aria-label={'消息时间：' + displayedTime + '（上海时间）'} tabIndex={0}>{displayedTime}</time>}</UserText>
+                  <UserText text={message.content}>{validTime && <time className="user-message-time" dateTime={message.created_at} title={displayedTime + '（' + timeFormat.resolvedOptions().timeZone + '）'} aria-label={'消息时间：' + displayedTime + '（' + timeFormat.resolvedOptions().timeZone + '）'} tabIndex={0}>{displayedTime}</time>}</UserText>
                 </div>
                 : system
                   ? <div className={`history-fact ${message.status === 'failed' ? 'history-failed' : ''}`}><strong>{factLabel(message)}</strong>{!mappedApprovalDecision && <p>{message.content || '（空消息）'}</p>}</div>

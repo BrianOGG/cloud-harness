@@ -44,6 +44,12 @@ func TestNetworkPayloadBytesUnchanged(t *testing.T) {
 					want += `,"title":"completion","body":"` + body + `","group":"r"`
 				}
 				want += "}"
+				if typ == "ntfy" {
+					want = summary
+					if want == "" {
+						want = "completion COMPLETED"
+					}
+				}
 				if got := <-payloads; got != want {
 					t.Fatalf("payload=%s, want %s", got, want)
 				}

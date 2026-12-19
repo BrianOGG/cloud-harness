@@ -1,3 +1,4 @@
+import { mergeTable } from './storage'
 import type { DraftContext } from './composerAttachments'
 
 export const DRAFTS_KEY = 'cloud-harness.web-drafts'
@@ -18,13 +19,15 @@ export function loadDraftContexts(): Record<string, DraftContext> {
   }
 }
 
-export function saveDraftContexts(contexts: Record<string, DraftContext>): void {
+export function saveDraftContexts(contexts: Record<string, DraftContext>, previous: Record<string, DraftContext> = {}): void {
   try {
     const value = Object.fromEntries(Object.entries(contexts).map(([key, context]) => [key, {
       files: context.files,
       plan: context.plan,
     }]))
-    localStorage.setItem(DRAFT_CONTEXTS_KEY, JSON.stringify(value))
+    const before = Object.fromEntries(Object.entries(previous).map(([key, context]) =>
+      [key, contexts[key] === context ? value[key] : { files: context.files, plan: context.plan }]))
+    mergeTable(DRAFT_CONTEXTS_KEY, before, value)
   } catch {
     // Draft persistence is best-effort; quota failures must not block typing.
   }

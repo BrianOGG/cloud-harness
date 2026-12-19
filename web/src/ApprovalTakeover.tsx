@@ -33,6 +33,7 @@ export function ApprovalTakeover({ request, onDecision }: { request: ApprovalReq
   const busy = busyKey === key;
   const error = failure?.key === key ? failure.message : '';
   const operation = approvalOperation(pending);
+  const preview = [args.content, args.patch, args.new_string].find(value => typeof value === 'string');
 
   useEffect(() => {
     keyRef.current = key;
@@ -100,15 +101,13 @@ export function ApprovalTakeover({ request, onDecision }: { request: ApprovalReq
             </PopoverContent>
           </Popover>}
         </div>
-        <div className="space-y-3 p-4">
-          <div className="min-w-0">
-            <p className="text-xs text-muted-foreground">工具</p>
-            <code className="break-words text-sm font-semibold">{pending.tool || pending.name || '工具调用'}</code>
-          </div>
+        <div className="space-y-2 px-4 py-2">
+          {pending.tool === 'run_command' && <strong>运行命令</strong>}
           <code className="block max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-muted p-3 text-sm" tabIndex={0}>{operation}</code>
+          {typeof preview === 'string' && <pre className="max-h-32 overflow-auto whitespace-pre-wrap text-sm">{preview}</pre>}
           {cwd && <p className="break-words text-xs text-muted-foreground">工作目录 <code>{cwd}</code></p>}
-          {pending.arguments !== undefined && <details className="approval-takeover-details" open>
-            <summary>调用详情</summary>
+          {pending.arguments !== undefined && <details className="approval-takeover-details">
+            <summary>原始参数</summary>
             <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-muted p-3 text-xs">{JSON.stringify(pending.arguments, null, 2)}</pre>
           </details>}
           <p id={descriptionId} className="text-xs text-muted-foreground">{approvalWaitReason()} 按 Enter 批准并继续，按 Escape 拒绝。输入法选词与按钮聚焦时快捷键不生效。</p>

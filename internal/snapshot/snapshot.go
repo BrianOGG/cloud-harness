@@ -329,6 +329,41 @@ func (s *Snapshotter) Diff(ctx context.Context, a, b storage.WorkspaceSnapshot) 
 	return DiffSummary{Changes: changes, Stat: strings.TrimSpace(string(stat))}, nil
 }
 
+// LineCounts is omitted for binary files.
+type LineCounts struct {
+	Added   int `json:"added"`
+	Deleted int `json:"deleted"`
+}
+
+// LineStats computes all file totals in one Git invocation.
+func (s *Snapshotter) LineStats(ctx context.Context, a, b storage.WorkspaceSnapshot) (map[string]LineCounts, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireGit(); err != nil {
+		return nil, err
+	}
+	if a.WorkspaceID != s.workspaceID || b.WorkspaceID != s.workspaceID {
+		return nil, errors.New("both snapshots must belong to this workspace")
+	}
+	raw, err := s.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", a.TreeOID, b.TreeOID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]LineCounts{}
+	for _, row := range bytes.Split(raw, []byte{0}) {
+		parts := bytes.SplitN(row, []byte{'\t'}, 3)
+		if len(parts) != 3 {
+			continue
+		}
+		added, addErr := strconv.Atoi(string(parts[0]))
+		deleted, delErr := strconv.Atoi(string(parts[1]))
+		if addErr == nil && delErr == nil {
+			out[string(parts[2])] = LineCounts{Added: added, Deleted: deleted}
+		}
+	}
+	return out, nil
+}
+
 // ChangedPaths lists literal filenames without computing a patch or stat.
 func (s *Snapshotter) ChangedPaths(ctx context.Context, a, b storage.WorkspaceSnapshot) ([]Change, error) {
 	s.mu.Lock()

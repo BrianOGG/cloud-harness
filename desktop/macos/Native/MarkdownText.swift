@@ -45,6 +45,9 @@ struct MarkdownText: View {
                                 GridRow {
                                     ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
                                         inline(cell).fontWeight(index == 0 ? .semibold : .regular)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.horizontal, 6)
+                                            .overlay(alignment: .trailing) { Divider() }
                                     }
                                 }
                                 if index == 0 { Divider() }
@@ -130,6 +133,25 @@ struct MarkdownText: View {
     }
 }
 
+func highlightedCode(_ source: String) -> AttributedString {
+    guard source.utf8.count < 64_000 else { return AttributedString(source) }
+    var result = AttributedString()
+    var cursor = source.startIndex
+    for match in source.matches(of: #/\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|\b(?:import|from|if|else|return|let|var|const|func|function|class|struct|for|in|def|true|false|null|nil|async|await|throw|try|package|type)\b|\b\d+\b/#) {
+        result += AttributedString(source[cursor..<match.range.lowerBound])
+        var token = AttributedString(source[match.range])
+        switch source[match.range.lowerBound] {
+        case "/": token.foregroundColor = .secondary
+        case "\"": token.foregroundColor = .orange
+        default: token.foregroundColor = .purple
+        }
+        result += token
+        cursor = match.range.upperBound
+    }
+    result += AttributedString(source[cursor...])
+    return result
+}
+
 struct CodeBlock: View {
     let language: String
     let text: String
@@ -151,10 +173,10 @@ struct CodeBlock: View {
                 }
                 .buttonStyle(NativeQuietButtonStyle()).labelStyle(.iconOnly).controlSize(.small).help("复制代码")
             }
-            .padding(.horizontal, 11).padding(.vertical, 6)
+            .padding(.horizontal, 11).padding(.vertical, 3)
             Divider().opacity(0.45)
             ScrollView(.horizontal) {
-                Text(text).font(.system(size: 12.5, design: .monospaced)).padding(11)
+                Text(highlightedCode(text)).font(.system(size: 12.5, design: .monospaced)).textSelection(.enabled).padding(9)
             }
         }
         .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous))

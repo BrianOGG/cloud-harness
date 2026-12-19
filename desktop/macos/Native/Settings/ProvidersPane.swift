@@ -42,7 +42,10 @@ final class ProvidersModel {
 
     /// The composer's model list follows provider edits.
     private func modelsChanged() async {
-        if let models = try? await api.models() { store.models = models }
+        if let models = try? await api.models() {
+            store.models = models
+            store.needsProvider = models.isEmpty
+        }
         await loadRoles()
     }
 
@@ -155,6 +158,14 @@ struct ProvidersPane: View {
     }
 
     var body: some View {
+        if let target = editor {
+            ProviderEditor(provider: target.provider, model: model) { editor = nil }
+        } else {
+            providerList
+        }
+    }
+
+    private var providerList: some View {
         SettingsPage(search: model.providers.isEmpty ? nil : $query, prompt: "搜索名称或模型", actions: {
             SettingsHeaderButton("刷新", systemImage: "arrow.clockwise", help: "刷新模型服务（⌘R）") { Task { await model.reload(); await model.loadRoles() } }
                 .disabled(model.loading || model.mutating)
@@ -201,9 +212,6 @@ struct ProvidersPane: View {
             }
         }
         .task { await model.load(); await model.loadRoles() }
-        .sheet(item: $editor) { target in
-            ProviderEditor(provider: target.provider, model: model) { editor = nil }
-        }
         .deleteConfirmation({ (item: CustomProvider) in "删除「\(item.name)」？" }, message: "当前模型可能不可用，请重新选择。", item: $deleting) { item in
             Task { await model.remove(item) }
         }

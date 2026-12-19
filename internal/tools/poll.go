@@ -41,6 +41,11 @@ type PollResult struct {
 // Poll calls a pollable readonly tool until the condition matches, the attempt
 // cap is hit, or the context ends. Every attempt goes through Broker.
 func Poll(ctx context.Context, b *Broker, req PollRequest) (PollResult, error) {
+	return PollWith(ctx, b, req, b.Invoke)
+}
+
+// PollWith lets the agent wrap each broker call in tool hooks.
+func PollWith(ctx context.Context, b *Broker, req PollRequest, invoke func(context.Context, Request) (Result, error)) (PollResult, error) {
 	if b == nil {
 		return PollResult{}, domain.E(domain.CodeToolError, "no tool broker")
 	}
@@ -70,7 +75,7 @@ func Poll(ctx context.Context, b *Broker, req PollRequest) (PollResult, error) {
 		if err := ctx.Err(); err != nil {
 			return PollResult{Stopped: "cancelled", Attempts: attempt - 1, Last: last}, err
 		}
-		res, err := b.Invoke(ctx, Request{
+		res, err := invoke(ctx, Request{
 			RunID: req.RunID, SessionID: req.SessionID, ChildRun: req.ChildRun, Tool: req.TargetTool, Args: req.TargetArgs, Now: req.Now,
 		})
 		if err != nil {

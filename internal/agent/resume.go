@@ -13,6 +13,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/hooks"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 	workspacesnapshot "github.com/BrianOGG/cloud-harness/internal/snapshot"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
@@ -325,7 +326,9 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 	if err != nil {
 		return run, err
 	}
-	defer func(releaseCtx context.Context) { _ = m.Store.ReleaseLease(releaseCtx, run.ID, m.owner()) }(ctx)
+	defer func(releaseCtx context.Context) {
+		_ = m.Store.ReleaseLease(releaseCtx, run.ID, m.owner(), lease.LeaseVersion)
+	}(ctx)
 	ctx, cancel := context.WithCancel(ctx)
 	m.trackCancel(run.ID, cancel)
 	defer func() {
@@ -416,8 +419,9 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 		}
 	}
 	st := &loopState{
-		ruleScope: snap.RuleScope,
-		modelID:   snap.ModelID, model: snap.Model, fallbackModel: snap.FallbackModel, providerID: snap.ProviderID, approvalMode: snap.ApprovalMode, reasoningEffort: snap.ReasoningEffort,
+		responseItems: snap.Continuation,
+		ruleScope:     snap.RuleScope,
+		modelID:       snap.ModelID, model: snap.Model, fallbackModel: snap.FallbackModel, providerID: snap.ProviderID, approvalMode: snap.ApprovalMode, reasoningEffort: snap.ReasoningEffort,
 		sensitive:              snap.SensitiveRead,
 		observedClassification: snap.ObservedClassification,
 		goalID:                 snap.GoalID,
@@ -893,10 +897,11 @@ func (m *Manager) recoverBoundRun(ctx context.Context, run, binding storage.Run)
 
 func (m *Manager) recoverBatches(ctx context.Context, run storage.Run) (storage.Run, error) {
 	now := m.now()
-	if _, err := m.Store.AcquireLease(ctx, run.ID, m.owner(), now, now.Add(m.leaseFor())); err != nil {
+	lease, err := m.Store.AcquireLease(ctx, run.ID, m.owner(), now, now.Add(m.leaseFor()))
+	if err != nil {
 		return run, err
 	}
-	defer func() { _ = m.Store.ReleaseLease(ctx, run.ID, m.owner()) }()
+	defer func() { _ = m.Store.ReleaseLease(ctx, run.ID, m.owner(), lease.LeaseVersion) }()
 	current, err := m.Store.GetRun(ctx, run.ID)
 	if err != nil {
 		return run, err
@@ -925,12 +930,6 @@ func (m *Manager) recoverBatches(ctx context.Context, run storage.Run) (storage.
 			if before[inv.ID] == domain.InvSucceeded && inv.Status != domain.InvSucceeded {
 				return storage.Run{}, domain.E(domain.CodeConflict, "recovery changed a succeeded invocation")
 			}
-			if inv.Status == domain.InvUnknown && before[inv.ID] == domain.InvRunning {
-				if sideEffect(inv.Name) {
-					// Side-effecting UNKNOWN stays unknown. Do not call the tool.
-					continue
-				}
-			}
 		}
 		if err := m.Store.UpdateBatch(ctx, storage.StoredBatch{
 			ID: batch.ID, ModelResponseID: stored.ModelResponseID, RunID: run.ID,
@@ -950,6 +949,10 @@ func (m *Manager) recoverBatches(ctx context.Context, run storage.Run) (storage.
 		return m.finish(ctx, current, domain.EventFatal, "", domain.E(domain.CodeConflict, "process exited while the run was running; recovery ended the orphaned run"))
 	}
 	return current, nil
+}
+
+type recoveryFinder interface {
+	ListRecoveryCandidates(context.Context, domain.RunStatus, time.Time) ([]storage.Run, error)
 }
 
 type expiredRunFinder interface {
@@ -974,7 +977,9 @@ func (m *Manager) recoverExpired(ctx context.Context, includeLegacy bool) ([]sto
 	now := m.now()
 	var runs []storage.Run
 	var err error
-	if finder, ok := m.Store.(expiredRunFinder); ok {
+	if finder, ok := m.Store.(recoveryFinder); ok && !includeLegacy {
+		runs, err = finder.ListRecoveryCandidates(ctx, domain.RunRunning, now)
+	} else if finder, ok := m.Store.(expiredRunFinder); ok {
 		runs, err = finder.ListExpiredRunningRuns(ctx, now)
 	} else {
 		all, lerr := m.Store.ListRuns(ctx, "")
@@ -1005,6 +1010,9 @@ func (m *Manager) recoverExpired(ctx context.Context, includeLegacy bool) ([]sto
 	for _, r := range runs {
 		binding, owned, err := m.expiredRunBinding(ctx, r, root, scope, includeLegacy)
 		if err != nil {
+			if deferRunRecovery(ctx, includeLegacy, r.ID, err) {
+				continue
+			}
 			return recovered, err
 		}
 		if !owned {
@@ -1021,6 +1029,9 @@ func (m *Manager) recoverExpired(ctx context.Context, includeLegacy bool) ([]sto
 				log.Printf("deferring recovery for unavailable worktree on run %s", r.ID)
 				continue
 			}
+			if deferRunRecovery(ctx, includeLegacy, r.ID, err) {
+				continue
+			}
 			return recovered, err
 		}
 		recovered = append(recovered, got)
@@ -1031,6 +1042,16 @@ func (m *Manager) recoverExpired(ctx context.Context, includeLegacy bool) ([]sto
 	}
 	recovered = append(recovered, childWaiting...)
 	return recovered, nil
+}
+
+// Automatic startup recovery isolates broken runs. Explicit CLI recovery
+// and cancellation still report the error to the caller.
+func deferRunRecovery(ctx context.Context, explicit bool, id string, err error) bool {
+	if explicit || ctx.Err() != nil {
+		return false
+	}
+	log.Printf("deferring recovery of run %s: %s", id, security.Redact(err.Error()))
+	return true
 }
 
 // A delegated run inherits its parent's checkout without duplicating its

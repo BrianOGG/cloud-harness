@@ -33,7 +33,7 @@
 
   --ink: #111114;
   --ink-2: #52525B;
-  --ink-3: #868692;
+  --ink-3: #656571;
   --ink-4: #B6B6C2;
 
   --line: rgba(17, 17, 20, 0.07);
@@ -115,7 +115,7 @@
 
   --ink: #F4F4F6;
   --ink-2: #A4A4AE;
-  --ink-3: #71717B;
+  --ink-3: #a4a4af;
   --ink-4: #4A4A54;
 
   --line: rgba(255, 255, 255, 0.075);
@@ -172,7 +172,7 @@
   overflow: hidden;
   max-width: none;
   max-height: none;
-  transition: width 280ms var(--ease), opacity 200ms ease, margin-right 280ms var(--ease), background-color 200ms ease;
+  transition: width 200ms var(--ease), opacity 180ms ease, margin-right 200ms var(--ease), background-color 200ms ease;
 }
 .sidebar[hidden] { display: none; }
 .app.collapsed .sidebar {
@@ -624,10 +624,10 @@
 
 /* Right Floating Split Sheet (RunInspector & BrowserDock) */
 .inspector {
-  position: static;
+  position: relative;
   flex: none;
   flex-direction: column;
-  width: min(44vw, 480px);
+  width: clamp(340px, var(--inspector-width, 44vw), min(68vw, calc(100vw - 472px)));
   height: 100%;
   max-width: none;
   max-height: none;
@@ -689,7 +689,10 @@
   background: var(--blue);
 }
 
-@media (max-width: 1180px) {
+@media (min-width: 1100px) {
+  .with-sidebar .inspector { max-width: calc(100vw - var(--side-w) - 476px); }
+}
+@media (max-width: 1099px) {
   .inspector {
     position: fixed;
     inset: 10px 10px 10px auto;

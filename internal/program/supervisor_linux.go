@@ -12,26 +12,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
-	"time"
 
+	"github.com/BrianOGG/cloud-harness/internal/childproc"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 )
-
-func applySysProc(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Pdeathsig: syscall.SIGKILL,
-		Setpgid:   true,
-	}
-}
-
-func killGroup(cmd *exec.Cmd) error {
-	if cmd == nil || cmd.Process == nil {
-		return nil
-	}
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	return cmd.Process.Kill()
-}
 
 func supervise(ctx context.Context, msg wire, invoke Invoker) (Result, error) {
 	var result Result
@@ -57,9 +41,8 @@ func supervise(ctx context.Context, msg wire, invoke Invoker) (Result, error) {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	cmd.Dir = dir
-	applySysProc(cmd)
-	cmd.Cancel = func() error { return killGroup(cmd) }
-	cmd.WaitDelay = time.Second
+	childproc.Configure(cmd)
+
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return result, err
@@ -82,7 +65,7 @@ func supervise(ctx context.Context, msg wire, invoke Invoker) (Result, error) {
 	if err := cmd.Start(); err != nil {
 		return result, err
 	}
-	defer func() { _ = killGroup(cmd) }()
+	defer func() { _ = childproc.Kill(cmd) }()
 	result.Probe.SeparateProcess = cmd.Process != nil && cmd.Process.Pid != os.Getpid()
 	in := bufio.NewWriter(stdin)
 	reader := bufio.NewReaderSize(stdout, 1<<20)
@@ -99,7 +82,7 @@ func supervise(ctx context.Context, msg wire, invoke Invoker) (Result, error) {
 	if !ok {
 		_ = writeWire(in, wire{Type: "stop"})
 		_ = in.Flush()
-		_ = killGroup(cmd)
+		_ = childproc.Kill(cmd)
 		_ = cmd.Wait()
 		wg.Wait()
 		return result, disabled(why)

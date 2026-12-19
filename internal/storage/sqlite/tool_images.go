@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -183,6 +184,57 @@ func (db *DB) artifactPath(key string) (string, error) {
 		return "", domain.E(domain.CodeCorrupt, "tool image path escapes its root")
 	}
 	return full, nil
+}
+
+// Drain only keys deleted by this database. Other workspaces share the image
+// directory. A failed unlink remains queued for the next open or prune.
+func (db *DB) cleanupImages(ctx context.Context) {
+	rows, err := db.sql.QueryContext(ctx, `SELECT storage_key FROM tool_image_cleanup
+    WHERE NOT EXISTS (SELECT 1 FROM tool_image_artifacts a WHERE a.storage_key=tool_image_cleanup.storage_key)`)
+	if err != nil {
+		log.Printf("read tool image cleanup queue: %v", err)
+		return
+	}
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err = rows.Scan(&key); err != nil {
+			break
+		}
+		keys = append(keys, key)
+	}
+	_ = rows.Close()
+	if err != nil || rows.Err() != nil {
+		log.Printf("read tool image cleanup keys: %v", errors.Join(err, rows.Err()))
+		return
+	}
+	if len(keys) == 0 {
+		return
+	}
+	dir, err := db.imageRoot()
+	if err != nil {
+		return
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		log.Printf("open tool image cleanup directory: %v", err)
+		return
+	}
+	defer func() { _ = root.Close() }()
+	for _, key := range keys {
+		run, file, ok := strings.Cut(key, "/")
+		if !ok || !validArtifactPart(run) || !strings.HasPrefix(file, "timg_") || strings.ContainsAny(file, "/\\") {
+			continue
+		}
+		if err := root.Remove(filepath.FromSlash(key)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("tool image cleanup deferred: %v", err)
+			continue
+		}
+		if _, err := db.sql.ExecContext(ctx, "DELETE FROM tool_image_cleanup WHERE storage_key=?", key); err != nil {
+			log.Printf("acknowledge tool image cleanup: %v", err)
+			return
+		}
+	}
 }
 
 // RemoveStagedToolImage rolls back a file whose invocation commit failed. A

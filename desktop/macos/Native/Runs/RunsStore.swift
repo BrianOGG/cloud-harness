@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 
 struct RewindRequest: Identifiable {
@@ -22,6 +22,10 @@ final class RunsStore {
     }
 
     @ObservationIgnored private unowned let store: WorkspaceStore
+    func thumbnails(for id: String) -> [NSImage] {
+        WorkspacePanels.state(for: store)?.attachments.sentThumbnails.object(forKey: id as NSString) as? [NSImage] ?? []
+    }
+
     private var api: APIClient { store.api }
 
     private(set) var session: String?

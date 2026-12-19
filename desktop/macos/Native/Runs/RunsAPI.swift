@@ -10,7 +10,6 @@ extension APIClient {
     }
 
     func runDetails(_ session: String) async throws -> [RunDetail] { try await get(Self.session(session) + "/runs") }
-    func runDetail(_ run: String) async throws -> RunDetail { try await get(Self.run(run)) }
     func trace(_ run: String) async throws -> RunTrace { try await get(Self.run(run) + "/trace") }
     func memoryRecall(_ run: String) async throws -> [MemoryRecallItem] { try await get(Self.run(run) + "/memory-recall") }
     func modelReasoning() async throws -> [ModelReasoning] { try await get("/v1/models") }

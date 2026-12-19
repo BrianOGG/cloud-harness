@@ -1,3 +1,4 @@
+import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
 import type { SessionView } from './api';
 import { Icon } from './Icon';
 import { SecretText } from './SecretText';
@@ -46,6 +47,17 @@ export function SessionRow({ session, title, meta, isCurrent, busy: rowBusy, ren
         {unread && <span className="dot tone-run session-unread" aria-label="未读" />}
         <span className="label session-title"><SecretText text={title} /></span>
       </button>}
+      {renameDraft === undefined && <Popover>
+        <PopoverTrigger asChild>
+          <button type="button" className="session-more" aria-label={`更多操作 ${label}`}>•••</button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="session-menu">
+          <button type="button" onClick={onTogglePin}>{meta?.pinned ? '取消置顶' : '置顶'}</button>
+          <button type="button" onClick={() => onRenameDraft(title)}>重命名</button>
+          <button type="button" disabled={rowBusy} onClick={() => onArchive(!archived)}>{archived ? '取消归档' : '归档'}</button>
+          <button type="button" className="danger" disabled={rowBusy || isSessionActive} onClick={onDelete}>删除对话</button>
+        </PopoverContent>
+      </Popover>}
       {renameDraft === undefined && <div className="session-row-actions">
         <button type="button" className="session-action" data-active={meta?.pinned || undefined} aria-label={meta?.pinned ? `取消置顶对话 ${label}` : `置顶对话 ${label}`} title={meta?.pinned ? '取消置顶' : '置顶'} onClick={() => onTogglePin()}><Icon name="bookmark" size={14} /></button>
         <button type="button" className="session-action" aria-label={`重命名对话 ${label}`} title="重命名" onClick={() => onRenameDraft(title)}><Icon name="compose" size={14} /></button>

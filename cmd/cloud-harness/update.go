@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -142,10 +144,7 @@ func updateTargetPath(flagValue string) (string, error) {
 	return abs, nil
 }
 
-func updateLatestEndpoint(repo string) string {
-	if override := strings.TrimSpace(os.Getenv("CLOUD_HARNESS_UPDATE_LATEST_URL")); override != "" {
-		return override
-	}
+var updateLatestEndpoint = func(repo string) string {
 	return "https://github.com/" + repo + "/releases/latest"
 }
 
@@ -379,6 +378,14 @@ func installCLIUpdate(archivePath, targetPath string) error {
 }
 
 func installMacAppUpdate(archivePath, targetPath string) error {
+	return replaceMacApp(archivePath, targetPath, func(bundle string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--deep", "--strict", bundle).Run()
+	})
+}
+
+func replaceMacApp(archivePath, targetPath string, verify func(string) error) error {
 	bundle := appBundlePath(targetPath)
 	if bundle == "" {
 		return fmt.Errorf("%s is not inside a .app bundle", targetPath)
@@ -402,6 +409,9 @@ func installMacAppUpdate(archivePath, targetPath string) error {
 		if err := os.Chmod(executable, 0o755); err != nil {
 			return fmt.Errorf("restore executable permission: %w", err)
 		}
+	}
+	if err := verify(updated); err != nil {
+		return fmt.Errorf("verify app signature: %w", err)
 	}
 	backup := bundle + ".backup-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	if err := os.Rename(bundle, backup); err != nil {
@@ -534,6 +544,27 @@ func compareReleaseVersions(current, latest string) int {
 	}
 	if latestPre == "" {
 		return -1
+	}
+	// Compare numeric suffixes naturally, including rc2 versus rc10.
+	for currentPre != "" && latestPre != "" {
+		a := strings.TrimLeft(currentPre, "0123456789")
+		b := strings.TrimLeft(latestPre, "0123456789")
+		if a != currentPre && b != latestPre {
+			left := strings.TrimLeft(strings.TrimSuffix(currentPre, a), "0")
+			right := strings.TrimLeft(strings.TrimSuffix(latestPre, b), "0")
+			if len(left) != len(right) {
+				return len(left) - len(right)
+			}
+			if left != right {
+				return strings.Compare(left, right)
+			}
+			currentPre, latestPre = a, b
+			continue
+		}
+		if currentPre[0] != latestPre[0] {
+			break
+		}
+		currentPre, latestPre = currentPre[1:], latestPre[1:]
 	}
 	return strings.Compare(currentPre, latestPre)
 }

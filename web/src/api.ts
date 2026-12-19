@@ -1,3 +1,4 @@
+import { getStored } from './storage';
 // Same-origin API client. Requests carry the optional bearer token used by serve.
 
 import { EventStreamDecoder, parseEventStream } from './sse';
@@ -577,12 +578,12 @@ function eventsRequest(runId: string, after: number, signal: AbortSignal): Promi
 }
 
 function eventsError(response: Response): Error {
-  return new Error(response.status === 401 ? TOKEN_HINT : `${response.status} ${response.statusText || '请求失败'}`);
+  return new ApiError(response.status, response.status === 401 ? TOKEN_HINT : `${response.status} ${response.statusText || '请求失败'}`);
 }
 
 export function fetchWithToken(path: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
-  const token = globalThis.window?.__cloudHarnessDesktopToken || localStorage.getItem(HTTP_TOKEN_KEY);
+  const token = globalThis.window?.__cloudHarnessDesktopToken || getStored(HTTP_TOKEN_KEY);
   if (token) headers.set('Authorization', `Bearer ${token}`);
   return fetch(path, { ...init, headers });
 }

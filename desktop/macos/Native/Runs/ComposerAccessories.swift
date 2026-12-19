@@ -19,7 +19,7 @@ struct RunsAccessories: View {
             if let run = store.blockedRun, run.waitReason == "USER", let question = run.question, !question.isEmpty {
                 QuestionCard(store: store, question: question, child: run.parentId != nil)
             }
-            FollowUpTray(runs: runs)
+            FollowUpTray(runs: runs, store: store)
         }
         .animation(.easeOut(duration: 0.15), value: runs.notice)
         .task(id: store.selection) { await runs.watch(store.selection) }
@@ -68,7 +68,7 @@ private struct QuestionCard: View {
         RunsCard(tint: .orange) {
             Label(child ? "子任务在等待你的回答" : "等待你的回答", systemImage: "questionmark.bubble.fill")
                 .font(.callout.weight(.medium)).foregroundStyle(.orange)
-            ScrollView { MarkdownText(question) }.frame(maxHeight: 160)
+            ScrollView { MarkdownText(question) }.frame(maxHeight: 104)
             if options.count >= 2 {
                 HStack(spacing: 8) {
                     ForEach(Array(options.enumerated()), id: \.offset) { _, option in
@@ -270,13 +270,14 @@ private let followUpLabels = [
 /// Messages queued for a run that is still working: steer the current turn or line up the next one.
 struct FollowUpTray: View {
     @Bindable var runs: RunsStore
-    @State private var text = ""
+    let store: WorkspaceStore
+    private var text: String { store.drafts[store.selection ?? ""] ?? "" }
     @State private var target = ""
     @State private var showHistory = false
 
     private var waiting: [FollowUpItem] { runs.followUps.filter(\.pending) }
     private var finished: [FollowUpItem] { runs.followUps.filter { !$0.pending && $0.status != "cancelled" } }
-    private var targets: [RunDetail] { runs.followUpTargets }
+    private var targets: [RunDetail] { store.blockedRun == nil ? runs.followUpTargets : [] }
     private var selected: RunDetail? { targets.first { $0.id == target } ?? (targets.count == 1 ? targets.first : nil) }
 
     var body: some View {
@@ -304,13 +305,11 @@ struct FollowUpTray: View {
                 }
                 .labelsHidden().controlSize(.small).fixedSize()
             }
-            TextField("运行中追加消息…", text: $text, axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(1...4)
-                .onSubmit { send("next") }
+            Spacer()
             Button("插话本轮") { send("steer") }
                 .disabled(empty || selected?.status != "RUNNING").help("让当前这一轮立即看到这条消息")
             Button("排到下一轮") { send("next") }
-                .disabled(empty || selected == nil).help("本轮结束后作为下一轮发送（Return）")
+                .disabled(empty || selected == nil).help("本轮结束后作为下一轮发送")
         }
         .controlSize(.small)
         .disabled(runs.busy.contains("follow-up"))
@@ -321,7 +320,12 @@ struct FollowUpTray: View {
     private func send(_ mode: String) {
         guard let selected, !empty else { return }
         let content = text
-        Task { if await runs.sendFollowUp(content, mode: mode, target: selected), text == content { text = "" } }
+        let key = store.selection ?? ""
+        Task {
+            if await runs.sendFollowUp(content, mode: mode, target: selected), store.drafts[key] == content {
+                store.drafts[key] = nil
+            }
+        }
     }
 }
 

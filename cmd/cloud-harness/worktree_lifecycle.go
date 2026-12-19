@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/agent"
+	"github.com/BrianOGG/cloud-harness/internal/childproc"
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
@@ -25,8 +26,8 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/worktree"
 )
 
-// A process-wide queue covers re-reading the run, Git integration, test gates,
-// the DB decision and cleanup. Separate CLI processes must not merge at once.
+// The queue orders operations within this process. LockCheckout protects
+// mutations from concurrent CLI and server processes.
 var worktreeLifecycleQueue = make(chan struct{}, 1)
 
 func serializeWorktreeLifecycle(ctx context.Context, fn func() error) error {
@@ -145,9 +146,9 @@ func cmdWorktrees(args []string, stdout, stderr io.Writer) int {
 	if action == "discard" {
 		fs.BoolVar(&force, "force", false, "explicitly destroy unmerged work")
 	}
-	testCommand := "go test ./..."
+	testCommand := "auto"
 	if action == "merge" {
-		fs.StringVar(&testCommand, "test-command", testCommand, "required test gate command (arguments separated by spaces; no shell)")
+		fs.StringVar(&testCommand, "test-command", testCommand, "required test gate command (quoted arguments supported; no shell)")
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -183,7 +184,7 @@ func cmdWorktrees(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := runWorktreeContext(true)
 	defer cancel()
 	perform := func() error {
-		if action == "merge" {
+		if action == "merge" || action == "discard" {
 			unlock, err := worktree.LockCheckout(root, true)
 			if err != nil {
 				return err
@@ -272,10 +273,11 @@ func cmdWorktrees(args []string, stdout, stderr io.Writer) int {
 		// Serialize Git mutation with reviewed-file restores in other processes.
 		owner := domain.NewID("lifecycle_")
 		now := time.Now().UTC()
-		if _, err := db.AcquireLease(ctx, runID, owner, now, now.Add(1*time.Hour)); err != nil {
+		lease, err := db.AcquireLease(ctx, runID, owner, now, now.Add(1*time.Hour))
+		if err != nil {
 			return err
 		}
-		defer func() { _ = db.ReleaseLease(context.WithoutCancel(ctx), runID, owner) }()
+		defer func() { _ = db.ReleaseLease(context.WithoutCancel(ctx), runID, owner, lease.LeaseVersion) }()
 		current, err := db.GetRun(ctx, runID)
 		if err != nil {
 			return err
@@ -336,11 +338,43 @@ func sessionMergeOptions(prov provider.Provider, db *sqlite.DB, testCommand stri
 	}
 }
 
+func regularFile(root, name string) bool {
+	info, err := os.Stat(filepath.Join(root, name))
+	return err == nil && info.Mode().IsRegular()
+}
+
 func runWorktreeTests(ctx context.Context, path, command string, output io.Writer) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	timeout := 5 * time.Minute
+	if value := os.Getenv("CLOUD_HARNESS_WORKTREE_TEST_TIMEOUT"); value != "" {
+		duration, err := time.ParseDuration(value)
+		if err != nil || duration <= 0 {
+			return errors.New("invalid CLOUD_HARNESS_WORKTREE_TEST_TIMEOUT")
+		}
+		timeout = duration
+	}
+	if command == "auto" {
+		switch {
+		case regularFile(path, "go.mod"), regularFile(path, "go.work"):
+			command = "go test ./..."
+		case regularFile(path, "package.json"):
+			command = "npm test"
+		case regularFile(path, "Cargo.toml"):
+			command = "cargo test"
+		case regularFile(path, "Package.swift"):
+			command = "swift test"
+		default:
+			return errors.New("cannot infer merge test gate: configure --test-command or serve --worktree-test-command")
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	argv := strings.Fields(command)
+	argv, valid := tools.SplitCommandFields(command)
+	if !valid || len(argv) == 0 || argv[0] == "" {
+		return errors.New("invalid worktree test command")
+	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	childproc.Configure(cmd)
+	defer childproc.Cleanup(cmd)
 	cmd.Dir = path
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "GIT_") {
@@ -481,6 +515,18 @@ func planWorktreeReclamation(ctx context.Context, workspace, dbPath string, befo
 }
 
 func reclaimOrphanWorktrees(ctx context.Context, workspace string, db *sqlite.DB, plan []worktreeReclamation, dryRun bool) []worktreeReclamation {
+	if len(plan) > 0 && !dryRun {
+		unlock, err := worktree.LockCheckout(workspace, true)
+		if err != nil {
+			for i := range plan {
+				if plan[i].Error == "" {
+					plan[i].Error = err.Error()
+				}
+			}
+			return plan
+		}
+		defer unlock()
+	}
 	for i := range plan {
 		plan[i].DryRun = dryRun
 		if plan[i].Error != "" || dryRun {

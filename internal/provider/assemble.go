@@ -205,7 +205,7 @@ func parseSSEWithImplicitReasoning(r io.Reader, scrubber func(string) string, im
 		a.onDelta = onDelta[0]
 	}
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	sc.Buffer(make([]byte, 0, 64*1024), maxStreamEventBytes)
 	for sc.Scan() {
 		line := sc.Bytes()
 		trim := bytes.TrimSpace(line)

@@ -38,6 +38,8 @@ function markupBody(markup: string): string {
   try {
     const host = fixture.window.document.getElementById('fixture')!
     host.innerHTML = markup
+    // Compare exact code text and structure independently of syntax colors.
+    host.querySelectorAll('code span[class^="syntax-"]').forEach(token => token.replaceWith(token.textContent ?? ''))
     return host.querySelector('.markdown')?.innerHTML || host.innerHTML
   } finally {
     fixture.window.close()

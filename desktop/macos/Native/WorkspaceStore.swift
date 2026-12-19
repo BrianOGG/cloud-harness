@@ -15,6 +15,10 @@ final class WorkspaceStore {
     var models: [ModelOption] = []
     var preferences: SessionPreferences?
     var liveText = ""
+    var stoppedReplies: [String: String] = [:]
+    var needsProvider = false
+    @ObservationIgnored private var committed = false
+    @ObservationIgnored private var lastDelta = ""
     var planMode = false
     var showArchived = false
     var search = ""
@@ -116,7 +120,10 @@ final class WorkspaceStore {
 
     func start() async {
         await reloadSessions()
-        models = (try? await api.models()) ?? []
+        if let options = try? await api.models() {
+            models = options
+            needsProvider = options.isEmpty
+        }
         if selection == nil { selection = visibleSessions.first?.id }
     }
 
@@ -175,6 +182,9 @@ final class WorkspaceStore {
     /// Called when the sidebar selection changes.
     func open(_ id: String?) async {
         stream?.cancel()
+        refresh?.cancel()
+        committed = false
+        lastDelta = ""
         liveText = ""
         messages = []
         runs = []
@@ -204,6 +214,10 @@ final class WorkspaceStore {
     func send(_ text: String) async -> Bool {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty, !sending else { return false }
+        if needsProvider && blockedRun == nil {
+            showSettings(pane: NativeSettings.providers)
+            return false
+        }
         sending = true
         defer { sending = false }
         do {
@@ -288,6 +302,10 @@ final class WorkspaceStore {
         if following == run, let stream, !stream.isCancelled { return }
         stream?.cancel()
         following = run
+        refresh?.cancel()
+        committed = false
+        lastDelta = ""
+        liveText = ""
         let turn = UUID()
         streamTurn = turn
         stream = Task { [weak self] in
@@ -296,8 +314,14 @@ final class WorkspaceStore {
             var attempts = 0
             while !Task.isCancelled, let self {
                 do {
+                    // Each connection starts with the complete in-flight delta.
+                    var replay = true
                     for try await event in self.api.events(run, after: after) {
-                        guard self.selection == session else { return }
+                        guard !Task.isCancelled, self.streamTurn == turn, self.selection == session else { return }
+                        if replay && event.type == "stream.delta" {
+                            self.liveText = ""
+                            replay = false
+                        }
                         attempts = 0
                         if event.seq > after { after = event.seq }
                         self.apply(event, session: session)
@@ -307,9 +331,9 @@ final class WorkspaceStore {
                 }
                 await self.reloadConversation(session)
                 await self.reloadSessions()
-                guard self.selection == session else { return }
+                guard !Task.isCancelled, self.streamTurn == turn, self.selection == session else { return }
                 guard let current = self.runs.first(where: { $0.id == run }), current.status == "RUNNING" else {
-                    self.liveText = ""
+                    self.finishStream(run)
                     // Work moves between a parent and its delegated runs; keep streaming whichever is running.
                     if let next = self.runningRun, next.id != run { self.follow(next.id, in: session) }
                     return
@@ -320,22 +344,45 @@ final class WorkspaceStore {
         }
     }
 
+    private func finishStream(_ run: String) {
+        if runs.first(where: { $0.id == run })?.status == "CANCELLED", !lastDelta.isEmpty {
+            stoppedReplies[run] = lastDelta
+        }
+        committed = false
+        lastDelta = ""
+        liveText = ""
+    }
+
     private func apply(_ event: ServerEvent, session: String) {
         switch event.type {
         case "stream.delta":
             guard let object = try? JSONSerialization.jsonObject(with: Data(event.data.utf8)) as? [String: Any] else { return }
+            if committed {
+                committed = false
+                liveText = ""
+            }
             liveText += (object["text"] ?? object["delta"] ?? object["content"]) as? String ?? ""
+            lastDelta = liveText
         case "stream.reset":
             liveText = ""
         default:
             // Durable facts changed: reread once the burst settles, then drop the committed live text.
-            let committed = event.type == "model.completed" || (event.type.hasPrefix("run.") && event.type != "run.created")
+            if event.type == "model.completed" {
+                lastDelta = ""
+                committed = true
+            }
             refresh?.cancel()
             refresh = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(120))
                 guard !Task.isCancelled, let self else { return }
                 await self.reloadConversation(session)
-                if committed { self.liveText = "" }
+                guard !Task.isCancelled, self.selection == session else { return }
+                if let run = self.following, self.runs.contains(where: { $0.id == run && !$0.active }) {
+                    self.finishStream(run)
+                } else if self.committed {
+                    self.committed = false
+                    self.liveText = ""
+                }
                 if let followed = self.following, self.runs.first(where: { $0.id == followed })?.status != "RUNNING",
                    let next = self.runningRun { self.follow(next.id, in: session) }
             }

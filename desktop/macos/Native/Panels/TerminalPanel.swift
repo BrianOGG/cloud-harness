@@ -30,6 +30,7 @@ final class TerminalModel {
         streaming = Task {
             do {
                 let info = try await api.ensureTerminal(session: session, cols: cols, rows: rows, restart: restart)
+                try Task.checkCancellation()
                 id = info.id
                 shell = info.shell
                 status = info.running ? .running : .exited(info.exitCode)
@@ -38,6 +39,7 @@ final class TerminalModel {
                 while !Task.isCancelled {
                     do {
                         for try await event in api.terminalStream(info.id) {
+                            try Task.checkCancellation()
                             switch event {
                             case .snapshot(let data, let running, let code):
                                 emulator.reset()
@@ -55,7 +57,9 @@ final class TerminalModel {
                     try await Task.sleep(for: .seconds(1))
                 }
             } catch is CancellationError {
-            } catch { status = .failed(panelMessage(error)) }
+            } catch {
+                if !Task.isCancelled { status = .failed(panelMessage(error)) }
+            }
         }
     }
 

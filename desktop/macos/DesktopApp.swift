@@ -255,6 +255,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.openingWorkspace = false
             self.window.toolbar = nil
             self.window.contentView = page.contentView
+            self.window.contentMinSize = NSSize(width: 640, height: 460)
             self.window.makeFirstResponder(page.contentView)
         } onFailure: { [weak self] reason, retryPort in
             guard let self, current() else { return }
@@ -287,7 +288,13 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         stack.orientation = .vertical
         stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.addArrangedSubview(NSTextField(labelWithString: message))
+        let icon = NSImageView(image: NSApp.applicationIconImage)
+        icon.widthAnchor.constraint(equalToConstant: 58).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 58).isActive = true
+        stack.addArrangedSubview(icon)
+        let title = NSTextField(labelWithString: message)
+        title.font = .systemFont(ofSize: 17, weight: .medium)
+        stack.addArrangedSubview(title)
         if retry { stack.addArrangedSubview(NSButton(title: "重试", target: self, action: #selector(self.retry))) }
         stack.addArrangedSubview(NSButton(title: "选择工作区…", target: self, action: #selector(chooseWorkspace)))
         content.addSubview(stack)
@@ -388,9 +395,29 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             process.standardError = stderr
             do {
                 try process.run()
-                process.waitUntilExit()
-                let out = stdout.fileHandleForReading.readDataToEndOfFile()
-                let err = stderr.fileHandleForReading.readDataToEndOfFile()
+                // Drain both descriptors while the helper is running. Keep only bounded diagnostics.
+                var channels = [pollfd(fd: stdout.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0),
+                                pollfd(fd: stderr.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)]
+                var buffers = [Data(), Data()]
+                var chunk = [UInt8](repeating: 0, count: 16_384)
+                let deadline = ProcessInfo.processInfo.systemUptime + 300
+                while process.isRunning || channels.contains(where: { $0.fd >= 0 }) {
+                    if ProcessInfo.processInfo.systemUptime >= deadline {
+                        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                        DispatchQueue.main.async { completion(-1, Data(), Data("更新超时，请重试。".utf8)) }
+                        return
+                    }
+                    guard poll(&channels, 2, 100) > 0 else { continue }
+                    for i in channels.indices where channels[i].revents != 0 {
+                        let count = read(channels[i].fd, &chunk, chunk.count)
+                        if count > 0 {
+                            if buffers[i].count < 1_048_576 { buffers[i].append(contentsOf: chunk.prefix(count)) }
+                        } else if count == 0 || errno != EINTR {
+                            channels[i].fd = -1
+                        }
+                    }
+                }
+                let out = buffers[0], err = buffers[1]
                 let code = process.terminationStatus
                 DispatchQueue.main.async { completion(code, out, err) }
             } catch {

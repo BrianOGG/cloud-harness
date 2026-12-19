@@ -46,6 +46,7 @@ final class Helper {
     private var reported = false
     private var receivedOrigin = false
     private var verified = false
+    private var switchAvailable = true
     private var launched = false
     private var onFailure: ((String, Bool) -> Void)?
 
@@ -127,7 +128,7 @@ final class Helper {
     // reserved shutdown inside the helper, so no run can start in the gap.
     enum SwitchState { case idle, busy, unavailable }
     func prepareSwitch(_ completion: @escaping (SwitchState) -> Void) {
-        guard active, verified else { completion(.unavailable); return }
+        guard active, verified, switchAvailable else { completion(.unavailable); return }
         do {
             try stdinPipe.fileHandleForWriting.write(contentsOf: Data([63])) // "?"
         } catch {
@@ -136,12 +137,28 @@ final class Helper {
         }
         let output = stdoutPipe.fileHandleForReading
         DispatchQueue.global(qos: .userInitiated).async {
-            let reply = Self.firstLine(from: output).flatMap { String(data: $0, encoding: .utf8) }
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            var channel = pollfd(fd: output.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            var data = Data()
+            var reply: String?
+            while data.count < 32 {
+                let remaining = Int32((deadline - ProcessInfo.processInfo.systemUptime) * 1000)
+                guard remaining > 0, poll(&channel, 1, remaining) > 0,
+                      let byte = try? output.read(upToCount: 1)?.first else { break }
+                if byte == 10 {
+                    reply = String(data: data, encoding: .utf8)
+                    break
+                }
+                data.append(byte)
+            }
+            let response = reply
             DispatchQueue.main.async {
-                switch reply {
+                switch response {
                 case "idle": completion(.idle)
                 case "busy": completion(.busy)
-                default: completion(.unavailable)
+                default:
+                    self.switchAvailable = false
+                    completion(.unavailable)
                 }
             }
         }

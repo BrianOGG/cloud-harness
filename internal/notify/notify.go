@@ -195,7 +195,13 @@ func (w *webhook) Send(ctx context.Context, e Event) error { return postJSON(ctx
 
 type ntfy struct{ url, token string }
 
-func (n *ntfy) Send(ctx context.Context, e Event) error { return postJSON(ctx, n.url, e, n.token) }
+func (n *ntfy) Send(ctx context.Context, e Event) error {
+	body := notificationBody(e)
+	if e.ApprovalURL != "" {
+		body += "\n" + e.ApprovalURL
+	}
+	return post(ctx, n.url, []byte(body), "text/plain; charset=utf-8", n.token)
+}
 
 type bark struct{ base, key string }
 
@@ -228,11 +234,15 @@ func postJSON(ctx context.Context, target string, payload any, bearer string) er
 	if err != nil {
 		return fmt.Errorf("encode payload")
 	}
+	return post(ctx, target, body, "application/json", bearer)
+}
+
+func post(ctx context.Context, target string, body []byte, contentType, bearer string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create request")
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}

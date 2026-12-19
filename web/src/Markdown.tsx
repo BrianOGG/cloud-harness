@@ -1,3 +1,4 @@
+import { CodeTokens } from './CodeTokens';
 import { isValidElement, memo, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Download, FileText, Globe, Monitor } from 'lucide-react';
@@ -161,7 +162,7 @@ function CodeBlock({ children, copy = true }: { children?: ReactNode; copy?: boo
   return (
     <div className="code-block">
       {(language || copy) && <div className="code-block-bar"><span>{language}</span>{copy && <CopyAction label="复制代码" choices={() => [{ label: '代码', text: plainText(children).replace(/\n$/, '') }]} />}</div>}
-      <pre>{children}</pre>
+      <pre><code className={className}><CodeTokens source={plainText(children)} /></code></pre>
     </div>
   );
 }

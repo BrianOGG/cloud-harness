@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/BrianOGG/cloud-harness/internal/childproc"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/pathutil"
 	"github.com/BrianOGG/cloud-harness/internal/security"
@@ -901,6 +902,8 @@ func runGit(ctx context.Context, b *Broker, abs string, gitArgs ...string) (stri
 	cctx, cancel := context.WithTimeout(ctx, defaultCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, gitBin, gitArgs...)
+	childproc.Configure(cmd)
+	defer childproc.Cleanup(cmd)
 	cmd.Dir = workDir
 	env := b.commandEnv()
 	env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_CEILING_DIRECTORIES="+gitCeilingDirs(workDir))
@@ -1723,7 +1726,7 @@ func parseCommandInDir(root, workDir, command string) ([]string, bool, error) {
 	if strings.ContainsAny(command, ";&|`$<>\n") || strings.Contains(command, "$(") {
 		return nil, true, nil
 	}
-	fields, ok := splitCommandFields(command)
+	fields, ok := SplitCommandFields(command)
 	if !ok {
 		return nil, true, nil
 	}
@@ -1768,7 +1771,7 @@ func parseCommandInDir(root, workDir, command string) ([]string, bool, error) {
 	return argv, false, nil
 }
 
-func splitCommandFields(s string) ([]string, bool) {
+func SplitCommandFields(s string) ([]string, bool) {
 	var fields []string
 	var cur strings.Builder
 	inToken := false

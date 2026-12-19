@@ -463,11 +463,12 @@ commits and the original base SHA remain auditable. A failed gate never marks
 the run merged. If integration succeeds but cleanup fails, the error states
 that the run is merged with cleanup pending; `discard` retries that cleanup.
 
-The required test gate defaults to `go test ./...` in each workspace. Use
-`--test-command "go test -p 1 ./..."` or another project test command when
-needed. This is an executable and space-separated arguments, **not a shell
-expression** (no quote/escape interpretation, pipes or redirects). An empty
-command is refused. Each gate has a five-minute timeout, and its output is
+The required test gate defaults to `auto`. It selects `go test ./...`, `npm test`,
+`cargo test` or `swift test` from the workspace manifest, in that order.
+Other projects require an explicit command. Use `--test-command "go test -p 1 ./..."`
+to override it. Single and double quotes group arguments. Commands run directly
+without a shell. Set `CLOUD_HARNESS_WORKTREE_TEST_TIMEOUT` to a positive duration
+(default `5m`) for both CLI and server gates. Gate output is
 written to stderr. Tests should leave the workspace clean.
 
 ### Discard and retention
@@ -492,10 +493,12 @@ Unreadable or mismatched artifacts are reported for manual inspection.
 ### Session worktree merge tests
 
 The server runs the configured test command in both merge phases. It defaults to
-`go test ./...`. For other projects, start the server with e.g.
+`auto` as described above. For other projects, start the server with e.g.
 `serve --worktree-test-command "npm test"`, or set
 `CLOUD_HARNESS_WORKTREE_TEST_COMMAND` in the environment of the server or desktop
-app. Arguments are separated by spaces and executed without a shell.
+app. Quote arguments that contain spaces. The gate runs without a shell and
+defaults to five minutes per invocation. Set `CLOUD_HARNESS_WORKTREE_TEST_TIMEOUT`
+to a positive Go duration such as `10m` to change the limit.
 
 ### serve --worktree
 

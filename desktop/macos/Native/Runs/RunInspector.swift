@@ -92,34 +92,8 @@ struct RunInspector: View {
                         .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle()).help("停止这次运行")
                 }
             }
-            if let message = run.error?.message, !message.isEmpty {
-                Label(message, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red).textSelection(.enabled)
-            }
-            if run.waitReason == "APPROVAL", let pending = run.pendingInvocation {
-                VStack(alignment: .leading, spacing: 5) {
-                    Label("等待审批：" + pending.operation, systemImage: "shield.lefthalf.filled")
-                        .font(.caption.weight(.medium)).foregroundStyle(.orange)
-                        .textSelection(.enabled).lineLimit(3)
-                    ForEach(pending.warnings ?? [], id: \.self) { warning in
-                        Label(warning, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption).foregroundStyle(.red).textSelection(.enabled)
-                    }
-                    if let reason = pending.reason, !reason.isEmpty {
-                        Text(ApprovalRequestView.localized(reason))
-                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
-                    if let arguments = pending.arguments, arguments.isObject {
-                        DisclosureGroup("审批参数") {
-                            CodeBlock(language: "json", text: arguments.pretty)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .font(.caption)
-                    }
-                }
-                .padding(9)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous).strokeBorder(.orange.opacity(0.16), lineWidth: 0.5) }
+            if run.id != runs.latestRoot?.id, let message = run.error?.message, !message.isEmpty {
+                InlineErrorCard(message)
             }
         }
         .padding(.horizontal, 12)
@@ -181,7 +155,11 @@ struct ToolCallRow: View {
 
     private var summary: String {
         for key in ["command", "path", "file_path", "pattern", "query", "url", "directory", "task", "description"] {
-            if let value = call.arguments?[key], !value.isEmpty { return value }
+            if let value = call.arguments?[key], !value.isEmpty {
+                let target = value == "." ? "工作区根目录" : value
+                let verb = ["read_file": "读取", "write_file": "写入", "list_files": "列出", "list_dir": "列出"][call.name]
+                return verb.map { "\($0) \(target)" } ?? target
+            }
         }
         return ""
     }
@@ -192,15 +170,15 @@ struct ToolCallRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(call.name).font(.callout.monospaced()).textSelection(.enabled)
                 if let arguments = call.arguments {
-                    Text("参数").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    CodeBlock(language: "json", text: arguments.pretty)
+                    DisclosureGroup("原始参数") { CodeBlock(language: "json", text: arguments.pretty) }
                 }
                 if let message = call.result?.error?.message, !message.isEmpty {
                     Label(message, systemImage: "xmark.octagon").font(.callout).foregroundStyle(.red).textSelection(.enabled)
                 }
                 if let data = call.result?.data, data != .null {
                     Text("结果").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    CodeBlock(language: "", text: String(data.pretty.prefix(20_000)))
+                    let output = data["stdout"] ?? data["content"] ?? data["output"] ?? data.pretty
+                    CodeBlock(language: "", text: String(output.suffix(20_000)))
                 }
             }
             .padding(.vertical, 4)

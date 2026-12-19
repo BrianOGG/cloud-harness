@@ -121,11 +121,6 @@ func reasoningRejected(status int, message string) bool {
 	return false
 }
 
-// ModelReasoningSupport shares the runtime cache with the built-in model menu.
-func ModelReasoningSupport(p Provider, model string) string {
-	return ModelMetadata(p, model).Thinking
-}
-
 // MapModelReasoning uses one catalog record, never the union of third-party
 // capabilities. Unsupported legacy preferences preserve the service default.
 func MapModelReasoning(protocol, effort string, m modelconfig.Model) ReasoningParameters {

@@ -18,7 +18,7 @@ struct TranscriptRow: View {
         if message.role == "user" || message.id == first?.id || !message.isWorkEvent {
             VStack(alignment: .leading, spacing: 10) {
                 if message.id == first?.id {
-                    TurnWork(runs: runs, run: run, approvals: ApprovalRecord.history(sameRun))
+                    TurnWork(runs: runs, run: run, approvals: run?.waitReason == "APPROVAL" ? [] : ApprovalRecord.history(sameRun))
                 }
                 content
                 if message.id == last?.id, let run, run.parentId == nil, !run.active {
@@ -35,7 +35,21 @@ struct TranscriptRow: View {
                 Spacer(minLength: 60)
                 VStack(alignment: .trailing, spacing: 2) {
                     if message.kind == "steer" { Text("插话").font(.caption2).foregroundStyle(.secondary) }
-                    Text(message.content).textSelection(.enabled)
+                    let parts = message.content.components(separatedBy: "\n\n")
+                    let labels = (parts.last ?? "").components(separatedBy: "\n")
+                    let attached = parts.count > 1 && labels.allSatisfy { $0.hasPrefix("图片 · ") || $0.hasPrefix("文件 · ") }
+                    if attached {
+                        ForEach(Array(labels.enumerated()), id: \.offset) { _, label in
+                            Label(label, systemImage: label.hasPrefix("图片") ? "photo" : "doc")
+                                .font(.callout).padding(6).background(.quaternary, in: Capsule())
+                        }
+                        HStack {
+                            ForEach(Array(runs.thumbnails(for: message.runId ?? "").enumerated()), id: \.offset) { _, image in
+                                Image(nsImage: image).resizable().scaledToFit().frame(width: 36, height: 36)
+                            }
+                        }
+                    }
+                    Text(attached ? parts.dropLast().joined(separator: "\n\n") : message.content).textSelection(.enabled)
                         .font(.system(size: 13.5))
                         .padding(.horizontal, 13).padding(.vertical, 8)
                         .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -53,7 +67,7 @@ struct TranscriptRow: View {
         case (_, "approval_requested"), (_, "approval_decision"):
             EmptyView()
         case (_, "run_status"):
-            if !message.isWorkEvent {
+            if !message.isWorkEvent && run?.id != runs.latestRoot?.id {
                 let failed = message.outcome == "failed"
                 Label(failed ? "运行失败" : "运行已停止", systemImage: failed ? "xmark.octagon" : "stop.circle")
                     .font(.callout).foregroundStyle(failed ? .red : .secondary)
@@ -221,6 +235,9 @@ private struct TurnWork: View {
             ForEach(calls) { call in
                 let command = call.name == "run_command" ? call.arguments?["command"] : nil
                 ToolCallRow(call: call, approval: command.flatMap { matched[$0]?.first?.label })
+                if let data = call.result?.data, let output = data["stdout"] ?? data["content"] ?? data["output"], !output.isEmpty {
+                    CodeBlock(language: "", text: String(output.suffix(800)))
+                }
             }
             if !remaining.isEmpty && !calls.isEmpty { Divider() }
             ForEach(remaining) { record in

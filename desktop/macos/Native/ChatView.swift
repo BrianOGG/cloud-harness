@@ -11,7 +11,12 @@ struct ChatView: View {
                     Spacer(minLength: 0)
                     WelcomeView(store: store)
                         .padding(.bottom, NativeDesign.space5)
-                    ComposerView(store: store, centered: true)
+                    if store.needsProvider {
+                        Button("添加模型服务", systemImage: "plus") { store.showSettings(pane: NativeSettings.providers) }
+                            .buttonStyle(.borderedProminent)
+                    } else {
+                        ComposerView(store: store, centered: true)
+                    }
                     Spacer(minLength: NativeDesign.space5)
                 }
             } else {
@@ -39,16 +44,26 @@ struct ChatView: View {
                     }
                     if !store.liveText.isEmpty {
                         MarkdownText(store.liveText)
-                    } else if store.activeRun?.status == "RUNNING" {
+                    }
+                    if store.activeRun?.status == "RUNNING" {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text("正在处理…").font(.callout).foregroundStyle(.secondary)
+                            Text(store.liveText.isEmpty ? "正在处理…" : "正在生成…").font(.callout).foregroundStyle(.secondary)
                         }
                     }
                     if let run = store.latestRun, run.status == "FAILED", let reason = run.error?.message {
-                        InlineErrorCard(reason)
+                        InlineErrorCard(reason) {
+                            let runs = RunsStore.of(store)
+                            if let detail = runs.detail(run.id) {
+                                runs.rewind = RewindRequest(run: detail, retry: true)
+                            }
+                        }
                     }
-                    Color.clear.frame(height: 1).id("end")
+                    if let run = store.latestRun, run.status == "CANCELLED" {
+                        if let partial = store.stoppedReplies[run.id] { MarkdownText(partial) }
+                        Label("已停止", systemImage: "stop.circle").font(.callout).foregroundStyle(.secondary)
+                    }
+                    Color.clear.frame(height: 12).id("end")
                 }
                 .padding(.horizontal, 28).padding(.vertical, 24)
                 .frame(maxWidth: NativeDesign.contentWidth)
@@ -57,6 +72,10 @@ struct ChatView: View {
             .overlay { if store.loadingMessages && store.messages.isEmpty { ProgressView() } }
             .onChange(of: store.messages.count) { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("end", anchor: .bottom) } }
             .onChange(of: store.liveText) { proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: store.blockedRun?.id) { proxy.scrollTo("end", anchor: .bottom) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                proxy.scrollTo("end", anchor: .bottom)
+            }
         }
     }
 }
@@ -71,7 +90,7 @@ private struct WelcomeView: View {
                 .frame(width: 46, height: 46)
                 .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
-            Text("要构建什么？")
+            Text(store.needsProvider ? "添加模型服务后即可开始对话" : "要构建什么？")
                 .font(.system(size: 17, weight: .medium))
             Text(store.workspace.lastPathComponent)
                 .font(.callout)
@@ -112,12 +131,29 @@ private struct MessageRow: View {
 
 struct InlineErrorCard: View {
     let message: String
-    init(_ message: String) { self.message = message }
+    let retry: (() -> Void)?
+    init(_ message: String, retry: (() -> Void)? = nil) {
+        self.message = message
+        self.retry = retry
+    }
+
+    private var reason: String {
+        guard let start = message.firstIndex(of: "{"), let end = message.lastIndex(of: "}"), start < end,
+              let object = try? JSONSerialization.jsonObject(with: Data(message[start...end].utf8)) as? [String: Any] else { return message }
+        let error = object["error"] as? [String: Any]
+        return error?["message"] as? String ?? object["message"] as? String ?? object["error"] as? String ?? "模型服务请求失败"
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "xmark.circle").foregroundStyle(.red)
-            Text(message).font(.callout).foregroundStyle(.primary).textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(reason).font(.callout).textSelection(.enabled)
+                if reason != message {
+                    DisclosureGroup("原始错误") { Text(message).font(.caption.monospaced()).textSelection(.enabled) }
+                }
+            }
+            if let retry { Button("重试本轮", action: retry) }
             Spacer()
         }
         .padding(NativeDesign.space3)

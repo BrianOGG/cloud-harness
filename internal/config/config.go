@@ -616,6 +616,9 @@ func loadFile(path string, env func(string) string, cfg *Config) error {
 		return err
 	}
 	var rawConfig map[string]json.RawMessage
+	if !json.Valid(body) {
+		return domain.E(domain.CodeInvalidArgument, "config file: expected exactly one JSON value")
+	}
 	if json.Unmarshal(body, &rawConfig) == nil {
 		if value, ok := rawConfig["oracle_max_cost_usd"]; ok && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			return domain.E(domain.CodeInvalidArgument, "oracle_max_cost_usd must be a non-negative finite number")

@@ -55,7 +55,7 @@ button, a, summary {
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-md); }
 ::selection { background: color-mix(in srgb, var(--blue) 22%, transparent); }
 a { color: inherit; text-underline-offset: 0.18em; }
-code, pre, kbd, samp, time, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+code, pre, kbd, samp, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 code { font-size: 0.9em; }
 
 /* Segmented Control (Radix RadioGroup + lightweight CSS thumb) */

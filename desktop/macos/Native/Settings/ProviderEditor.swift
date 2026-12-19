@@ -133,7 +133,7 @@ struct ProviderEditor: View {
             }
             .padding(12)
         }
-        .workspaceSheet(width: 600, height: catalog.isEmpty && all.isEmpty ? 460 : 620)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder private func row(_ item: CatalogModel) -> some View {

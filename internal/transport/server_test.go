@@ -24,6 +24,15 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/trace"
 )
 
+func TestRequestRequiresOneJSONValue(t *testing.T) {
+	for _, body := range []string{"{} {}", "{} null", "{} trailing"} {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		if err := decode(req, &struct{}{}); !domain.IsCode(err, domain.CodeInvalidArgument) {
+			t.Fatalf("body %q: %v", body, err)
+		}
+	}
+}
+
 func newServer(t *testing.T) (*agent.Manager, http.Handler) {
 	t.Helper()
 	db, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "h.db"))

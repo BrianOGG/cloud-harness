@@ -225,6 +225,7 @@ func cmdCompact(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer func() { _ = db.Close() }()
+	defer mgr.Browser.Close()
 	defer func() { stopRuns(mgr, stderr) }()
 	providerStore, storeErr := config.NewCustomProviderStore()
 	if storeErr != nil {
@@ -300,21 +301,29 @@ func load(c *commonFlags, stderrs ...io.Writer) (config.Config, error) {
 	return cfg, nil
 }
 
-func openManager(ctx context.Context, cfg config.Config, workspace string) (*agent.Manager, *sqlite.DB, error) {
+func openStore(ctx context.Context, cfg config.Config, workspace string) (string, *sqlite.DB, error) {
 	if workspace == "" {
 		workspace = "."
 	}
 	abs, err := filepath.Abs(workspace)
 	if err != nil {
-		return nil, nil, err
+		return "", nil, err
 	}
 	if cfg.DBPath == config.DefaultDB {
 		cfg.DBPath = filepath.Join(abs, config.DefaultDB)
 	}
 	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o755); err != nil && filepath.Dir(cfg.DBPath) != "." {
-		return nil, nil, err
+		return "", nil, err
 	}
 	db, err := sqlite.Open(ctx, cfg.DBPath)
+	if err != nil {
+		return "", nil, err
+	}
+	return abs, db, nil
+}
+
+func openManager(ctx context.Context, cfg config.Config, workspace string) (*agent.Manager, *sqlite.DB, error) {
+	abs, db, err := openStore(ctx, cfg, workspace)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -388,6 +397,7 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 		MemoryConsolidationThreshold: cfg.MemoryConsolidationThreshold, DisableMemoryConsolidation: cfg.DisableMemoryConsolidation,
 		MaxRunTokens: cfg.MaxRunTokens, MaxRunCostUSD: cfg.MaxRunCostUSD, RuntimeLimits: cfg.RuntimeLimits, ModelPrices: prices, ModelRouting: &routing, Summarizer: summarizer}
 	if err := mgr.RecoverMemoryJobs(ctx); err != nil {
+		browserManager.Close()
 		_ = db.Close()
 		return nil, nil, err
 	}
@@ -624,9 +634,9 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	useWorktree := fs.Bool("worktree", false, "run HTTP-created runs in retained isolated Git worktrees")
 	defaultGate := os.Getenv("CLOUD_HARNESS_WORKTREE_TEST_COMMAND")
 	if defaultGate == "" {
-		defaultGate = "go test ./..."
+		defaultGate = "auto"
 	}
-	mergeGate := fs.String("worktree-test-command", defaultGate, "required test command for session worktree merges (arguments separated by spaces; no shell)")
+	mergeGate := fs.String("worktree-test-command", defaultGate, "required test command for session worktree merges (quoted arguments supported; no shell)")
 	allowedHosts := fs.String("http-allowed-hosts", "", "comma-separated extra Host header values accepted by the HTTP API")
 	previewAddr := fs.String("preview-addr", os.Getenv("CLOUD_HARNESS_PREVIEW_ADDR"), "loopback listen address for isolated local port preview proxy (e.g. 127.0.0.1:19448)")
 	previewPublicURL := fs.String("preview-public-url", os.Getenv("CLOUD_HARNESS_PREVIEW_PUBLIC_URL"), "public origin URL of the preview proxy (e.g. https://host.ts.net:8448)")
@@ -940,6 +950,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer func() { _ = db.Close() }()
+	defer mgr.Browser.Close()
 	defer func() { stopRuns(mgr, stderr) }()
 	warnUntrusted(stderr, mgr.Workspace)
 	mcpSet := startMCP(ctx, cfg, mgr, stderr)
@@ -1082,12 +1093,39 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	ctx := context.Background()
+	if args[0] == "list" || args[0] == "inspect" {
+		_, db, err := openStore(ctx, cfg, c.workspace)
+		if err != nil {
+			printCLIError(stderr, err)
+			return 1
+		}
+		defer func() { _ = db.Close() }()
+		if args[0] == "list" {
+			runs, err := db.ListRuns(ctx, *session)
+			if err != nil {
+				printCLIError(stderr, err)
+				return 1
+			}
+			return writeJSON(stdout, runs)
+		}
+		if len(posArgs) != 1 {
+			_, _ = fmt.Fprintln(stderr, "run id required")
+			return 2
+		}
+		run, err := db.GetRun(ctx, posArgs[0])
+		if err != nil {
+			printCLIError(stderr, err)
+			return 1
+		}
+		return writeJSON(stdout, run)
+	}
 	mgr, db, err := openManager(ctx, cfg, c.workspace)
 	if err != nil {
 		printCLIError(stderr, err)
 		return 1
 	}
 	defer func() { _ = db.Close() }()
+	defer mgr.Browser.Close()
 	defer func() { stopRuns(mgr, stderr) }()
 	if args[0] == "recover" || args[0] == "resume" {
 		// These continue a run, so a pending MCP call must find its tool registered.
@@ -1095,13 +1133,6 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 		defer func() { _ = mcpSet.Close() }()
 	}
 	switch args[0] {
-	case "list":
-		runs, err := db.ListRuns(ctx, *session)
-		if err != nil {
-			printCLIError(stderr, err)
-			return 1
-		}
-		return writeJSON(stdout, runs)
 	case "recover":
 		if *allExpired {
 			if len(posArgs) != 0 {
@@ -1125,20 +1156,13 @@ func cmdRuns(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return writeJSON(stdout, run)
-	case "inspect", "cancel", "resume":
+	case "cancel", "resume":
 		if len(posArgs) != 1 {
 			_, _ = fmt.Fprintln(stderr, "run id required")
 			return 2
 		}
 		id := posArgs[0]
 		switch args[0] {
-		case "inspect":
-			run, err := db.GetRun(ctx, id)
-			if err != nil {
-				printCLIError(stderr, err)
-				return 1
-			}
-			return writeJSON(stdout, run)
 		case "cancel":
 			run, err := mgr.Cancel(ctx, id)
 			if err != nil {
@@ -1180,7 +1204,7 @@ func cmdTrace(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	ctx := context.Background()
-	_, db, err := openManager(ctx, cfg, c.workspace)
+	_, db, err := openStore(ctx, cfg, c.workspace)
 	if err != nil {
 		printCLIError(stderr, err)
 		return 1
@@ -1271,7 +1295,7 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 		secretRetention = n
 	}
 	ctx := context.Background()
-	_, db, err := openManager(ctx, cfg, c.workspace)
+	_, db, err := openStore(ctx, cfg, c.workspace)
 	if err != nil {
 		printCLIError(stderr, err)
 		return 1
@@ -1600,6 +1624,7 @@ func cmdChat(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	mgr.EnableAutoMemory = true
 	defer func() { _ = db.Close() }()
+	defer mgr.Browser.Close()
 	defer mgr.WaitMemoryReflection()
 	defer func() { stopRuns(mgr, stderr) }()
 	warnUntrusted(stderr, mgr.Workspace)

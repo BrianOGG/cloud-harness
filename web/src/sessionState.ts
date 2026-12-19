@@ -1,3 +1,4 @@
+import { getStored, persist, mergeTable } from './storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, isNotFound } from './api';
 import type { SessionMessage, SessionView } from './api';
@@ -10,8 +11,11 @@ export function sessionTitle(session: SessionView | undefined, fallback?: string
 
 export function readStored<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
+    const raw = getStored(key);
+    if (!raw) return fallback;
+    const value = JSON.parse(raw);
+    if (value == null || typeof value !== typeof fallback || Array.isArray(value) !== Array.isArray(fallback)) return fallback;
+    return value as T;
   } catch {
     return fallback;
   }
@@ -21,7 +25,20 @@ export function readStored<T>(key: string, fallback: T): T {
 export function useStored<T>(key: string, fallback: T) {
   const [value, setValue] = useState<T>(() => readStored(key, fallback));
   useEffect(() => {
-    localStorage.setItem(key, JSON.stringify(value));
+    persist(key, JSON.stringify(value));
+  }, [key, value]);
+  return [value, setValue] as const;
+}
+
+export function useStoredTable<T>(key: string, valid: (entry: T) => boolean) {
+  const [value, setValue] = useState(() => {
+    const table = readStored<Record<string, T>>(key, {});
+    return Object.fromEntries(Object.entries(table).filter(([, item]) => valid(item)));
+  });
+  const previous = useRef(value);
+  useEffect(() => {
+    mergeTable(key, previous.current, value);
+    previous.current = value;
   }, [key, value]);
   return [value, setValue] as const;
 }

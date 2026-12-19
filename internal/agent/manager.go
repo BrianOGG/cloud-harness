@@ -144,8 +144,7 @@ type Manager struct {
 	summaryClosed bool
 	summaryNotify chan struct{}
 
-	sessionMemMu    sync.Mutex
-	sessionMemLocks map[string]*sync.Mutex
+	sessionMemLocks [128]sync.Mutex
 
 	notifyMu      sync.Mutex
 	notifyCancels map[string]map[uint64]context.CancelFunc
@@ -553,7 +552,9 @@ func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, m
 	}
 	// The context is taken here, as the direct defer did: a closure reading
 	// ctx when it runs would see whatever ctx has become by then.
-	defer func(releaseCtx context.Context) { _ = m.Store.ReleaseLease(releaseCtx, run.ID, m.owner()) }(ctx)
+	defer func(releaseCtx context.Context) {
+		_ = m.Store.ReleaseLease(releaseCtx, run.ID, m.owner(), lease.LeaseVersion)
+	}(ctx)
 	m.ensureTools()
 	if err := m.installGrants(ctx, run); err != nil {
 		return storage.Run{}, err

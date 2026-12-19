@@ -144,8 +144,8 @@ func (p *OpenAICompatible) Probe(ctx context.Context) error {
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(res.Body, 512))
-		return domain.E(domain.CodeProviderHTTP, scrub("GET /models returned "+res.Status+": "+truncate(string(body), 400), p.APIKey))
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 512+int64(len(p.APIKey))))
+		return domain.E(domain.CodeProviderHTTP, "GET /models returned "+res.Status+": "+truncate(scrub(string(body), p.APIKey), 400))
 	}
 	return nil
 }
@@ -369,7 +369,7 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request) (_ domain.
 				if len(images) > 0 {
 					message = imageDataURLRE.ReplaceAllString(message, "[image data omitted]")
 				}
-				message = scrub(truncate(message, 400), p.APIKey)
+				message = truncate(scrub(message, p.APIKey), 400)
 				if len(images) > 0 {
 					message = "provider/model rejected image input: " + message
 				}
@@ -517,7 +517,7 @@ func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n]
+	return strings.ToValidUTF8(s[:n], "")
 }
 
 type chatRequest struct {

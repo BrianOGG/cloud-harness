@@ -11,7 +11,12 @@ final class AppState {
     private(set) var notice: String?
     private(set) var savedAddress = UserDefaults.standard.string(forKey: AppState.urlKey) ?? ""
 
-    var hostURL: String { client?.config.baseURL.absoluteString ?? "" }
+    private func makeClient(config: HostConfig) -> APIClient {
+        APIClient(config: config) { [weak self] source in
+            guard self?.client === source else { return }
+            self?.tokenRejected()
+        }
+    }
 
     init() {
         let defaults = UserDefaults.standard
@@ -21,7 +26,7 @@ final class AppState {
         // Lets simulator automation launch straight into a host.
         if let override = ProcessInfo.processInfo.environment["CLOUD_HARNESS_HTTP_TOKEN"] { token = override }
         #endif
-        client = APIClient(config: HostConfig(baseURL: url, token: token))
+        client = makeClient(config: HostConfig(baseURL: url, token: token))
     }
 
     /// Verifies the address and token against a protected route before saving them.
@@ -29,10 +34,10 @@ final class AppState {
         guard let url = HostConfig.normalize(address) else {
             throw APIError(status: 0, code: nil, message: "地址无效。示例：http://192.168.1.10:19421")
         }
-        let candidate = APIClient(config: HostConfig(baseURL: url, token: token.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let candidate = makeClient(config: HostConfig(baseURL: url, token: token.trimmingCharacters(in: .whitespacesAndNewlines)))
         _ = try await candidate.listSessions()
+        try Keychain.set(candidate.config.token, account: url.absoluteString)
         UserDefaults.standard.set(url.absoluteString, forKey: Self.urlKey)
-        Keychain.set(candidate.config.token, account: url.absoluteString)
         savedAddress = url.absoluteString
         notice = nil
         client = candidate

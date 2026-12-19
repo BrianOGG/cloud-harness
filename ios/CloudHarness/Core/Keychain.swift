@@ -10,13 +10,25 @@ enum Keychain {
          kSecAttrAccount as String: account]
     }
 
-    static func set(_ value: String, account: String) {
-        SecItemDelete(query(account) as CFDictionary)
-        guard !value.isEmpty else { return }
-        var item = query(account)
-        item[kSecValueData as String] = Data(value.utf8)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(item as CFDictionary, nil)
+    static func set(_ value: String, account: String) throws {
+        let key = query(account)
+        var status: OSStatus
+        if value.isEmpty {
+            status = SecItemDelete(key as CFDictionary)
+            if status == errSecItemNotFound { return }
+        } else {
+            let fields = [kSecValueData as String: Data(value.utf8)]
+            status = SecItemUpdate(key as CFDictionary, fields as CFDictionary)
+            if status == errSecItemNotFound {
+                var item = key
+                item[kSecValueData as String] = Data(value.utf8)
+                item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                status = SecItemAdd(item as CFDictionary, nil)
+            }
+        }
+        guard status == errSecSuccess else {
+            throw APIError(status: 0, code: nil, message: "无法将连接凭据保存到钥匙串（\(status)）。")
+        }
     }
 
     static func get(account: String) -> String? {

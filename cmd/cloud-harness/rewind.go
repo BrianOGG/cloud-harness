@@ -234,11 +234,12 @@ func cmdRewind(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	owner := domain.NewID("rewind_")
 	now := time.Now().UTC()
-	if _, err := db.AcquireLease(ctx, runID, owner, now, now.Add(10*time.Minute)); err != nil {
+	lease, err := db.AcquireLease(ctx, runID, owner, now, now.Add(10*time.Minute))
+	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "cannot rewind while run is in use: %v\n", err)
 		return 1
 	}
-	defer func() { _ = db.ReleaseLease(ctx, runID, owner) }()
+	defer func() { _ = db.ReleaseLease(ctx, runID, owner, lease.LeaseVersion) }()
 	// The event log can advance while the user considers the prompt.
 	if withChat {
 		current, err := db.ListEvents(ctx, runID, 0)

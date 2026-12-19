@@ -27,7 +27,10 @@ export function RunChanges({ runId, onReview, reviewBlocked }: {
   useEffect(() => {
     const ctl = new AbortController();
     runChanges.list(runId, ctl.signal).then(data => {
-      if (!ctl.signal.aborted) setList(data);
+      if (ctl.signal.aborted) return;
+      setList(data);
+      const first = data.batches.find(batch => batch.files.length);
+      if (first) setFile({ before: first.before, after: first.after, path: first.files[0].path });
     }).catch(err => {
       if (!ctl.signal.aborted) setError(errorText(err));
     });
@@ -84,13 +87,15 @@ export function RunChanges({ runId, onReview, reviewBlocked }: {
     {list?.incomplete && <p>部分快照不完整或与其他运行重叠。</p>}
     {list && !list.batches.some(batch => batch.files.length) && <p>暂无可审查的文件更改</p>}
     {list?.batches.filter(batch => batch.files.length > 0).map(batch => <div key={batch.after} className="changes-batch">
-      <p>第 {batch.number} 批 · {batch.files.length} 个文件</p>
       {batch.files.map(item => {
         const selected = file?.after === batch.after && file.path === item.path;
         return <div key={item.path} className="changes-row">
           <button type="button" className="changes-file" aria-expanded={selected} disabled={saving}
             onClick={() => select({ before: batch.before, after: batch.after, path: item.path })}>
+            <span aria-hidden="true">{selected ? '▾' : '▸'}</span>
             <span>{statuses[item.status] || item.status}</span><code>{item.path}</code>
+            {item.lines && <><span className="plus-n">+{item.lines.added}</span><span className="minus-n">−{item.lines.deleted}</span></>}
+            {list.batches.length > 1 && <small>#{batch.number}</small>}
           </button>
           {selected && <div className="changes-detail">
             {!patch && !error && <p>正在读取差异…</p>}

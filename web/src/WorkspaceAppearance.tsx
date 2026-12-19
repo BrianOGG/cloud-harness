@@ -1,3 +1,4 @@
+import { getStored, persist } from './storage';
 import { useEffect, useState } from 'react';
 import { Icon } from './Icon';
 import { Select } from './components/ui/select';
@@ -17,7 +18,7 @@ declare global {
 
 export function useWorkspaceAppearance() {
   const [choice, setChoice] = useState<Appearance>(() => {
-    const saved = window.__cloudHarnessTheme ?? localStorage.getItem(storageKey);
+    const saved = window.__cloudHarnessTheme ?? getStored(storageKey);
     return saved === 'dark' || saved === 'light' ? saved : 'system';
   });
   const [darkSystem, setDarkSystem] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
@@ -33,7 +34,7 @@ export function useWorkspaceAppearance() {
     document.documentElement.dataset.theme = resolved;
   }, [resolved]);
   useEffect(() => {
-    localStorage.setItem(storageKey, choice);
+    persist(storageKey, choice);
     window.webkit?.messageHandlers?.workspaceTheme?.postMessage(choice);
   }, [choice]);
   const labels: Record<Appearance, string> = { system: '跟随系统', light: '浅色', dark: '深色' };

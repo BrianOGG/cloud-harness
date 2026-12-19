@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"github.com/BrianOGG/cloud-harness/internal/security"
+	"log"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/config"
@@ -86,13 +88,15 @@ func (m *Manager) chargeUsage(ctx context.Context, runID string, usage domain.Us
 		usage.CacheCreationInputTokens <= 0 && usage.ReasoningTokens <= 0 && !usage.CacheReported && !usage.ReasoningReported {
 		return
 	}
-	_ = m.Store.ChargeUsage(context.WithoutCancel(ctx), runID, domain.UsageCharge{
+	if err := m.Store.ChargeUsage(context.WithoutCancel(ctx), runID, domain.UsageCharge{
 		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
 		CachedInputTokens: usage.CachedInputTokens, CacheCreationInputTokens: usage.CacheCreationInputTokens,
 		ReasoningTokens: usage.ReasoningTokens, LatencyMS: usage.LatencyMS,
 		CacheReported: usage.CacheReported, ReasoningReported: usage.ReasoningReported,
 		CostUSD: usage.CostUSD, CostKnown: usage.CostKnown,
-	})
+	}); err != nil {
+		log.Printf("ChargeUsage for run %s failed: %s", runID, security.Redact(err.Error()))
+	}
 }
 
 // recordFailedUsage persists token and price metadata reported before an
@@ -102,10 +106,12 @@ func (m *Manager) recordFailedUsage(ctx context.Context, runID string, resp doma
 		usage.CacheCreationInputTokens <= 0 && usage.ReasoningTokens <= 0 && !usage.CacheReported && !usage.ReasoningReported {
 		return
 	}
-	_ = m.Store.SaveModelResponse(context.WithoutCancel(ctx), storage.StoredResponse{
+	if err := m.Store.SaveModelResponse(context.WithoutCancel(ctx), storage.StoredResponse{
 		ID: domain.NewID("rsp_"), RunID: runID, Provider: resp.Provider,
 		Complete: false, Usage: usage, Action: domain.ActionProtocol, CreatedAt: m.now(),
-	})
+	}); err != nil {
+		log.Printf("SaveModelResponse for run %s failed: %s", runID, security.Redact(err.Error()))
+	}
 }
 
 // recordMemoryCall accounts for a finished summary or memory call: its usage
@@ -126,8 +132,10 @@ func (m *Manager) recordMemoryCall(ctx context.Context, runID string, model prov
 		m.recordFailedUsage(ctx, runID, resp, usage)
 		return
 	}
-	_ = m.Store.SaveModelResponse(context.WithoutCancel(ctx), storage.StoredResponse{
+	if err := m.Store.SaveModelResponse(context.WithoutCancel(ctx), storage.StoredResponse{
 		ID: domain.NewID("rsp_"), RunID: runID, Provider: resp.Provider, ProviderResponseID: resp.ProviderResponseID,
 		Complete: resp.Complete, Usage: usage, Action: domain.ActionCompact, CreatedAt: m.now(),
-	})
+	}); err != nil {
+		log.Printf("SaveModelResponse for run %s failed: %s", runID, security.Redact(err.Error()))
+	}
 }

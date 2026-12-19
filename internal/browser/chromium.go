@@ -224,7 +224,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 	args = append(args, "about:blank")
 	cmd := exec.Command(binary, args...)
 	cmd.SysProcAttr = chromiumSysProcAttr()
-	cmd.Env = replaceEnv(os.Environ(), map[string]string{
+	cmd.Env = replaceEnv(chromiumEnv(), map[string]string{
 		"XDG_CONFIG_HOME": filepath.Join(sessionDir, "xdg-config"),
 		"XDG_CACHE_HOME":  filepath.Join(sessionDir, "xdg-cache"),
 	})
@@ -346,8 +346,18 @@ func allocateLoopbackPort() (int, error) {
 	return port, nil
 }
 
+func chromiumEnv() []string {
+	var env []string
+	for _, name := range []string{"HOME", "USER", "PATH", "LANG", "LC_ALL", "TZ", "TMPDIR", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "SystemRoot", "TEMP", "TMP"} {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
+	return env
+}
+
 func chromiumNeedsNoSandbox() bool {
-	return os.Geteuid() == 0 || os.Getenv("CI") != ""
+	return os.Geteuid() == 0
 }
 
 func waitForDevToolsReady(ctx context.Context, port int, file string, waitCh <-chan error, stderr *tailBuffer) (string, error) {
