@@ -24,6 +24,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 	"github.com/BrianOGG/cloud-harness/internal/worktree"
+	"golang.org/x/mod/modfile"
 )
 
 // The queue orders operations within this process. LockCheckout protects
@@ -343,6 +344,62 @@ func regularFile(root, name string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+func worktreeTestArgs(path, command string) ([]string, error) {
+	if command != "auto" {
+		argv, valid := tools.SplitCommandFields(command)
+		if !valid || len(argv) == 0 || argv[0] == "" {
+			return nil, errors.New("invalid worktree test command")
+		}
+		return argv, nil
+	}
+	switch {
+	case regularFile(path, "go.work"):
+		data, err := os.ReadFile(filepath.Join(path, "go.work"))
+		if err != nil {
+			return nil, err
+		}
+		work, err := modfile.ParseWork("go.work", data, nil)
+		if err != nil {
+			return nil, err
+		}
+		if len(work.Use) == 0 {
+			return nil, errors.New("go.work lists no modules to test")
+		}
+		root, err := os.OpenRoot(path)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = root.Close() }()
+		// A root ./... skips nested modules, even if the root is itself a module.
+		args := []string{"go", "test"}
+		for _, use := range work.Use {
+			dir := filepath.Clean(use.Path)
+			if !filepath.IsLocal(dir) {
+				return nil, fmt.Errorf("go.work module %q must be inside the worktree for automatic testing", use.Path)
+			}
+			module, err := root.Stat(filepath.Join(dir, "go.mod"))
+			if err != nil {
+				return nil, fmt.Errorf("check go.work module %q: %w", use.Path, err)
+			}
+			if !module.Mode().IsRegular() {
+				return nil, fmt.Errorf("missing regular go.mod in %q", use.Path)
+			}
+			args = append(args, "./"+filepath.ToSlash(filepath.Join(dir, "...")))
+		}
+		return args, nil
+	case regularFile(path, "go.mod"):
+		return []string{"go", "test", "./..."}, nil
+	case regularFile(path, "package.json"):
+		return []string{"npm", "test"}, nil
+	case regularFile(path, "Cargo.toml"):
+		return []string{"cargo", "test"}, nil
+	case regularFile(path, "Package.swift"):
+		return []string{"swift", "test"}, nil
+	default:
+		return nil, errors.New("cannot infer merge test gate: configure --test-command or serve --worktree-test-command")
+	}
+}
+
 func runWorktreeTests(ctx context.Context, path, command string, output io.Writer) error {
 	timeout := 5 * time.Minute
 	if value := os.Getenv("CLOUD_HARNESS_WORKTREE_TEST_TIMEOUT"); value != "" {
@@ -352,26 +409,16 @@ func runWorktreeTests(ctx context.Context, path, command string, output io.Write
 		}
 		timeout = duration
 	}
+	argv, err := worktreeTestArgs(path, command)
+	if err != nil {
+		return err
+	}
+	autoGo := command == "auto" && argv[0] == "go"
 	if command == "auto" {
-		switch {
-		case regularFile(path, "go.mod"), regularFile(path, "go.work"):
-			command = "go test ./..."
-		case regularFile(path, "package.json"):
-			command = "npm test"
-		case regularFile(path, "Cargo.toml"):
-			command = "cargo test"
-		case regularFile(path, "Package.swift"):
-			command = "swift test"
-		default:
-			return errors.New("cannot infer merge test gate: configure --test-command or serve --worktree-test-command")
-		}
+		command = strings.Join(argv, " ")
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	argv, valid := tools.SplitCommandFields(command)
-	if !valid || len(argv) == 0 || argv[0] == "" {
-		return errors.New("invalid worktree test command")
-	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	childproc.Configure(cmd)
 	defer childproc.Cleanup(cmd)
@@ -380,6 +427,10 @@ func runWorktreeTests(ctx context.Context, path, command string, output io.Write
 		if !strings.HasPrefix(entry, "GIT_") {
 			cmd.Env = append(cmd.Env, entry)
 		}
+	}
+	if autoGo {
+		// Ignore a caller's GOWORK pointing at the original checkout.
+		cmd.Env = append(cmd.Env, "GOWORK=auto")
 	}
 	var log bytes.Buffer
 	cmd.Stdout = io.MultiWriter(output, &log)

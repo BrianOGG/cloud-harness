@@ -465,6 +465,9 @@ that the run is merged with cleanup pending; `discard` retries that cleanup.
 
 The required test gate defaults to `auto`. It selects `go test ./...`, `npm test`,
 `cargo test` or `swift test` from the workspace manifest, in that order.
+For a Go workspace, the gate tests every module listed in the root `go.work`
+using one package pattern per module. Automatic detection requires relative
+module paths inside the worktree.
 Other projects require an explicit command. Use `--test-command "go test -p 1 ./..."`
 to override it. Single and double quotes group arguments. Commands run directly
 without a shell. Set `CLOUD_HARNESS_WORKTREE_TEST_TIMEOUT` to a positive duration
