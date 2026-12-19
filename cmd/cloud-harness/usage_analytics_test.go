@@ -155,6 +155,28 @@ func TestUsageEndpointHTTPAuthValidationAndReadOnlySQLite(t *testing.T) {
 	}
 }
 
+func TestUsageSkippedMidnight(t *testing.T) {
+	loc, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 3, 8, 23, 45, 0, 0, loc)
+	start, ok := usageStart(now, "day", 0)
+	if !ok || start.Format("2006-01-02 15:04") != "2026-03-08 01:00" {
+		t.Fatalf("start = %v", start)
+	}
+	records := []sqlite.UsageRecord{{CreatedAt: start.Add(-time.Minute)}, {CreatedAt: start}, {CreatedAt: now}}
+	got := buildUsageAnalytics(records, start, now, "", true)
+	if got.Days != 1 || got.Summary.ModelCalls != 2 || got.Hourly[1].ModelCalls != 1 || got.Hourly[23].ModelCalls != 1 {
+		t.Fatalf("daily report = %+v", got)
+	}
+	start, _ = usageStart(now, "week", 0)
+	got = buildUsageAnalytics(records, start, now, "", false)
+	if got.Days != 7 || got.Summary.CurrentStreak != 2 {
+		t.Fatalf("weekly report = %+v", got)
+	}
+}
+
 func TestUsageCalendarPeriods(t *testing.T) {
 	now := time.Date(2026, 12, 3, 14, 0, 0, 0, time.FixedZone("client", 8*3600))
 	var records []sqlite.UsageRecord

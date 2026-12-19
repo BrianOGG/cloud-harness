@@ -270,37 +270,62 @@ func (b *usageBucket) topModel() string {
 	return bestModel
 }
 
+// Calendar arithmetic uses UTC dates so a skipped local midnight cannot
+// repeat a day in the streak loop or shift the end of a reporting period.
+func usageDate(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func usageDayStart(date time.Time, loc *time.Location) time.Time {
+	start := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, loc)
+	zoneStart, zoneEnd := start.ZoneBounds()
+	if usageDate(start).Before(date) {
+		// A nonexistent midnight can normalize to 23:00 on the previous date.
+		return zoneEnd
+	}
+	if !zoneStart.IsZero() {
+		// On a repeated midnight, use the earlier offset if it also maps to midnight.
+		_, previous := zoneStart.Add(-time.Nanosecond).Zone()
+		earlier := date.Add(-time.Duration(previous) * time.Second).In(loc)
+		if earlier.Before(start) && usageDate(earlier).Equal(date) {
+			return earlier
+		}
+	}
+	return start
+}
+
 func usageStart(now time.Time, period string, days int) (time.Time, bool) {
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	today := usageDate(now)
+	start := today
 	switch period {
 	case "":
-		return today.AddDate(0, 0, 1-days), true
+		start = today.AddDate(0, 0, 1-days)
 	case "day":
-		return today, true
 	case "week":
-		return today.AddDate(0, 0, -(int(today.Weekday())+6)%7), true
+		start = today.AddDate(0, 0, -(int(today.Weekday())+6)%7)
 	case "month":
-		return today.AddDate(0, 0, 1-today.Day()), true
+		start = today.AddDate(0, 0, 1-today.Day())
 	case "all":
 		// SQLite's formatTime interprets a zero time as the current moment.
 		return time.Unix(0, 0), true
 	default:
 		return time.Time{}, false
 	}
+	return usageDayStart(start, now.Location()), true
 }
 
 func buildUsageAnalytics(records []sqlite.UsageRecord, startDay, now time.Time, modelFilter string, hourly bool) usageAnalyticsResponse {
 	loc := now.Location()
 	_, offset := now.Zone()
-	endDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	endExclusive := endDay.AddDate(0, 0, 1)
+	endDay := usageDate(now)
 	if startDay.Equal(time.Unix(0, 0)) {
 		// ReadUsage orders responses by creation time.
 		startDay = endDay
-		if len(records) > 0 && records[0].CreatedAt.Before(endDay) {
-			first := records[0].CreatedAt.In(loc)
-			startDay = time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, loc)
+		if len(records) > 0 && records[0].CreatedAt.Before(now) {
+			startDay = usageDate(records[0].CreatedAt.In(loc))
 		}
+	} else {
+		startDay = usageDate(startDay.In(loc))
 	}
 	var hours []usageHour
 	if hourly {
@@ -317,7 +342,7 @@ func buildUsageAnalytics(records []sqlite.UsageRecord, startDay, now time.Time, 
 
 	for _, rec := range records {
 		localAt := rec.CreatedAt.In(loc)
-		if localAt.Before(startDay) || !localAt.Before(endExclusive) {
+		if day := usageDate(localAt); day.Before(startDay) || day.After(endDay) {
 			continue
 		}
 		model := persistedModel(rec)
