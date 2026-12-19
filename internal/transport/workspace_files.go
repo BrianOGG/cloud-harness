@@ -634,9 +634,16 @@ func (s *Server) writeWorkspaceChunk(path string, body workspaceFileUploadReques
 	s.fileCommitMu.Lock()
 	defer s.fileCommitMu.Unlock()
 
+	// Opening a FIFO for writing can wait indefinitely for a reader.
+	info, err := os.Stat(path)
+	if err == nil && !info.Mode().IsRegular() {
+		return domain.E(domain.CodeConflict, "目标路径不是普通文件")
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return domain.E(domain.CodeToolError, "无法读取目标文件状态")
+	}
 	flags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
 	if body.Offset > 0 {
-		info, err := os.Stat(path)
 		if err != nil || info.Size() != body.Offset {
 			return domain.E(domain.CodeConflict, "上传分块位置与已写入字节不匹配")
 		}
