@@ -382,6 +382,10 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 				return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
 			}
 			if profiled != nil {
+				// Keep custom, child and legacy checkpoint instructions verbatim.
+				if m.System == "" && len(messages) > 0 && messages[0].Role == "system" && strings.HasPrefix(messages[0].Content, defaultIdentity) {
+					profiled.SystemForModel = sessionSystem
+				}
 				model = profiled
 			}
 			reloadExecutor = false
@@ -433,7 +437,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 			},
 			Messages:             requestMessages,
 			Prefix:               prefix,
-			Tools:                m.offerMCPTools(st.planTools, st.mcpSelected, st.goalID != ""),
+			Tools:                m.offerMCPTools(st),
 			Continuation:         continuation,
 			ContinuationProvider: contProvider,
 			OnDelta:              m.deltaSink(run.ID),
@@ -1124,7 +1128,7 @@ func (m *Manager) parentHasWorkspaceToolGrant(ctx context.Context, run storage.R
 }
 
 func (m *Manager) toolDefs() []provider.ToolDefinition {
-	return m.offerMCPTools(nil, nil)
+	return m.offerMCPTools(&loopState{})
 }
 
 func (m *Manager) filteredRegistry(planTools planToolRegistry, goalLinked ...bool) []tools.PublicSpec {

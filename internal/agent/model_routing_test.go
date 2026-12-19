@@ -173,6 +173,9 @@ func TestPlannerFallbackAlsoSwitchesTheExecutorOnASharedProfile(t *testing.T) {
 		if len(req.Tools) == 0 {
 			return textOnly(`{"resources":[]}`), nil
 		}
+		if req.Messages[0].Content != sessionSystem(req.Model) || req.Prefix[0].Content != req.Messages[0].Content {
+			t.Fatalf("executor prompt and prefix must follow the shared profile switch to %q", req.Model)
+		}
 		return textOnly("done"), nil
 	})
 	run, err := m.RunMessage(ctx, routingSession(t, m), "planned answer")
@@ -371,10 +374,17 @@ func modelHTTPProvider(t *testing.T, reply func(model string) (int, string)) *pr
 		Client: &http.Client{Transport: modelRoundTrip(func(req *http.Request) (*http.Response, error) {
 			defer func() { _ = req.Body.Close() }()
 			var body struct {
-				Model string `json:"model"`
+				Model    string `json:"model"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content any    `json:"content"`
+				} `json:"messages"`
 			}
 			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 				return nil, err
+			}
+			if len(body.Messages) == 0 || body.Messages[0].Role != "system" || body.Messages[0].Content != sessionSystem(body.Model) {
+				t.Errorf("executor prompt does not match request model %q", body.Model)
 			}
 			status, content := reply(body.Model)
 			return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(content))}, nil
