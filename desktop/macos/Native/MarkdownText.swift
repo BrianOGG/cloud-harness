@@ -40,22 +40,26 @@ struct MarkdownText: View {
                     Divider()
                 case .table(let rows):
                     ScrollView(.horizontal) {
-                        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                        Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.offset) { index, cells in
+                                if index > 0 {
+                                    Rectangle().fill(NativeDesign.hairline)
+                                        .frame(height: index == 1 ? 1 : 0.5)
+                                        .gridCellUnsizedAxes(.horizontal)
+                                }
                                 GridRow {
                                     ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
                                         inline(cell).fontWeight(index == 0 ? .semibold : .regular)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .padding(.horizontal, 6)
-                                            .overlay(alignment: .trailing) { Divider() }
+                                            .frame(minWidth: 44, maxWidth: 320, alignment: .leading)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .padding(.vertical, 7)
                                     }
                                 }
-                                if index == 0 { Divider() }
                             }
                         }
-                        .padding(10)
+                        .font(.system(size: 12.5))
+                        .padding(.horizontal, 4)
                     }
-                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
                 }
             }
         }
@@ -67,7 +71,8 @@ struct MarkdownText: View {
 
     private func inline(_ text: String) -> Text {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return Text((try? AttributedString(markdown: text, options: options)) ?? AttributedString(text))
+        let parsed = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        return Text(MessageLinks.detect(in: parsed))
     }
 
     static func parse(_ source: String) -> [Block] {
@@ -84,7 +89,7 @@ struct MarkdownText: View {
         func flush() {
             if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))); paragraph = [] }
         }
-        for line in source.components(separatedBy: "\n") {
+        for line in source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if var open = fence {
                 if trimmed.hasPrefix("```") { blocks.append(.code(open.language, open.lines.joined(separator: "\n"))); fence = nil }
@@ -130,6 +135,65 @@ struct MarkdownText: View {
         if let open = fence { blocks.append(.code(open.language, open.lines.joined(separator: "\n"))) }
         flush()
         return blocks
+    }
+}
+
+enum MessageLinks {
+    private static let bareLink = #/(?i)(?:^|[\s\[\(\x60"\x27，。；！？、：（【])((?:https?://|file:///)[^\s<>"\x60，。；！？、（）【】]+|(?:[\w.~@+-]+/|/)*[\w@+-]+\.(?:html?|mdx?|markdown|txt|pdf|json|toml|ya?ml|csv|tsx?|jsx?|css|swift|go|rs|py|sh|sql|png|jpe?g|gif|webp|svg|log|xml)(?::\d+(?::\d+)?|#L\d+)?(?![a-z0-9_]))/#
+
+    // Keep the Markdown parser's labels and styles. Also recognize bare URLs
+    // and common workspace filenames, including paths quoted as inline code.
+    static func detect(in source: AttributedString) -> AttributedString {
+        var result = source
+        for run in source.runs {
+            let text = String(source[run.range].characters)
+            if let link = run.link {
+                // Foundation sometimes includes adjacent Chinese punctuation
+                // and the rest of the sentence in an automatic URL.
+                guard text.contains(where: { "，。；！？、（）【】".contains($0) }),
+                      URL(string: text) == link, ["https", "http"].contains(link.scheme ?? "") else { continue }
+                result[run.range].link = nil
+            }
+            if run.inlinePresentationIntent?.contains(.code) == true,
+               text.contains(" "), !text.contains("\n"),
+               text.wholeMatch(of: #/[^<>|]*\.[a-zA-Z0-9]{1,10}/#) != nil {
+                result[run.range].link = URL(string: text)
+                continue
+            }
+            for match in text.matches(of: bareLink) {
+                var token = match.output.1
+                while let last = token.last, ".,;:!?)]}”’'".contains(last) { token = token.dropLast() }
+                guard let url = URL(string: String(token)) else { continue }
+                let offset = text.distance(from: text.startIndex, to: token.startIndex)
+                let start = source.characters.index(run.range.lowerBound, offsetBy: offset)
+                let end = source.characters.index(start, offsetBy: token.count)
+                result[start..<end].link = url
+            }
+        }
+        return result
+    }
+
+    static func filePath(_ url: URL, root: String, relativeTo folder: String = "") -> String? {
+        guard url.scheme == nil || url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else { return nil }
+        var path = url.path(percentEncoded: false)
+        if let line = path.firstMatch(of: #/:\d+(?::\d+)?$/#) { path.removeSubrange(line.range) }
+        guard !path.isEmpty else { return nil }
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        if path.hasPrefix("/") {
+            guard path.hasPrefix(prefix) else { return nil }
+            path = String(path.dropFirst(prefix.count))
+        } else if !folder.isEmpty {
+            path = folder + "/" + path
+        }
+        var parts: [Substring] = []
+        for part in path.split(separator: "/") where part != "." {
+            if part == ".." {
+                guard parts.popLast() != nil else { return nil }
+            } else {
+                parts.append(part)
+            }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "/")
     }
 }
 

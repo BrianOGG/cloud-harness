@@ -10,6 +10,11 @@ import (
 )
 
 func TestChromiumNavigateScreencastAndScreenshot(t *testing.T) {
+	t.Run("standard", func(t *testing.T) { testChromiumScreencast(t, 1) })
+	t.Run("desktop", func(t *testing.T) { testChromiumScreencast(t, 2) })
+}
+
+func testChromiumScreencast(t *testing.T, ratio int) {
 	if _, err := FindBinary(""); err != nil {
 		t.Skip(err)
 	}
@@ -18,7 +23,7 @@ func TestChromiumNavigateScreencastAndScreenshot(t *testing.T) {
 		_, _ = fmt.Fprint(w, `<!doctype html><title>Harness browser test</title><body style="background:#246">browser</body>`)
 	}))
 	defer page.Close()
-	rt, err := StartChromium(context.Background(), "testsession", SessionOptions{BaseDir: t.TempDir()})
+	rt, err := StartChromium(context.Background(), "testsession", SessionOptions{BaseDir: t.TempDir(), HighDPI: ratio == 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +84,7 @@ resizeWait:
 	for {
 		select {
 		case frame := <-frames:
-			if frame.ViewportWidth == 420 && frame.ViewportHeight == 640 && sameAspectRatio(frame.ImageWidth, frame.ImageHeight, 420, 640) {
+			if frame.ViewportWidth == 420 && frame.ViewportHeight == 640 && frame.ImageWidth == 420*ratio && frame.ImageHeight == 640*ratio {
 				break resizeWait
 			}
 		case <-resizeDeadline:
@@ -90,6 +95,9 @@ resizeWait:
 	shot, err := rt.Screenshot(ctx, false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if shot.ViewportWidth != 420 || shot.ViewportHeight != 640 {
+		t.Fatalf("input viewport = %dx%d", shot.ViewportWidth, shot.ViewportHeight)
 	}
 	if !shot.OK || len(shot.Data) == 0 || shot.MediaType != "image/jpeg" || shot.Width <= 0 || shot.Height <= 0 {
 		t.Fatalf("screenshot metadata = %+v bytes=%d", shot, len(shot.Data))

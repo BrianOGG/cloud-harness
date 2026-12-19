@@ -6,6 +6,9 @@ struct TranscriptRow: View {
     let message: SessionMessage
     let sameRun: [SessionMessage]
     @State private var copiedAt: Date?
+    @State private var hovering = false
+    @FocusState private var actionFocused: Bool
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.colorScheme) private var colorScheme
 
     private var run: RunDetail? { runs.detail(message.runId) }
@@ -23,8 +26,12 @@ struct TranscriptRow: View {
                 content
                 if message.id == last?.id, let run, run.parentId == nil, !run.active {
                     actions(run)
+                        .focused($actionFocused)
+                        .opacity(hovering || actionFocused || voiceOver || copiedAt != nil ? 1 : 0)
                 }
             }
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
         }
     }
 
@@ -49,10 +56,29 @@ struct TranscriptRow: View {
                             }
                         }
                     }
-                    Text(attached ? parts.dropLast().joined(separator: "\n\n") : message.content).textSelection(.enabled)
+                    let prompt = attached ? parts.dropLast().joined(separator: "\n\n") : message.content
+                    Text(MessageLinks.detect(in: AttributedString(prompt))).textSelection(.enabled)
                         .font(.system(size: 13.5))
                         .padding(.horizontal, 13).padding(.vertical, 8)
                         .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    HStack(spacing: 7) {
+                        if let date = SettingsFormat.date(message.createdAt) {
+                            Text(date.formatted(date: .abbreviated, time: .shortened))
+                        }
+                        if let run, run.parentId == nil, sameRun.first(where: { $0.role == "user" })?.id == message.id {
+                            Button("回滚到此轮", systemImage: "arrow.uturn.backward") {
+                                runs.rewind = RewindRequest(run: run, retry: false)
+                            }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(NativeQuietButtonStyle())
+                            .disabled(runs.activeRoot != nil)
+                            .focused($actionFocused)
+                            .help("回滚到此轮…")
+                        }
+                    }
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .padding(.trailing, 5)
+                    .opacity(hovering || actionFocused || voiceOver ? 1 : 0)
                 }
             }
             .contextMenu {
@@ -101,12 +127,12 @@ struct TranscriptRow: View {
                 PlanHistoryButton(runs: runs, plan: run)
             }
             if let metrics = Self.metrics(run.budget) {
-                Text(metrics).font(.caption).monospacedDigit().foregroundStyle(.secondary).padding(.leading, 4)
+                Text(metrics).font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary).padding(.leading, 4)
             }
             Spacer()
         }
         .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle()).controlSize(.small)
-        .font(.system(size: 12))
+        .font(.system(size: 11))
         .foregroundStyle(.secondary)
     }
 
@@ -201,10 +227,11 @@ private struct TurnWork: View {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .medium))
                             .rotationEffect(.degrees(expanded ? 90 : 0))
-                        Label(label(calls), systemImage: "wrench.and.screwdriver")
+                        Text(label(calls))
                         if run?.status == "RUNNING" { ProgressView().controlSize(.mini) }
                     }
-                    .font(.callout.weight(.medium))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                     .padding(.vertical, 4)
                     .padding(.horizontal, 6)
                 }

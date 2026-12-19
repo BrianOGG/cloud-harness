@@ -2,7 +2,7 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Entry points of the native Settings overlay: pane registration, presentation and navigation.
+/// Entry points of the native Settings page: pane registration, presentation and navigation.
 @MainActor
 enum NativeSettings {
     nonisolated static let providers = "settings.providers"
@@ -14,12 +14,14 @@ enum NativeSettings {
     nonisolated static let observability = "settings.observability"
     nonisolated static let appearance = "settings.appearance"
 
+    nonisolated static let updates = "settings.updates"
+
     /// Sidebar grouping; panes other areas register land in the last group.
     static let groups: [(title: String, panes: [String])] = [
         ("模型", [providers, usage, memory]),
         ("扩展", [skills, mcp]),
         ("运行", [tasks, observability]),
-        ("通用", [appearance]),
+        ("通用", [appearance, updates]),
     ]
 
     static func register() {
@@ -32,6 +34,7 @@ enum NativeSettings {
             SettingsPane(id: tasks, title: "任务中心", systemImage: "calendar.badge.clock") { AnyView(TasksPane(store: $0)) },
             SettingsPane(id: observability, title: "观测", systemImage: "waveform.path.ecg") { AnyView(ObservabilityPane(store: $0)) },
             SettingsPane(id: appearance, title: "外观", systemImage: "circle.lefthalf.filled") { _ in AnyView(AppearancePane()) },
+            SettingsPane(id: updates, title: "版本更新", systemImage: "arrow.triangle.2.circlepath") { _ in AnyView(UpdatesPane()) },
         ]
         for pane in panes where !NativeRegistry.settingsPanes.contains(where: { $0.id == pane.id }) {
             NativeRegistry.settingsPanes.append(pane)
@@ -43,12 +46,12 @@ enum NativeSettings {
         store.showSettings(pane: pane)
     }
 
-    /// Closes the in-window Settings overlay when its workspace goes away.
+    /// Closes the in-window Settings page when its workspace goes away.
     static func close(for store: WorkspaceStore) {
         store.closeSettings()
     }
 
-    /// Selects the session a run belongs to and reveals it behind the overlay.
+    /// Selects the session a run belongs to and returns to the workspace.
     static func openRun(_ store: WorkspaceStore, run: String, session: String? = nil) {
         Task {
             var target = session
@@ -68,78 +71,100 @@ enum NativeSettings {
     }
 }
 
-extension EnvironmentValues {
-    @Entry var compactSettingsNavigation = false
-}
-
-struct SettingsOverlayView: View {
+struct SettingsView: View {
     @Bindable var store: WorkspaceStore
-    @Environment(\.colorScheme) private var colorScheme
-
+    @State private var query = ""
+    @State private var showNavigation = false
     private var panes: [SettingsPane] { NativeRegistry.settingsPanes }
 
     var body: some View {
         GeometryReader { proxy in
-            let compact = proxy.size.width < 700 || proxy.size.height < 450
-            ZStack {
-                Color.black.opacity(0.24)
-                    .ignoresSafeArea()
-                    .onTapGesture { store.closeSettings() }
-                HStack(spacing: 0) {
-                    if !compact {
+            let compact = proxy.size.width < 800
+            HStack(spacing: 0) {
+                if !compact {
+                    VStack(alignment: .leading, spacing: 0) {
+                        WindowDragRegion().frame(height: 38)
+                        backButton.padding(.horizontal, 16)
                         navigationRail
-                            .frame(width: min(188, proxy.size.width * 0.24))
-                            .frame(maxHeight: .infinity)
                     }
-                    content
-                        .environment(store)
-                        .environment(\.compactSettingsNavigation, compact)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: min(242, proxy.size.width * 0.235))
+                    .background(NativeDesign.sidebar)
+                    .overlay(alignment: .trailing) {
+                        Rectangle().fill(NativeDesign.hairline).frame(width: 0.5)
+                    }
                 }
-                .frame(width: min(800, proxy.size.width - (compact ? 24 : 48)),
-                       height: min(800, proxy.size.height - max(52, min(96, proxy.size.height * 0.1))))
-                .background(NativeDesign.elevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(NativeDesign.hairline.opacity(0.65), lineWidth: 0.5)
+                VStack(spacing: 0) {
+                    if compact {
+                        HStack {
+                            backButton
+                            Spacer()
+                            Button("设置分类", systemImage: "sidebar.left") { showNavigation.toggle() }
+                                .buttonStyle(NativeQuietButtonStyle())
+                                .popover(isPresented: $showNavigation) {
+                                    navigationRail.frame(width: 224, height: min(550, proxy.size.height - 60))
+                                }
+                        }
+                        .padding(.leading, 88).padding(.trailing, 24)
+                        .frame(height: 42).background { WindowDragRegion() }
+                    }
+                    content.environment(store)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.18), radius: 34, y: 14)
-                .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .background(NativeDesign.canvas)
         }
         .onAppear(perform: preparePane)
         .onDisappear(perform: persistPane)
         .onExitCommand { store.closeSettings() }
     }
 
+    private var backButton: some View {
+        Button("返回应用", systemImage: "arrow.left") { store.closeSettings() }
+            .buttonStyle(NativeQuietButtonStyle())
+            .keyboardShortcut(.cancelAction)
+            .help("返回应用（Esc）")
+    }
+
     private var navigationRail: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("设置")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(.primary)
-                .padding(.leading, 24)
-                .padding(.top, 6)
-                .frame(height: 54, alignment: .leading)
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let groups = NativeSettings.groups
+        let other = panes.filter { !groups.flatMap(\.panes).contains($0.id) }
+        return VStack(spacing: 12) {
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索设置", text: $query).textFieldStyle(.plain)
+                if !query.isEmpty {
+                    Button("清除", systemImage: "xmark.circle.fill") { query = "" }
+                        .buttonStyle(.plain).labelStyle(.iconOnly)
+                }
+            }
+            .padding(.horizontal, 10).frame(height: 30)
+            .background(Color.primary.opacity(0.05), in: Capsule())
+            .padding(.horizontal, 12)
             ScrollView {
-                VStack(spacing: 4) {
-                    ForEach(panes) { pane in
-                        SettingsNavigationCell(
-                            pane: pane,
-                            selected: store.settingsPane == pane.id,
-                            action: { store.settingsPane = pane.id }
-                        )
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(groups + [(title: "其他", panes: other.map(\.id))], id: \.title) { group in
+                        let items = panes.filter { group.panes.contains($0.id) &&
+                            (text.isEmpty || $0.title.localizedCaseInsensitiveContains(text) || group.title.contains(text)) }
+                        if !items.isEmpty {
+                            Text(group.title).font(.caption).foregroundStyle(.secondary)
+                                .padding(.leading, 12).padding(.top, 10).padding(.bottom, 3)
+                            ForEach(items) { pane in
+                                SettingsNavigationCell(pane: pane, selected: store.settingsPane == pane.id) {
+                                    store.settingsPane = pane.id
+                                    showNavigation = false
+                                    query = ""
+                                }
+                            }
+                        }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 2)
+                .padding(.horizontal, 10).padding(.bottom, 14)
             }
+            .scrollIndicators(.hidden)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(NativeDesign.sidebar)
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(NativeDesign.hairline.opacity(0.55)).frame(width: 0.5)
-        }
+        .padding(.top, 14)
     }
 
     @ViewBuilder
@@ -194,6 +219,36 @@ private struct SettingsNavigationCell: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct UpdatesPane: View {
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
+    }
+
+    var body: some View {
+        SettingsPage {
+            HStack(spacing: 14) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 52, height: 52)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Cloud Harness").font(.headline)
+                    Text("当前版本 \(version)").foregroundStyle(.secondary).monospacedDigit()
+                }
+                Spacer()
+                if let app = NSApp.delegate as? DesktopApp {
+                    if app.updateActivity.busy {
+                        ProgressView().controlSize(.small)
+                        Text(app.updateActivity.label).foregroundStyle(.secondary)
+                    } else {
+                        Button("检查更新") { app.checkForUpdates() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            .padding(.vertical, 12)
+            Divider()
+        }
     }
 }
 

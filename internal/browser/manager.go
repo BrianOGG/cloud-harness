@@ -24,6 +24,7 @@ const (
 // the workspace; production passes the cloud-harness configuration directory's
 // browser subdirectory.
 type Options struct {
+	HighDPI         bool
 	BinaryPath      string
 	BaseDir         string
 	Disabled        bool
@@ -336,7 +337,7 @@ func (m *Manager) session(ctx context.Context, id string, start bool) (*sessionE
 				return nil, e.startErr
 			}
 		}
-		rt, err := m.factory(ctx, id, SessionOptions{BinaryPath: m.opts.BinaryPath, BaseDir: baseDir})
+		rt, err := m.factory(ctx, id, SessionOptions{BinaryPath: m.opts.BinaryPath, BaseDir: baseDir, HighDPI: m.opts.HighDPI})
 		started := e.finishStart(rt, err)
 		if !started {
 			if rt != nil {

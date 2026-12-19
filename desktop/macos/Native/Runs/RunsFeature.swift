@@ -5,8 +5,6 @@ import SwiftUI
 extension NativeRegistry {
     /// Replaces the plain approval strip above the composer.
     static var approvalView: ((WorkspaceStore, RunView) -> AnyView)?
-    /// Extra controls in the composer's option row.
-    static var composerControls: [(WorkspaceStore) -> AnyView] = []
     /// Replaces the plain transcript row.
     static var transcriptRow: ((WorkspaceStore, SessionMessage, [SessionMessage]) -> AnyView)?
 }
@@ -21,8 +19,6 @@ enum RunsFeature {
         registered = true
         NativeRegistry.inspector = { AnyView(RunInspector(store: $0, runs: RunsStore.of($0))) }
         NativeRegistry.composerAccessories.append { AnyView(RunsAccessories(store: $0, runs: RunsStore.of($0))) }
-        NativeRegistry.composerControls.append { AnyView(ReasoningControl(store: $0, runs: RunsStore.of($0))) }
-        NativeRegistry.toolbarItems.append { AnyView(RunsToolbarMenu(store: $0, runs: RunsStore.of($0))) }
         NativeRegistry.blockedRunActions.append { store, run in AnyView(BudgetResumeAction(runs: RunsStore.of(store), run: run)) }
         NativeRegistry.blockedRunActions.append { store, run in AnyView(ReconcileAction(runs: RunsStore.of(store), run: run)) }
         NativeRegistry.approvalView = { store, run in AnyView(ApprovalRequestView(store: store, runs: RunsStore.of(store), run: run)) }

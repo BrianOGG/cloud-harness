@@ -1,11 +1,41 @@
 import SwiftUI
 
-/// Reasoning effort for the next turn, limited to what the selected model supports.
-struct ReasoningControl: View {
+struct ChoiceRow: View {
+    let title: String
+    let detail: String?
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
+                    if let detail, !detail.isEmpty {
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer()
+                if selected { Image(systemName: "checkmark").font(.callout) }
+            }
+            .padding(.horizontal, 9).padding(.vertical, 7)
+            .background(Color.primary.opacity(hovered ? 0.09 : selected ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .onHover { hovered = $0 }
+    }
+}
+
+struct ModelControl: View {
     let store: WorkspaceStore
-    let runs: RunsStore
-    @State private var dragPosition: Double?
     @State private var showing = false
+
+    @State private var choosingModel = false
+    @State private var preview: Int?
 
     private struct Option: Hashable { let id: String; let label: String }
 
@@ -14,7 +44,9 @@ struct ReasoningControl: View {
         ("medium", "中", ["medium"]), ("high", "高", ["high"]), ("xhigh", "超高", ["xhigh"]), ("max", "最高", ["max"]),
     ]
 
-    private var model: ModelReasoning? { runs.reasoning[store.preferences?.modelId ?? ""] }
+    private var model: ModelOption? {
+        store.models.first { $0.id == store.preferences?.modelId }
+    }
     private var unsupported: Bool { model?.thinking == "unsupported" }
 
     private var options: [Option] {
@@ -38,65 +70,117 @@ struct ReasoningControl: View {
     }
 
     var body: some View {
-        if !unsupported && options.count > 1 {
-            let selectedIndex = max(0, options.firstIndex { $0.id == current } ?? 0)
-            let shownIndex = dragPosition.map { min(max(0, Int($0.rounded())), options.count - 1) } ?? selectedIndex
-            Button {
-                showing.toggle()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "brain").font(.system(size: 14))
-                    if current != "default" {
-                        Text(options[shownIndex].label).font(.callout)
-                    }
+        Button {
+            if model == nil { store.showSettings(pane: NativeSettings.providers) }
+            else { choosingModel = unsupported || options.count < 2; showing.toggle() }
+        } label: {
+            HStack(spacing: 5) {
+                Text(model?.label ?? "添加模型服务").lineLimit(1).truncationMode(.middle)
+                if !unsupported, (current != "default" || model?.reasoningType == "toggle"), let effort = options.first(where: { $0.id == current }) {
+                    Text(effort.label).foregroundStyle(.secondary).fixedSize()
                 }
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 26, minHeight: 28)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(NativeQuietButtonStyle())
-            .popover(isPresented: $showing, arrowEdge: .top) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("推理强度").font(.system(size: 13, weight: .semibold))
-                        Spacer()
-                        Text(options[shownIndex].label).font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                    }
-                    Slider(value: Binding(get: { dragPosition ?? Double(selectedIndex) }, set: { dragPosition = $0 }),
-                           in: 0...Double(max(0, options.count - 1)), step: 1) {
-                        Text("推理强度")
-                    } onEditingChanged: { editing in
-                        if !editing, let position = dragPosition {
-                            let index = min(max(0, Int(position.rounded())), options.count - 1)
-                            save(options[index].id)
-                            dragPosition = nil
+            .font(.system(size: 12.5))
+            .frame(minHeight: 28).contentShape(Rectangle())
+        }
+        .buttonStyle(NativeQuietButtonStyle())
+        .frame(maxWidth: 190, alignment: .trailing).layoutPriority(-1)
+        .help("选择模型和思考强度")
+        .popover(isPresented: $showing) {
+            VStack(spacing: 6) {
+                if choosingModel || unsupported || options.count < 2 {
+                    modelList
+                } else {
+                    let selected = options.firstIndex { $0.id == current } ?? 0
+                    let index = min(preview ?? selected, options.count - 1)
+                    Text(options[index].label)
+                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.accentColor)
+                    Button { choosingModel = true } label: {
+                        HStack(spacing: 4) {
+                            Text(model?.label ?? "选择模型").lineLimit(1).truncationMode(.middle)
+                            Image(systemName: "chevron.right").font(.caption2)
                         }
+                        .foregroundStyle(.secondary)
                     }
-                    .labelsHidden()
-                    HStack {
-                        Text(options.first?.label ?? "").font(.caption2).foregroundStyle(.tertiary)
-                        Spacer()
-                        Text(options.last?.label ?? "").font(.caption2).foregroundStyle(.tertiary)
-                    }
+                    .buttonStyle(NativeQuietButtonStyle())
+                    .help("切换模型")
+                    effortSlider(index: index)
+                        .padding(.top, 5)
                 }
-                .padding(13)
-                .frame(width: 240)
             }
-            .accessibilityLabel("推理强度")
-            .accessibilityValue(options[shownIndex].label)
-            .accessibilityAdjustableAction { direction in
-                let delta = direction == .increment ? 1 : -1
-                let index = min(max(0, selectedIndex + delta), options.count - 1)
-                save(options[index].id)
-            }
-            .help("推理强度 · " + options[shownIndex].label)
+            .padding(12).frame(width: 270)
+            .onDisappear { preview = nil }
         }
     }
 
-    private func save(_ value: String) {
-        guard value != current else { return }
-        var next = store.preferences ?? SessionPreferences(approvalMode: "ask", modelId: "", reasoningEffort: nil)
-        next.reasoningEffort = value
+    private var modelList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(store.models) { item in
+                        ChoiceRow(title: item.label, detail: item.providerName, selected: model?.id == item.id) {
+                            if var next = store.preferences, next.modelId != item.id {
+                                next.modelId = item.id
+                                next.reasoningEffort = "default"
+                                store.savePreferences(next)
+                            }
+                            choosingModel = false
+                            if item.thinking == "unsupported" || options.count < 2 { showing = false }
+                        }
+                    }
+                }
+            }
+            .frame(height: min(240, CGFloat(store.models.count) * 50))
+            .onAppear { if let id = model?.id { proxy.scrollTo(id, anchor: .center) } }
+        }
+    }
+
+    private func effortSlider(index: Int) -> some View {
+        let last = options.count - 1
+        return GeometryReader { bounds in
+            let diameter: CGFloat = 26
+            let step = max(1, bounds.size.width - diameter) / CGFloat(max(1, last))
+            let offset = CGFloat(index) * step
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.1))
+                Capsule().fill(Color.accentColor).frame(width: offset + diameter)
+                ForEach(0...last, id: \.self) { tick in
+                    Circle().fill(tick <= index ? Color.white.opacity(0.4) : Color.secondary.opacity(0.45))
+                        .frame(width: 4, height: 4)
+                        .offset(x: CGFloat(tick) * step + diameter / 2 - 2)
+                }
+                Circle().fill(.white).frame(width: diameter, height: diameter)
+                    .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                    .offset(x: offset)
+            }
+            .frame(height: 23)
+            .frame(height: 32)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { drag in
+                    let position = (drag.location.x - diameter / 2) / step
+                    preview = min(last, max(0, Int(position.rounded())))
+                }
+                .onEnded { _ in
+                    if let preview { saveEffort(preview) }
+                    preview = nil
+                })
+        }
+        .frame(height: 32)
+        .accessibilityElement()
+        .accessibilityLabel("思考强度")
+        .accessibilityValue(options[index].label)
+        .accessibilityAdjustableAction { direction in
+            saveEffort(index + (direction == .increment ? 1 : -1))
+        }
+        .focusable()
+        .onKeyPress(.leftArrow) { saveEffort(index - 1); return .handled }
+        .onKeyPress(.rightArrow) { saveEffort(index + 1); return .handled }
+    }
+
+    private func saveEffort(_ index: Int) {
+        guard options.indices.contains(index), var next = store.preferences, options[index].id != current else { return }
+        next.reasoningEffort = options[index].id
         store.savePreferences(next)
     }
 }

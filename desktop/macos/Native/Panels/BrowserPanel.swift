@@ -11,6 +11,7 @@ final class BrowserModel {
     var error: String?
     var navigating = false
     var hasFrame = false
+    var zoom = 100
     /// Present while this window holds control of the page.
     var token: String?
     @ObservationIgnored weak var view: BrowserFrameView?
@@ -92,6 +93,11 @@ final class BrowserModel {
 
     func setEditing(_ editing: Bool) { self.editing = editing }
 
+    func setZoom(_ value: Int) {
+        zoom = min(175, max(75, value))
+        viewportDidResize(desiredViewport)
+    }
+
     /// Debounce live surface resizing; CDP viewport changes reflow the page, so
     /// sending every AppKit layout pass would make dragging the divider jittery.
     func viewportDidResize(_ size: NSSize) {
@@ -107,8 +113,9 @@ final class BrowserModel {
 
     private func syncViewport() async {
         guard status?.active == true else { return }
-        let width = min(1280, max(240, Int(desiredViewport.width.rounded())))
-        let height = min(1000, max(240, Int(desiredViewport.height.rounded())))
+        let factor = CGFloat(zoom) / 100
+        let width = min(1280, max(240, Int((desiredViewport.width / factor).rounded())))
+        let height = min(1000, max(240, Int((desiredViewport.height / factor).rounded())))
         guard width != Int(sentViewport.width) || height != Int(sentViewport.height) else { return }
         do {
             try await api.browserViewport(session, width: width, height: height)
@@ -128,8 +135,8 @@ final class BrowserModel {
         }
     }
 
-    func navigate() async {
-        var target = address.trimmingCharacters(in: .whitespaces)
+    func navigate(to destination: URL? = nil) async {
+        var target = (destination?.absoluteString ?? address).trimmingCharacters(in: .whitespaces)
         guard !target.isEmpty else { return }
         if !target.contains("://") { target = (target.hasPrefix("localhost") || target.hasPrefix("127.") ? "http://" : "https://") + target }
         guard let url = URL(string: target), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.user == nil, url.password == nil else {
@@ -137,6 +144,7 @@ final class BrowserModel {
             return
         }
         navigating = true
+        address = target
         defer { navigating = false }
         do {
             let page = try await api.browserNavigate(session, url: target, token: token)
@@ -208,10 +216,11 @@ final class BrowserModel {
 struct BrowserPanel: View {
     let api: APIClient
     let session: String?
+    @Binding var destination: URL?
 
     var body: some View {
         if let session {
-            BrowserSessionView(model: BrowserModel(api: api, session: session))
+            BrowserSessionView(model: BrowserModel(api: api, session: session), destination: $destination)
         } else {
             ContentUnavailableView("没有选中的对话", systemImage: "globe", description: Text("选择对话后即可浏览网页。"))
         }
@@ -220,7 +229,44 @@ struct BrowserPanel: View {
 
 private struct BrowserSessionView: View {
     @State var model: BrowserModel
+    @Binding var destination: URL?
     @FocusState private var addressFocused: Bool
+    @State private var showingTools = false
+
+    private var pageURL: URL? {
+        guard let value = model.status?.url, let url = URL(string: value),
+              ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return url
+    }
+
+    private var browserTools: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("缩放")
+                Spacer()
+                Button("缩小", systemImage: "minus") { model.setZoom(model.zoom - 25) }
+                    .labelStyle(.iconOnly).disabled(model.zoom <= 75)
+                Button("\(model.zoom)%") { model.setZoom(100) }.monospacedDigit().help("恢复原始大小")
+                Button("放大", systemImage: "plus") { model.setZoom(model.zoom + 25) }
+                    .labelStyle(.iconOnly).disabled(model.zoom >= 175)
+            }
+            Divider()
+            Button("复制网址", systemImage: "link") {
+                if let pageURL { RunsFormat.copy(pageURL.absoluteString) }
+                showingTools = false
+            }.disabled(pageURL == nil)
+            Button("复制当前画面", systemImage: "camera") {
+                model.view?.copyFrame()
+                showingTools = false
+            }.disabled(!model.hasFrame)
+            Button("在系统浏览器打开", systemImage: "arrow.up.right.square") {
+                if let pageURL { NSWorkspace.shared.open(pageURL) }
+                showingTools = false
+            }.disabled(pageURL == nil)
+        }
+        .buttonStyle(NativeQuietButtonStyle())
+        .font(.callout).padding(12).frame(width: 220)
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -251,11 +297,17 @@ private struct BrowserSessionView: View {
                 if model.navigating { ProgressView().controlSize(.small) }
                 if model.controlling {
                     Button("交还控制", systemImage: "hand.raised.slash") { Task { await model.releaseControl() } }
+                        .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle())
                         .help("把浏览器交还给 Agent")
                 } else if model.status?.active == true {
                     Button("接管控制", systemImage: "hand.point.up.left") { Task { await model.takeControl() } }
+                        .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle())
                         .disabled(model.status?.ready != true).help("接管后可用鼠标和键盘直接操作页面")
                 }
+                Button("浏览器工具", systemImage: "ellipsis") { showingTools.toggle() }
+                    .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle())
+                    .help("缩放、复制和打开网页")
+                    .popover(isPresented: $showingTools) { browserTools }
             }
             .padding(.horizontal, 12).padding(.vertical, 8).background(.bar)
             .background { Button("") { addressFocused = true }.keyboardShortcut("l", modifiers: .command).hidden() }
@@ -282,6 +334,12 @@ private struct BrowserSessionView: View {
             }
         }
         .onAppear { model.start() }
+        .onChange(of: destination, initial: true) {
+            guard let url = destination else { return }
+            destination = nil
+            addressFocused = false
+            Task { await model.navigate(to: url) }
+        }
         .onDisappear { model.leave() }
     }
 }
@@ -329,6 +387,12 @@ final class BrowserFrameView: NSView {
         image = next
         if frame.viewportWidth > 0, frame.viewportHeight > 0 { viewport = NSSize(width: frame.viewportWidth, height: frame.viewportHeight) }
         needsDisplay = true
+    }
+
+    func copyFrame() {
+        guard let image else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([image])
     }
 
     private var content: NSRect {

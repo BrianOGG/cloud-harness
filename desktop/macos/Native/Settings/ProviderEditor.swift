@@ -14,7 +14,7 @@ struct ProviderEditor: View {
     @State private var catalog: [CatalogModel]
     @State private var fetchedAt: String?
     @State private var enabled: [String]
-    @State private var defaultModel: String
+
     @State private var modelQuery = ""
     @State private var detecting = false
     @State private var detected = false
@@ -38,7 +38,7 @@ struct ProviderEditor: View {
         _catalog = State(initialValue: provider?.catalog ?? [])
         _fetchedAt = State(initialValue: provider?.catalogFetchedAt)
         _enabled = State(initialValue: provider?.enabledIDs ?? [])
-        _defaultModel = State(initialValue: provider?.model ?? "")
+
     }
 
     private static func origin(_ text: String) -> String? {
@@ -60,7 +60,7 @@ struct ProviderEditor: View {
 
     private var choices: [CatalogModel] {
         var seen = Set<String>(), result: [CatalogModel] = []
-        let listed = enabled.map { CatalogModel(id: $0) } + (defaultModel.isEmpty ? [] : [CatalogModel(id: defaultModel)])
+        let listed = enabled.map { CatalogModel(id: $0) }
         for item in listed + catalog {
             if seen.insert(item.id).inserted { result.append(item) }
             else if let index = result.firstIndex(where: { $0.id == item.id }) { result[index] = item }
@@ -89,15 +89,13 @@ struct ProviderEditor: View {
                         .onChange(of: key) { _, _ in invalidate() }
                         .onSubmit { Task { await detect() } }
                     HStack {
-                        Picker("协议", selection: Binding(get: { proto }, set: { value in
+                        ProviderChoice(title: "协议", options: ModelSpec.protocols, selection: Binding(get: { proto }, set: { value in
                             invalidate()
                             proto = value
                             source = "manual"
                             catalog = []
                             fetchedAt = nil
-                        })) {
-                            ForEach(ModelSpec.protocols, id: \.id) { Text($0.label).tag($0.id) }
-                        }
+                        }))
                         .help(alternatives.isEmpty ? "可手动更改自动识别结果" : "该服务也兼容 " + alternatives.map { ModelSpec.protocolName($0) }.joined(separator: "、") + "；可手动更改")
                         Button(detecting ? "识别中…" : "识别") { Task { await detect() } }
                             .disabled(!canDetect).help("识别协议并读取模型目录")
@@ -138,15 +136,14 @@ struct ProviderEditor: View {
 
     @ViewBuilder private func row(_ item: CatalogModel) -> some View {
         let nonChat = item.isOther
-        let isDefault = item.id == defaultModel
-        let isEnabled = enabled.contains(item.id) || isDefault
+        let isEnabled = enabled.contains(item.id)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Toggle(isOn: Binding(get: { isEnabled }, set: { on in
                     guard !nonChat else { return }
                     generation += 1
                     detecting = false
-                    if on { if !enabled.contains(item.id) { enabled.append(item.id) }; if defaultModel.isEmpty { defaultModel = item.id } }
+                    if on { if !enabled.contains(item.id) { enabled.append(item.id) } }
                     else { enabled.removeAll { $0 == item.id }; if specOpen == item.id { specOpen = nil } }
                 })) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -159,13 +156,11 @@ struct ProviderEditor: View {
                     }
                 }
                 .toggleStyle(.checkbox)
-                .disabled(nonChat || isDefault)
+                .disabled(nonChat)
                 .accessibilityLabel("启用 " + item.id)
                 Spacer()
                 if isEnabled && !nonChat {
                     Button("规格") { specOpen = specOpen == item.id ? nil : item.id }.controlSize(.small).help("配置 \(item.id) 规格")
-                    if isDefault { SettingsChip("默认", tint: .accentColor) }
-                    else { Button("设为默认") { generation += 1; detecting = false; defaultModel = item.id }.controlSize(.small) }
                 }
             }
             if isEnabled && !nonChat && specOpen == item.id {
@@ -211,14 +206,10 @@ struct ProviderEditor: View {
             // Manual overrides of enabled models survive even when the provider no longer lists them.
             let listed = Set(models.map(\.id))
             catalog = models.map { manual[$0.id] ?? $0 }
-                + catalog.filter { $0.specSource == "manual" && !listed.contains($0.id) && (enabled.contains($0.id) || $0.id == defaultModel) }
+                + catalog.filter { $0.specSource == "manual" && !listed.contains($0.id) && enabled.contains($0.id) }
             fetchedAt = result.fetchedAt
             detected = true
             alternatives = result.alternatives ?? []
-            if defaultModel.isEmpty, let first = models.first(where: { !$0.isOther }) {
-                defaultModel = first.id
-                if !enabled.contains(first.id) { enabled.append(first.id) }
-            }
         } catch {
             if identity == generation { detectError = "获取模型列表失败，可手填模型名并保存。" }
         }
@@ -234,16 +225,15 @@ struct ProviderEditor: View {
         detecting = false
         error = nil
         if !enabled.contains(id) { enabled.append(id) }
-        if defaultModel.isEmpty { defaultModel = id }
         modelQuery = ""
         if existing?.hasAnySpec != true { enrich(id) }
     }
 
     private func save() async {
         guard !saving, !(key.isEmpty && keyRequired) else { return }
-        let chatEnabled = enabled.filter { id in catalog.first { $0.id == id }?.isOther != true }
-        guard !defaultModel.isEmpty, chatEnabled.contains(defaultModel) else {
-            error = catalog.first { $0.id == defaultModel }?.isOther == true ? "默认模型不是对话模型，请选择对话模型。" : "请先勾选模型并设为默认。"
+        let models = enabled.filter { id in catalog.first { $0.id == id }?.isOther != true }
+        guard let first = models.first else {
+            error = "请至少启用一个对话模型。"
             return
         }
         generation += 1
@@ -251,8 +241,6 @@ struct ProviderEditor: View {
         error = nil
         saving = true
         defer { saving = false }
-        var models = [defaultModel]
-        for id in chatEnabled where !models.contains(id) { models.append(id) }
         // The store accepts at most 1000 catalog entries; enabled models and manual overrides are kept first.
         var saved = catalog
         if saved.count > 1000 {
@@ -262,7 +250,7 @@ struct ProviderEditor: View {
             saved = Array(saved.filter { allowed.contains($0.id) }.prefix(1000))
         }
         let value = ProviderInput(id: provider?.id ?? UUID().uuidString.lowercased(), name: name.trimmingCharacters(in: .whitespaces),
-                                  baseUrl: baseURL.trimmingCharacters(in: .whitespaces), model: defaultModel, apiKey: key.isEmpty ? nil : key,
+                                  baseUrl: baseURL.trimmingCharacters(in: .whitespaces), model: first, apiKey: key.isEmpty ? nil : key,
                                   protocol: proto, protocolSource: source, models: models, catalog: saved, catalogFetchedAt: fetchedAt)
         do {
             try await model.save(value)

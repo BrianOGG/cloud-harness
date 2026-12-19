@@ -388,6 +388,7 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 	baseDir, baseErr := browser.DefaultBaseDir()
 	if baseErr == nil {
 		browserManager = browser.NewManager(browser.Options{
+			HighDPI:    cfg.Browser.HighDPI,
 			BinaryPath: cfg.Browser.Binary, BaseDir: baseDir, Disabled: !cfg.Browser.EnabledValue(),
 			IdleTimeout: time.Duration(cfg.Browser.IdleTimeoutMS) * time.Millisecond,
 		})
@@ -804,11 +805,17 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 		}
 	}
+	models := modelOptionsBuilder(cfg)
+	// Desktop lists explicit profiles and custom providers. The mock provider
+	// is available only in smoke builds and has a single test model.
+	if *desktop && len(models) > 0 && models[0].ID == "default" && cfg.Provider != "mock" {
+		models = models[1:]
+	}
 	apiServer := &transport.Server{
 		GitHub:        githubClient,
 		WorktreeMerge: sessionMergeOptions(mgr.Provider, db, *mergeGate),
 		ModelsDev:     catalog,
-		Manager:       mgr, Models: modelOptionsBuilder(cfg), ProviderSettings: providerStore, ProviderName: healthProviderName, Token: cfg.HTTPToken, Stats: diagnostics.stats, Usage: diagnostics.usage, Doctor: diagnostics.doctor, WorkspaceRoots: &workspaceRoots,
+		Manager:       mgr, Models: models, ProviderSettings: providerStore, ProviderName: healthProviderName, Token: cfg.HTTPToken, Stats: diagnostics.stats, Usage: diagnostics.usage, Doctor: diagnostics.doctor, WorkspaceRoots: &workspaceRoots,
 		MCP:          mcpSet,
 		Preview:      previewProxy,
 		Terminals:    terminals,

@@ -25,6 +25,7 @@ func configureDesktopHost(cfg *config.Config, parent io.Reader) error {
 	if _, err := hex.DecodeString(token); err != nil {
 		return errors.New("invalid desktop startup credential")
 	}
+	cfg.Browser.HighDPI = true
 	cfg.HTTPToken = token
 	cfg.HTTPAllowedHosts = nil
 	return nil

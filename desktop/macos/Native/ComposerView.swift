@@ -4,12 +4,25 @@ struct ComposerView: View {
     @Bindable var store: WorkspaceStore
     var centered = false
     @FocusState private var focused: Bool
+    @State private var showActions = false
+    @State private var dismissedSlash: String?
+    @State private var selectedAction: ComposerAction?
+    @State private var pickingFile = false
+    @Environment(\.workspaceWindowSize) private var window
+    @State private var showingApproval = false
     @State private var confirmingFullAuto = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var key: String { store.selection ?? "" }
     private var draft: Binding<String> {
-        Binding(get: { store.drafts[key] ?? "" }, set: { store.drafts[key] = $0 })
+        Binding(get: { store.drafts[key] ?? "" }, set: { value in
+            // TextField can write its current value again when committing with Return.
+            guard value != (store.drafts[key] ?? "") else { return }
+            store.drafts[key] = value
+            dismissedSlash = nil
+            selectedAction = nil
+            showActions = false
+        })
     }
     private var waitingApproval: RunView? {
         guard let run = store.blockedRun, run.waitReason == "APPROVAL" else { return nil }
@@ -62,7 +75,10 @@ struct ComposerView: View {
         .frame(maxWidth: centered ? NativeDesign.emptyComposerWidth : NativeDesign.composerWidth)
         .frame(maxWidth: .infinity)
         .onAppear { focused = true }
+        .onChange(of: store.settingsVisible) { if store.settingsVisible { hideActions() } }
         .onChange(of: store.selection) {
+            hideActions()
+            pickingFile = false
             if store.focusComposerOnSelection { focused = true }
             store.focusComposerOnSelection = true
         }
@@ -115,6 +131,18 @@ struct ComposerView: View {
                 .lineLimit(1...8)
                 .frame(minHeight: 42, alignment: .topLeading)
                 .focused($focused)
+                .onKeyPress(.downArrow) { moveAction(1) }
+                .onKeyPress(.upArrow) { moveAction(-1) }
+                .onKeyPress(.return) {
+                    guard menuVisible else { return .ignored }
+                    submit()
+                    return .handled
+                }
+                .onKeyPress(.escape) {
+                    guard menuVisible else { return .ignored }
+                    hideActions()
+                    return .handled
+                }
                 .onSubmit(submit)
                 .disabled(store.sending)
                 .padding(.horizontal, 17)
@@ -124,7 +152,10 @@ struct ComposerView: View {
                 .onTapGesture { focused = true }
 
             HStack(spacing: 5) {
-                ForEach(Array(NativeRegistry.composerLeading.enumerated()), id: \.offset) { _, item in item(store) }
+                AttachmentControl(store: store, picking: $pickingFile, expanded: menuVisible) {
+                    if menuVisible { hideActions() }
+                    else { focused = true; showActions = true }
+                }
                 if store.planMode {
                     Button {
                         store.planMode = false
@@ -140,56 +171,32 @@ struct ComposerView: View {
                     .fixedSize()
                     .help("计划模式已开启；点击关闭")
                 }
-                Spacer(minLength: 0)
-                if !store.models.isEmpty {
-                    Menu {
-                        Picker("模型", selection: Binding(
-                            get: { store.preferences?.modelId ?? "" },
-                            set: setModel
-                        )) {
-                            Text("默认模型").tag("")
-                            ForEach(store.models) { model in
-                                Text(model.label).tag(model.id)
-                            }
-                        }
-                        .pickerStyle(.inline)
-                        .labelsHidden()
-                    } label: {
-                        Text(modelName)
-                            .font(.system(size: 13))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .foregroundStyle(.secondary)
-                            .frame(minHeight: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton).menuIndicator(.visible)
-                    .frame(maxWidth: 150, alignment: .trailing)
-                    .layoutPriority(-1)
-                    .accessibilityLabel("模型")
-                    .accessibilityValue(modelName)
-                    .help("下一轮使用的模型 · " + modelName)
-                }
-                Menu {
-                    Picker("审批方式", selection: Binding(get: { approvalMode.id }, set: requestApprovalMode)) {
-                        ForEach(ApprovalMode.all) { mode in
-                            Text(mode.label).tag(mode.id).help(mode.detail)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
+                Button {
+                    showingApproval.toggle()
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "shield")
                         if approvalMode.id != "ask" {
                             Text(approvalMode.label).font(.callout)
                         }
+                        Image(systemName: "chevron.down").font(.caption2)
                     }
-                    .foregroundStyle(approvalMode.id == "ask" ? Color.secondary : Color.primary)
+                    .foregroundStyle(approvalMode.id == "ask" ? Color.secondary : Color.orange)
                     .frame(minWidth: 26, minHeight: 28)
                     .contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
+                .buttonStyle(NativeQuietButtonStyle()).fixedSize()
+                .popover(isPresented: $showingApproval) {
+                    VStack(spacing: 2) {
+                        ForEach(ApprovalMode.all) { mode in
+                            ChoiceRow(title: mode.label, detail: mode.detail, selected: mode.id == approvalMode.id) {
+                                showingApproval = false
+                                requestApprovalMode(mode.id)
+                            }
+                        }
+                    }
+                    .padding(8).frame(width: 280)
+                }
                 .accessibilityLabel("审批方式")
                 .accessibilityValue(approvalMode.label)
                 .help(approvalMode.label + " · " + approvalMode.detail)
@@ -199,7 +206,8 @@ struct ComposerView: View {
                 } message: {
                     Text("之后的对话将自动执行原本需要你确认的命令和文件写入；拒绝规则仍然生效。仅在你信任当前任务时使用。")
                 }
-                ForEach(Array(NativeRegistry.composerControls.enumerated()), id: \.offset) { _, item in item(store) }
+                Spacer(minLength: 0)
+                ModelControl(store: store)
                 if store.activeRun?.status == "RUNNING" {
                     ComposerRoundButton(systemImage: "stop.fill", help: "停止当前运行（⌘.）") {
                         Task { await store.cancelActiveRun() }
@@ -220,6 +228,115 @@ struct ComposerView: View {
                 .allowsHitTesting(false)
         }
         .contentShape(RoundedRectangle(cornerRadius: NativeDesign.radiusComposer, style: .continuous))
+        .overlay {
+            if menuVisible {
+                Color.clear.contentShape(Rectangle())
+                    .frame(width: window.width * 2, height: window.height * 2)
+                    .onTapGesture { hideActions() }
+                    .accessibilityHidden(true)
+            }
+        }
+        .overlay {
+            if menuVisible {
+                GeometryReader { geometry in
+                    let available = geometry.frame(in: .named("chat")).minY - 18
+                    let height = min(max(48, available), CGFloat(actions.count * 34) + 14)
+                    actionMenu(height: height)
+                        .frame(width: min(340, geometry.size.width))
+                        .offset(y: -height - 6)
+                }
+            }
+        }
+        .background {
+            Button("回滚上一轮") { perform(.rewind) }
+                .keyboardShortcut("z", modifiers: [.command, .shift, .option])
+                .hidden()
+        }
+    }
+
+    private var runs: RunsStore { RunsStore.of(store) }
+
+    private var slashActions: [ComposerAction] {
+        guard dismissedSlash != draft.wrappedValue else { return [] }
+        return ComposerAction.matches(draft.wrappedValue)
+    }
+
+    private var actions: [ComposerAction] { showActions ? ComposerAction.allCases : slashActions }
+    private var menuVisible: Bool { showActions || (focused && !slashActions.isEmpty) }
+
+    private func hideActions() {
+        showActions = false
+        selectedAction = nil
+        dismissedSlash = draft.wrappedValue
+    }
+
+    private func enabled(_ action: ComposerAction) -> Bool {
+        guard !store.sending else { return false }
+        switch action {
+        case .compact: return store.selection != nil && runs.session == store.selection && !runs.compacting && store.activeRun == nil
+        case .rewind: return runs.latestRoot != nil && runs.session == store.selection && store.activeRun == nil
+        case .goal: return runs.goal?.open != true
+        default: return true
+        }
+    }
+
+    private func moveAction(_ delta: Int) -> KeyPress.Result {
+        guard menuVisible else { return .ignored }
+        let available = actions.filter(enabled)
+        guard !available.isEmpty else { return .handled }
+        let index = selectedAction.flatMap { available.firstIndex(of: $0) } ?? 0
+        selectedAction = available[(index + delta + available.count) % available.count]
+        return .handled
+    }
+
+    private func actionMenu(height: CGFloat) -> some View {
+        let items = actions
+        let highlighted = selectedAction ?? items.first(where: enabled)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(items, id: \.self) { item in
+                        Button { perform(item) } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: item.icon).frame(width: 18).foregroundStyle(.secondary)
+                                Text(item == .plan && store.planMode ? "关闭计划模式" : item.title)
+                                Spacer(minLength: 4)
+                                Text("/" + item.rawValue).font(.callout).foregroundStyle(.secondary)
+                            }
+                            .lineLimit(1)
+                            .padding(.horizontal, 10).frame(height: 32)
+                            .background(highlighted == item ? NativeDesign.hoverFill(colorScheme: colorScheme) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 10))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!enabled(item))
+                        .onHover { if $0 && enabled(item) { selectedAction = item } }
+                    }
+                }
+            }
+            .frame(height: height - 14)
+            .onChange(of: selectedAction) { if let selectedAction { proxy.scrollTo(selectedAction) } }
+        }
+        .padding(7)
+        .nativeFloatingCard(radius: 17)
+    }
+
+    private func perform(_ action: ComposerAction) {
+        guard enabled(action), let model = WorkspacePanels.state(for: store)?.attachments else { return }
+        if !showActions && slashActions.contains(action) { draft.wrappedValue = "" }
+        hideActions()
+        switch action {
+        case .file: pickingFile = true
+        case .upload: model.chooseUploads()
+        case .image: model.chooseImages()
+        case .paste: model.paste()
+        case .plan: store.planMode.toggle()
+        case .goal: runs.editingGoal = true
+        case .compact: Task { await runs.compact() }
+        case .rewind:
+            if let run = runs.latestRoot { runs.rewind = RewindRequest(run: run, retry: false) }
+        }
     }
 
     private func previewHeight(_ content: String) -> CGFloat {
@@ -230,18 +347,8 @@ struct ComposerView: View {
         return min(180, max(36, CGFloat(lines) * 18 + 16))
     }
 
-    private var modelName: String {
-        store.models.first { $0.id == (store.preferences?.modelId ?? "") }?.label ?? "默认模型"
-    }
-
     private var approvalMode: ApprovalMode {
         ApprovalMode.all.first { $0.id == (store.preferences?.approvalMode ?? "ask") } ?? ApprovalMode.all[0]
-    }
-
-    private func setModel(_ id: String) {
-        var next = store.preferences ?? SessionPreferences(approvalMode: "ask", modelId: "", reasoningEffort: nil)
-        next.modelId = id
-        store.savePreferences(next)
     }
 
     private func requestApprovalMode(_ id: String) {
@@ -261,10 +368,14 @@ struct ComposerView: View {
 
     private var placeholder: String {
         if let run = store.blockedRun, run.waitReason == "USER" { return run.question ?? "回答问题…" }
-        return store.planMode ? "描述要规划的任务…" : "输入任务或问题…"
+        return store.planMode ? "描述要规划的任务…" : "输入任务或问题，按 / 查看命令"
     }
 
     private func submit() {
+        if menuVisible || !slashActions.isEmpty {
+            if let item = selectedAction ?? actions.first(where: enabled) { perform(item) }
+            return
+        }
         let text = draft.wrappedValue
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, store.activeRun?.status != "RUNNING" else { return }
         let origin = key
@@ -272,5 +383,31 @@ struct ComposerView: View {
             guard await store.send(text) else { return }
             if store.drafts[origin] == text { store.drafts[origin] = nil }
         }
+    }
+}
+
+enum ComposerAction: String, CaseIterable {
+    case file, upload, image, paste, goal, plan, compact, rewind
+
+    private var display: (title: String, icon: String) {
+        switch self {
+        case .file: ("引用工作区文件", "paperclip")
+        case .upload: ("上传文件和文件夹到工作区", "folder.badge.plus")
+        case .image: ("添加图片", "photo")
+        case .paste: ("粘贴图片", "doc.on.clipboard")
+        case .goal: ("设定持久目标", "target")
+        case .plan: ("计划模式", "list.bullet.clipboard")
+        case .compact: ("压缩上下文", "arrow.down.right.and.arrow.up.left")
+        case .rewind: ("回滚上一轮对话", "arrow.uturn.backward")
+        }
+    }
+
+    var title: String { display.title }
+    var icon: String { display.icon }
+
+    static func matches(_ text: String) -> [Self] {
+        guard text.first == "/", !text.contains(where: \.isWhitespace) else { return [] }
+        let query = String(text.dropFirst()).lowercased()
+        return allCases.filter { $0.rawValue.hasPrefix(query) || $0.title.contains(query) }
     }
 }

@@ -17,6 +17,7 @@ struct SessionView: Codable, Identifiable, Hashable {
 }
 
 struct SessionMessage: Codable, Identifiable, Hashable {
+    var createdAt: String?
     let id: String
     let runId: String?
     let role: String
@@ -26,6 +27,7 @@ struct SessionMessage: Codable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, role, kind, status, content
+        case createdAt = "created_at"
         case runId = "run_id"
     }
 }
@@ -137,15 +139,29 @@ struct RunView: Codable, Identifiable, Hashable {
 struct ModelOption: Codable, Identifiable, Hashable {
     let id: String
     let name: String
+    var legacyID: String?
+    var model: String?
     var displayName: String?
     var providerName: String?
+    var provider: String?
+    var thinking: String?
+    var reasoningType: String?
+    var reasoningValues: [String]?
 
     enum CodingKeys: String, CodingKey {
-        case id, name
+        case id, name, model
+        case legacyID = "legacy_id"
         case displayName = "display_name", providerName = "provider_name"
+        case provider, thinking
+        case reasoningType = "reasoning_type", reasoningValues = "reasoning_values"
     }
 
-    var label: String { displayName ?? name }
+    var label: String {
+        if provider == "mock" { return "模拟服务" }
+        if let displayName, !displayName.isEmpty { return displayName }
+        if providerName != nil, let model, !model.isEmpty { return model }
+        return name
+    }
 }
 
 struct SessionPreferences: Codable, Hashable {

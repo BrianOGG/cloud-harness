@@ -28,6 +28,7 @@ type usageAnalyticsResponse struct {
 	AvailableModels []string              `json:"available_models"`
 	Summary         usageAnalyticsSummary `json:"summary"`
 	Daily           []usageDailyPoint     `json:"daily"`
+	Hourly          []usageHour           `json:"hourly,omitempty"`
 	ByModel         []usageModelBreakdown `json:"by_model"`
 }
 
@@ -49,6 +50,13 @@ type usageAnalyticsSummary struct {
 	AvgOutputTokPerSec  *float64 `json:"avg_output_tok_per_sec"`
 	TotalLatencyMS      int64    `json:"total_latency_ms"`
 	EstimatedCostUSD    *float64 `json:"estimated_cost_usd"`
+}
+
+type usageHour struct {
+	Hour         int   `json:"hour"`
+	TotalTokens  int64 `json:"total_tokens"`
+	OutputTokens int64 `json:"output_tokens"`
+	ModelCalls   int   `json:"model_calls"`
 }
 
 type usageDailyPoint struct {
@@ -107,16 +115,25 @@ func (d serveDiagnostics) usage(w http.ResponseWriter, r *http.Request) {
 	}
 	modelFilter := strings.TrimSpace(r.URL.Query().Get("model"))
 
-	now := time.Now().UTC()
+	period := r.URL.Query().Get("period")
 	loc := time.FixedZone("client", tzOffsetMinutes*60)
-	localNow := now.In(loc)
-	startLocal := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -(days - 1))
-	records, err := sqlite.ReadUsage(ctx, d.cfg.DBPath, startLocal.UTC())
+	if zone := r.URL.Query().Get("timezone"); zone != "" {
+		if named, err := time.LoadLocation(zone); err == nil {
+			loc = named
+		}
+	}
+	now := time.Now().In(loc)
+	start, ok := usageStart(now, period, days)
+	if !ok || (period != "" && r.URL.Query().Has("days")) {
+		writeHTTPJSON(w, http.StatusBadRequest, map[string]string{"error": "用量统计时间范围无效"})
+		return
+	}
+	records, err := sqlite.ReadUsage(ctx, d.cfg.DBPath, start.UTC())
 	if err != nil {
 		writeHTTPJSON(w, http.StatusInternalServerError, map[string]string{"error": "读取模型用量失败：" + scrubDoctor(err.Error())})
 		return
 	}
-	report := buildUsageAnalytics(records, now, days, tzOffsetMinutes, modelFilter)
+	report := buildUsageAnalytics(records, start, now, modelFilter, period == "day")
 	providerNames := customProviderNamesByModel()
 	for i := range report.ByModel {
 		report.ByModel[i].ProviderName = providerNames[report.ByModel[i].Model]
@@ -253,18 +270,45 @@ func (b *usageBucket) topModel() string {
 	return bestModel
 }
 
-func buildUsageAnalytics(records []sqlite.UsageRecord, now time.Time, days int, tzOffsetMinutes int, modelFilter string) usageAnalyticsResponse {
-	if days < minUsageDays {
-		days = defaultUsageDays
+func usageStart(now time.Time, period string, days int) (time.Time, bool) {
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	switch period {
+	case "":
+		return today.AddDate(0, 0, 1-days), true
+	case "day":
+		return today, true
+	case "week":
+		return today.AddDate(0, 0, -(int(today.Weekday())+6)%7), true
+	case "month":
+		return today.AddDate(0, 0, 1-today.Day()), true
+	case "all":
+		// SQLite's formatTime interprets a zero time as the current moment.
+		return time.Unix(0, 0), true
+	default:
+		return time.Time{}, false
 	}
-	if days > maxUsageDays {
-		days = maxUsageDays
-	}
-	loc := time.FixedZone("client", tzOffsetMinutes*60)
-	localNow := now.In(loc)
-	endDay := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc)
-	startDay := endDay.AddDate(0, 0, -(days - 1))
+}
+
+func buildUsageAnalytics(records []sqlite.UsageRecord, startDay, now time.Time, modelFilter string, hourly bool) usageAnalyticsResponse {
+	loc := now.Location()
+	_, offset := now.Zone()
+	endDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 	endExclusive := endDay.AddDate(0, 0, 1)
+	if startDay.Equal(time.Unix(0, 0)) {
+		// ReadUsage orders responses by creation time.
+		startDay = endDay
+		if len(records) > 0 && records[0].CreatedAt.Before(endDay) {
+			first := records[0].CreatedAt.In(loc)
+			startDay = time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, loc)
+		}
+	}
+	var hours []usageHour
+	if hourly {
+		hours = make([]usageHour, 24)
+		for i := range hours {
+			hours[i].Hour = i
+		}
+	}
 
 	byModelMap := make(map[string]*usageBucket)
 	dailyMap := make(map[string]*usageBucket)
@@ -296,6 +340,13 @@ func buildUsageAnalytics(records []sqlite.UsageRecord, now time.Time, days int, 
 		}
 		db.add(rec, model)
 		totalBucket.add(rec, model)
+		if hourly {
+			hour := &hours[localAt.Hour()]
+			output := int64(max(rec.Usage.OutputTokens, 0))
+			hour.ModelCalls++
+			hour.OutputTokens += output
+			hour.TotalTokens += int64(max(rec.Usage.InputTokens, 0)) + output
+		}
 	}
 
 	byModel := make([]usageModelBreakdown, 0, len(byModelMap))
@@ -361,9 +412,11 @@ func buildUsageAnalytics(records []sqlite.UsageRecord, now time.Time, days int, 
 	sort.Slice(daily, func(i, j int) bool { return daily[i].Date < daily[j].Date })
 
 	// Compute longest and current activity streaks across the local calendar range.
+	days := 0
 	longestStreak := 0
 	running := 0
 	for day := startDay; !day.After(endDay); day = day.AddDate(0, 0, 1) {
+		days++
 		key := day.Format("2006-01-02")
 		if db := dailyMap[key]; db != nil && (db.totalTokens() > 0 || db.modelCalls > 0) {
 			running++
@@ -392,7 +445,7 @@ func buildUsageAnalytics(records []sqlite.UsageRecord, now time.Time, days int, 
 		Days:            days,
 		StartDate:       startDay.Format("2006-01-02"),
 		EndDate:         endDay.Format("2006-01-02"),
-		TZOffsetMinutes: tzOffsetMinutes,
+		TZOffsetMinutes: offset / 60,
 		SelectedModel:   modelFilter,
 		AvailableModels: availableModels,
 		Summary: usageAnalyticsSummary{
@@ -415,6 +468,7 @@ func buildUsageAnalytics(records []sqlite.UsageRecord, now time.Time, days int, 
 			EstimatedCostUSD:    totalBucket.costPtr(),
 		},
 		Daily:   daily,
+		Hourly:  hours,
 		ByModel: byModel,
 	}
 }

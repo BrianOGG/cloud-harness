@@ -138,11 +138,9 @@ enum SettingsFormat {
 
 // MARK: Shared views
 
-/// Scrolling page body of one settings pane. Header controls stay inside the
-/// settings overlay rather than being hoisted into the workspace window toolbar.
+/// Each settings pane scrolls beneath a fixed header in the main window.
 struct SettingsPage<Actions: View, Content: View>: View {
     @Environment(WorkspaceStore.self) private var store
-    @Environment(\.compactSettingsNavigation) private var compactNavigation
     @State private var scrolled = false
     private let search: Binding<String>?
     private let prompt: String
@@ -165,38 +163,16 @@ struct SettingsPage<Actions: View, Content: View>: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 let title = NativeRegistry.settingsPanes.first { $0.id == store.settingsPane }?.title ?? "设置"
-                if compactNavigation {
-                    Picker("设置页面", selection: Bindable(store).settingsPane) {
-                        ForEach(NativeRegistry.settingsPanes) { pane in
-                            Label(pane.title, systemImage: pane.systemImage).tag(pane.id)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .controlSize(.large)
-                    .fixedSize()
-                    .accessibilityLabel("切换设置页面")
-                    .accessibilityValue(title)
-                    .help("切换设置页面")
-                } else {
-                    Text(title)
-                        .font(.system(size: 17, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                }
+                Text(title)
+                    .font(.system(size: 21, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 actions
-                if Actions.self != EmptyView.self {
-                    Divider().frame(height: 16).padding(.horizontal, 4)
-                }
-                SettingsHeaderButton("关闭设置", systemImage: "xmark", help: "关闭设置（Esc）") {
-                    store.closeSettings()
-                }
-                .keyboardShortcut(.cancelAction)
             }
-            .padding(.top, 6)
-            .padding(.leading, 24)
-            .padding(.trailing, 14)
-            .frame(height: 54)
+            .frame(maxWidth: 820)
+            .padding(.horizontal, 28)
+            .frame(maxWidth: .infinity, minHeight: 80)
+            .background { WindowDragRegion() }
             if let search {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
@@ -208,15 +184,17 @@ struct SettingsPage<Actions: View, Content: View>: View {
                 .padding(.horizontal, 10)
                 .frame(height: 32)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: NativeDesign.radiusSmall))
-                .padding(.horizontal, 24)
+                .frame(maxWidth: 820)
+                .padding(.horizontal, 28)
                 .padding(.top, 4)
             }
             GeometryReader { bounds in
                 let compact = bounds.size.height < 400
                 ScrollView {
                     VStack(alignment: .leading, spacing: compact ? 10 : 18) { content }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 24)
+                        .frame(maxWidth: 820, alignment: .leading)
+                        .padding(.horizontal, 28)
+                        .frame(maxWidth: .infinity)
                         .padding(.top, search == nil ? 12 : 16)
                         .padding(.bottom, compact ? 12 : 24)
                         .frame(minHeight: bounds.size.height, alignment: .top)
@@ -224,6 +202,7 @@ struct SettingsPage<Actions: View, Content: View>: View {
                             proxy.frame(in: .scrollView).minY < -1
                         } action: { scrolled = $0 }
                 }
+                .scrollIndicators(.hidden)
                 .overlay(alignment: .top) {
                     if scrolled { Divider() }
                 }
