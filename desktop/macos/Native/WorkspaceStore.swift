@@ -23,7 +23,7 @@ final class WorkspaceStore {
                 return saved
             }
             return SessionPreferences(approvalMode: savedPreferences?.approvalMode ?? "ask",
-                                      modelId: first.id, reasoningEffort: nil)
+                                      modelId: first.id, reasoningEffort: "default")
         }
         set { savedPreferences = newValue }
     }
@@ -256,7 +256,8 @@ final class WorkspaceStore {
             }
             await preferenceWrite?.value
             var runPreferences = createdSession ? draftPreferences : preferences
-            if !createdSession {
+            if !createdSession, let saved = savedPreferences,
+               models.contains(where: { $0.id == saved.modelId || $0.legacyID == saved.modelId }) {
                 // Existing sessions already store reasoning server-side. Omitting the cached
                 // value lets the server honor a newer preference saved by another client.
                 runPreferences?.reasoningEffort = nil
