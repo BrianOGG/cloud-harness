@@ -8,6 +8,12 @@ import subprocess
 import sys
 
 ALL = {"go", "web", "macos", "ios"}
+# The scope job already tests these rules. Packaging workflows and build
+# scripts can change release artifacts and still need platform checks.
+CI_ONLY = {
+    ".github/workflows/ci.yml", ".github/workflows/cleanup.yml",
+    ".github/workflows/dev-release.yml", "scripts/ci_scope.py", "scripts/test_ci_scope.py",
+}
 SHARED = (
     "internal/agent/", "internal/agents/", "internal/runtime/", "internal/schedule/",
     "internal/storage/", "internal/domain/", "internal/config/", "internal/security/",
@@ -20,6 +26,8 @@ def select(paths):
     checks = set()
     packages = set()
     for path in paths:
+        if path in CI_ONLY:
+            continue
         if path.startswith(SHARED):
             return ALL, ["./..."]
         if path.endswith(".go") or path.startswith(("cmd/", "internal/", "tests/")):
@@ -35,9 +43,7 @@ def select(paths):
             checks.add("macos")
         elif path.startswith("docs/") or path in ("README.md", "LICENSE", "CHANGELOG.md", "NOTICE"):
             continue
-        elif path.startswith(".github/workflows/") or path in (
-            "scripts/ci_scope.py", "scripts/test_ci_scope.py", "scripts/install.sh"
-        ):
+        elif path.startswith(".github/workflows/") or path == "scripts/install.sh":
             checks.update(ALL)
         else:
             # Includes dependency files, build settings and new top-level directories.

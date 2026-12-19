@@ -50,13 +50,15 @@ Downgrading or replacing release assets is not treated as an update. Checksum ve
 
 ## Dev-based release cadence
 
-After the selected checks pass on `dev`, the `dev-release-tag` job creates the next patch tag and starts the release workflow. If a commit already has a release tag, the workflow reuses it.
+Each push to `dev` starts validation immediately. After the selected checks pass, version selection, tagging and publishing run in one queue. If a newer release already includes the commit, the queued run skips publication. A retry of the latest tagged commit reuses its version.
 
 PRs test the merge preview. Client-only changes run the corresponding platform checks, including Go embed tests for the Web UI. Go changes run standard tests and race tests for changed packages and their transitive importers. Shared runtime, storage, schema, dependency and unclassified changes trigger the full race suite. Manual CI runs include all checks. The nightly schedule targets the full race suite on `dev` at 02:37 Asia/Shanghai. GitHub activates schedules only when the workflow is present on the default branch.
 
 The `dev` workflow can reuse successful checks from a same-repository PR when the head, base commit and tested Git tree match. If the verification record is missing, it runs the selected checks again. Earlier unreleased changes are included in the validation range. Publishing requires success from every selected job.
 
-The tag job compares the unreleased `dev` range since the latest reachable semver tag before choosing a version. It skips releases for changes confined to documentation, `iphone/` and `scripts/test-ios.sh`. Documentation includes Markdown/reStructuredText documents, `README`/`CHANGELOG`/`LICENSE`/`NOTICE`/`CONTRIBUTING`/`SECURITY` files, and files under `docs/`. Any other changed path triggers a release, including earlier unreleased code from superseded pushes.
+Changes confined to CI selection, branch cleanup and dev release coordination run the scope tests and result check only. Packaging changes in `release.yml` still require platform checks.
+
+The tag job compares the unreleased `dev` range since the latest reachable semver tag before choosing a version. It skips releases for changes confined to CI coordination, documentation, `iphone/` and `scripts/test-ios.sh`. Documentation includes Markdown/reStructuredText documents, `README`/`CHANGELOG`/`LICENSE`/`NOTICE`/`CONTRIBUTING`/`SECURITY` files, and files under `docs/`. Any other changed path triggers a release, including earlier unreleased code from superseded pushes.
 
 The `release` workflow also runs on manually pushed `v*` tags and through `workflow_dispatch` for validation. Only tag refs publish GitHub release assets or push container images.
 

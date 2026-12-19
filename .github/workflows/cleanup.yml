@@ -1,0 +1,46 @@
+name: Clean up merged branches
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [dev, main]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  delete-branch:
+    if: >-
+      github.event.pull_request.merged &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'devin/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: .github
+      - name: Delete only the merged branch at its original tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$BRANCH" == devin/* && "$BRANCH" != "$DEFAULT_BRANCH" ]] || exit 0
+          ref="refs/heads/$BRANCH"
+          tip=$(git ls-remote --heads origin "$ref" | cut -f1)
+          [[ "$tip" == "$HEAD_SHA" ]] || exit 0
+
+          # Keep protected branches and branches still used in a stack.
+          encoded=$(jq -rn --arg branch "$BRANCH" '$branch | @uri')
+          protected=$(gh api "repos/$GITHUB_REPOSITORY/branches/$encoded" --jq '.protected')
+          [[ "$protected" == false ]] || exit 0
+          for filter in "base=$BRANCH" "head=$GITHUB_REPOSITORY_OWNER:$BRANCH"; do
+            count=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f "$filter" --jq 'length')
+            [[ "$count" == 0 ]] || exit 0
+          done
+
+          # A push between the lookup and deletion must preserve the new work.
+          git push --force-with-lease="$ref:$HEAD_SHA" origin ":$ref"
