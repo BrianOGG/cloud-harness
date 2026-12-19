@@ -1,8 +1,10 @@
 package browser
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,7 +22,9 @@ func testChromiumScreencast(t *testing.T, ratio int) {
 	}
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		_, _ = fmt.Fprint(w, `<!doctype html><title>Harness browser test</title><body style="background:#246">browser</body>`)
+		_, _ = fmt.Fprint(w, `<!doctype html><title>Harness browser test</title>
+<body style="margin:0;background:red"><div style="height:640px">browser</div>
+<div style="height:640px;background:blue"></div><script>scrollTo(0,640)</script></body>`)
 	}))
 	defer page.Close()
 	rt, err := StartChromium(context.Background(), "testsession", SessionOptions{BaseDir: t.TempDir(), HighDPI: ratio == 2})
@@ -96,6 +100,9 @@ resizeWait:
 	if err != nil {
 		t.Fatal(err)
 	}
+	if shot.Width != 420 || shot.Height != 640 {
+		t.Fatalf("agent screenshot = %dx%d, want CSS pixels", shot.Width, shot.Height)
+	}
 	if shot.ViewportWidth != 420 || shot.ViewportHeight != 640 {
 		t.Fatalf("input viewport = %dx%d", shot.ViewportWidth, shot.ViewportHeight)
 	}
@@ -104,6 +111,20 @@ resizeWait:
 	}
 	if shot.Data[0] != 0xff || shot.Data[1] != 0xd8 {
 		t.Fatal("screenshot is not a JPEG")
+	}
+	pageShot, err := rt.Screenshot(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pageShot.Width != 420 || pageShot.Height != 1280 {
+		t.Fatalf("full screenshot = %dx%d", pageShot.Width, pageShot.Height)
+	}
+	img, err := jpeg.Decode(bytes.NewReader(shot.Data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if red, _, blue, _ := img.At(210, 320).RGBA(); blue <= red {
+		t.Fatal("viewport screenshot missed the scrolled blue area")
 	}
 }
 

@@ -829,12 +829,33 @@ func (r *chromiumRuntime) Screenshot(ctx context.Context, fullPage bool) (Screen
 	}
 	var data []byte
 	var width, height int
+	vw, vh := r.viewportSize()
+	// The live preview uses device pixels. Agent clicks use CSS pixels, so
+	// request a CSS-sized JPEG without changing the live device scale.
+	var clip map[string]any
+	if r.pixelRatio > 1 {
+		var metrics struct {
+			Viewport struct{ PageX, PageY float64 }  `json:"cssVisualViewport"`
+			Content  struct{ Width, Height float64 } `json:"cssContentSize"`
+		}
+		if err := r.conn.call(ctx, r.cdpSession, "Page.getLayoutMetrics", nil, &metrics); err != nil {
+			return Screenshot{}, fmt.Errorf("measure browser screenshot: %w", err)
+		}
+		clip = map[string]any{"x": metrics.Viewport.PageX, "y": metrics.Viewport.PageY, "width": vw, "height": vh}
+		if fullPage {
+			clip = map[string]any{"x": 0, "y": 0, "width": metrics.Content.Width, "height": metrics.Content.Height}
+		}
+	}
 	for _, scale := range []float64{1, 0.75, 0.5} {
 		var capture struct {
 			Data string `json:"data"`
 		}
 		params := map[string]any{
-			"format": "jpeg", "quality": 82, "fromSurface": true, "captureBeyondViewport": fullPage, "scale": scale,
+			"format": "jpeg", "quality": 82, "fromSurface": true, "captureBeyondViewport": fullPage,
+		}
+		if clip != nil {
+			clip["scale"] = scale / float64(r.pixelRatio)
+			params["clip"] = clip
 		}
 		if err := r.conn.call(ctx, r.cdpSession, "Page.captureScreenshot", params, &capture); err != nil {
 			return Screenshot{}, fmt.Errorf("capture browser screenshot: %w", err)
@@ -856,7 +877,6 @@ func (r *chromiumRuntime) Screenshot(ctx context.Context, fullPage bool) (Screen
 	if len(data) == 0 {
 		return Screenshot{}, fmt.Errorf("screenshot exceeds the 10 MiB image limit")
 	}
-	vw, vh := r.viewportSize()
 	return Screenshot{ViewportWidth: vw, ViewportHeight: vh, URL: page.URL, Title: page.Title, OK: true, Data: data, MediaType: "image/jpeg", Width: width, Height: height}, nil
 }
 
