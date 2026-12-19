@@ -272,6 +272,9 @@ struct FollowUpTray: View {
     @Bindable var runs: RunsStore
     let store: WorkspaceStore
     private var text: String { store.drafts[store.selection ?? ""] ?? "" }
+    private var hasAttachments: Bool {
+        WorkspacePanels.state(for: store)?.attachments.draft.isEmpty == false
+    }
     @State private var target = ""
     @State private var showHistory = false
 
@@ -291,7 +294,13 @@ struct FollowUpTray: View {
                         Label("已处理消息 · \(finished.count)", systemImage: "tray.full").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                if !targets.isEmpty { input }
+                if !targets.isEmpty {
+                    if hasAttachments {
+                        Text("插话和排队仅支持文字。请移除附件，或等本轮结束后一起发送。")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    input
+                }
             }
         }
     }
@@ -312,13 +321,13 @@ struct FollowUpTray: View {
                 .disabled(empty || selected == nil).help("本轮结束后作为下一轮发送")
         }
         .controlSize(.small)
-        .disabled(runs.busy.contains("follow-up"))
+        .disabled(hasAttachments || runs.busy.contains("follow-up"))
     }
 
     private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private func send(_ mode: String) {
-        guard let selected, !empty else { return }
+        guard let selected, !empty, !hasAttachments else { return }
         let content = text
         let key = store.selection ?? ""
         Task {
