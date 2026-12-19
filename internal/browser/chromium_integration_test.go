@@ -22,7 +22,9 @@ func testChromiumScreencast(t *testing.T, ratio int) {
 	}
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
+		// Linux scrollbars otherwise reserve 15px of the full-page content width.
 		_, _ = fmt.Fprint(w, `<!doctype html><title>Harness browser test</title>
+<style>html{scrollbar-width:none}::-webkit-scrollbar{display:none}</style>
 <body style="margin:0;background:red"><div style="height:640px">browser</div>
 <div style="height:640px;background:blue"></div><script>scrollTo(0,640)</script></body>`)
 	}))
