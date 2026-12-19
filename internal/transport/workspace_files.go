@@ -616,35 +616,9 @@ func (s *Server) workspaceFileUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if body.Offset == 0 {
-		f, err := os.OpenFile(absPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-		if err != nil {
-			writeErr(w, domain.E(domain.CodeToolError, "写入文件失败"))
-			return
-		}
-		_, writeErrVal := f.Write(body.Data)
-		closeErr := f.Close()
-		if writeErrVal != nil || closeErr != nil {
-			writeErr(w, domain.E(domain.CodeToolError, "写入文件失败"))
-			return
-		}
-	} else {
-		info, err := os.Stat(absPath)
-		if err != nil || info.Size() != body.Offset {
-			writeErr(w, domain.E(domain.CodeConflict, "上传分块位置与已写入字节不匹配"))
-			return
-		}
-		f, err := os.OpenFile(absPath, os.O_WRONLY|os.O_APPEND, 0o644)
-		if err != nil {
-			writeErr(w, domain.E(domain.CodeToolError, "追加文件失败"))
-			return
-		}
-		_, writeErrVal := f.Write(body.Data)
-		closeErr := f.Close()
-		if writeErrVal != nil || closeErr != nil {
-			writeErr(w, domain.E(domain.CodeToolError, "追加文件失败"))
-			return
-		}
+	if err := s.writeWorkspaceChunk(absPath, body); err != nil {
+		writeErr(w, err)
+		return
 	}
 
 	info, err := os.Stat(absPath)
@@ -662,6 +636,31 @@ func (s *Server) workspaceFileUpload(w http.ResponseWriter, r *http.Request) {
 		MimeType: mimeType,
 		Kind:     kind,
 	})
+}
+
+func (s *Server) writeWorkspaceChunk(path string, body workspaceFileUploadRequest) error {
+	// Never truncate or append between an editor's version check and rename.
+	s.fileCommitMu.Lock()
+	defer s.fileCommitMu.Unlock()
+
+	flags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	if body.Offset > 0 {
+		info, err := os.Stat(path)
+		if err != nil || info.Size() != body.Offset {
+			return domain.E(domain.CodeConflict, "上传分块位置与已写入字节不匹配")
+		}
+		flags = os.O_WRONLY | os.O_APPEND
+	}
+	file, err := os.OpenFile(path, flags, 0o644)
+	if err != nil {
+		return domain.E(domain.CodeToolError, "写入文件失败")
+	}
+	_, writeErr := file.Write(body.Data)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		return domain.E(domain.CodeToolError, "写入文件失败")
+	}
+	return nil
 }
 
 // workspaceFileAtomicUpload stages every chunk beside the destination and only

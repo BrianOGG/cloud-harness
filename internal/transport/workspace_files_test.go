@@ -14,8 +14,38 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/workspaceroot"
 )
+
+func TestWorkspaceConcurrentUploadAndSave(t *testing.T) {
+	var server Server
+	dir := t.TempDir()
+	path := filepath.Join(dir, "shared.txt")
+	staged := filepath.Join(dir, "draft")
+	base := bytes.Repeat([]byte("a"), 1<<20)
+	expected := sha256.Sum256(base)
+	if err := os.WriteFile(path, base, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, []byte("editor"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	save := make(chan error, 1)
+	go func() {
+		save <- server.commitWorkspaceFile(staged, path, expected[:])
+	}()
+	uploadErr := server.writeWorkspaceChunk(path, workspaceFileUploadRequest{Data: []byte("upload")})
+	saveErr := <-save
+	if uploadErr != nil || (saveErr != nil && !domain.IsCode(saveErr, domain.CodeConflict)) {
+		t.Fatalf("upload: %v, save: %v", uploadErr, saveErr)
+	}
+	// Either the editor committed first, or it rejected a stale draft.
+	if content, err := os.ReadFile(path); err != nil || string(content) != "upload" {
+		t.Fatalf("concurrent upload lost: size=%d err=%v", len(content), err)
+	}
+}
 
 func TestWorkspaceFilesBrowsePreviewDownloadAndCRUD(t *testing.T) {
 	base := t.TempDir()
