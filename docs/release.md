@@ -50,7 +50,7 @@ Downgrading or replacing release assets is not treated as an update. Checksum ve
 
 ## Dev-based release cadence
 
-After the selected checks pass on `dev`, the `dev-release-tag` job creates the next patch tag and starts the release workflow. If a commit already has a release tag, the workflow reuses it.
+Each push to `dev` starts validation immediately. After the selected checks pass, version selection, tagging and publishing run in one queue. If a newer release already includes the commit, the queued run skips publication. A retry of the latest tagged commit reuses its version.
 
 PRs test the merge preview. Client-only changes run the corresponding platform checks, including Go embed tests for the Web UI. Go changes run standard tests and race tests for changed packages and their transitive importers. Shared runtime, storage, schema, dependency and unclassified changes trigger the full race suite. Manual CI runs include all checks. The nightly schedule targets the full race suite on `dev` at 02:37 Asia/Shanghai. GitHub activates schedules only when the workflow is present on the default branch.
 
