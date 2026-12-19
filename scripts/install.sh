@@ -14,7 +14,7 @@ Usage: install.sh [--cli] [--app] [--app-only] [--dir PATH]
 
 Defaults:
   Linux: install the cloud-harness CLI to ~/.local/bin
-  macOS: install the CLI and Cloud Harness.app
+  macOS (Apple silicon): install the CLI and Cloud Harness.app
 
 Environment:
   CLOUD_HARNESS_INSTALL_DIR  CLI installation directory
@@ -49,6 +49,10 @@ case "$arch" in
   arm64|aarch64) asset_arch=arm64 ;;
   *) echo "unsupported CPU architecture: $arch" >&2; exit 1 ;;
 esac
+if [ "$asset_os" = darwin ] && [ "$asset_arch" != arm64 ]; then
+  echo "Cloud Harness requires Apple silicon on macOS. Run the installer from a native arm64 shell." >&2
+  exit 1
+fi
 if [ "$asset_os" = linux ] && [ "$install_app" = auto ]; then
   install_app=no
 fi
@@ -104,7 +108,7 @@ install_cli() {
 }
 
 install_macos_app() {
-  asset="Cloud-Harness-macOS-universal.zip"
+  asset="Cloud-Harness-macOS-arm64.zip"
   download "$base/$asset" "$tmp/$asset"
   verify_asset "$tmp/$asset" "$asset"
   mkdir -p "$tmp/app"

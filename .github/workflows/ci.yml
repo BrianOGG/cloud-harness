@@ -5,28 +5,63 @@ on:
     branches: [main, dev]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "37 18 * * *" # 02:37 Asia/Shanghai
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    name: Select checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      modes: ${{ steps.plan.outputs.modes }}
+      packages: ${{ steps.plan.outputs.packages }}
+      tree: ${{ steps.plan.outputs.tree }}
+      revision: ${{ steps.plan.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'schedule' && 'dev' || github.sha }}
+          persist-credentials: false
+      - name: Check CI selection rules
+        run: python3 -B scripts/test_ci_scope.py
+      - name: Select checks and verify reusable PR results
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.token || '' }}
+        run: python3 scripts/ci_scope.py
+
   go-test:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'go-test')
     name: go / test (${{ matrix.mode }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        mode: [standard, race]
+        mode: ${{ fromJSON(needs.scope.outputs.modes) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-      - name: gofmt
+      - name: Format, build and vet
+        if: matrix.mode == 'standard'
         run: |
           unformatted="$(gofmt -l .)"
           if [ -n "$unformatted" ]; then
@@ -34,9 +69,10 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
-      - run: go build ./...
-      - run: go vet ./...
+          go build ./...
+          go vet ./...
       - name: Install Chromium for browser integration tests
+        if: matrix.mode != 'web'
         run: |
           if command -v chromium >/dev/null || command -v chromium-browser >/dev/null || command -v google-chrome >/dev/null; then
             exit 0
@@ -45,17 +81,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y /tmp/google-chrome.deb
       - name: Allow unprivileged user namespaces for command sandbox tests
+        if: matrix.mode != 'web'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
-      - name: Run ${{ matrix.mode }} tests
+      - name: Run standard tests
+        if: matrix.mode == 'standard'
+        run: go test ./... -count=1
+      - name: Check the embedded Web UI
+        if: matrix.mode == 'web'
+        run: go test ./web -count=1
+      - name: Run race tests
+        if: matrix.mode == 'race'
         env:
-          TEST_MODE: ${{ matrix.mode }}
-        run: |
-          case "$TEST_MODE" in
-            race) go test -race ./... -count=1 -timeout 20m ;;
-            *) go test ./... -count=1 ;;
-          esac
+          RACE_DIRS: ${{ needs.scope.outputs.packages }}
+        run: python3 scripts/ci_scope.py race
 
   go-lint:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'go-lint')
     name: go / lint and govulncheck
     runs-on: ubuntu-latest
     steps:
@@ -70,18 +112,18 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   go-test-macos:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'go-test-macos')
     name: go / macOS command sandbox
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: Verify real macOS runner and source revision
         env:
-          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           test "$(uname -s)" = Darwin
           sw_vers
@@ -155,6 +197,8 @@ jobs:
           retention-days: 1
 
   go-cross-build:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'go-cross-build')
     name: go / build ${{ matrix.goos }}/${{ matrix.goarch }}
     runs-on: ubuntu-latest
     strategy:
@@ -177,6 +221,8 @@ jobs:
       - run: go build ./...
 
   web:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'web')
     name: web / lint, test, build, dist
     runs-on: ubuntu-latest
     defaults:
@@ -196,24 +242,40 @@ jobs:
         run: npm run check:dist
 
   ios:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'ios')
     name: ios / build and unit tests
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Build and test on an iOS simulator
+      - name: Build and test Cloud Chat on an iPhone simulator
         run: scripts/test-ios.sh
-      - name: Test the standalone iPhone cloud client
-        working-directory: iphone
+
+  verified:
+    name: verified / ${{ github.event.pull_request.base.sha || github.event.before }} / ${{ needs.scope.outputs.tree }}
+    needs: [scope, go-test, go-lint, go-test-macos, go-cross-build, web, ios]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require success for all selected checks
+        env:
+          RESULTS: ${{ toJSON(needs) }}
         run: |
-          device=$(xcrun simctl list devices available | sed -nE 's/^ +iPhone[^(]*\(([0-9A-F-]{36})\).*/\1/p' | head -1)
-          xcodebuild test -project CloudChat.xcodeproj -scheme CloudChat \
-            -destination "platform=iOS Simulator,id=$device" CODE_SIGNING_ALLOWED=NO
+          python3 - <<'PY'
+          import json, os
+          jobs = json.loads(os.environ["RESULTS"])
+          selected = json.loads(jobs["scope"]["outputs"]["jobs"])
+          for job in ["scope", *selected]:
+              result = jobs[job]["result"]
+              if result != "success":
+                  raise SystemExit(f"{job}: {result}")
+          PY
 
   dev-release-tag:
     name: release / tag dev patch release
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-    needs: [go-test, go-lint, go-test-macos, go-cross-build, web, ios]
+    needs: verified
+    if: "!cancelled() && needs.verified.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev'"
     permissions:
       contents: write
     outputs:
@@ -245,6 +307,8 @@ jobs:
               while IFS= read -r -d '' path; do
                 [ -n "$path" ] || continue
                 case "$path" in
+                  iphone/*|scripts/test-ios.sh)
+                    ;;
                   README|README.*|CHANGELOG|CHANGELOG.*|LICENSE|LICENSE.*|NOTICE|NOTICE.*|CONTRIBUTING|CONTRIBUTING.*|SECURITY|SECURITY.*|docs/*|*.md|*.mdx|*.rst)
                     ;;
                   *)
@@ -259,7 +323,7 @@ jobs:
             fi
           fi
           if [ "$release_relevant" = 0 ]; then
-            echo "documentation-only push; skipping dev release tag"
+            echo "Only documentation or iPhone client changes; skipping dev release tag"
           fi
           echo "release_relevant=$release_relevant" >> "$GITHUB_OUTPUT"
       - name: Create next patch tag
@@ -310,7 +374,7 @@ jobs:
   dev-release:
     name: release / build and publish dev
     needs: dev-release-tag
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.dev-release-tag.outputs.release_tag != ''
+    if: "!cancelled() && needs.dev-release-tag.result == 'success' && needs.dev-release-tag.outputs.release_tag != ''"
     permissions:
       contents: write
       packages: write

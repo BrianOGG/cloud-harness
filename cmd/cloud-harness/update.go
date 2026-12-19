@@ -61,6 +61,11 @@ func cmdUpdate(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	if runtime.GOOS == "darwin" && runtime.GOARCH != "arm64" {
+		_, _ = fmt.Fprintln(stderr, "macOS updates require Apple silicon and the arm64 build")
+		return 1
+	}
+
 	targetPath, err := updateTargetPath(*target)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "locate installed program: %v\n", err)
@@ -231,7 +236,7 @@ func isLoopbackUpdateHost(host string) bool {
 
 func wantedUpdateAsset(kind string) string {
 	if kind == "macos-app" {
-		return "Cloud-Harness-macOS-universal.zip"
+		return "Cloud-Harness-macOS-arm64.zip"
 	}
 	return "cloud-harness-" + runtime.GOOS + "-" + runtime.GOARCH + ".tar.gz"
 }
