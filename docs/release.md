@@ -1,6 +1,6 @@
 # Release artifacts
 
-Cloud Harness releases provide Linux and macOS command-line programs, a macOS desktop app, Windows CLI archives, and a container image. Both macOS downloads require Apple silicon (arm64).
+Cloud Harness releases provide Linux and macOS command-line programs, a macOS desktop app, Windows CLI archives, and a container image. New macOS installations target Apple silicon (arm64).
 
 ## Installing
 
@@ -25,7 +25,7 @@ curl -fsSL https://github.com/BrianOGG/cloud-harness/releases/latest/download/in
 
 The installer verifies every archive against the release `checksums.txt` before installing it. The CLI is installed to `~/.local/bin/cloud-harness` unless `--dir` or `CLOUD_HARNESS_INSTALL_DIR` chooses another directory. On macOS the app is installed in `/Applications` when writable, otherwise `~/Applications`.
 
-To migrate from the universal app on Apple silicon, quit Cloud Harness and run the latest installer once from a native arm64 shell, or install the arm64 DMG. The older in-app updater looks for the previous universal archive name. The arm64 app can update itself from then on.
+On Apple silicon, choose **Cloud Harness → 检查更新…** in the older universal app. The legacy updater downloads the universal ZIP. After restarting, the new updater selects the arm64 ZIP for subsequent releases. The compatibility ZIP includes both architectures because older Intel clients request the same filename. Further in-app updates require Apple silicon.
 
 ### Database location in v0.0.3+
 
@@ -76,6 +76,7 @@ Cross-build release targets with `CGO_ENABLED=0` because SQLite is pure Go. The 
 - `cloud-harness-windows-amd64.zip`
 - `Cloud-Harness-macOS-arm64.zip`
 - `Cloud-Harness-macOS-arm64.dmg`
+- `Cloud-Harness-macOS-universal.zip` (legacy updater)
 - `install.sh`
 - `checksums.txt`
 
@@ -90,6 +91,8 @@ To set the release version:
 ```bash
 CLOUD_HARNESS_VERSION=0.0.1 scripts/build-macos.sh
 ```
+
+Set `CLOUD_HARNESS_LEGACY_OTA=1` for release builds to include the compatibility ZIP. Both app ZIPs must be present before the release workflow generates checksums.
 
 The build embeds the version in both the CLI helper and `Info.plist`, verifies the minimum macOS version, signs the app, validates the signature, and creates both zip and DMG archives. Without signing configuration it uses ad-hoc signing, which keeps the app locally runnable but is not Apple notarization; users may need to approve the app in macOS privacy and security settings on first launch.
 

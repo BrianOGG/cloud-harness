@@ -98,16 +98,19 @@ jobs:
           set -euo pipefail
           echo "version=${RELEASE_REF#v}" >> "$GITHUB_OUTPUT"
           echo "commit=${RELEASE_SHA:0:12}" >> "$GITHUB_OUTPUT"
-      - name: Build macOS app for Apple silicon
+      - name: Build macOS app and legacy updater ZIP
         env:
           CLOUD_HARNESS_VERSION: ${{ steps.release.outputs.version }}
           CLOUD_HARNESS_COMMIT: ${{ steps.release.outputs.commit }}
+          CLOUD_HARNESS_LEGACY_OTA: "1"
         run: scripts/build-macos.sh release-dist
       - name: Upload macOS app
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: macos-dist
-          path: release-dist/Cloud-Harness-macOS-arm64.*
+          path: |
+            release-dist/Cloud-Harness-macOS-arm64.*
+            release-dist/Cloud-Harness-macOS-universal.zip
           if-no-files-found: error
           retention-days: 1
 
@@ -136,6 +139,9 @@ jobs:
           cp scripts/install.sh dist/pkg/install.sh
           chmod 0755 dist/pkg/install.sh
           cd dist/pkg
+          # Both generations of in-app updater require an exact filename.
+          test -s Cloud-Harness-macOS-arm64.zip
+          test -s Cloud-Harness-macOS-universal.zip
           sha256sum * > checksums.txt
           ls -lh
       - name: Publish GitHub release

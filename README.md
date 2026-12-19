@@ -21,7 +21,7 @@ cloud-harness update --check   # check only
 cloud-harness update           # update Linux/macOS CLI installs
 ```
 
-To switch from the universal Mac app to the Apple silicon build, run the installer above once. Subsequent updates are available under **Cloud Harness → 检查更新…**. Windows archives are updated manually from the release page. See [release artifacts](docs/release.md).
+On Apple silicon, use **Cloud Harness → 检查更新…** to update either the older universal Mac app or the arm64 build. Windows archives are updated manually from the release page. See [release artifacts](docs/release.md).
 
 ## Quick start
 
