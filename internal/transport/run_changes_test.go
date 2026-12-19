@@ -278,7 +278,7 @@ func TestRunChangesRefusesActiveWorkspaceAndLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.restore("new", true, 409)
-	if err := f.db.ReleaseLease(t.Context(), f.run.ID, "cli"); err != nil {
+	if err := f.db.ReleaseLease(t.Context(), f.run.ID, "cli", 1); err != nil {
 		t.Fatal(err)
 	}
 	other := f.run
@@ -454,7 +454,7 @@ func TestRunChangesBeforeLegacyRewind(t *testing.T) {
 	}
 	f.diff("review [a].txt", 200)
 	f.restore("review [a].txt", true, 409)
-	if err := f.db.ReleaseLease(ctx, old.ID, "rewind_test"); err != nil {
+	if err := f.db.ReleaseLease(ctx, old.ID, "rewind_test", 1); err != nil {
 		t.Fatal(err)
 	}
 	var receipt struct {
@@ -488,7 +488,7 @@ func TestRunChangesCancelledForeignDispatch(t *testing.T) {
 	if err := f.db.SaveBatch(t.Context(), storage.StoredBatch{ID: "batch_foreign", RunID: id, Invocations: []domain.Invocation{inv}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.ReleaseLease(t.Context(), id, "worker"); err != nil {
+	if err := f.db.ReleaseLease(t.Context(), id, "worker", 2); err != nil {
 		t.Fatal(err)
 	}
 	f.diff("new", 409)
@@ -658,7 +658,7 @@ func TestRunChangesFromToolDispatch(t *testing.T) {
 		t.Fatalf("unexpected captures: %s", result.Body)
 	}
 	b := list.Batches[0]
-	if b.Files[0] != (reviewedFile{Path: "edit.txt", Status: "A"}) {
+	if file := b.Files[0]; file.Path != "edit.txt" || file.Status != "A" || file.Lines == nil || file.Lines.Added != 1 || file.Lines.Deleted != 0 {
 		t.Fatalf("changed files: %+v", b.Files)
 	}
 	f.before.ID, f.after.ID = b.Before, b.After

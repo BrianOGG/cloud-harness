@@ -4,7 +4,7 @@ export interface BatchChanges {
   number: number;
   before: string;
   after: string;
-  files: { path: string; status: string }[];
+  files: { path: string; status: string; lines?: { added: number; deleted: number } }[];
 }
 export interface RunChangeList {
   batches: BatchChanges[];

@@ -2,14 +2,14 @@ import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 
 // A modeless side pane on a wide window, a native modal on a narrow one.
 // Keeping the same dialog preserves scroll, file selection and confirmation on resize.
-export function RunInspector({ children, onClose, trigger }: {
-  children: ReactNode; onClose: () => void; trigger: RefObject<HTMLElement | null>;
+export function RunInspector({ children, onClose, trigger, width }: {
+  width?: number; children: ReactNode; onClose: () => void; trigger: RefObject<HTMLElement | null>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const returnTarget = trigger.current;
-    const media = window.matchMedia('(max-width: 1180px)');
+    const media = window.matchMedia('(max-width: 1099px)');
     const update = () => {
       const focus = document.activeElement;
       const inside = focus instanceof HTMLElement && dialog.contains(focus);
@@ -30,7 +30,7 @@ export function RunInspector({ children, onClose, trigger }: {
       });
     };
   }, [trigger]);
-  return <dialog ref={ref} className="inspector" aria-label="运行详情"
+  return <dialog ref={ref} className="inspector" style={{ '--inspector-width': width ? `${width}px` : undefined } as React.CSSProperties} aria-label="运行详情"
     onCancel={event => { event.preventDefault(); onClose(); }}
     onKeyDown={event => {
       if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onClose(); }

@@ -30,6 +30,29 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/worktree"
 )
 
+func TestAutoWorktreeGateTestsEveryWorkspaceModule(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("GOWORK", "off")
+	writeReviewFile(t, root, "go.work", "go 1.23\nuse (\n ./first\n ./second\n)\n")
+	for _, name := range []string{"first", "second"} {
+		writeReviewFile(t, root, name+"/go.mod", "module example.org/"+name+"\n\ngo 1.23\n")
+		writeReviewFile(t, root, name+"/unit.go", "package unit\n")
+	}
+	var output bytes.Buffer
+	if err := runWorktreeTests(t.Context(), root, "auto", &output); err != nil {
+		t.Fatal(err)
+	}
+	for _, module := range []string{"example.org/first", "example.org/second"} {
+		if !strings.Contains(output.String(), module) {
+			t.Fatalf("skipped %s: %s", module, output.String())
+		}
+	}
+	writeReviewFile(t, root, "second/unit.go", "package unit\nvar _ = undefinedSymbol\n")
+	if err := runWorktreeTests(t.Context(), root, "auto", io.Discard); err == nil {
+		t.Fatal("accepted broken second module")
+	}
+}
+
 func TestSessionMergeUsesConfiguredNonGoTest(t *testing.T) {
 	root := t.TempDir()
 	test := sessionMergeOptions(nil, nil, "git diff --no-index --exit-code expected.txt actual.txt").Test

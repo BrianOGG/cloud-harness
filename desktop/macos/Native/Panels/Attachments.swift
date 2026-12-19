@@ -27,6 +27,7 @@ final class AttachmentsModel {
 
     unowned let store: WorkspaceStore
     var drafts: [String: Draft] = [:]
+    let sentThumbnails = NSCache<NSString, NSArray>()
     var notice: String?
     @ObservationIgnored private var noImages: Set<String>?
 
@@ -111,6 +112,16 @@ final class AttachmentsModel {
         }
         do {
             let run = try await store.api.createRun(session, message: message, preferences: preferences, plan: store.planMode, extra: extra)
+            if !draft.images.isEmpty {
+                sentThumbnails.countLimit = 8
+                let images = draft.images.map { image in
+                    NSImage(size: NSSize(width: 36, height: 36), flipped: false) { rect in
+                        image.thumbnail.draw(in: rect)
+                        return true
+                    }
+                }
+                sentThumbnails.setObject(images as NSArray, forKey: run.id as NSString)
+            }
             drafts[source] = nil
             return run
         } catch {

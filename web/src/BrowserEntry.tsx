@@ -980,18 +980,13 @@ export function BrowserPanel({
             activateMode(next);
           }}
         />}
+        {docked && openTabs.length > 1 &&
+          <button type="button" className="browser-dock-tab-close" aria-label={`关闭${dockTabLabel(activeMode)}标签`} onClick={() => closeTab(activeMode)}>×</button>}
         <button type="button" className="icon-button" aria-label="关闭预览" title="关闭预览" onClick={onClose}>
           <Icon name="close" />
         </button>
       </div>
     </div>
-
-    {docked && openTabs.length > 1 && <div className="browser-dock-tabs" role="tablist" aria-label="右侧工作区标签">
-      {openTabs.map(tab => <div key={tab} className="browser-dock-tab" data-active={mode === tab || undefined}>
-        <button type="button" role="tab" aria-selected={mode === tab} onClick={() => activateMode(tab)}>{dockTabLabel(tab)}</button>
-        <button type="button" className="browser-dock-tab-close" aria-label={`关闭${dockTabLabel(tab)}标签`} disabled={openTabs.length <= 1} onClick={() => closeTab(tab)}>×</button>
-      </div>)}
-    </div>}
 
     {openTabs.includes('files') && <div className="browser-dock-pane" hidden={activeMode !== 'files'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-lg" /><p>正在加载工作区文件…</p></div>}><WorkspaceFilesPanel
       sessionId={sessionId}

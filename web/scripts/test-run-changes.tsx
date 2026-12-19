@@ -43,8 +43,8 @@ await test('review, cancel, handle a stale restore, refresh, and confirm the sel
   }
   try {
     await act(async () => root.render(<RunChanges runId="run_1" />));
-    await click(selection.path);
-    assert.equal(container.querySelector('pre')!.textContent, diff);
+    assert.equal(container.querySelector('pre')!.textContent, '---before\r\n+++after');
+    assert.equal(container.querySelector('.diff-add')?.getAttribute('data-numbers')?.trim(), '1');
     assert.equal(container.querySelector('.diff-remove')!.textContent, '---before\r\n');
     assert.equal(container.querySelector('.diff-add')!.textContent, '+++after');
     assert.match(container.textContent!, /64 KiB/);
@@ -55,8 +55,7 @@ await test('review, cancel, handle a stale restore, refresh, and confirm the sel
     await click('确认还原');
     assert.equal(container.querySelector('[role=alert]')?.textContent, '文件已改变');
     await click('刷新');
-    assert.equal(container.querySelector('pre'), null);
-    await click(selection.path);
+    assert.ok(container.querySelector('pre'));
     await click('还原此文件');
     await click('确认还原');
     assert.equal(posts, 2);
@@ -65,8 +64,7 @@ await test('review, cancel, handle a stale restore, refresh, and confirm the sel
     for (const [kind, action, confirm] of [['A', '删除新增文件', '确认删除'], ['D', '重新创建文件', '确认重新创建']]) {
       status = kind;
       await click('刷新');
-      await click(selection.path);
-      await click(action);
+        await click(action);
       assert.ok(container.querySelector('.changes-confirm p')?.textContent?.includes(action + ' ' + selection.path));
       await click(confirm);
       assert.equal(container.querySelector('[role=status]')!.textContent, `已${action} ${selection.path}。安全快照 snap_safety`);

@@ -317,5 +317,5 @@ func (m *Manager) pollHooked(ctx context.Context, request tools.PollRequest) (to
 	if !ok || p.st.hooks == nil {
 		return tools.Poll(ctx, m.Broker, request)
 	}
-	return hooks.Poll(ctx, m.Broker, request, m.invokeNestedHooked)
+	return tools.PollWith(ctx, m.Broker, request, m.invokeNestedHooked)
 }

@@ -131,9 +131,7 @@ struct SessionListView: View {
             approvals = newApprovals
             error = nil
         } catch {
-            if (error as? APIError)?.status == 401 {
-                state.tokenRejected()
-            } else if !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+            if !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled {
                 self.error = errorText(error)
             }
         }

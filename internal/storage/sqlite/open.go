@@ -58,7 +58,10 @@ func (db *DB) eventCommitted(runID string, seq int64) {
 
 // Open creates the file, enables WAL and foreign keys, and migrates.
 func Open(ctx context.Context, path string) (*DB, error) {
-	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)"
+	// Reserve the writer before reading a budget, lease or sequence. This
+	// lets SQLite's busy handler wait on competing writers without a stale
+	// snapshot upgrade. Explicitly read-only transactions remain deferred.
+	dsn := "file:" + path + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)"
 	sqlDB, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -80,6 +83,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		_ = sqlDB.Close()
 		return nil, err
 	}
+	db.cleanupImages(ctx)
 	return db, nil
 }
 
@@ -136,6 +140,12 @@ func (db *DB) apply(ctx context.Context, version int, name, script string) error
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// A different process may have applied this migration while we waited
+	// for the immediate transaction to acquire the writer lock.
+	var applied bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=?)", version).Scan(&applied); err != nil || applied {
+		return err
+	}
 	// Let SQLite parse the embedded script, including trigger bodies.
 	if _, err := tx.ExecContext(ctx, script); err != nil {
 		return err

@@ -52,7 +52,7 @@ func TestMigration032UpgradesSummaryJobsAndEnforcesOneOpenCompaction(t *testing.
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if version, err := db.SchemaVersion(ctx); err != nil || version != 38 {
+	if version, err := db.SchemaVersion(ctx); err != nil || version != 39 {
 		t.Fatalf("schema version = %d, error = %v", version, err)
 	}
 	old, err := db.GetSummaryJob(ctx, "sumjob_old")

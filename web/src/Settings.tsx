@@ -63,6 +63,9 @@ export function Settings({ section: controlledSection, onSectionChange, onModels
 }) {
   const [internalSection, setInternalSection] = useState<SettingsSection>(controlledSection ?? '模型服务');
   const section = controlledSection ?? internalSection;
+  useEffect(() => {
+    document.querySelector('.settings-nav-item.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+  }, [section]);
   const selectSection = (next: SettingsSection) => {
     setInternalSection(next);
     onSectionChange?.(next);

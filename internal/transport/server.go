@@ -1228,11 +1228,12 @@ func decode(r *http.Request, dest any) error {
 		}
 		return domain.E(domain.CodeInvalidArgument, "request body: "+err.Error())
 	}
-	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
 			return err
 		}
+		return domain.E(domain.CodeInvalidArgument, "request body must contain exactly one JSON value")
 	}
 	return nil
 }

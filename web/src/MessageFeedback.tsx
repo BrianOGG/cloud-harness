@@ -30,7 +30,8 @@ export function MessageFeedback({ runId, messageId }: { runId: string; messageId
     try {
       const all = JSON.parse(localStorage.getItem(KEY) || '{}') as Record<string, FeedbackRecord>
       all[runId + ':' + (messageId || '')] = record
-      localStorage.setItem(KEY, JSON.stringify(all))
+      const recent = Object.entries(all).sort(([, a], [, b]) => b.at.localeCompare(a.at)).slice(0, 500)
+      localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(recent)))
       setSaved(record)
       setOpen(false)
       toast.show('感谢反馈，已记录')

@@ -106,7 +106,7 @@ func TestLocalChannelConfigValidation(t *testing.T) {
 					}
 				})
 			}
-			if typ == "desktop" && runtime.GOOS != "linux" {
+			if typ == "desktop" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 				_, err := New(Config{Channels: []ChannelConfig{{Type: typ}}})
 				if err == nil || !strings.Contains(err.Error(), "unsupported") || !strings.Contains(err.Error(), runtime.GOOS) {
 					t.Fatalf("non-Linux desktop error=%v", err)

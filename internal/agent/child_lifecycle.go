@@ -207,7 +207,13 @@ func (m *Manager) wakeParent(ctx context.Context, parentID string, wait bool) er
 // WAITING(CHILD) parents have no lease to expire; their durable parent link is
 // the retry point when a child completed just before a process restart.
 func (m *Manager) recoverChildWaits(ctx context.Context, includeLegacy bool, root, scope string) ([]storage.Run, error) {
-	waiting, err := m.Store.ListRunsByStatus(ctx, domain.RunWaiting)
+	var waiting []storage.Run
+	var err error
+	if finder, ok := m.Store.(recoveryFinder); ok && !includeLegacy {
+		waiting, err = finder.ListRecoveryCandidates(ctx, domain.RunWaiting, m.now())
+	} else {
+		waiting, err = m.Store.ListRunsByStatus(ctx, domain.RunWaiting)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -218,26 +224,41 @@ func (m *Manager) recoverChildWaits(ctx context.Context, includeLegacy bool, roo
 		}
 		_, owned, err := m.expiredRunBinding(ctx, parent, root, scope, includeLegacy)
 		if err != nil {
+			if deferRunRecovery(ctx, includeLegacy, parent.ID, err) {
+				continue
+			}
 			return recovered, err
 		}
 		if !owned {
 			continue
 		}
 		if err := m.syncChildCompletions(ctx, parent.ID); err != nil {
+			if deferRunRecovery(ctx, includeLegacy, parent.ID, err) {
+				continue
+			}
 			return recovered, fmt.Errorf("recover child results for %s: %w", parent.ID, err)
 		}
 		ready, err := m.childWaitReady(ctx, parent.ID)
 		if err != nil {
+			if deferRunRecovery(ctx, includeLegacy, parent.ID, err) {
+				continue
+			}
 			return recovered, err
 		}
 		if !ready {
 			continue
 		}
 		if err := m.maybeWakeParent(ctx, parent.ID); err != nil {
+			if deferRunRecovery(ctx, includeLegacy, parent.ID, err) {
+				continue
+			}
 			return recovered, err
 		}
 		current, err := m.Store.GetRun(ctx, parent.ID)
 		if err != nil {
+			if deferRunRecovery(ctx, includeLegacy, parent.ID, err) {
+				continue
+			}
 			return recovered, err
 		}
 		recovered = append(recovered, current)

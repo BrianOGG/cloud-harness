@@ -14,6 +14,7 @@ final class NativeWorkspace {
         store = WorkspaceStore(api: APIClient(origin: origin.url, token: token), workspace: workspace)
         WorkspacePanels.register(store)
         let host = NSHostingView(rootView: RootView(store: store))
+        host.sizingOptions = []
         host.sceneBridgingOptions = [.toolbars, .title]
         contentView = host
     }

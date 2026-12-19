@@ -289,36 +289,23 @@ function WorkRow({ item, call, onInspect }: { item: WorkItem; call?: ToolCall; o
 type ChangeSummary = { files: number; lines?: { add: number; del: number } };
 const changeCache = new Map<string, Promise<ChangeSummary | null>>();
 
-function countPatchLines(diff: string) {
-  let add = 0, del = 0, inHunk = false;
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('@@ ')) { inHunk = true; continue; }
-    if (line.startsWith('diff --git ')) { inHunk = false; continue; }
-    if (!inHunk) continue;
-    if (line.startsWith('+')) add += 1;
-    else if (line.startsWith('-')) del += 1;
-  }
-  return { add, del };
-}
-
 function changeStats(id: string) {
   let known = changeCache.get(id);
   if (!known) {
     const signal = new AbortController().signal;
-    known = runChanges.list(id, signal).then(async (list) => {
-      const files = list.batches.flatMap((batch) => batch.files.map((file) => ({ before: batch.before, after: batch.after, path: file.path })));
+    known = runChanges.list(id, signal).then((list) => {
+      const files = list.batches.flatMap(batch => batch.files);
       if (!files.length) return null;
-      const count = new Set(files.map((file) => file.path)).size;
-      if (list.incomplete || files.length > 20) return { files: count };
+      const count = new Set(files.map(file => file.path)).size;
       let add = 0, del = 0;
       for (const file of files) {
-        const patch = await runChanges.diff(id, file, signal).catch(() => null);
-        if (!patch || patch.truncated) return { files: count };
-        const totals = countPatchLines(patch.diff);
-        add += totals.add; del += totals.del;
+        if (!file.lines || list.incomplete) return { files: count };
+        add += file.lines.added;
+        del += file.lines.deleted;
       }
       return { files: count, lines: { add, del } };
     }).catch(() => { changeCache.delete(id); return null; });
+    if (changeCache.size >= 128) changeCache.delete(changeCache.keys().next().value!);
     changeCache.set(id, known);
   }
   return known;
@@ -433,7 +420,7 @@ const WorkBlock = memo(function WorkBlock({ turn, events, processReplies, acting
             {!trace && !work.items.length && <p className="process-note" role="status">正在加载工具参数与结果…</p>}
             {hasAudit && <details className="process-audit">
               <summary>明细{calls.length ? ' · ' + calls.length + ' 次调用' : ''}{log.length ? ' · ' + log.length + ' 条事件' : ''}</summary>
-              {calls.map((call) => <ProcessCall key={call.id} runId={run.id} call={call} />)}
+              {remaining.map((call) => <ProcessCall key={call.id} runId={run.id} call={call} />)}
               {log.length > 0 && <details className="process-event-log"><summary>事件 · {log.length} 条</summary><ol>{log.map((event) => <li key={event.seq}><code>#{event.seq} {event.type}</code><pre>{event.data}</pre></li>)}</ol></details>}
               <RunEventStatus run={run} count={log.length} retry={() => actions.loadEvents(run)} />
             </details>}
@@ -547,7 +534,7 @@ function WaitCard({ run, acting, actions, docked = false, questionVisible = fals
     // The composer area already shows this request with its details and buttons.
     if (docked) return (
       <div className="wait-card wait-card-docked" role="status">
-        <div className="wait-head"><Badge variant="warn"><Icon name="shield" size={14} />需要你的批准</Badge><code>{approvalOperation(pending)}</code><span className="wait-docked-hint">在下方批准或拒绝</span></div>
+        <div className="wait-head"><Badge variant="warn"><Icon name="shield" size={14} />需要你的批准</Badge><span className="wait-docked-hint">在下方批准或拒绝</span></div>
       </div>
     );
     return (
@@ -618,13 +605,30 @@ function TurnMetrics({ budget }: { budget?: Budget }) {
   );
 }
 
+function RunFailure({ message, retry }: { message: string; retry?: () => void }) {
+  let reason = message;
+  const start = message.indexOf('{');
+  if (start >= 0) {
+    try {
+      const body = JSON.parse(message.slice(start, message.lastIndexOf('}') + 1));
+      const detail = body?.error?.message ?? body?.message ?? body?.error;
+      reason = typeof detail === 'string' ? detail : '模型服务请求失败';
+    } catch { reason = message.slice(0, start).trim() || '模型服务请求失败'; }
+  }
+  return <div className="run-error" role="alert">
+    <strong>{reason}</strong>
+    {retry && <Button type="button" variant="outline" onClick={retry}>重试本轮</Button>}
+    {reason !== message && <details><summary>原始错误</summary><pre>{message}</pre></details>}
+  </div>;
+}
+
 export const Turn = memo(function Turn({ turn, goalRuns = EMPTY_GOAL_RUNS, events, live, acting, actions, approvalMode, canRewind = Boolean(actions.rewind), canRetry = Boolean(actions.retry), canImplementPlan = Boolean(actions.implementPlan), dockedApprovalRunId }: TurnProps) {
   const root = turn.root;
   const goalLink = root ? goalRuns.find((run) => run.run_id === root.id) : undefined;
   const goalDriven = goalLink && ['start', 'continue', 'wrap_up'].includes(goalLink.trigger);
-  const conversation = useMemo(() => goalDriven && root
-    ? turn.conversation.filter((message) => !(message.kind === 'input' && (message.run_id === root.id || (!message.run_id && message.turn_id === root.turn_id))))
-    : turn.conversation, [goalDriven, root, turn.conversation]);
+  const delegated = turn.conversation.filter(message => message.kind === 'input' && turn.runs.some(run => run.parent_id && run.id === message.run_id));
+  const conversation = turn.conversation.filter(message => !delegated.includes(message) &&
+    !(goalDriven && root && message.kind === 'input' && (message.run_id === root.id || (!message.run_id && message.turn_id === root.turn_id))));
   const terminalRoot = root && !isActive(root) && !goalDriven ? root : undefined;
   const primaryInput = terminalRoot ? conversation.find((message) => message.role === 'user' && message.kind === 'input') : undefined;
   const rewind = useCallback(() => {
@@ -643,7 +647,7 @@ export const Turn = memo(function Turn({ turn, goalRuns = EMPTY_GOAL_RUNS, event
     return undefined;
   }, [actions, canImplementPlan, root]);
   const finalActions = useMemo(() => <>
-    {canRetry && terminalRoot && <button type="button" className="icon-button" aria-label="重试本轮" title="重试本轮" onClick={() => actions.retry?.(terminalRoot)}><Icon name="retry" size={15} /></button>}
+    {root?.status !== 'FAILED' && canRetry && terminalRoot && <button type="button" className="icon-button" aria-label="重试本轮" title="重试本轮" onClick={() => actions.retry?.(terminalRoot)}><Icon name="retry" size={15} /></button>}
     {root && !isActive(root) && <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id, 'trace')}><Icon name="panel" size={16} /></button>}
     {root && !isActive(root) && <TurnMetrics budget={root.budget} />}
     {root?.status === 'COMPLETED' && <MessageFeedback key={root.id} runId={root.id} messageId={root.turn_id} />}
@@ -658,6 +662,9 @@ export const Turn = memo(function Turn({ turn, goalRuns = EMPTY_GOAL_RUNS, event
         onRewind={canRewind ? rewind : undefined}
       />
       <div className="assistant">
+        {delegated.map(message => <details key={message.id} className="process-audit">
+          <summary>委派的子任务</summary><UserText text={message.content} />
+        </details>)}
         <WorkBlock turn={turn} events={events} processReplies={processReplies} acting={acting} actions={actions} approvalMode={approvalMode} />
         <div className="reply-lane" aria-live="polite">
           {streaming && <span className="sr-only">正在回复</span>}
@@ -668,9 +675,10 @@ export const Turn = memo(function Turn({ turn, goalRuns = EMPTY_GOAL_RUNS, event
           </div>)}
         </div>
         {!turn.finalAnswer && root?.plan_mode && <div className="wait-actions"><span className="process-note">只读计划</span></div>}
-        {root?.status === 'FAILED' && <p className="run-error" role="alert">{root.error?.message || root.error?.code || '未生成最终答复，请查看运行详情。'}</p>}
+        {root?.status === 'FAILED' && <RunFailure message={root.error?.message || root.error?.code || '未生成最终答复，请查看运行详情。'}
+          retry={canRetry && terminalRoot ? () => actions.retry?.(terminalRoot) : undefined} />}
         {!turn.finalAnswer && root && !isActive(root) && <div className="actions">
-          {canRetry && terminalRoot && <button type="button" className="icon-button" aria-label="重试本轮" title="重试本轮" onClick={() => actions.retry?.(terminalRoot)}><Icon name="retry" size={15} /></button>}
+          {root.status !== 'FAILED' && canRetry && terminalRoot && <button type="button" className="icon-button" aria-label="重试本轮" title="重试本轮" onClick={() => actions.retry?.(terminalRoot)}><Icon name="retry" size={15} /></button>}
           <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id, 'trace')}><Icon name="panel" size={16} /></button>
           <TurnMetrics budget={root.budget} />
         </div>}

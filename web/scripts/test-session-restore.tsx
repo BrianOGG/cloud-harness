@@ -199,7 +199,7 @@ try {
     await click('[aria-label="运行详情"]');
     const changesTab = [...container.querySelectorAll<HTMLButtonElement>('.inspector [role="tab"]')].find(el => el.textContent?.includes('代码变更'))!;
     await act(async () => { changesTab.click(); });
-    await click('.changes-file');
+    assert.equal(container.querySelector('.changes-file')?.getAttribute('aria-expanded'), 'true');
     const comment = [...container.querySelectorAll<HTMLButtonElement>('.changes-detail button')].find(b => b.textContent === '添加行评')!;
     await act(async () => comment.click());
     await enter('.line-review textarea', '恢复方向键处理');

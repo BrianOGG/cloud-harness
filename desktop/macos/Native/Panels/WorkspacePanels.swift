@@ -54,7 +54,7 @@ final class PanelsState {
     static let minimumWidth = 300.0
     static let maximumRatio = 0.7
     static let defaultRatio = 0.45
-    static let chatMinimumWidth = 400.0
+    static let chatMinimumWidth = 456.0
     static let dividerWidth = 14.0
 
     let store: WorkspaceStore

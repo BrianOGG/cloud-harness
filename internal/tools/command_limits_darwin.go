@@ -10,6 +10,7 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/BrianOGG/cloud-harness/internal/childproc"
 	"golang.org/x/sys/unix"
 )
 
@@ -87,6 +88,7 @@ func guardCommand(cmd *exec.Cmd, _ CommandLimits, workspace string, requireSandb
 }
 
 func guardCommandWith(cmd *exec.Cmd, workspace string, requireSandbox bool, available func() bool) *commandGuard {
+	childproc.Configure(cmd)
 	g := &commandGuard{cmd: cmd}
 	if cmd.Err != nil {
 		return g
@@ -108,7 +110,13 @@ func guardCommandWith(cmd *exec.Cmd, workspace string, requireSandbox bool, avai
 
 // Run starts the command and waits for it. A command whose sandbox could not
 // be established is not started.
-func (g *commandGuard) Run() error {
+func (g *commandGuard) Run() (runErr error) {
+	// Successful commands can deliberately leave a sandboxed server running.
+	defer func() {
+		if runErr != nil {
+			childproc.Cleanup(g.cmd)
+		}
+	}()
 	if g.failErr != nil {
 		return g.failErr
 	}

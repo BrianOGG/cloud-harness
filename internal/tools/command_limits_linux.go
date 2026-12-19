@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/BrianOGG/cloud-harness/internal/childproc"
 	"golang.org/x/sys/unix"
 )
 
@@ -385,8 +386,7 @@ type commandGuard struct {
 
 func guardCommand(cmd *exec.Cmd, limits CommandLimits, workspace string, requireSandbox bool) *commandGuard {
 	g := &commandGuard{cmd: cmd, target: cmd.Path, applied: map[string]uint64{}}
-	applySysProc(cmd)
-	cmd.Cancel = func() error { return killGroup(cmd) }
+	childproc.Configure(cmd)
 	if cmd.Err != nil {
 		return g
 	}
@@ -443,7 +443,13 @@ func guardCommand(cmd *exec.Cmd, limits CommandLimits, workspace string, require
 
 // Run starts the command and waits for it. A command whose limits or sandbox
 // could not be established is not started.
-func (g *commandGuard) Run() error {
+func (g *commandGuard) Run() (runErr error) {
+	// Successful commands can deliberately leave a sandboxed server running.
+	defer func() {
+		if runErr != nil {
+			childproc.Cleanup(g.cmd)
+		}
+	}()
 	defer g.cleanupSandbox()
 	if g.failErr != nil {
 		return g.failErr

@@ -103,11 +103,13 @@ func (e *Engine) executeAction(ctx context.Context, input Input, action Action) 
 			}
 			return false, nil, domain.E(domain.CodeAuthDenied, "hooks may only invoke hook.input")
 		})
+		// A guard must explicitly return a decision. Worker failure, unsupported
+		// isolation and malformed responses cannot authorize a tool invocation.
+		event.ExitCode = 2
 		switch {
 		case err != nil:
-			event.ExitCode, event.Stderr = 1, err.Error()
+			event.Stderr = err.Error()
 		case !res.OK:
-			event.ExitCode = 1
 			if res.Error != nil {
 				event.Stderr = res.Error.Error()
 			}
@@ -118,7 +120,7 @@ func (e *Engine) executeAction(ctx context.Context, input Input, action Action) 
 				Stderr   string `json:"stderr"`
 			}
 			if err := decode(res.Data, &reply); err != nil || reply.ExitCode == nil {
-				event.ExitCode, event.Stderr = 1, "Starlark main() must return {exit_code: int, stdout?: string, stderr?: string}"
+				event.Stderr = "Starlark main() must return {exit_code: int, stdout?: string, stderr?: string}"
 			} else {
 				event.ExitCode, event.Stdout, event.Stderr = *reply.ExitCode, reply.Stdout, reply.Stderr
 			}

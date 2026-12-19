@@ -24,7 +24,7 @@ func (db *DB) ListMessages(ctx context.Context, sessionID string, after *storage
 	if after != nil && after.ID == "" {
 		return storage.MessagePage{}, domain.E(domain.CodeInvalidArgument, "invalid message cursor")
 	}
-	tx, err := db.sql.BeginTx(ctx, nil)
+	tx, err := db.sql.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return storage.MessagePage{}, err
 	}
@@ -98,7 +98,7 @@ func (db *DB) SyncMessages(ctx context.Context, sessionID string, generation, re
 	if limit < 1 || limit > maxMessagePageSize {
 		return page, domain.E(domain.CodeInvalidArgument, "invalid sync page size")
 	}
-	tx, err := db.sql.BeginTx(ctx, nil)
+	tx, err := db.sql.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return page, err
 	}

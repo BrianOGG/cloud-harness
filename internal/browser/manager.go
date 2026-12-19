@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -831,14 +830,4 @@ func (m *Manager) janitor() {
 			}
 		}
 	}
-}
-
-// EnsureBaseDir creates the per-session parent directory used by production
-// Chromium runtimes. It is separate from process launch so tests can use a
-// fake factory without creating state outside their temporary directory.
-func EnsureBaseDir(dir string) error {
-	if dir == "" {
-		return fmt.Errorf("browser runtime directory is empty")
-	}
-	return os.MkdirAll(dir, 0o700)
 }

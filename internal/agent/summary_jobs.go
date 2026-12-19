@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"hash/maphash"
 	"strings"
 	"sync"
 	"time"
@@ -78,22 +79,17 @@ func (m *Manager) scheduleBackgroundSummary(ctx context.Context, jobID string, e
 	return true
 }
 
+var sessionLockSeed = maphash.MakeSeed()
+
 // sessionMemoryLock serializes read-modify-write memory updates within one
 // session. Model-backed turn summaries and multi-turn compaction can otherwise
 // overwrite each other when both finish in the background.
 func (m *Manager) sessionMemoryLock(sessionID string) *sync.Mutex {
 	owner := m.summaryOwner()
-	owner.sessionMemMu.Lock()
-	defer owner.sessionMemMu.Unlock()
-	if owner.sessionMemLocks == nil {
-		owner.sessionMemLocks = map[string]*sync.Mutex{}
-	}
-	lock := owner.sessionMemLocks[sessionID]
-	if lock == nil {
-		lock = &sync.Mutex{}
-		owner.sessionMemLocks[sessionID] = lock
-	}
-	return lock
+	// A bounded table trades occasional cross-session serialization for
+	// constant memory without deleting locks that still have waiters.
+	index := maphash.String(sessionLockSeed, sessionID) % uint64(len(owner.sessionMemLocks))
+	return &owner.sessionMemLocks[index]
 }
 
 func summaryPersistContext(ctx context.Context) (context.Context, context.CancelFunc) {

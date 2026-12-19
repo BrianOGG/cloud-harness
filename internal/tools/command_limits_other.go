@@ -2,7 +2,11 @@
 
 package tools
 
-import "os/exec"
+import (
+	"os/exec"
+
+	"github.com/BrianOGG/cloud-harness/internal/childproc"
+)
 
 // commandGuard runs one run_command process. Resource limits are enforced on
 // Linux only, and control files are hidden from the command on Linux and macOS
@@ -12,11 +16,20 @@ type commandGuard struct {
 }
 
 func guardCommand(cmd *exec.Cmd, _ CommandLimits, _ string, _ bool) *commandGuard {
+	childproc.Configure(cmd)
 	return &commandGuard{cmd: cmd}
 }
 
 func warmCommandSandbox() {}
 
-func (g *commandGuard) Run() error { return g.cmd.Run() }
+func (g *commandGuard) Run() (runErr error) {
+	// Successful commands can deliberately leave a sandboxed server running.
+	defer func() {
+		if runErr != nil {
+			childproc.Cleanup(g.cmd)
+		}
+	}()
+	return g.cmd.Run()
+}
 
 func (g *commandGuard) limitHit(error, string) *limitHit { return nil }

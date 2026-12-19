@@ -14,9 +14,9 @@ import (
 func leaseHeld(t *testing.T, m *Manager, runID string) bool {
 	t.Helper()
 	now := m.now()
-	_, err := m.Store.AcquireLease(context.Background(), runID, "probe", now, now.Add(time.Minute))
+	lease, err := m.Store.AcquireLease(context.Background(), runID, "probe", now, now.Add(time.Minute))
 	if err == nil {
-		if err := m.Store.ReleaseLease(context.Background(), runID, "probe"); err != nil {
+		if err := m.Store.ReleaseLease(context.Background(), runID, "probe", lease.LeaseVersion); err != nil {
 			t.Fatal(err)
 		}
 		return false

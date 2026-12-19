@@ -27,9 +27,15 @@ struct HostConfig: Equatable {
         }
     }
 
-    /// True when the bearer token would cross a public network unencrypted.
-    static func sendsTokenInClear(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "http" && !isLocal(url.host ?? "")
+    /// Check both saved and newly entered addresses before loading or sending a token.
+    static func connectionURL(_ input: String) throws -> URL {
+        guard let url = normalize(input) else {
+            throw APIError(status: 0, code: nil, message: "地址无效。示例：http://192.168.1.10:19421")
+        }
+        if url.scheme?.lowercased() == "http", !isLocal(url.host ?? "") {
+            throw APIError(status: 0, code: nil, message: "公网地址需要 HTTPS，请使用 https:// 开头的主机地址。")
+        }
+        return url
     }
 
     /// Accepts `host:port`, `http://host:port` or a URL with a proxy path prefix.
@@ -53,8 +59,10 @@ struct HostConfig: Equatable {
 final class APIClient: Sendable {
     let config: HostConfig
     private let session: URLSession
+    private let onUnauthorized: (@MainActor @Sendable (APIClient) -> Void)?
 
-    init(config: HostConfig, session: URLSession? = nil) {
+    init(config: HostConfig, session: URLSession? = nil, onUnauthorized: (@MainActor @Sendable (APIClient) -> Void)? = nil) {
+        self.onUnauthorized = onUnauthorized
         self.config = config
         if let session {
             self.session = session
@@ -113,10 +121,16 @@ final class APIClient: Sendable {
         return APIError(status: status, code: nil, message: "请求失败（\(status)）")
     }
 
+    private func requestError(status: Int, data: Data) async -> APIError {
+        let error = Self.error(status: status, data: data)
+        if error.isUnauthorized { await onUnauthorized?(self) }
+        return error
+    }
+
     private func send(_ request: URLRequest) async throws -> Data {
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else { throw Self.error(status: status, data: data) }
+        guard (200..<300).contains(status) else { throw await self.requestError(status: status, data: data) }
         return data
     }
 
@@ -277,7 +291,7 @@ final class APIClient: Sendable {
                     guard (200..<300).contains(status) else {
                         var data = Data()
                         for try await byte in bytes { data.append(byte) }
-                        throw Self.error(status: status, data: data)
+                        throw await self.requestError(status: status, data: data)
                     }
                     var decoder = EventStreamDecoder()
                     for try await byte in bytes {

@@ -13,8 +13,9 @@ import (
 )
 
 type reviewedFile struct {
-	Path   string `json:"path"`
-	Status string `json:"status"`
+	Lines  *snapshot.LineCounts `json:"lines,omitempty"`
+	Path   string               `json:"path"`
+	Status string               `json:"status"`
 }
 type reviewedBatch struct {
 	Number int            `json:"number"`
@@ -137,8 +138,14 @@ func (s *Server) runChanges(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		batch := reviewedBatch{Number: pair.Number, Before: pair.Before.ID, After: pair.After.ID, Files: []reviewedFile{}}
+		// Optional stats must not prevent reviewing a file.
+		stats, _ := reviewed.snapper.LineStats(ctx, pair.Before, pair.After)
 		for _, change := range files {
-			batch.Files = append(batch.Files, reviewedFile{Path: change.Path, Status: change.Status})
+			file := reviewedFile{Path: change.Path, Status: change.Status}
+			if counts, ok := stats[change.Path]; ok {
+				file.Lines = &counts
+			}
+			batch.Files = append(batch.Files, file)
 		}
 		reply.Batches = append(reply.Batches, batch)
 	}
@@ -221,11 +228,12 @@ func (s *Server) restoreRunFile(w http.ResponseWriter, r *http.Request) {
 	}
 	owner := domain.NewID("rewind_")
 	now := time.Now().UTC()
-	if _, err := store.AcquireLease(ctx, id, owner, now, now.Add(3*time.Minute)); err != nil {
+	lease, err := store.AcquireLease(ctx, id, owner, now, now.Add(3*time.Minute))
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	defer func() { _ = store.ReleaseLease(context.WithoutCancel(ctx), id, owner) }()
+	defer func() { _ = store.ReleaseLease(context.WithoutCancel(ctx), id, owner, lease.LeaseVersion) }()
 	rv, err := s.openReview(ctx, id)
 	if err != nil {
 		writeErr(w, err)

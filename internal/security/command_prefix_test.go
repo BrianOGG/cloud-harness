@@ -2,6 +2,16 @@ package security
 
 import "testing"
 
+func TestPrefixAllowRequiresSimpleCommand(t *testing.T) {
+	p := &Policy{Workspace: t.TempDir(), GlobalRules: []Rule{{Tool: "run_command", CommandPrefix: "git status", Effect: EffectAllow}}}
+	for _, tail := range []string{" && true", " | cat", " $(echo ok)", " `echo ok`", "\ntrue", " > output", "; true"} {
+		d := p.Evaluate(PolicyRequest{Tool: "run_command", Command: "git status" + tail})
+		if d.Effect != EffectAsk {
+			t.Errorf("tail %q: %+v", tail, d)
+		}
+	}
+}
+
 func TestCommandPrefixDenyMatchesShellStages(t *testing.T) {
 	for _, command := range []string{
 		"blocked arg", "blocked; true", "true;blocked", "true && blocked arg", "false || blocked", "echo x | blocked", "true & blocked", "true\nblocked", "echo $(blocked)", "echo $(true;blocked)", "echo `blocked`", "(blocked)",

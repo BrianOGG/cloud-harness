@@ -34,10 +34,12 @@ func openRunManager(ctx context.Context, cfg config.Config, workspace string, is
 	mgr.Worktree = isolated
 	providerStore, err := config.NewCustomProviderStore()
 	if err != nil {
+		mgr.Browser.Close()
 		_ = db.Close()
 		return nil, nil, err
 	}
 	if err := ensureDefaultCustomProvider(mgr, providerStore); err != nil {
+		mgr.Browser.Close()
 		_ = db.Close()
 		return nil, nil, err
 	}

@@ -3,12 +3,14 @@ package hooks
 import (
 	"context"
 	"errors"
+	"go/build"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
+
+	"github.com/BrianOGG/cloud-harness/internal/childproc"
 )
 
 func timeDurationMS(ms int) time.Duration { return time.Duration(ms) * time.Millisecond }
@@ -16,7 +18,10 @@ func timeDurationMS(ms int) time.Duration { return time.Duration(ms) * time.Mill
 // The shell never inherits PATH, startup scripts, proxies or credentials from
 // the parent. GOROOT/bin also supports installations outside /usr/local/go.
 func commandEnv() []string {
-	path := filepath.Join(runtime.GOROOT(), "bin") + string(os.PathListSeparator) + "/usr/local/bin:/usr/bin:/bin"
+	path := "/usr/local/bin:/usr/bin:/bin"
+	if filepath.IsAbs(build.Default.GOROOT) {
+		path = filepath.Join(build.Default.GOROOT, "bin") + string(os.PathListSeparator) + path
+	}
 	return []string{"PATH=" + path, "LANG=C", "TMPDIR=" + os.TempDir()}
 }
 
@@ -37,10 +42,10 @@ func runProcess(ctx context.Context, dir string, env []string, stdin, name strin
 	cmd.Dir, cmd.Env, cmd.Stdin = dir, env, strings.NewReader(stdin)
 	var stdout, stderr cappedBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	configureProcess(cmd)
+	childproc.Configure(cmd)
 	cmd.WaitDelay = 100 * time.Millisecond
 	err := cmd.Run()
-	cleanupProcess(cmd)
+	childproc.Cleanup(cmd)
 	event := Event{Stdout: string(stdout.data), Stderr: string(stderr.data)}
 	if err != nil {
 		event.ExitCode = 1

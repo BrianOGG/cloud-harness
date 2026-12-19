@@ -90,6 +90,12 @@ struct ChangesPanel: View {
                     Text("差异仅展示前 64 KiB；截断时不能分段还原").font(.caption).foregroundStyle(.secondary).padding(4)
                 }
                 let hunks = DiffHunk.parse(patch.diff)
+                if !hunks.isEmpty {
+                    HStack {
+                        Text("+\(hunks.reduce(0) { $0 + $1.additions })").foregroundStyle(.green)
+                        Text("−\(hunks.reduce(0) { $0 + $1.deletions })").foregroundStyle(.red)
+                    }.font(.callout.monospacedDigit()).padding(4)
+                }
                 if file.status == "M", patch.truncated != true, !hunks.isEmpty {
                     HunkSelector(hunks: hunks, selected: $selectedHunks)
                 }
@@ -276,6 +282,10 @@ struct UnifiedDiffView: NSViewRepresentable {
             var color = NSColor.labelColor
             var background: NSColor?
             var gutter = "          "
+            if line.hasPrefix("diff --git ") { inHunk = false }
+            if !inHunk && ["diff --git ", "index ", "--- ", "+++ ", "new file mode ", "deleted file mode "].contains(where: line.hasPrefix) {
+                continue
+            }
             if line.hasPrefix("@@") {
                 color = .systemPurple
                 inHunk = true

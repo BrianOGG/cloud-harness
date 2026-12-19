@@ -5,7 +5,8 @@ import { Icon } from './Icon';
 const secondaryLabels = new Set(['脚本调用', '子任务']);
 
 export function RunBudget({ budget }: { budget: Budget }) {
-  const visible = getBudgetCounters(budget).filter(({ label, used }) => !secondaryLabels.has(label) || used > 0);
+  const visible = getBudgetCounters(budget).filter(({ label, used, max, usedText }) =>
+    (!secondaryLabels.has(label) || used > 0) && (max > 0 || usedText !== '费用未知'));
   const maxDuration = budget.max_duration_sec ?? 0;
   return (
     <div className="budget-grid" aria-label="运行预算">

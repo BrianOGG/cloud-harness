@@ -96,6 +96,14 @@ func TestOutputHasCombinedFourKiBLimit(t *testing.T) {
 	}
 }
 
+func TestStarlarkMissingDecisionBlocksTool(t *testing.T) {
+	engine := engineFor(t, Action{Type: "starlark", Script: "def main():\n    return {}\n"})
+	out, err := engine.Execute(t.Context(), Input{Point: PreToolUse}, nil)
+	if err != nil || !out.Blocked {
+		t.Fatalf("guard failed open: %+v, %v", out, err)
+	}
+}
+
 func TestStarlarkUsesIsolatedWorkerAndInputBridge(t *testing.T) {
 	testenv.RequireProgramIsolation(t)
 	for _, code := range []int{0, 2} {

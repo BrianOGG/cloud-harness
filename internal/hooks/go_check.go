@@ -9,10 +9,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
-	"strings"
 )
 
 // GoSnapshot compares bytes rather than mtimes or git status. This detects
@@ -137,6 +136,15 @@ func (e *Engine) CheckGo(ctx context.Context, input Input, before GoSnapshot, sc
 		dirs = append(dirs, dir)
 	}
 	sort.Strings(dirs)
+	goBin, err := goTool("go")
+	gofmtBin, fmtErr := goTool("gofmt")
+	if err != nil || fmtErr != nil {
+		event := Event{Point: PostToolUse, Type: "go_check", InvocationID: input.InvocationID, Warning: true, ExitCode: 1, Reason: "Go self-check skipped: go and gofmt must be installed"}
+		if record != nil {
+			return Outcome{}, record(ctx, event)
+		}
+		return Outcome{}, nil
+	}
 	var output cappedBuffer
 	exitCode := 0
 	for _, dir := range dirs {
@@ -156,7 +164,7 @@ func (e *Engine) CheckGo(ctx context.Context, input Input, before GoSnapshot, sc
 			for _, file := range files {
 				args = append(args, "./"+file)
 			}
-			res := runProcess(ctx, cwd, goEnv(), "", filepath.Join(runtime.GOROOT(), "bin", "gofmt"), args...)
+			res := runProcess(ctx, cwd, goEnv(), "", gofmtBin, args...)
 			if res.ExitCode != 0 || res.Stdout != "" || res.Stderr != "" {
 				exitCode = 1
 				_, _ = fmt.Fprintf(&output, "gofmt -l (%s; formatting or syntax needs repair):\n%s%s\n", dir, res.Stdout, res.Stderr)
@@ -165,7 +173,7 @@ func (e *Engine) CheckGo(ctx context.Context, input Input, before GoSnapshot, sc
 		if ctx.Err() != nil {
 			break
 		}
-		res := runProcess(ctx, cwd, goEnv(), "", filepath.Join(runtime.GOROOT(), "bin", "go"), "vet", ".")
+		res := runProcess(ctx, cwd, goEnv(), "", goBin, "vet", ".")
 		if res.ExitCode != 0 {
 			exitCode = 1
 			_, _ = fmt.Fprintf(&output, "go vet (%s):\n%s%s\n", dir, res.Stdout, res.Stderr)
@@ -203,6 +211,21 @@ func (r contextReader) Read(p []byte) (int, error) {
 	return r.reader.Read(p)
 }
 
+// Release binaries built with -trimpath may have no embedded GOROOT.
+// Only absolute tool paths are safe when the child runs in a workspace.
+func goTool(name string) (string, error) {
+	if root := build.Default.GOROOT; filepath.IsAbs(root) {
+		if path, err := exec.LookPath(filepath.Join(root, "bin", name)); err == nil {
+			return path, nil
+		}
+	}
+	path, err := exec.LookPath(name)
+	if err != nil || !filepath.IsAbs(path) {
+		return "", exec.ErrNotFound
+	}
+	return path, nil
+}
+
 func goEnv() []string {
 	env := commandEnv()
 	cache := os.Getenv("GOCACHE")
@@ -216,6 +239,5 @@ func goEnv() []string {
 	// No proxy, credentials, user Go config, downloads, or writable module mode.
 	return append(env, "GOCACHE="+cache, "GOPATH="+build.Default.GOPATH,
 		"GOENV=off", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off",
-		"GOFLAGS=-mod=readonly", "GOTELEMETRY=off",
-		"GOROOT="+strings.TrimSpace(runtime.GOROOT()))
+		"GOFLAGS=-mod=readonly", "GOTELEMETRY=off")
 }

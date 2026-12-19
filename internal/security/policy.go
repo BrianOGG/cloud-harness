@@ -435,9 +435,12 @@ func (p *Policy) matches(rule Rule, req PolicyRequest, targets []policyTarget) b
 
 // Deny candidates include shell stages and substitutions. This is deliberately
 // conservative best-effort matching, not a shell parser: quoted separators may
-// add candidates too. Allow/ask rules keep the original whole-command boundary
-// match, so a match in one stage cannot broaden an allow rule.
+// add candidates too. Prefix allows apply only to simple commands. Reject
+// shell control operators, redirections and expansions even inside quotes.
 func matchesCommandPrefix(rule Rule, command string) bool {
+	if rule.Effect == EffectAllow && strings.ContainsAny(command, ";&|\n\r()`$<>") {
+		return false
+	}
 	prefix := strings.TrimSpace(rule.CommandPrefix)
 	match := func(command string) bool {
 		command = strings.TrimSpace(command)

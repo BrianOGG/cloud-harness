@@ -30,12 +30,6 @@ linters:
     # one file and one message so the same problem elsewhere still fails.
     # Delete a rule when its finding is fixed.
     rules:
-      - path: internal/hooks/(command|go_check)\.go
-        linters: [staticcheck]
-        text: "SA1019: runtime.GOROOT has been deprecated"
-      - path: internal/agent/resume\.go
-        linters: [staticcheck]
-        text: "SA4017: sideEffect doesn't have side effects"
       - path: internal/transport/server_test\.go
         linters: [staticcheck]
         text: "SA9003: empty branch"

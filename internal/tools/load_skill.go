@@ -10,12 +10,6 @@ import (
 
 const LoadSkillName = "load_skill"
 
-// LoadSkillSpec builds the read-only load_skill tool for one fixed workspace.
-// The same context loader is used by the CLI /skill command.
-func LoadSkillSpec(workspace string) Spec {
-	return LoadSkillSpecFunc(func(context.Context) string { return workspace })
-}
-
 // LoadSkillSpecFunc builds the read-only load_skill tool resolving the active
 // workspace from the invocation context at call time, so shared brokers serve
 // child and worktree managers against their own workspace roots.

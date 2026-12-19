@@ -224,12 +224,12 @@ try {
     }
   });
 
-  await test('RunBudget shows a positive duration limit without changing legacy fixture counters', async () => {
+  await test('RunBudget shows a positive duration limit and omits unknown cost without a spending limit', async () => {
     const labels = () => [...container.querySelectorAll('.budget-stat-top')].map((item) => item.textContent?.trim());
     await renderNode(<RunBudget budget={baseBudget} />);
     const legacyLabels = labels();
     assert.equal(legacyLabels.includes('运行时长'), false);
-    assert.deepEqual(legacyLabels, ['模型调用', '工具调用', 'Token', '预估费用']);
+    assert.deepEqual(legacyLabels, ['模型调用', '工具调用', 'Token']);
 
     await renderNode(<RunBudget budget={{ ...baseBudget, max_duration_sec: 0 }} />);
     assert.deepEqual(labels(), legacyLabels);

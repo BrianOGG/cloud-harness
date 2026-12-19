@@ -102,8 +102,8 @@ try {
     assert.match(panel().textContent || '', /write_file/);
     assert.match(panel().textContent || '', /AGENTS.md/);
     assert.match(panel().textContent || '', /工作目录/);
-    assert.match(panel().textContent || '', /调用详情/);
-    assert.equal(container.querySelector('details')?.open, true);
+    assert.match(panel().textContent || '', /原始参数/);
+    assert.equal(container.querySelector('details')?.open, false);
     await press('Enter');
     assert.deepEqual(decisions, [['run-1', 'approve']]);
     assert.equal(submits, 0);

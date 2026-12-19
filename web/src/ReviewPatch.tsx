@@ -1,3 +1,4 @@
+import { CodeTokens } from './CodeTokens';
 import { useMemo, useRef, useState } from 'react';
 import type { ReviewedPath } from './runChangesApi';
 import { Select } from './components/ui/select';
@@ -103,10 +104,13 @@ export function ReviewPatch({ diff, file, runId, submit, blocked }: {
   return <>
     <pre aria-label="文件差异" tabIndex={0} ref={pre} onPointerUp={selectText} onKeyUp={selectText}>
       {rows.map((row, i) => {
+        if (row.text.startsWith('@@ ')) return null;
+        if (!row.hunk && /^(diff --git |index |--- |\+\+\+ |new file mode |deleted file mode )/.test(row.text)) return null;
         const code = row.old != null || row.next != null;
         const kind = code && (row.old == null ? 'diff-add' : row.next == null ? 'diff-remove' : undefined);
         return <span key={i} data-line={code ? i : undefined} className={kind || undefined}
-          data-reviewed={editing && code && i >= selection[0] && i <= selection[1] || undefined}>{row.text}</span>;
+          data-numbers={code ? String(row.old ?? '').padStart(4) + ' ' + String(row.next ?? '').padStart(4) : undefined}
+          data-reviewed={editing && code && i >= selection[0] && i <= selection[1] || undefined}>{code ? <CodeTokens source={row.text} /> : row.text}</span>;
       })}
     </pre>
     {submit && numbered.length > 0 && (editing

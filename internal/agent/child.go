@@ -270,31 +270,29 @@ func (m *Manager) startDelegateChild(ctx context.Context, req delegateRequest, p
 		}
 		childBudget.MaxModelCalls = min(childBudget.MaxModelCalls, defaultChildMaxModelCalls)
 	}
-	if err := m.Store.Charge(ctx, parent.ID, domain.ChargeChild, 1); err != nil {
-		return storage.Run{}, nil, nil, nil, err
-	}
+
 	now := m.now()
 	turn := storage.Turn{ID: domain.NewID("trn_"), SessionID: parent.SessionID, UserInput: req.Goal, Status: "completed", CreatedAt: now}
-	if err := m.Store.CreateTurn(ctx, turn); err != nil {
-		return storage.Run{}, nil, nil, nil, err
-	}
+
 	childRun := storage.Run{
 		ID: domain.NewID("run_"), ParentRunID: parent.ID, ParentInvocationID: parentInvocationID,
 		SessionID: parent.SessionID, TurnID: turn.ID, Status: domain.RunRunning,
 		Budget: childBudget, Version: 1, CreatedAt: now, UpdatedAt: now,
 		WorkspaceID: parent.WorkspaceID, WorkspacePath: m.defaultWorkspacePath(), ProjectID: parent.ProjectID,
 	}
-	if err := m.Store.CreateRun(ctx, childRun); err != nil {
-		return storage.Run{}, nil, nil, nil, err
-	}
-	if err := m.event(ctx, childRun.ID, "run.created", map[string]string{"parent_run_id": parent.ID, "parent_invocation_id": parentInvocationID}); err != nil {
+	created, err := trace.Persistent(childRun.ID, "run.created", map[string]string{"parent_run_id": parent.ID, "parent_invocation_id": parentInvocationID}, now)
+	if err != nil {
 		return storage.Run{}, nil, nil, nil, err
 	}
 	childEvent := map[string]any{"child_run_id": childRun.ID}
 	if req.Definition.Name != "" {
 		childEvent["agent"] = req.Definition.Name
 	}
-	if err := m.event(ctx, parent.ID, "child.started", childEvent); err != nil {
+	started, err := trace.Persistent(parent.ID, "child.started", childEvent, now)
+	if err != nil {
+		return storage.Run{}, nil, nil, nil, err
+	}
+	if err := m.Store.CreateChild(ctx, turn, childRun, created, started); err != nil {
 		return storage.Run{}, nil, nil, nil, err
 	}
 

@@ -1,3 +1,4 @@
+import { getStored, persist } from './storage';
 import { Button } from './components/ui/button';
 import { useState } from 'react';
 import { HTTP_TOKEN_KEY } from './api';
@@ -5,7 +6,7 @@ import { errorText } from './format';
 
 export function HostConnection({ onConnected }: { onConnected: () => void }) {
   const [token, setToken] = useState('');
-  const [saved, setSaved] = useState(() => Boolean(localStorage.getItem(HTTP_TOKEN_KEY)));
+  const [saved, setSaved] = useState(() => Boolean(getStored(HTTP_TOKEN_KEY)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -33,7 +34,7 @@ export function HostConnection({ onConnected }: { onConnected: () => void }) {
         <div className="settings-actions">
           <Button variant="primary" disabled={busy || !token.trim()}>{busy ? '正在验证…' : '验证并保存'}</Button>
           {saved && <Button type="button" disabled={busy} onClick={() => {
-            localStorage.removeItem(HTTP_TOKEN_KEY);
+            if (!persist(HTTP_TOKEN_KEY, null)) { setError('无法清除本机凭据，请检查浏览器存储权限。'); return; }
             window.location.reload();
           }}>清除本机凭据并重新载入</Button>}
         </div>

@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
+
 	"strings"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
@@ -303,31 +303,12 @@ func (db *DB) RewindSessionToRun(ctx context.Context, sessionID, runID string) (
 		}
 	}
 
-	// Collect tool image artifacts to remove from disk after commit.
-	var imageKeys []string
+	// The deletion trigger queues the files for cleanup after commit.
 	var imageTable int
 	if err = tx.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='tool_image_artifacts'`).Scan(&imageTable); err != nil {
 		return storage.SessionRewindResult{}, err
 	}
 	if imageTable == 1 {
-		imgRows, qErr := tx.QueryContext(ctx, `SELECT storage_key FROM tool_image_artifacts WHERE run_id IN (SELECT id FROM _rewind_runs)`)
-		if qErr != nil {
-			err = qErr
-			return storage.SessionRewindResult{}, err
-		}
-		for imgRows.Next() {
-			var key string
-			if err = imgRows.Scan(&key); err != nil {
-				_ = imgRows.Close()
-				return storage.SessionRewindResult{}, err
-			}
-			imageKeys = append(imageKeys, key)
-		}
-		if err = imgRows.Err(); err != nil {
-			_ = imgRows.Close()
-			return storage.SessionRewindResult{}, err
-		}
-		_ = imgRows.Close()
 		if _, err = tx.ExecContext(ctx, `DELETE FROM tool_image_artifacts WHERE run_id IN (SELECT id FROM _rewind_runs)`); err != nil {
 			return storage.SessionRewindResult{}, err
 		}
@@ -478,11 +459,7 @@ func (db *DB) RewindSessionToRun(ctx context.Context, sessionID, runID string) (
 	if err = tx.Commit(); err != nil {
 		return storage.SessionRewindResult{}, err
 	}
-	for _, key := range imageKeys {
-		if full, pathErr := db.artifactPath(key); pathErr == nil {
-			_ = os.Remove(full)
-		}
-	}
+	db.cleanupImages(context.WithoutCancel(ctx))
 
 	return storage.SessionRewindResult{
 		SessionID:    sessionID,

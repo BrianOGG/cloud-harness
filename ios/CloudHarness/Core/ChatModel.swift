@@ -13,7 +13,9 @@ final class ChatModel {
     private(set) var liveText = ""
     private(set) var loaded = false
     private(set) var busy = false
-    var errorMessage: String?
+    private var actionError: String?
+    private var refreshError: String?
+    var errorMessage: String? { actionError ?? refreshError }
 
     private(set) var models: [ModelOption] = []
     var modelID = "default"
@@ -56,7 +58,7 @@ final class ChatModel {
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(3))
             if Task.isCancelled { break }
-            idleTicks = activeRun != nil || errorMessage != nil ? 0 : idleTicks + 1
+            idleTicks = activeRun != nil || refreshError != nil ? 0 : idleTicks + 1
             if idleTicks % 3 == 0 { await refresh() }
         }
         followTask?.cancel()
@@ -78,12 +80,12 @@ final class ChatModel {
                 messages = newMessages
                 runs = newRuns
                 traces.merge(newTraces) { _, new in new }
-                errorMessage = nil
+                refreshError = nil
             } catch {
-                if !Task.isCancelled { errorMessage = errorText(error) }
+                if !Task.isCancelled { refreshError = errorText(error) }
             }
         } while dirty && !Task.isCancelled
-        if clearLiveAfterRefresh {
+        if clearLiveAfterRefresh && refreshError == nil {
             clearLiveAfterRefresh = false
             liveText = ""
         }
@@ -165,9 +167,9 @@ final class ChatModel {
         defer { busy = false }
         do {
             try await action()
-            errorMessage = nil
+            actionError = nil
         } catch {
-            errorMessage = errorText(error)
+            actionError = errorText(error)
         }
         await refresh()
     }
