@@ -174,6 +174,12 @@ enum MessageLinks {
     }
 
     static func filePath(_ url: URL, root: String, relativeTo folder: String = "") -> String? {
+        // Foundation parses the filename in main.go:42 as a URL scheme.
+        if url.scheme != nil,
+           let match = url.absoluteString.wholeMatch(of: #/([\w.+-]+\.[a-zA-Z0-9]{1,10}):\d+(?::\d+)?/#),
+           let file = URL(string: String(match.1)) {
+            return filePath(file, root: root, relativeTo: folder)
+        }
         guard url.scheme == nil || url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else { return nil }
         var path = url.path(percentEncoded: false)
         if let line = path.firstMatch(of: #/:\d+(?::\d+)?$/#) { path.removeSubrange(line.range) }
