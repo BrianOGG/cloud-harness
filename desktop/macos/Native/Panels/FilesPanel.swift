@@ -767,7 +767,7 @@ struct FilesPanel: View {
                 if let reason = file.readOnlyReason {
                     Text(reason).font(.caption).foregroundStyle(.secondary).padding(6)
                 }
-                let html = file.kind == "html" && file.readOnlyReason == nil
+                let html = file.kind == "html" && file.truncated != true
                 if html && editor.editingPath != file.path {
                     HStack(spacing: 2) {
                         ForEach([false, true], id: \.self) { source in
