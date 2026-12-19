@@ -10,7 +10,7 @@ class ScopeTests(unittest.TestCase):
         paths = [".github/workflows/ci.yml", ".github/workflows/cleanup.yml",
                  ".github/workflows/dev-release.yml", "scripts/ci_scope.py",
                  "scripts/test_ci_scope.py", "docs/release.md"]
-        self.assertEqual(ci.job_plan("pull_request", *ci.select(paths)), ([], []))
+        self.assertEqual(ci.job_plan(*ci.select(paths)), ([], []))
         for path in ["web/index.html", "iphone/CloudChat/Chat.swift", "internal/agent/run.go",
                      ".github/workflows/release.yml", "scripts/install.sh"]:
             with self.subTest(path=path):
@@ -25,7 +25,7 @@ class ScopeTests(unittest.TestCase):
             ("docs/release.md", [], []),
         ]:
             with self.subTest(path=path):
-                self.assertEqual(ci.job_plan("pull_request", *ci.select([path])), (jobs, modes))
+                self.assertEqual(ci.job_plan(*ci.select([path])), (jobs, modes))
 
     def test_mixed_changes_and_full_fallback(self):
         changed = ["cmd/cloud-harness/update.go", "iphone/README.md"]
@@ -34,8 +34,6 @@ class ScopeTests(unittest.TestCase):
                      "internal/schedule/task.go", "go.mod", "other/new-file"]:
             with self.subTest(path=path):
                 self.assertEqual(ci.select(changed + [path]), (ci.ALL, ["./..."]))
-        self.assertEqual(ci.plan("schedule", "", ""), ({"go"}, ["./..."]))
-        self.assertEqual(ci.job_plan("schedule", {"go"}, ["./..."]), (["go-test"], ["race"]))
 
     def test_reverse_dependencies_and_deleted_package(self):
         graph = "mod/a\nmod/b mod/a\nmod/c mod/b\nmod/d\n"
@@ -43,25 +41,24 @@ class ScopeTests(unittest.TestCase):
             self.assertEqual(ci.affected_packages(["a"]), ["mod/a", "mod/b", "mod/c"])
             self.assertEqual(ci.affected_packages(["deleted"]), ["./..."])
 
-    @patch.dict(os.environ, GITHUB_REPOSITORY="owner/repo")
-    @patch.object(ci, "merged_head", return_value="head")
-    def test_reuse_requires_success_for_same_head_base_and_tree(self, _head):
-        run = {"id": 1, "head_repository": {"full_name": "owner/repo"}, "head_sha": "head",
-               "conclusion": "success", "html_url": "example"}
-        job = {"name": "verified / base / tree", "conclusion": "success"}
+    def test_manual_and_initial_runs_check_everything(self):
+        self.assertEqual(ci.plan("workflow_dispatch", ""), (ci.ALL, ["./..."]))
+        self.assertEqual(ci.plan("push", "0" * 40), (ci.ALL, ["./..."]))
 
-        def reusable():
-            with patch.object(ci, "api", side_effect=[{"workflow_runs": [run]}, {"jobs": [job]}]):
-                return ci.verified_pr("base", "tree")
+    @patch.dict(os.environ, GITHUB_SHA="tip")
+    @patch.object(ci, "git", side_effect=["v1.0.0", "base"])
+    def test_direct_push_checks_the_whole_batch(self, _git):
+        with patch.object(ci, "changed_paths", return_value=["web/index.html", "iphone/app.swift"]) as diff:
+            self.assertEqual(ci.plan("push", "base"), ({"web", "ios"}, []))
+        diff.assert_called_once_with("base", "HEAD")
 
-        self.assertTrue(reusable())
-        for obj, field, value in [
-            (job, "name", "verified / base / stale"), (job, "name", "verified / stale / tree"),
-            (job, "conclusion", "skipped"), (run, "conclusion", "failure"),
-            (run, "head_sha", "old"), (run["head_repository"], "full_name", "fork/repo"),
-        ]:
-            with self.subTest(field=field, value=value), patch.dict(obj, {field: value}):
-                self.assertFalse(reusable())
+    @patch.dict(os.environ, GITHUB_SHA="tip")
+    @patch.object(ci, "git", side_effect=["v1.0.0", "released"])
+    def test_unreleased_code_is_checked_before_publishing(self, _git):
+        changes = [["internal/agent/run.go"], ["internal/agent/run.go", "docs/info.md"]]
+        with patch.object(ci, "changed_paths", side_effect=changes) as diff:
+            self.assertEqual(ci.plan("push", "base"), (ci.ALL, ["./..."]))
+        diff.assert_called_with("released", "HEAD")
 
 
 if __name__ == "__main__":

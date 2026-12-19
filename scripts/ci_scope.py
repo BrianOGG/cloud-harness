@@ -1,4 +1,4 @@
-"""Select CI checks from the actual merge tree, including both sides of renames."""
+"""Select CI checks for a dev push, including both sides of renames."""
 
 import json
 import os
@@ -77,83 +77,31 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
-def api(path):
-    data = subprocess.check_output(
-        ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}"], timeout=15
-    )
-    return json.loads(data)
-
-
-def merged_head(base):
-    # Normal GitHub merge commits record the exact PR head as the second parent.
-    parents = git("show", "-s", "--format=%P", "HEAD").split()
-    if len(parents) == 2 and parents[0] == base:
-        return parents[1]
-    # Squash and rebase merges require looking up the associated PR instead.
-    sha = os.environ["GITHUB_SHA"]
-    for pr in api(f"commits/{sha}/pulls"):
-        if (pr["merge_commit_sha"] == sha and pr["merged_at"] and pr["base"]["ref"] == "dev"
-                and pr["head"]["repo"]["full_name"] == os.environ["GITHUB_REPOSITORY"]):
-            return pr["head"]["sha"]
-    return None
-
-
-def verified_pr(base, tree):
-    """Only reuse successful CI for the same repository, PR head, base and tested tree."""
-    try:
-        head = merged_head(base)
-        if not head:
-            return False
-        runs = api(f"actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha={head}")
-        for run in runs["workflow_runs"][:3]:
-            if (run["head_repository"]["full_name"] != os.environ["GITHUB_REPOSITORY"]
-                    or run["head_sha"] != head or run["conclusion"] != "success"):
-                continue
-            jobs = api(f"actions/runs/{run['id']}/jobs")["jobs"]
-            marker = f"verified / {base} / {tree}"
-            if any(j["name"] == marker and j["conclusion"] == "success" for j in jobs):
-                print(f"Reusing successful PR checks from {run['html_url']}")
-                return True
-    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as error:
-        print(f"Could not confirm PR checks, rerunning selected jobs: {error}")
-    return False
-
-
 def changed_paths(base, revision):
     diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", base, revision])
     return [os.fsdecode(path) for path in diff.split(b"\0") if path]
 
 
-def plan(event, base, tree):
-    if event == "schedule":
-        return {"go"}, ["./..."]
-    if event == "pull_request":
-        if not base or git("rev-parse", "HEAD^1") != base:
-            raise ValueError("PR checkout does not match its base commit")
-    elif event == "push" and os.environ["GITHUB_REF"] == "refs/heads/dev":
-        # A previous push may have failed or been superseded before it was released.
-        tags = git("tag", "--merged", "HEAD", "--sort=-v:refname").splitlines()
-        latest = next((tag for tag in tags if re.fullmatch(r"v\d+\.\d+\.\d+", tag)), None)
-        if not latest or not base or base == "0" * 40:
-            return ALL, ["./..."]
-        released = git("rev-list", "-1", latest)
-        if released == os.environ["GITHUB_SHA"]:
-            return ALL, ["./..."]
-        if released != base:
-            previous, _ = select(changed_paths(released, base))
-            if previous - {"ios"}:
-                return select(changed_paths(released, "HEAD"))
-        if verified_pr(base, tree):
-            return set(), []
-    else:
+def plan(event, base):
+    if event != "push" or not base or base == "0" * 40:
         return ALL, ["./..."]
 
+    # Include earlier unreleased changes if another push failed or is still running.
+    tags = git("tag", "--merged", "HEAD", "--sort=-v:refname").splitlines()
+    latest = next((tag for tag in tags if re.fullmatch(r"v\d+\.\d+\.\d+", tag)), None)
+    if not latest:
+        return ALL, ["./..."]
+    released = git("rev-list", "-1", latest)
+    if released == os.environ["GITHUB_SHA"]:
+        return ALL, ["./..."]
+    if released != base:
+        previous, _ = select(changed_paths(released, base))
+        if previous - {"ios"}:
+            base = released
     return select(changed_paths(base, "HEAD"))
 
 
-def job_plan(event, checks, packages):
-    if event == "schedule":
-        return ["go-test"], ["race"]
+def job_plan(checks, packages):
     jobs = []
     modes = []
     if "go" in checks:
@@ -178,14 +126,11 @@ def main():
 
     event = os.environ["GITHUB_EVENT_NAME"]
     base = os.environ.get("BASE_SHA", "")
-    tree = git("rev-parse", "HEAD^{tree}")
-    checks, packages = plan(event, base, tree)
-    jobs, modes = job_plan(event, checks, packages)
+    checks, packages = plan(event, base)
+    jobs, modes = job_plan(checks, packages)
     print(f"Jobs: {jobs}, Go modes: {modes}, race inputs: {packages}")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         print(f"jobs={json.dumps(jobs)}", file=output)
-        print(f"revision={git('rev-parse', 'HEAD')}", file=output)
-        print(f"tree={tree}", file=output)
         # A skipped job still needs a valid, nonempty matrix.
         print(f"modes={json.dumps(modes or ['standard'])}", file=output)
         print(f"packages={json.dumps(packages)}", file=output)

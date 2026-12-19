@@ -2,47 +2,31 @@ name: ci
 
 on:
   push:
-    branches: [main, dev]
-  pull_request:
+    branches: [dev]
   workflow_dispatch:
-  schedule:
-    - cron: "37 18 * * *" # 02:37 Asia/Shanghai
 
 permissions:
   contents: read
-
-concurrency:
-  # Validate dev pushes immediately, even while an earlier release is building.
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scope:
     name: Select checks
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
       modes: ${{ steps.plan.outputs.modes }}
       packages: ${{ steps.plan.outputs.packages }}
-      tree: ${{ steps.plan.outputs.tree }}
-      revision: ${{ steps.plan.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-          ref: ${{ github.event_name == 'schedule' && 'dev' || github.sha }}
           persist-credentials: false
       - name: Check CI selection rules
         run: python3 -B scripts/test_ci_scope.py
-      - name: Select checks and verify reusable PR results
+      - name: Select checks for the pushed changes
         id: plan
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          GH_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.token || '' }}
+          BASE_SHA: ${{ github.event.before }}
         run: python3 scripts/ci_scope.py
 
   go-test:
@@ -56,8 +40,6 @@ jobs:
         mode: ${{ fromJSON(needs.scope.outputs.modes) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.scope.outputs.revision }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
@@ -253,7 +235,7 @@ jobs:
         run: scripts/test-ios.sh
 
   verified:
-    name: verified / ${{ github.event.pull_request.base.sha || github.event.before }} / ${{ needs.scope.outputs.tree }}
+    name: Verify selected checks
     needs: [scope, go-test, go-lint, go-test-macos, go-cross-build, web, ios]
     if: always()
     runs-on: ubuntu-latest
