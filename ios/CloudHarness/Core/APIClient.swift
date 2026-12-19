@@ -27,9 +27,15 @@ struct HostConfig: Equatable {
         }
     }
 
-    /// True when the bearer token would cross a public network unencrypted.
-    static func sendsTokenInClear(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "http" && !isLocal(url.host ?? "")
+    /// Check both saved and newly entered addresses before loading or sending a token.
+    static func connectionURL(_ input: String) throws -> URL {
+        guard let url = normalize(input) else {
+            throw APIError(status: 0, code: nil, message: "地址无效。示例：http://192.168.1.10:19421")
+        }
+        if url.scheme?.lowercased() == "http", !isLocal(url.host ?? "") {
+            throw APIError(status: 0, code: nil, message: "公网地址需要 HTTPS，请使用 https:// 开头的主机地址。")
+        }
+        return url
     }
 
     /// Accepts `host:port`, `http://host:port` or a URL with a proxy path prefix.

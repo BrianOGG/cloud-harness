@@ -27,9 +27,8 @@ cloud-harness serve --addr 0.0.0.0:19421 --http-token "$(openssl rand -hex 24)"
 
 Enter `http://<host-ip>:19421` and the token in the app. An address without a
 scheme uses HTTP for loopback, LAN, Tailscale and `.local` hosts and HTTPS for
-any other host; `http://` to a public host asks for confirmation first. The API is plain HTTP;
-on an untrusted network put it behind a VPN such as Tailscale or an HTTPS
-reverse proxy, and enter the `https://` address instead.
+any other host. Public hosts require HTTPS. To reach a plain HTTP server remotely,
+use its private VPN address or put it behind an HTTPS reverse proxy.
 
 ## Build
 

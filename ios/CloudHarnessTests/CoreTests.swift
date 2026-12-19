@@ -88,11 +88,21 @@ final class APIDecodingTests: XCTestCase {
         XCTAssertEqual(HostConfig.normalize("100.101.1.2:19421")?.scheme, "http")
         XCTAssertEqual(HostConfig.normalize("172.32.0.1")?.scheme, "https")
         XCTAssertEqual(HostConfig.normalize("[fd00::1]:19421")?.scheme, "http")
-        XCTAssertTrue(HostConfig.sendsTokenInClear(URL(string: "http://h.example.com")!))
-        XCTAssertFalse(HostConfig.sendsTokenInClear(URL(string: "http://10.0.0.2:1")!))
-        XCTAssertFalse(HostConfig.sendsTokenInClear(URL(string: "https://h.example.com")!))
         XCTAssertNil(HostConfig.normalize("  "))
         XCTAssertNil(HostConfig.normalize("ftp://host"))
+    }
+
+    func testConnectionURLRequiresHTTPSForPublicHosts() throws {
+        for address in ["http://h.example.com", "HTTP://h.example.com:19421/proxy", "http://8.8.8.8"] {
+            XCTAssertThrowsError(try HostConfig.connectionURL(address)) { error in
+                XCTAssertTrue(errorText(error).contains("https://"))
+            }
+        }
+        XCTAssertEqual(try HostConfig.connectionURL("h.example.com").scheme, "https")
+        XCTAssertEqual(try HostConfig.connectionURL("https://h.example.com/proxy").path, "/proxy")
+        for host in ["localhost", "mac.local", "10.0.0.2", "100.101.1.2", "[fd00::1]"] {
+            XCTAssertEqual(try HostConfig.connectionURL("http://" + host + ":19421").scheme, "http")
+        }
     }
 }
 

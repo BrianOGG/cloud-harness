@@ -19,8 +19,14 @@ final class AppState {
     }
 
     init() {
-        let defaults = UserDefaults.standard
-        guard let saved = defaults.string(forKey: Self.urlKey), let url = HostConfig.normalize(saved) else { return }
+        guard !savedAddress.isEmpty else { return }
+        let url: URL
+        do {
+            url = try HostConfig.connectionURL(savedAddress)
+        } catch {
+            notice = errorText(error)
+            return
+        }
         var token = Keychain.get(account: url.absoluteString) ?? ""
         #if DEBUG
         // Lets simulator automation launch straight into a host.
@@ -31,9 +37,7 @@ final class AppState {
 
     /// Verifies the address and token against a protected route before saving them.
     func connect(address: String, token: String) async throws {
-        guard let url = HostConfig.normalize(address) else {
-            throw APIError(status: 0, code: nil, message: "地址无效。示例：http://192.168.1.10:19421")
-        }
+        let url = try HostConfig.connectionURL(address)
         let candidate = makeClient(config: HostConfig(baseURL: url, token: token.trimmingCharacters(in: .whitespacesAndNewlines)))
         _ = try await candidate.listSessions()
         try Keychain.set(candidate.config.token, account: url.absoluteString)
