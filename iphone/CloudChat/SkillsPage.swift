@@ -34,9 +34,11 @@ struct SkillsPage: View {
                     || $0.description.localizedCaseInsensitiveContains(query)
             }
             List {
-                if filtered.isEmpty {
-                    ContentUnavailableView(query.isEmpty ? "暂无技能" : "没有匹配的技能",
-                                           systemImage: "square.stack.3d.up")
+                if skills.isEmpty && query.isEmpty {
+                    EmptySettings(symbol: "square.stack.3d.up", title: "暂无技能",
+                                  button: "新建技能") { creating = true }
+                } else if filtered.isEmpty {
+                    ContentUnavailableView.search(text: query)
                         .listRowBackground(Color.clear)
                 }
                 ForEach(["project", "global"], id: \.self) { scope in
@@ -58,6 +60,7 @@ struct SkillsPage: View {
                                         Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
                                     }
                                     .padding(.vertical, 5)
+                                    .multilineTextAlignment(.leading)
                                     .contentShape(Rectangle())
                                 }
                             }
@@ -66,11 +69,16 @@ struct SkillsPage: View {
                 }
             }
             .refreshable { reloadID = UUID() }
+            .toolbar {
+                if !skills.isEmpty {
+                    Button("新建技能", systemImage: "plus") { creating = true }
+                }
+            }
         }
         .id(reloadID)
         .searchable(text: $query, prompt: "搜索名称或描述")
         .navigationTitle("技能")
-        .toolbar { Button("新建技能", systemImage: "plus") { creating = true } }
+        .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $creating) {
             NavigationStack {
                 SkillEditor(api: api, skill: nil, document: nil, content: "", saved: reload)
@@ -95,7 +103,7 @@ struct SkillsPage: View {
     }
 }
 
-private struct SkillEditor: View {
+struct SkillEditor: View {
     let api: CloudAPI
     let skill: SkillSummary?
     let document: SkillDocument?
@@ -106,15 +114,34 @@ private struct SkillEditor: View {
     @State private var summary = ""
     @State private var confirm = false
     @State private var action = SettingsAction()
-    @ScaledMetric(relativeTo: .body) private var editorHeight = 300.0
+    @State private var preview = false
+    @ScaledMetric(relativeTo: .body) private var editorHeight = 260.0
 
     private var dirty: Bool {
         content != (document?.content ?? "") || !name.isEmpty || !summary.isEmpty
     }
 
     private var editable: Bool { document?.editable ?? true }
+    private var source: String {
+        guard skill == nil else { return content }
+        let description = summary.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return "---\nname: \(name)\ndescription: \(description)\n---\n\(content)\n"
+    }
+    private var previewBody: String {
+        guard skill != nil, content.hasPrefix("---\n"),
+              let end = content.range(of: "\n---\n") else { return content }
+        return String(content[end.upperBound...])
+    }
+    private var validationError: String? {
+        if skill == nil, !name.isEmpty, name.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) == nil {
+            return "名称只能使用英文字母、数字、下划线和短横线。"
+        }
+        if source.utf8.count > 64 * 1024 { return "技能内容超过 64 KiB，请精简后再保存。" }
+        return nil
+    }
     private var valid: Bool {
-        if skill != nil { return content != document?.content && !content.isEmpty }
+        guard validationError == nil else { return false }
+        if skill != nil { return content != document?.content && !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         return [name, summary, content].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
@@ -130,18 +157,27 @@ private struct SkillEditor: View {
                 }
             } else {
                 Section {
-                    Picker("适用范围", selection: $scope) {
-                        Text("项目").tag("project")
-                        Text("全局").tag("global")
+                    CloudChoices(title: "适用范围", options: ["project", "global"], selection: $scope) {
+                        $0 == "project" ? "当前项目" : "全局"
                     }
                     LabeledContent("名称") { TextField("例如 review", text: $name).multilineTextAlignment(.trailing) }
-                    TextField("一句话描述用途", text: $summary, axis: .vertical).lineLimit(1...4)
+                    TextField("一句话描述用途", text: $summary).accessibilityLabel("技能描述")
                 }
             }
-            Section(skill == nil ? "技能指令 · Markdown" : "SKILL.md") {
-                if editable {
+            if editable, let validationError {
+                Label(validationError, systemImage: "exclamationmark.circle")
+                    .font(.footnote).foregroundStyle(.red).listRowBackground(Color.clear)
+            }
+            Section {
+                if !editable {
+                    Text(document?.truncated == true ? "内容过长，仅显示预览" : "只读")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if preview {
+                    Reply(text: previewBody).padding(.vertical, 6)
+                } else if editable {
                     MarkdownEditor(text: $content)
-                        .frame(height: max(220, editorHeight))
+                        .frame(height: min(360, editorHeight))
                         .overlay(alignment: .topLeading) {
                             if content.isEmpty {
                                 Text("写下技能的执行步骤…").font(.subheadline).foregroundStyle(.tertiary)
@@ -149,10 +185,19 @@ private struct SkillEditor: View {
                             }
                         }
                 } else {
-                    Text(document?.truncated == true ? "内容过长，仅显示预览" : "只读")
-                        .font(.footnote).foregroundStyle(.secondary)
                     Text(verbatim: content).font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
                 }
+            } header: {
+                HStack {
+                    Text(skill == nil ? "技能指令 · Markdown" : "SKILL.md")
+                    Spacer()
+                    Button(preview ? (editable ? "编辑" : "原文") : "预览") { preview.toggle() }
+                        .frame(minWidth: 44, minHeight: 44)
+                        .disabled(content.isEmpty && !preview)
+                        .tint(.cloudBlue)
+                }
+            } footer: {
+                if editable { Text("\(source.utf8.count.formatted()) / 65,536 字节").monospacedDigit() }
             }
             if let skill, let revision = document?.revision, editable {
                 Button("删除技能", role: .destructive) { confirm = true }
@@ -189,7 +234,6 @@ private struct SkillEditor: View {
             if let skill, let revision = document?.revision {
                 _ = try await api.write("PUT", skill.path, body: ["content": content, "revision": revision])
             } else {
-                let source = "---\nname: \(name)\ndescription: \(summary)\n---\n\(content)\n"
                 _ = try await api.write("POST", "skill-definitions/\(scope)", body: ["content": source])
             }
             saved()
@@ -214,6 +258,14 @@ private struct MarkdownEditor: UIViewRepresentable {
         view.smartDashesType = .no
         view.smartQuotesType = .no
         view.smartInsertDeleteType = .no
+        view.keyboardDismissMode = .interactive
+        let toolbar = UIToolbar()
+        toolbar.items = [
+            UIBarButtonItem(systemItem: .flexibleSpace),
+            UIBarButtonItem(title: "完成", style: .done, target: view, action: #selector(UIResponder.resignFirstResponder))
+        ]
+        toolbar.sizeToFit()
+        view.inputAccessoryView = toolbar
         view.adjustsFontForContentSizeCategory = true
         view.font = UIFontMetrics(forTextStyle: .subheadline)
             .scaledFont(for: .monospacedSystemFont(ofSize: 15, weight: .regular))

@@ -4,14 +4,28 @@ struct MessageRow: View {
     let message: Message
     let chat: Chat
     @State private var preview: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var childTask: Bool {
+        chat.runs.contains { run in
+            guard run.parentId != nil else { return false }
+            if let id = message.runId { return run.id == id }
+            return message.turnId != nil && message.turnId == run.turnId
+        }
+    }
 
     var body: some View {
         switch message.role {
         case "user":
             let input = UserInput(message.content)
+            let delegated = childTask
             VStack(alignment: .leading, spacing: 6) {
+                if delegated {
+                    Label("子任务", systemImage: "arrow.triangle.branch")
+                        .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                }
                 if !input.text.isEmpty {
-                    Text(verbatim: input.text).font(.body).textSelection(.enabled)
+                    Text(verbatim: input.text).font(.body).lineSpacing(4).textSelection(.enabled)
                 }
                 ForEach(input.files.indices, id: \.self) { index in
                     let path = input.files[index]
@@ -33,9 +47,11 @@ struct MessageRow: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
-            .padding(.leading, 44)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .background(delegated ? Color.cloudSurface : Color.cloudBlue.opacity(0.09), in: UnevenRoundedRectangle(
+                topLeadingRadius: 22, bottomLeadingRadius: 22, bottomTrailingRadius: delegated ? 22 : 7, topTrailingRadius: 22
+            ))
+            .padding(delegated ? .trailing : .leading, typeSize.isAccessibilitySize ? 8 : 44)
+            .frame(maxWidth: .infinity, alignment: delegated ? .leading : .trailing)
             .sheet(isPresented: Binding(get: { preview != nil }, set: { if !$0 { preview = nil } })) {
                 if let preview {
                     NavigationStack {
@@ -50,14 +66,36 @@ struct MessageRow: View {
             }
         case "assistant":
             VStack(alignment: .leading, spacing: 0) {
+                if message.kind == "question" {
+                    Label(childTask ? "子任务提问" : "需要你确认", systemImage: "bubble.left.and.text.bubble.right")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.cloudBlue)
+                        .padding(.bottom, 10)
+                } else if childTask {
+                    Label("子任务回复", systemImage: "arrow.turn.down.right")
+                        .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                        .padding(.bottom, 6)
+                }
                 Reply(text: message.content)
                 if message.kind != "question" {
-                    CopyControl(label: "复制回复", value: message.content)
+                    HStack(spacing: 0) {
+                        CopyControl(label: "复制回复", value: message.content)
+                        ShareLink(item: message.content) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.subheadline.weight(.medium))
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("分享回复")
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(.leading, -10)
+                    .padding(.top, 4)
                 }
             }
         case "system" where message.kind == "approval_result":
             let tool = message.content.replacingOccurrences(of: "Approval requested for ", with: "", options: .anchored)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                                       : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+            layout {
                 Label(decision(message.status), systemImage: message.status == "approve" ? "checkmark.circle" : "xmark.circle")
                 Text(verbatim: tool)
                 if let date = try? Date(message.createdAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) {
@@ -68,7 +106,7 @@ struct MessageRow: View {
             .accessibilityElement(children: .combine)
         default:
             if let status {
-                Text(status)
+                Label(status, systemImage: message.status == "failed" ? "exclamationmark.circle" : "info.circle")
                     .font(.subheadline)
                     .foregroundStyle(message.status == "failed" ? Color.red : Color.secondary)
                     .textSelection(.enabled)
@@ -96,10 +134,11 @@ struct MessageRow: View {
     }
 }
 
-private struct CopyControl: View {
+struct CopyControl: View {
     let label: String
     let value: String
     @State private var copied = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
@@ -107,11 +146,14 @@ private struct CopyControl: View {
             copied = true
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 .font(.subheadline.weight(.medium))
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
-        .foregroundStyle(.secondary)
+        .buttonStyle(CloudPress())
+        .foregroundStyle(copied ? Color.cloudBlue : .secondary)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: copied)
         .accessibilityLabel(copied ? "已复制" : label)
         .sensoryFeedback(.success, trigger: copied) { _, next in next }
         .task(id: copied) {
@@ -119,6 +161,54 @@ private struct CopyControl: View {
             try? await Task.sleep(for: .seconds(1.5))
             copied = false
         }
+    }
+}
+
+struct WrapControl: View {
+    @Binding var wraps: Bool
+
+    var body: some View {
+        Button { wraps.toggle() } label: {
+            Image(systemName: "text.justify.left")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(wraps ? Color.cloudBlue : .secondary)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(CloudPress())
+        .accessibilityLabel("自动换行")
+        .accessibilityValue(wraps ? "已开启" : "已关闭")
+        .accessibilityAddTraits(wraps ? .isSelected : [])
+    }
+}
+
+private struct CodeBlock: View {
+    let language: String
+    let code: String
+    @State private var wraps = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                Text(language.isEmpty ? "代码" : language)
+                    .font(.footnote.monospaced().weight(.medium))
+                    .foregroundStyle(.secondary).lineLimit(2)
+                Spacer()
+                WrapControl(wraps: $wraps)
+                CopyControl(label: "复制代码", value: code)
+            }
+            .padding(.leading, 16).padding(.trailing, 4)
+            Divider()
+            let source = Text(verbatim: code).font(.subheadline.monospaced()).lineSpacing(4)
+            if wraps {
+                source.fixedSize(horizontal: false, vertical: true).padding(16)
+            } else {
+                ScrollView(.horizontal) {
+                    source.fixedSize().padding(16)
+                }
+            }
+        }
+        .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 }
 
@@ -138,7 +228,7 @@ struct Reply: View {
                         .fontWeight(.semibold).accessibilityAddTraits(.isHeader)
                 case .listItem(let depth, let marker, let text):
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(marker).foregroundStyle(.secondary)
+                        Text(marker).foregroundStyle(Color.cloudBlue).fontWeight(.medium)
                         Text(inline(text)).lineSpacing(4)
                     }
                     .padding(.leading, CGFloat(min(depth, 4)) * 16)
@@ -148,7 +238,7 @@ struct Reply: View {
                         .foregroundStyle(.secondary)
                         .padding(.leading, 14)
                         .overlay(alignment: .leading) {
-                            Capsule().fill(.quaternary).frame(width: 3)
+                            Capsule().fill(Color.cloudBlue.opacity(0.55)).frame(width: 3)
                         }
                 case .table(let rows):
                     ScrollView(.horizontal) {
@@ -165,25 +255,17 @@ struct Reply: View {
                             }
                         }
                         .font(.subheadline)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
                     }
+                    .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 16))
                 case .code(let language, let code):
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(language).font(.caption)
-                            Spacer()
-                            CopyControl(label: "复制代码", value: code)
-                        }
-                        .foregroundStyle(.secondary)
-                        ScrollView(.horizontal) {
-                            Text(verbatim: code).font(.system(.subheadline, design: .monospaced))
-                        }
-                    }
-                    .padding([.horizontal, .bottom], 14)
-                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                    CodeBlock(language: language, code: code)
                 }
             }
         }
         .textSelection(.enabled)
+        .tint(.cloudBlue)
     }
 
     private func inline(_ value: String) -> AttributedString {
@@ -202,22 +284,46 @@ struct WaitingView: View {
         case "APPROVAL":
             if let action = run.pendingInvocation {
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("请求批准 · \(action.tool)", systemImage: "hand.raised").font(.headline)
+                    Label("请求批准", systemImage: "hand.raised.fill").font(.headline)
+                        .foregroundStyle(Color.cloudBlue)
+                    Text(verbatim: action.tool).font(.body.monospaced().weight(.medium))
                     if let workspace = run.workspace {
-                        Text(workspace).font(.footnote).foregroundStyle(.secondary)
+                        Label(workspace, systemImage: "folder").font(.footnote).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    if let resources = action.resources, !resources.isEmpty {
+                        Text("涉及的资源").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                        ForEach(resources.indices, id: \.self) { index in
+                            Text(verbatim: resources[index]).font(.footnote.monospaced()).textSelection(.enabled)
+                        }
                     }
                     Text(verbatim: action.details ?? action.argsSummary)
                         .font(.system(.footnote, design: .monospaced))
+                        .lineSpacing(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(Color.cloudPaper, in: RoundedRectangle(cornerRadius: 12))
                         .textSelection(.enabled)
-                    ForEach(action.warnings ?? [], id: \.self) { warning in
-                        Label(warning, systemImage: "exclamationmark.triangle")
-                            .font(.callout.weight(.medium))
+                    if let warnings = action.warnings {
+                        ForEach(warnings.indices, id: \.self) { index in
+                            Label(warnings[index], systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(Color.primary, Color.orange)
+                                .font(.callout.weight(.medium))
+                        }
                     }
                     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12))
                                                             : AnyLayout(HStackLayout(spacing: 12))
                     layout {
-                        Button("拒绝", role: .destructive) { decide("deny") }.buttonStyle(.bordered)
-                        Button("批准并继续") { decide("approve") }.buttonStyle(.borderedProminent)
+                        Button(role: .destructive) { decide("deny") } label: {
+                            Text("拒绝").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        Button { decide("approve") } label: {
+                            Text("批准并继续").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.cloudBlue)
+                        .foregroundStyle(Color.cloudPaper)
                     }
                     .controlSize(.large)
                     .disabled(chat.busy || !chat.ready)
@@ -240,18 +346,25 @@ struct WaitingView: View {
                     ForEach(answers.indices, id: \.self) { index in
                         let option = answers[index]
                         Button {
-                            chat.answer = option.value
+                            chat.answer = chat.answer == option.value ? "" : option.value
                         } label: {
                             HStack {
                                 Text(option.label).multilineTextAlignment(.leading)
                                 Spacer()
-                                if chat.answer == option.value { Image(systemName: "checkmark") }
+                                Image(systemName: chat.answer == option.value ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(chat.answer == option.value ? Color.cloudBlue : .secondary)
                             }
-                            .frame(minHeight: 30)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: 48)
+                            .background(chat.answer == option.value ? Color.cloudBlue.opacity(0.1) : .cloudSurface,
+                                        in: RoundedRectangle(cornerRadius: 15))
+                            .contentShape(Rectangle())
                         }
+                        .accessibilityAddTraits(chat.answer == option.value ? .isSelected : [])
                     }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(CloudPress())
                 .disabled(chat.busy || !chat.ready)
             }
         case "CHILD": Text("正在等待子任务…").foregroundStyle(.secondary)

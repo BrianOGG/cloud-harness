@@ -3,42 +3,77 @@ import SwiftUI
 struct History: View {
     let api: CloudAPI
     let current: String?
+    let drafts: [String: String]
     let select: (Conversation?) -> Void
     let deleted: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var rows: [Conversation] = []
     @State private var query = ""
     @State private var loading = true
+    @State private var generation = 0
     @State private var failure: String?
     @State private var removal: Conversation?
     @State private var pendingArchive: Conversation?
     @State private var action = SettingsAction()
-    @State private var archived = false
+    private enum Scope { case all, waiting, archived }
+    @State private var scope = Scope.all
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var emptyTitle: String {
+        if !query.isEmpty { return "没有匹配的对话" }
+        switch scope {
+        case .waiting: return "暂无待处理对话"
+        case .archived: return "暂无已归档对话"
+        case .all: return "暂无对话"
+        }
+    }
 
     private var filtered: [Conversation] {
         rows.filter { row in
             let matches = query.isEmpty || row.label.localizedCaseInsensitiveContains(query)
                 || row.title?.localizedCaseInsensitiveContains(query) == true
                 || (row.workspace ?? "").localizedCaseInsensitiveContains(query)
-            return matches && (row.archivedAt != nil) == archived
+            return matches && (row.archivedAt != nil) == (scope == .archived)
+                && (scope != .waiting || row.latestRunStatus == "WAITING")
         }
     }
 
     var body: some View {
         NavigationStack {
+            let results = filtered
             List {
+                let waiting = rows.filter { $0.archivedAt == nil && $0.latestRunStatus == "WAITING" }.count
+                CloudChoices(title: "对话范围", options: [.all, .waiting, .archived], selection: $scope) { item in
+                    switch item {
+                    case .all: "全部"
+                    case .waiting: waiting > 0 ? "待处理 \(waiting)" : "待处理"
+                    case .archived: "已归档"
+                    }
+                }
+                .listRowSeparator(.hidden)
+                .padding(.vertical, 6)
                 if let failure {
-                    Text(failure).foregroundStyle(.red)
-                    Button("重试") { Task { await load() } }
+                    RetryNotice(message: failure) { Task { await load() } }
                 }
                 if loading {
-                    ProgressView().frame(maxWidth: .infinity)
-                } else if filtered.isEmpty && failure == nil {
-                    ContentUnavailableView(query.isEmpty ? (archived ? "暂无已归档对话" : "暂无对话") : "没有匹配的对话",
-                                           systemImage: "bubble.left.and.bubble.right")
+                    CloudLoading(title: "正在加载对话…").listRowSeparator(.hidden)
+                } else if results.isEmpty && failure == nil {
+                    ContentUnavailableView {
+                        Label(emptyTitle, systemImage: query.isEmpty ? "bubble.left.and.bubble.right" : "magnifyingglass")
+                    } actions: {
+                        if !query.isEmpty {
+                            Button("清除搜索") { query = "" }
+                        } else if scope != .all {
+                            Button("查看全部对话") { scope = .all }
+                        } else {
+                            Button("新对话") { select(nil); dismiss() }
+                        }
+                    }
+                    .tint(.cloudBlue)
+                    .listRowSeparator(.hidden)
                 }
-                ForEach(filtered) { row in
+                ForEach(results) { row in
                     Button {
                         select(row)
                         dismiss()
@@ -48,15 +83,19 @@ struct History: View {
                                            : AnyLayout(HStackLayout(spacing: 12))
                         layout {
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(row.label).lineLimit(large ? nil : 2)
+                                Text(row.label).font(.body.weight(.medium)).lineLimit(large ? nil : 2)
                                     .fixedSize(horizontal: false, vertical: true)
+                                if let draft = drafts[row.id] {
+                                    Label("草稿 · \(draft)", systemImage: "pencil")
+                                        .font(.footnote).foregroundStyle(Color.cloudBlue).lineLimit(1)
+                                }
                                 layout {
                                     if let path = row.workspace {
-                                        Text(URL(fileURLWithPath: path).lastPathComponent)
+                                        Label(URL(fileURLWithPath: path).lastPathComponent, systemImage: "folder")
                                             .lineLimit(1).truncationMode(.middle)
                                     }
                                     if let date = row.updatedDate {
-                                        Text(date.formatted(.relative(presentation: .named)))
+                                        Text(date, format: .relative(presentation: .named))
                                     }
                                 }
                                 .font(.footnote).foregroundStyle(.secondary)
@@ -64,29 +103,39 @@ struct History: View {
                             if !large { Spacer(minLength: 0) }
                             HStack(spacing: 8) {
                                 if row.latestRunStatus == "WAITING" {
-                                    Text("待处理").font(.caption).foregroundStyle(.orange)
+                                    Text("待处理").font(.caption.weight(.medium)).foregroundStyle(Color.cloudBlue)
+                                        .padding(.horizontal, 9).padding(.vertical, 5)
+                                        .background(Color.cloudBlue.opacity(0.09), in: Capsule())
+                                        .fixedSize()
                                 } else if row.latestRunStatus == "RUNNING" {
                                     ProgressView().controlSize(.small).accessibilityLabel("运行中")
                                 } else if row.latestRunStatus == "FAILED" {
                                     Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
                                         .accessibilityLabel("运行失败")
                                 }
-                                if row.id == current { Image(systemName: "checkmark").accessibilityLabel("当前对话") }
+                                if row.id == current {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cloudBlue)
+                                        .accessibilityLabel("当前对话")
+                                }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .multilineTextAlignment(.leading)
-                        .padding(.vertical, 5)
+                        .padding(.vertical, 10)
                         .contentShape(Rectangle())
                     }
                     .listRowSeparator(.hidden)
+                    .listRowBackground(row.id == current ? Color.cloudBlue.opacity(0.05) : Color.clear)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) { actions(row) }
                     .contextMenu { actions(row) }
                     .accessibilityAddTraits(row.id == current ? .isSelected : [])
                 }
             }
             .listStyle(.plain)
-            .navigationTitle(archived ? "已归档" : "对话")
+            .scrollDismissesKeyboard(.interactively)
+            .sensoryFeedback(.selection, trigger: scope)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.23), value: scope)
+            .navigationTitle("对话")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: typeSize.isAccessibilitySize ? "搜索" : "搜索标题或工作区")
@@ -102,22 +151,6 @@ struct History: View {
                         dismiss()
                     }
                 }
-            }
-            .safeAreaInset(edge: .bottom) {
-                HStack {
-                    if !typeSize.isAccessibilitySize {
-                        Label(api.connection.endpoint.host ?? "云端连接", systemImage: "cloud")
-                            .lineLimit(1).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(archived ? "返回对话" : "已归档", systemImage: archived ? "bubble.left" : "archivebox") {
-                        archived.toggle()
-                    }.frame(minHeight: 44).padding(.vertical, 4)
-                }
-                .font(.subheadline)
-                .padding(.horizontal, 20)
-                .frame(minHeight: 54)
-                .background(.bar)
             }
             .settingsAction(action)
             .confirmationDialog("停止任务并归档？", isPresented: Binding(
@@ -166,12 +199,16 @@ struct History: View {
     }
 
     private func load() async {
+        generation += 1
+        let request = generation
         do {
             let sessions: [Conversation] = try await api.get("sessions")
+            guard request == generation, !Task.isCancelled else { return }
             rows = sessions.sorted { $0.updatedAt > $1.updatedAt }
             failure = nil
         } catch {
-            if !Task.isCancelled { failure = error.localizedDescription }
+            guard request == generation, !Task.isCancelled else { return }
+            failure = error.localizedDescription
         }
         loading = false
     }

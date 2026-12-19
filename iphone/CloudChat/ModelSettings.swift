@@ -50,11 +50,9 @@ private struct RoleEditor: View {
 
     var body: some View {
         Form {
-            role("规划", choice: $roles.planner)
-            role("执行", choice: $roles.executor)
-            role("快速响应", choice: $roles.fast)
-            Text("选择「未配置」并保存会清除该角色的指定模型。对话模型在聊天页顶部选择。")
-                .font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
+            role("规划", symbol: "list.bullet.clipboard", choice: $roles.planner)
+            role("执行", symbol: "play.circle", choice: $roles.executor)
+            role("快速响应", symbol: "bolt", choice: $roles.fast)
         }
         .toolbar {
             Button("保存") {
@@ -74,14 +72,14 @@ private struct RoleEditor: View {
         .interactiveDismissDisabled(roles != original || action.busy)
     }
 
-    private func role(_ title: String, choice: Binding<RoleSettings.Choice>) -> some View {
-        Section(title) {
+    private func role(_ title: String, symbol: String, choice: Binding<RoleSettings.Choice>) -> some View {
+        Section {
             picker("主模型", value: choice.modelId, choices: models)
                 .onChange(of: choice.wrappedValue.modelId) { _, _ in
                     if choice.wrappedValue.clearIncompatibleFallback(in: models) { cleared.insert(title) }
                 }
             if cleared.contains(title) && choice.wrappedValue.fallbackModelId.isEmpty {
-                Text("原备用模型与新主模型相同或来自其他服务，已移除。")
+                Text("原备用模型与当前选择不兼容，已移除。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if !choice.wrappedValue.modelId.isEmpty {
@@ -92,6 +90,8 @@ private struct RoleEditor: View {
                     picker("备用模型", value: choice.fallbackModelId, choices: alternatives)
                 }
             }
+        } header: {
+            Label(title, systemImage: symbol).foregroundStyle(Color.secondary, Color.cloudBlue)
         }
     }
 
@@ -99,12 +99,14 @@ private struct RoleEditor: View {
         Picker(label, selection: value) {
             Text("未配置").tag("")
             if !value.wrappedValue.isEmpty && !choices.contains(where: { $0.id == value.wrappedValue }) {
-                Text(value.wrappedValue).tag(value.wrappedValue)
+                let legacy = choices.first { $0.legacyId == value.wrappedValue }
+                Text(legacy?.label ?? value.wrappedValue).tag(value.wrappedValue)
             }
             ForEach(choices) { model in
                 Text("\(model.label) · \(model.source)").tag(model.id)
             }
         }
+        .tint(.cloudBlue)
     }
 }
 
@@ -164,28 +166,38 @@ struct ProvidersPage: View {
             return providers ?? []
         } content: { providers in
             List {
+                if providers.isEmpty {
+                    EmptySettings(symbol: "cpu", title: "暂无自定义服务",
+                                  button: "添加模型服务") { editor = ModelService() }
+                }
                 Section {
                     ForEach(providers) { row in
                         let provider = row.service
                         Button { editor = provider } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: "server.rack").foregroundStyle(.secondary)
+                                Image(systemName: "server.rack").foregroundStyle(Color.cloudBlue)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(provider.name).fontWeight(.medium)
                                     Text(provider.model).font(.footnote).foregroundStyle(.secondary)
+                                    let count = provider.models?.count ?? (provider.model.isEmpty ? 0 : 1)
+                                    Text("\(provider.protocol) · 已启用 \(count) 个模型")
+                                        .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
                             }
                             .padding(.vertical, 5)
+                            .multilineTextAlignment(.leading)
                             .contentShape(Rectangle())
                         }
                     }
-                    Button("添加模型服务", systemImage: "plus.circle") { editor = ModelService() }
-                } footer: {
-                    Text("这里管理云端的自定义服务。启用的模型会出现在聊天页的模型列表中。")
+                    if !providers.isEmpty {
+                        Button("添加模型服务", systemImage: "plus.circle") { editor = ModelService() }
+                            .tint(.cloudBlue)
+                    }
                 }
             }
+            .refreshable { reloadID = UUID() }
             .sheet(item: $editor) { service in
                 let provider = providers.first { $0.id == service.id }
                 ProviderEditor(api: api, existing: provider != nil, hasKey: provider?.hasApiKey == true,
@@ -197,6 +209,7 @@ struct ProvidersPage: View {
         }
         .id(reloadID)
         .navigationTitle("模型服务")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -219,6 +232,8 @@ private struct ProviderEditor: View {
     @State private var action = SettingsAction()
     private var dirty: Bool { service != original || !key.isEmpty || !manual.isEmpty }
     private var newKeyRequired: Bool { hasKey && original.origin != service.origin }
+    private var trimmedName: String { service.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var modelInput: String { manual.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canConnect: Bool {
         service.origin != nil && ((existing && !newKeyRequired) || !key.trimmingCharacters(in: .whitespaces).isEmpty)
     }
@@ -267,13 +282,20 @@ private struct ProviderEditor: View {
                         resetCatalog()
                     }
                     Button("获取模型列表", systemImage: "arrow.clockwise") { detect() }
+                        .tint(.cloudBlue)
                         .disabled(!canConnect)
+                    if !service.baseUrl.isEmpty && service.origin == nil {
+                        Label("请填写包含 http:// 或 https:// 的完整地址。", systemImage: "info.circle")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else if service.catalog?.isEmpty == true {
+                        Text("服务未返回模型，可手动输入模型 ID。").font(.footnote).foregroundStyle(.secondary)
+                    }
                     if existing && service.catalog == nil &&
                         (original.baseUrl != service.baseUrl || original.protocol != service.protocol) {
                         Text("地址或协议已变更，请重新获取模型列表。").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                Section("已启用") {
+                Section {
                     if !service.model.isEmpty {
                         Picker("默认模型", selection: $service.model) {
                             ForEach(service.models ?? [service.model], id: \.self) { id in
@@ -298,13 +320,17 @@ private struct ProviderEditor: View {
                         }
                     }
                     HStack {
-                        TextField("手动输入模型 ID", text: $manual)
-                        Button("添加") {
-                            service.enable(manual.trimmingCharacters(in: .whitespacesAndNewlines))
-                            manual = ""
-                        }
-                        .disabled(manual.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .buttonStyle(.borderless)
+                        TextField("手动输入模型 ID", text: $manual).submitLabel(.done).onSubmit(addModel)
+                        Button("添加", action: addModel)
+                            .tint(.cloudBlue)
+                            .disabled(modelInput.isEmpty)
+                            .buttonStyle(.borderless)
+                    }
+                } header: {
+                    Text("已启用")
+                } footer: {
+                    if service.model.isEmpty {
+                        Text("首个启用的模型将设为默认")
                     }
                 }
                 if service.catalog?.isEmpty == false {
@@ -315,7 +341,7 @@ private struct ProviderEditor: View {
                         }
                         ForEach(catalog) { item in
                             Toggle(isOn: Binding(get: {
-                                service.models?.contains(item.id) == true
+                                service.model == item.id || service.models?.contains(item.id) == true
                             }, set: { enabled in
                                 if enabled { service.enable(item.id) }
                                 else { service.models?.removeAll { $0 == item.id } }
@@ -324,6 +350,7 @@ private struct ProviderEditor: View {
                                 if item.displayName != nil { Text(item.id).font(.caption) }
                             }
                             .disabled(item.id == service.model)
+                            .tint(.cloudBlue)
                         }
                     }
                 }
@@ -350,18 +377,25 @@ private struct ProviderEditor: View {
                     Button("保存") {
                         action.run {
                             var body = service
+                            body.name = trimmedName
                             if !key.isEmpty { body.apiKey = key }
                             _ = try await api.write("PUT", "providers", body: body)
                             saved()
                         }
                     }
-                    .disabled(!dirty || !manual.isEmpty || service.name.isEmpty || !canConnect || service.model.isEmpty)
+                    .disabled(!dirty || !modelInput.isEmpty || trimmedName.isEmpty || !canConnect || service.model.isEmpty)
                 }
             }
             .settingsAction(action)
             .interactiveDismissDisabled(dirty || action.busy)
             .scrollDismissesKeyboard(.interactively)
         }
+    }
+
+    private func addModel() {
+        guard !modelInput.isEmpty else { return }
+        service.enable(modelInput)
+        manual = ""
     }
 
     private func detect() {

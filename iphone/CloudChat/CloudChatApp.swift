@@ -16,7 +16,7 @@ struct CloudChatApp: App {
                 } else if restored {
                     ConnectView(error: failure) { connection = $0 }
                 } else {
-                    ProgressView()
+                    CloudLoading(title: "正在恢复连接…")
                 }
             }
             .tint(.primary)
@@ -55,38 +55,59 @@ struct HarnessMark: View {
 }
 
 struct ConnectView: View {
+    private enum Field { case address, token }
+    @FocusState private var focus: Field?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var address = ""
     @State private var token = ""
     @State private var busy = false
     @State var error: String?
     let connected: (Connection) -> Void
 
+    private var valid: Bool {
+        !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         GeometryReader { proxy in
             ScrollView {
-                VStack(spacing: 24) {
-                    VStack(spacing: 12) {
-                        HarnessMark(size: 64)
-                        Text("Cloud Harness").font(.largeTitle.bold())
-                        Text("连接你的云端工作区").foregroundStyle(.secondary)
+                VStack(spacing: 18) {
+                    VStack(spacing: 10) {
+                        if proxy.size.height > 480 && !typeSize.isAccessibilitySize {
+                            CloudWave(active: busy).frame(width: 156, height: 114)
+                        }
+                        Text("Cloud Harness").font(typeSize.isAccessibilitySize ? .headline : .largeTitle.bold())
+                            .accessibilityAddTraits(.isHeader)
+                            .multilineTextAlignment(.center)
                     }
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 24)
 
                     VStack(spacing: 12) {
-                        TextField("服务地址", text: $address, prompt: Text(verbatim: "https://harness.example.com"))
-                            .accessibilityLabel("服务地址")
-                            .keyboardType(.URL)
-                            .textContentType(.URL)
-                            .modifier(InputStyle())
-                        SecureField("HTTP 令牌", text: $token)
-                            .modifier(InputStyle())
+                        field("globe", .address) {
+                            TextField("服务地址", text: $address, prompt: Text("HTTPS 服务地址"))
+                                .accessibilityLabel("服务地址")
+                                .keyboardType(.URL)
+                                .textContentType(.URL)
+                                .submitLabel(.next)
+                                .onSubmit { focus = .token }
+                        }
+                        field("key", .token) {
+                            SecureField("HTTP 令牌", text: $token)
+                                .submitLabel(.go)
+                                .onSubmit { Task { await connect() } }
+                        }
                     }
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .disabled(busy)
+                    .onChange(of: address) { error = nil }
+                    .onChange(of: token) { error = nil }
 
                     if let error {
-                        Text(error).font(.callout).foregroundStyle(.red)
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .font(.callout).foregroundStyle(.red)
                     }
 
                     Button {
@@ -94,18 +115,23 @@ struct ConnectView: View {
                     } label: {
                         HStack {
                             if busy { ProgressView().tint(Color(uiColor: .systemBackground)) }
-                            Text(busy ? "正在连接…" : "连接").fontWeight(.semibold)
+                            Text(busy ? "正在连接…" : "连接工作区").fontWeight(.semibold)
+                            if !busy { Image(systemName: "arrow.right") }
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, minHeight: 54)
                         .foregroundStyle(Color(uiColor: .systemBackground))
                         .background(Color.primary, in: Capsule())
                     }
-                    .opacity(address.isEmpty || token.isEmpty ? 0.5 : 1)
-                    .disabled(busy || address.isEmpty || token.isEmpty)
-                    Text("令牌保存在本机钥匙串中。")
+                    .buttonStyle(CloudPress())
+                    .opacity(valid ? 1 : 0.52)
+                    .animation(.easeOut(duration: 0.18), value: valid)
+                    .disabled(busy || !valid)
+                    Label("令牌保存在本机钥匙串中", systemImage: "lock")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                .padding(28)
+                .padding(typeSize.isAccessibilitySize ? 16 : 28)
                 .frame(maxWidth: 480)
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
@@ -114,6 +140,8 @@ struct ConnectView: View {
     }
 
     private func connect() async {
+        guard !busy, valid else { return }
+        focus = nil
         busy = true
         error = nil
         defer { busy = false }
@@ -127,12 +155,30 @@ struct ConnectView: View {
         }
     }
 
-    private struct InputStyle: ViewModifier {
-        func body(content: Content) -> some View {
-            content
-                .padding(.horizontal, 18)
-                .frame(minHeight: 54)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+    private func field(_ icon: String, _ id: Field, @ViewBuilder input: () -> some View) -> some View {
+        let focused = focus == id
+        return HStack(spacing: 12) {
+            Image(systemName: icon).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(width: 22).foregroundStyle(focused ? Color.cloudBlue : .secondary)
+                .accessibilityHidden(true)
+            input().focused($focus, equals: id).tint(.cloudBlue)
+            if focused && !(id == .address ? address : token).isEmpty {
+                Button {
+                    if id == .address { address = "" } else { token = "" }
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(id == .address ? "清空地址" : "清空令牌")
+            }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(minHeight: 56)
+        .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).stroke(focused ? Color.cloudBlue : .clear) }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.17), value: focused)
+        .contentShape(Rectangle())
+        .onTapGesture { focus = id }
     }
 }

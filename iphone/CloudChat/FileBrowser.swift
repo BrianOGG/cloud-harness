@@ -35,6 +35,8 @@ struct FileBrowser: View {
     @State private var error: String?
     @State private var retry = 0
     @State private var revision = UUID()
+    @State private var loadedQuery = ""
+    @State private var loadedHidden = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -50,8 +52,10 @@ struct FileBrowser: View {
                     } label: {
                         HStack(alignment: .center, spacing: 14) {
                             Image(systemName: item.icon).font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                                .foregroundStyle(item.isDir ? Color.accentColor : Color.secondary)
-                                .frame(width: 28)
+                                .foregroundStyle(item.isDir ? Color.cloudBlue : Color.secondary)
+                                .frame(width: 38, height: 38)
+                                .background(item.isDir ? Color.cloudBlue.opacity(0.08) : Color.cloudSurface,
+                                            in: RoundedRectangle(cornerRadius: 11))
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.name).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                                     .truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
@@ -70,7 +74,12 @@ struct FileBrowser: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        .frame(minHeight: 42)
+                        .frame(minHeight: 46)
+                    }
+                    .contextMenu {
+                        Button("复制相对路径", systemImage: "doc.on.doc") {
+                            UIPasteboard.general.string = item.path
+                        }
                     }
                 }
                 if listing.truncated == true {
@@ -85,9 +94,19 @@ struct FileBrowser: View {
                     Label("无法读取目录", systemImage: "folder.badge.questionmark")
                 } description: { Text(error) } actions: { Button("重试") { retry += 1 } }
             } else if listing == nil {
-                ProgressView("读取云端文件…")
+                CloudLoading(title: query.isEmpty ? "正在读取文件…" : "正在搜索…")
             } else if listing?.entries?.isEmpty != false {
-                ContentUnavailableView(query.isEmpty ? "空文件夹" : "没有匹配的文件", systemImage: "folder")
+                ContentUnavailableView {
+                    Label(query.isEmpty ? "空文件夹" : "没有匹配的文件",
+                          systemImage: query.isEmpty ? "folder" : "magnifyingglass")
+                } actions: {
+                    if !query.isEmpty {
+                        Button("清除搜索") { query = "" }
+                    } else if !hidden {
+                        Button("显示隐藏文件") { hidden = true }
+                    }
+                }
+                .tint(.cloudBlue)
             }
         }
         .navigationTitle(path.split(separator: "/").last.map(String.init) ?? "工作区文件")
@@ -110,6 +129,7 @@ struct FileBrowser: View {
         let request = UUID()
         revision = request
         error = nil
+        if loadedQuery != query || loadedHidden != hidden { listing = nil }
         do {
             if !query.isEmpty { try await Task.sleep(for: .milliseconds(250)) }
             guard let id = chat.id else { throw CloudError("请先选择云端工作区。") }
@@ -117,7 +137,10 @@ struct FileBrowser: View {
                 .init(name: "session_id", value: id), .init(name: "path", value: path),
                 .init(name: "q", value: query), .init(name: "show_hidden", value: hidden ? "1" : "0")
             ])
-            if !Task.isCancelled, revision == request { listing = result }
+            guard !Task.isCancelled, revision == request else { return }
+            loadedQuery = query
+            loadedHidden = hidden
+            listing = result
         } catch {
             if !Task.isCancelled, revision == request {
                 listing = nil
@@ -141,6 +164,7 @@ struct FilePreview: View {
     let close: () -> Void
     private var name: String { path.split(separator: "/").last.map(String.init) ?? path }
     @State private var source = false
+    @State private var wraps = true
     @State private var preview: URL?
     @State private var local: URL?
     @State private var action = SettingsAction()
@@ -155,17 +179,33 @@ struct FilePreview: View {
         } content: { details in
             VStack(spacing: 0) {
                 if let content = details.content {
-                    if details.truncated == true {
-                        Label("仅显示部分内容", systemImage: "info.circle")
-                            .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 8)
+                    let rendered = details.kind == "markdown" && !source
+                    HStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(details.size.formatted(.byteCount(style: .file)))
+                            if details.truncated == true {
+                                Label("仅显示部分内容", systemImage: "info.circle")
+                            }
+                        }
+                        .font(.footnote).foregroundStyle(.secondary)
+                        Spacer()
+                        if !rendered { WrapControl(wraps: $wraps) }
+                        CopyControl(label: "复制显示的内容", value: content)
+                            .disabled(content.isEmpty)
                     }
-                    if details.kind == "markdown" && !source {
+                    .padding(.horizontal, 16)
+                    Divider()
+                    if content.isEmpty {
+                        ContentUnavailableView("空文件", systemImage: "doc")
+                    } else if rendered {
                         ScrollView {
                             Reply(text: content).frame(maxWidth: .infinity, alignment: .leading).padding()
                         }
                     } else {
-                        ScrollView([.vertical, .horizontal]) {
-                            Text(verbatim: content).font(.system(.footnote, design: .monospaced))
+                        ScrollView(wraps ? .vertical : [.vertical, .horizontal]) {
+                            Text(verbatim: content).font(.footnote.monospaced()).lineSpacing(4)
+                                .fixedSize(horizontal: !wraps, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                                 .textSelection(.enabled).padding()
                         }
                     }
@@ -176,7 +216,8 @@ struct FilePreview: View {
                         Text(details.size.formatted(.byteCount(style: .file)))
                     } actions: {
                         if details.size <= 20 * 1024 * 1024 {
-                            Button("快速查看") { download() }.buttonStyle(.bordered)
+                            Button("快速查看", systemImage: "eye") { download() }
+                                .buttonStyle(.bordered).tint(.cloudBlue).controlSize(.large)
                         } else {
                             Text("超过 20 MiB，请在 Web 端查看。")
                         }
@@ -209,6 +250,9 @@ struct FilePreview: View {
                             .frame(maxWidth: .infinity, minHeight: 32)
                     }
                     .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .tint(included ? Color.cloudSurface : .primary)
+                    .foregroundStyle(included ? Color.primary : .cloudPaper)
                     .disabled(chat.busy || !chat.ready)
                     .padding().background(.bar)
                 }
@@ -236,7 +280,12 @@ struct FilePreview: View {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let url = directory.appendingPathComponent(name)
-            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            do {
+                try data.write(to: url, options: [.atomic, .completeFileProtection])
+            } catch {
+                try? FileManager.default.removeItem(at: directory)
+                throw error
+            }
             local = url
             preview = url
         }

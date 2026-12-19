@@ -19,6 +19,8 @@ struct RunChanges: View {
 
     let api: CloudAPI
     let run: Run
+    @State private var wraps = true
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var endpoint: String { "runs/\(run.id)/changes" }
 
     var body: some View {
@@ -31,20 +33,26 @@ struct RunChanges: View {
                         .font(.footnote)
                 }
                 if report.batches.allSatisfy({ $0.files.isEmpty }) {
-                    ContentUnavailableView("暂无文件变更", systemImage: "doc.text.magnifyingglass")
+                    EmptySettings(symbol: "doc.text.magnifyingglass", title: "暂无文件变更")
                 }
                 ForEach(report.batches.filter { !$0.files.isEmpty }, id: \.after) { batch in
-                    Section("第 \(batch.number) 批") {
+                    Section("第 \(batch.number) 批 · \(batch.files.count) 个文件") {
                         ForEach(batch.files, id: \.path) { file in
                             NavigationLink {
                                 diff(batch, file.path)
                             } label: {
-                                HStack {
+                                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
+                                                                         : AnyLayout(HStackLayout())
+                                layout {
                                     let labels = ["A": "新增", "M": "修改", "D": "删除", "T": "类型"]
+                                    let tint: Color = file.status == "D" ? .red : file.status == "A" ? .green : .cloudBlue
                                     Text(labels[file.status] ?? file.status)
-                                        .font(.caption.bold()).foregroundStyle(.secondary)
-                                    Text(file.path).font(.subheadline.monospaced())
+                                        .font(.caption.bold()).foregroundStyle(tint)
+                                        .padding(.horizontal, 9).padding(.vertical, 5)
+                                        .background(tint.opacity(0.09), in: Capsule()).fixedSize()
+                                    Text(verbatim: file.path).font(.subheadline.monospaced())
                                 }
+                                .frame(minHeight: 44)
                             }
                         }
                     }
@@ -63,25 +71,38 @@ struct RunChanges: View {
             ]) as Patch
         } content: { patch in
             let lines = patch.diff.components(separatedBy: "\n")
-            ScrollView([.horizontal, .vertical]) {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    if patch.truncated { Text("仅显示部分变更").foregroundStyle(.secondary) }
+            ScrollView(wraps ? .vertical : [.horizontal, .vertical]) {
+                LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(lines.indices, id: \.self) { index in
                         let line = lines[index]
-                        Text(verbatim: line)
-                            .foregroundStyle(color(line)).textSelection(.enabled)
+                        Text(verbatim: line.isEmpty ? " " : line)
+                            .fixedSize(horizontal: !wraps, vertical: true)
+                            .foregroundStyle(color(line))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(color(line).opacity(line.hasPrefix("+") || line.hasPrefix("-") ? 0.08 : 0))
                     }
                 }
-                .font(.footnote.monospaced()).padding()
+                .font(.footnote.monospaced()).textSelection(.enabled).padding()
+            }
+            .safeAreaInset(edge: .top) {
+                HStack(spacing: 0) {
+                    Text(patch.truncated ? "仅显示部分变更" : path)
+                        .font(.footnote).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+                    Spacer()
+                    WrapControl(wraps: $wraps)
+                    CopyControl(label: "复制显示的变更", value: patch.diff)
+                }
+                .padding(.horizontal, 16).background(.bar)
             }
         }
         .navigationTitle(path.split(separator: "/").last.map(String.init) ?? path)
     }
 
     private func color(_ line: String) -> Color {
-        if line.hasPrefix("+") { return .green }
+        if line.hasPrefix("+++") || line.hasPrefix("---") { return .secondary }
+        if line.hasPrefix("+") { return Color(uiColor: .systemTeal) }
         if line.hasPrefix("-") { return .red }
-        if line.hasPrefix("@@") { return .secondary }
+        if line.hasPrefix("@@") { return .cloudBlue }
         return .primary
     }
 }

@@ -21,6 +21,15 @@ enum ApprovalMode: String, CaseIterable {
         case .fullAuto: "bolt"
         }
     }
+
+    var detail: String {
+        switch self {
+        case .ask: "遵循现有审批规则"
+        case .safe: "自动读取文件和查看 Git"
+        case .workspaceWrite: "工作区内自动读写，命令仍需确认"
+        case .fullAuto: "自动批准，拒绝规则仍生效"
+        }
+    }
 }
 
 struct AttachmentMenu: View {
@@ -28,89 +37,147 @@ struct AttachmentMenu: View {
     let supportsImages: Bool
     @State private var showPhotos = false
     @State private var showFiles = false
-    @State private var showSkills = false
-    @State private var showModes = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var problem: String?
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var choices = false
     private enum Option { case photos, files, skills, approval }
     @State private var pending: Option?
+    @State private var destination: Option?
+    private static let compactPanel = PresentationDetent.height(268)
+    @State private var panelSize = compactPanel
+    private var photoSlots: Int { 10 - chat.attachments.filter(\.isImage).count }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func select(_ option: Option) {
-        if choices {
+        switch option {
+        case .photos, .files:
             pending = option
             choices = false
-            return
-        }
-        switch option {
-        case .photos: showPhotos = true
-        case .files: showFiles = true
-        case .skills: showSkills = true
-        case .approval: showModes = true
+        case .skills, .approval:
+            panelSize = .large
+            destination = option
         }
     }
 
     private var trigger: some View {
-        Image(systemName: "paperclip").font(.title3)
+        Image(systemName: "plus").font(.title3.weight(.medium))
+            .rotationEffect(.degrees(choices && !reduceMotion ? 45 : 0))
+            .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: choices)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .frame(width: 44, height: 52).contentShape(Rectangle())
+            .frame(width: 36, height: 36)
+            .background(Color.primary.opacity(0.06), in: Circle())
+            .frame(width: 44, height: 44).contentShape(Rectangle())
     }
 
     var body: some View {
-        Group {
-            if typeSize.isAccessibilitySize {
-                Button { choices = true } label: { trigger }
-            } else {
-                Menu { options } label: { trigger }
-            }
-        }
+        Button {
+            panelSize = typeSize >= .xxLarge ? .large : Self.compactPanel
+            choices = true
+        } label: { trigger }
+        .buttonStyle(CloudPress())
         .accessibilityLabel("附件与任务选项")
         .disabled(chat.busy || chat.importing || !chat.ready)
         .sheet(isPresented: $choices, onDismiss: {
-            if let pending {
-                self.pending = nil
-                select(pending)
-            }
+            destination = nil
+            showPhotos = pending == .photos
+            showFiles = pending == .files
+            pending = nil
         }) {
             NavigationStack {
-                List { options }
-                    .navigationTitle("附件与任务")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("完成") { choices = false } }
+                options
+                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationDestination(item: $destination) { option in
+                        if option == .skills {
+                            SkillPicker(chat: chat) { choices = false }
+                        } else {
+                            ApprovalPicker(chat: chat) { choices = false }
+                        }
+                    }
             }
+            .onChange(of: destination) { _, option in
+                if option == nil && typeSize < .xxLarge { panelSize = Self.compactPanel }
+            }
+            .presentationDetents(typeSize >= .xxLarge || destination != nil ? [.large] : [Self.compactPanel, .large],
+                                 selection: $panelSize)
+            .presentationDragIndicator(.visible)
         }
-        .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: 10,
+        .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: max(1, photoSlots),
                       selectionBehavior: .ordered, matching: .images)
         .onChange(of: photos) { _, selected in loadPhotos(selected) }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.data], allowsMultipleSelection: true,
                       onCompletion: loadFiles)
-        .sheet(isPresented: $showSkills) { SkillPicker(chat: chat) }
-        .sheet(isPresented: $showModes) {
-            ApprovalPicker(chat: chat)
-                .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
-        }
         .alert("无法添加附件", isPresented: Binding(get: { problem != nil }, set: { _ in problem = nil })) {
             Button("好", role: .cancel) {}
         } message: { Text(problem ?? "") }
     }
 
-    @ViewBuilder private var options: some View {
-        Section {
-            Button(supportsImages ? "选择照片" : "当前模型不支持图片", systemImage: "photo.on.rectangle") {
-                select(.photos)
+    private var options: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+                layout {
+                    shortcut("照片", symbol: "photo.on.rectangle.angled", color: .cloudBlue, option: .photos)
+                        .disabled(!supportsImages || photoSlots == 0)
+                        .opacity(supportsImages && photoSlots > 0 ? 1 : 0.4)
+                    shortcut("文件", symbol: "doc.fill", color: .teal, option: .files)
+                    shortcut("技能", symbol: "square.stack.3d.up.fill", color: .indigo, option: .skills)
+                }
+                if !supportsImages || photoSlots == 0 {
+                    Text(!supportsImages ? "当前模型不支持图片" : "已添加 10 张图片")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                let planning = chat.preferences?.workMode == "plan"
+                Toggle(isOn: planning ? .constant(true) : $chat.plan) {
+                    Label("只做计划", systemImage: "list.bullet.clipboard")
+                }
+                .tint(.cloudBlue)
+                .frame(minHeight: 46)
+                .disabled(planning)
+                Divider()
+                Button { select(.approval) } label: {
+                    HStack {
+                        let row = typeSize.isAccessibilitySize
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                            : AnyLayout(HStackLayout())
+                        row {
+                            Label("审批", systemImage: chat.approval.icon)
+                            if !typeSize.isAccessibilitySize { Spacer() }
+                            Text(chat.approval.label).foregroundStyle(.secondary)
+                        }
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.right").font(.footnote.bold())
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(.tertiary)
+                    }
+                    .frame(minHeight: 46)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(CloudPress())
             }
-            .disabled(!supportsImages)
-            Button("从文件添加", systemImage: "doc.badge.plus") { select(.files) }
+            .padding(.horizontal, 22).padding(.top, 28)
         }
-        Section {
-            Button("使用技能", systemImage: "square.stack.3d.up") { select(.skills) }
-            Toggle(isOn: $chat.plan) { Label("本轮只做计划", systemImage: "list.bullet.clipboard") }
-                .disabled(chat.preferences?.workMode == "plan")
-            Button("审批模式 · \(chat.approval.label)", systemImage: chat.approval.icon) {
-                select(.approval)
+        .scrollBounceBehavior(.basedOnSize)
+        .accessibilityAction(.escape) { choices = false }
+    }
+
+    private func shortcut(_ title: String, symbol: String, color: Color, option: Option) -> some View {
+        let stacked = typeSize >= .xxLarge
+        let layout = stacked ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 10))
+        return Button { select(option) } label: {
+            layout {
+                Image(systemName: symbol).font(.title2)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .foregroundStyle(color.gradient)
+                Text(title).font(.subheadline.weight(.medium))
+                if stacked { Spacer() }
             }
+            .padding(.horizontal, stacked ? 16 : 4)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: stacked ? 60 : 88)
+            .background(color.opacity(0.09), in: RoundedRectangle(cornerRadius: 20))
         }
+        .buttonStyle(CloudPress())
     }
 
     private func loadPhotos(_ selected: [PhotosPickerItem]) {
@@ -194,31 +261,32 @@ struct DraftStrip: View {
             chip("只做计划", icon: "list.bullet.clipboard") { chat.plan = false }
         }
         ForEach(chat.attachments) { item in
-            chip(item.name, icon: item.data == nil ? "cloud" : "doc", thumbnail: item.thumbnail) {
+            let detail = item.data.map { Int64($0.count).formatted(.byteCount(style: .file)) } ?? "云端引用"
+            chip(item.name, icon: item.data == nil ? "cloud" : "doc", thumbnail: item.thumbnail, detail: detail) {
                 chat.attachments.removeAll { $0.id == item.id }
             }
         }
     }
 
-    private func chip(_ name: String, icon: String, thumbnail: UIImage? = nil,
+    private func chip(_ name: String, icon: String, thumbnail: UIImage? = nil, detail: String? = nil,
                       remove: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             if let thumbnail {
                 Image(uiImage: thumbnail).resizable().scaledToFill().frame(width: 36, height: 36)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             } else {
-                Image(systemName: icon).foregroundStyle(.secondary).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                Image(systemName: icon).foregroundStyle(Color.cloudBlue).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }
-            if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name).font(.subheadline)
-                    .lineLimit(3).truncationMode(.middle)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1).truncationMode(.middle)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 8)
-            } else {
-                Text(verbatim: name).font(.subheadline)
-                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 155)
+                if let detail, !typeSize.isAccessibilitySize {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
             }
+            .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 155, alignment: .leading)
+            .padding(.vertical, 6)
             Button(action: remove) {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -234,82 +302,122 @@ struct DraftStrip: View {
 private struct SkillPicker: View {
     private struct Choice: Decodable { let name, description: String }
     let chat: Chat
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @State private var query = ""
+    @State private var creating = false
+    @State private var reloadID = UUID()
 
     var body: some View {
-        NavigationStack {
-            CloudPage {
-                try await chat.api.get("skills") as [Choice]
-            } content: { skills in
-                let matches = skills.filter {
-                    query.isEmpty || "\($0.name) \($0.description)".localizedCaseInsensitiveContains(query)
+        CloudPage {
+            try await chat.api.get("skills") as [Choice]? ?? []
+        } content: { skills in
+            let matches = skills.filter {
+                query.isEmpty || "\($0.name) \($0.description)".localizedCaseInsensitiveContains(query)
+            }
+            if skills.isEmpty {
+                ScrollView {
+                    EmptySettings(symbol: "square.stack.3d.up", title: "暂无技能", button: "新建技能") {
+                        creating = true
+                    }
                 }
+            } else {
                 List(matches, id: \.name) { choice in
                     Button {
                         chat.skill = choice.name
-                        dismiss()
+                        close()
                     } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(choice.name).fontWeight(.medium)
-                            Text(choice.description).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                        HStack {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(choice.name).fontWeight(.medium)
+                                Text(choice.description).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if chat.skill == choice.name {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cloudBlue)
+                            }
                         }
+                        .multilineTextAlignment(.leading)
+                        .frame(minHeight: 44)
                         .padding(.vertical, 5)
                     }
+                    .accessibilityAddTraits(chat.skill == choice.name ? .isSelected : [])
                 }
                 .overlay {
-                    if matches.isEmpty { ContentUnavailableView("没有可用技能", systemImage: "square.stack.3d.up") }
+                    if matches.isEmpty {
+                        ContentUnavailableView.search(text: query)
+                    }
                 }
                 .searchable(text: $query, prompt: "搜索技能")
             }
-            .navigationTitle("使用技能")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("取消") { dismiss() } }
         }
+        .id(reloadID)
+        .sheet(isPresented: $creating) {
+            NavigationStack {
+                SkillEditor(api: chat.api, skill: nil, document: nil, content: "") {
+                    creating = false
+                    query = ""
+                    reloadID = UUID()
+                }
+            }
+        }
+        .navigationTitle("使用技能")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar { Button("关闭", systemImage: "xmark", action: close) }
     }
 }
 
-private struct ApprovalPicker: View {
+struct ApprovalPicker: View {
     let chat: Chat
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @State private var confirm = false
     @State private var acknowledged = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(ApprovalMode.allCases, id: \.self) { mode in
-                        Button {
-                            if mode == .fullAuto { confirm = true }
-                            else { choose(mode) }
-                        } label: {
-                            HStack {
-                                Label(mode.label, systemImage: mode.icon)
-                                Spacer()
-                                if chat.approval == mode { Image(systemName: "checkmark") }
+        List {
+            Section {
+                ForEach(ApprovalMode.allCases, id: \.self) { mode in
+                    Button {
+                        if mode == .fullAuto { confirm = true }
+                        else { choose(mode) }
+                    } label: {
+                        HStack {
+                            Image(systemName: mode.icon).frame(width: 28)
+                                .foregroundStyle(Color.cloudBlue).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(mode.label).fontWeight(.medium)
+                                Text(mode.detail).font(.footnote).foregroundStyle(.secondary)
                             }
-                            .frame(minHeight: 36)
+                            Spacer()
+                            if chat.approval == mode {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cloudBlue)
+                            }
                         }
+                        .multilineTextAlignment(.leading)
+                        .padding(.vertical, 6)
                     }
-                } footer: { Text("随下一条消息保存到当前对话。") }
-            }
-            .navigationTitle("审批模式")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("取消") { dismiss() } }
-            .navigationDestination(isPresented: $confirm) {
-                Form {
-                    Text("命令和工作区写入将自动执行，可能修改工作区外文件或向外部发送数据。已有拒绝规则仍生效。仅在信任任务和环境时启用。")
-                    Toggle("我已了解风险", isOn: $acknowledged)
-                    Button("启用完全自主", role: .destructive) { choose(.fullAuto) }.disabled(!acknowledged)
+                    .accessibilityAddTraits(chat.approval == mode ? .isSelected : [])
                 }
-                .navigationTitle("完全自主")
             }
+        }
+        .navigationTitle("审批模式")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar { Button("关闭", systemImage: "xmark", action: close) }
+        .navigationDestination(isPresented: $confirm) {
+            Form {
+                Text("命令和工作区写入将自动执行，可能修改工作区外文件或向外部发送数据。已有拒绝规则仍生效。仅在信任任务和环境时启用。")
+                Toggle("我已了解风险", isOn: $acknowledged)
+                Button("启用完全自主", role: .destructive) { choose(.fullAuto) }.disabled(!acknowledged)
+            }
+            .navigationTitle("完全自主")
+            .navigationBarTitleDisplayMode(.inline)
+            .onDisappear { acknowledged = false }
         }
     }
 
     private func choose(_ mode: ApprovalMode) {
         chat.approvalOverride = mode
-        dismiss()
+        close()
     }
 }

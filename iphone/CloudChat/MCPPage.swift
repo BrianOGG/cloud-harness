@@ -56,6 +56,7 @@ struct MCPPage: View {
     @State private var editing: MCPServer?
     @State private var action = SettingsAction()
     @State private var disconnect: MCPServer?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         CloudPage {
@@ -64,14 +65,15 @@ struct MCPPage: View {
             return try await (access, servers ?? [])
         } content: { result in
             List {
-                if result.0.canEdit {
-                    Button("添加服务", systemImage: "plus.circle") { creating = true }
-                } else {
-                    Text("云端未开放配置编辑。").foregroundStyle(.secondary)
+                if !result.0.canEdit {
+                    Label("云端未开放配置编辑。", systemImage: "lock")
+                        .font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
                 }
                 if result.1.isEmpty {
-                    ContentUnavailableView("暂无 MCP 服务", systemImage: "cable.connector")
-                        .listRowBackground(Color.clear)
+                    EmptySettings(symbol: "cable.connector", title: "暂无 MCP 服务",
+                                  button: result.0.canEdit ? "添加服务" : nil) { creating = true }
+                } else if result.0.canEdit {
+                    Button("添加服务", systemImage: "plus.circle") { creating = true }.tint(.cloudBlue)
                 }
                 ForEach(result.1) { server in
                     section(server, access: result.0)
@@ -81,6 +83,7 @@ struct MCPPage: View {
         }
         .id(reloadID)
         .navigationTitle("MCP 服务")
+        .navigationBarTitleDisplayMode(.inline)
         .settingsAction(action)
         .confirmationDialog("断开后云端将清除这项服务的连接凭据。", isPresented: Binding(
             get: { disconnect != nil }, set: { if !$0 { disconnect = nil } }
@@ -123,18 +126,23 @@ struct MCPPage: View {
     }
 
     private func section(_ server: MCPServer, access: MCPAccess) -> some View {
-        Section {
-            HStack {
+        let large = typeSize.isAccessibilitySize
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                           : AnyLayout(HStackLayout(spacing: 14))
+        return Section {
+            layout {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(server.name).font(.headline)
                     let transport = server.transport == "stdio" ? "云端 stdio" : "HTTP"
                     Text("\(transport) · \(server.readonly ? "只读" : "可写")")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Spacer()
-                Label(server.status, systemImage: server.state == "running" ? "checkmark.circle" : "circle.dashed")
+                if !large { Spacer(minLength: 0) }
+                let connected = server.state == "running"
+                let failed = server.state == "failed"
+                Label(server.status, systemImage: connected ? "checkmark.circle.fill" : failed ? "exclamationmark.circle" : "circle.dashed")
                     .font(.footnote.weight(.medium))
-                    .foregroundStyle(server.state == "running" ? Color.green : Color.secondary)
+                    .foregroundStyle(connected ? Color.cloudBlue : failed ? .red : .secondary)
             }
             .padding(.vertical, 4)
             if let error = server.error, !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
@@ -143,22 +151,23 @@ struct MCPPage: View {
                 Text("当前服务未提供工具").font(.footnote).foregroundStyle(.secondary)
             } else if let tools = server.tools, !tools.isEmpty {
                 DisclosureGroup("工具 · \(tools.count)") {
-                    ForEach(tools, id: \.self) { Text($0).font(.system(.footnote, design: .monospaced)) }
+                    ForEach(tools, id: \.self) { Text($0).font(.footnote.monospaced()).textSelection(.enabled) }
                 }
             }
             if server.auth == "oauth" && server.state != "running" {
                 Link("在云端网页版完成 OAuth 授权", destination: api.connection.endpoint.appending(path: "ui/"))
             }
-            HStack(spacing: 18) {
+            layout {
                 Button { change(server, "connect") } label: {
                     Text(server.state == "running" ? "重新连接" : "连接").frame(minWidth: 44, minHeight: 44)
                 }
+                .tint(.cloudBlue)
                 if server.state != "disconnected" {
                     Button(role: .destructive) { disconnect = server } label: {
                         Text("断开").frame(minWidth: 44, minHeight: 44)
                     }
                 }
-                Spacer()
+                if !large { Spacer(minLength: 0) }
                 if access.canEdit && (!server.managed || access.canEditOperator) {
                     Button { editing = server } label: {
                         Label("编辑", systemImage: "slider.horizontal.3").frame(minHeight: 44)
@@ -178,6 +187,7 @@ private struct MCPEditor: View {
     let saved: () -> Void
     @State private var action = SettingsAction()
     @State private var confirm = false
+    @State private var oauthDraft: MCPConfig.OAuth?
     var original = MCPConfig()
     private var dirty: Bool { config != original }
 
@@ -198,7 +208,7 @@ private struct MCPEditor: View {
                         get: { config.url ?? "" }, set: { config.url = $0 }
                     ), address: true)
                 }
-                Toggle("只读", isOn: $config.readonly)
+                Toggle("只读", isOn: $config.readonly).tint(.cloudBlue)
             } footer: {
                 if managed {
                     Text("云端配置管理的服务可在这里调整只读权限。")
@@ -209,10 +219,16 @@ private struct MCPEditor: View {
             if !managed {
                 Section("授权") {
                     Toggle("OAuth", isOn: Binding(get: { config.oauth != nil }, set: { enabled in
-                        config.oauth = enabled ? MCPConfig.OAuth(
-                            redirectUri: api.connection.endpoint.appending(path: "v1/mcp/oauth/callback").absoluteString
-                        ) : nil
+                        if enabled {
+                            config.oauth = oauthDraft ?? MCPConfig.OAuth(
+                                redirectUri: api.connection.endpoint.appending(path: "v1/mcp/oauth/callback").absoluteString
+                            )
+                        } else {
+                            oauthDraft = config.oauth
+                            config.oauth = nil
+                        }
                     }))
+                    .tint(.cloudBlue)
                     if let oauth = Binding($config.oauth) {
                         field("授权服务器地址", value: oauth.issuer, address: true)
                         field("客户端 ID", value: oauth.clientId)
@@ -220,7 +236,7 @@ private struct MCPEditor: View {
                         field("授权范围（可选，逗号分隔）", value: Binding(
                             get: { oauth.wrappedValue.scopes?.joined(separator: ",") ?? "" },
                             set: { value in
-                                oauth.wrappedValue.scopes = value.components(separatedBy: ",")
+                                oauth.wrappedValue.scopes = value.components(separatedBy: CharacterSet(charactersIn: ",，"))
                                     .map { $0.trimmingCharacters(in: .whitespaces) }
                             }
                         ))

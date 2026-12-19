@@ -12,51 +12,61 @@ struct CloudSettings: View {
         NavigationStack {
             List {
                 Section {
-                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-                                                             : AnyLayout(HStackLayout(spacing: 14))
-                    layout {
-                        HarnessMark(size: 42)
+                    HStack(spacing: 14) {
+                        if !typeSize.isAccessibilitySize {
+                            HarnessMark(size: 48)
+                                .foregroundStyle(Color.cloudPaper)
+                                .background(Color.primary, in: RoundedRectangle(cornerRadius: 14))
+                                .accessibilityHidden(true)
+                        }
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Cloud Harness").font(.headline)
+                            if !typeSize.isAccessibilitySize {
+                                Text("Cloud Harness").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                            }
                             Text(verbatim: api.connection.endpoint.absoluteString)
                                 .font(.footnote).foregroundStyle(.secondary)
-                                .lineLimit(2).truncationMode(.middle).minimumScaleFactor(0.7)
-                                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 2).truncationMode(.middle)
                                 .textSelection(.enabled)
                         }
+                        Spacer(minLength: 0)
+                        CopyControl(label: "复制服务地址", value: api.connection.endpoint.absoluteString)
                     }
                     .padding(.vertical, 7)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
                 }
-                Section("模型") {
+                Section {
                     NavigationLink { ProvidersPage(api: api) } label: {
-                        SettingsLabel("模型服务", "cpu", .blue)
+                        SettingsLabel("模型服务", "cpu")
                     }
                     NavigationLink { RolesPage(api: api) } label: {
-                        SettingsLabel("模型角色", "arrow.triangle.branch", .indigo)
+                        SettingsLabel("模型角色", "arrow.triangle.branch")
+                    }
+                    NavigationLink { UsagePage(api: api) } label: {
+                        SettingsLabel("用量", "chart.bar")
                     }
                 }
-                Section("工作区") {
+                Section {
                     NavigationLink { MemoriesPage(api: api) } label: {
-                        SettingsLabel("记忆", "brain", .purple)
+                        SettingsLabel("记忆", "brain")
                     }
                     NavigationLink { MCPPage(api: api) } label: {
-                        SettingsLabel("MCP 服务", "cable.connector", .teal)
+                        SettingsLabel("MCP 服务", "cable.connector")
                     }
                     NavigationLink { SkillsPage(api: api) } label: {
-                        SettingsLabel("技能", "square.stack.3d.up", .orange)
+                        SettingsLabel("技能", "square.stack.3d.up")
                     }
                 }
                 Section {
-                    NavigationLink { UsagePage(api: api) } label: {
-                        SettingsLabel("用量", "chart.bar.fill", .green)
+                    Button(role: .destructive) { confirm = true } label: {
+                        Text("断开云端连接").frame(maxWidth: .infinity, minHeight: 34)
                     }
-                }
-                Section {
-                    Button("断开云端连接", systemImage: "power", role: .destructive) { confirm = true }
                     if let error { Text(error).foregroundStyle(.red) }
                 }
             }
             .navigationTitle("设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .listSectionSpacing(16)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
@@ -93,25 +103,69 @@ struct CancelEdit: View {
 private struct SettingsLabel: View {
     let title: String
     let symbol: String
-    let color: Color
-
-    init(_ title: String, _ symbol: String, _ color: Color) {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    init(_ title: String, _ symbol: String) {
         self.title = title
         self.symbol = symbol
-        self.color = color
     }
 
     var body: some View {
-        Label {
+        HStack(spacing: 12) {
+            if !typeSize.isAccessibilitySize {
+                Image(systemName: symbol)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Color.cloudBlue)
+                    .frame(width: 32, height: 32)
+                    .background(Color.cloudBlue.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
+            }
             Text(title)
-        } icon: {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(color)
-                .frame(width: 30, height: 30)
-                .background(color.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
         }
         .frame(minHeight: 36)
+    }
+}
+
+struct EmptySettings: View {
+    let symbol: String
+    let title: String
+    var button: String?
+    var action: (() -> Void)?
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                ForEach([-1, 1], id: \.self) { side in
+                    RoundedRectangle(cornerRadius: 17)
+                        .fill(Color.cloudBlue.opacity(0.09))
+                        .rotationEffect(.degrees(Double(side) * 16))
+                        .offset(x: CGFloat(side) * 17, y: 6)
+                }
+                RoundedRectangle(cornerRadius: 17)
+                    .fill(Color.cloudPaper)
+                    .shadow(color: Color.cloudBlue.opacity(0.12), radius: 8, y: 4)
+                Image(systemName: symbol)
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundStyle(Color.cloudBlue.gradient)
+            }
+            .frame(width: 64, height: 64)
+            .padding(.bottom, 14)
+            .accessibilityHidden(true)
+            if let button, let action {
+                Button(action: action) {
+                    Label(button, systemImage: "plus").font(.callout.weight(.medium))
+                        .padding(.horizontal, 20).padding(.vertical, 10).frame(minHeight: 44)
+                        .foregroundStyle(Color.cloudPaper)
+                        .background(Color.primary, in: Capsule())
+                }
+                .buttonStyle(CloudPress())
+            } else {
+                Text(title).font(.headline).foregroundStyle(.secondary)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 36)
+        .listRowBackground(Color.clear)
     }
 }
 
@@ -132,10 +186,11 @@ struct CloudPage<Value, Content: View>: View {
                 } description: {
                     Text(error)
                 } actions: {
-                    Button("重新加载") { requestID = UUID() }.buttonStyle(.bordered)
+                    Button("重新加载", systemImage: "arrow.clockwise") { requestID = UUID() }
+                        .buttonStyle(.bordered).controlSize(.large).tint(.cloudBlue)
                 }
             } else {
-                ProgressView("正在加载…")
+                CloudLoading(title: "正在加载…")
             }
         }
         .task(id: requestID) {
@@ -174,7 +229,15 @@ extension View {
     func settingsAction(_ action: SettingsAction) -> some View {
         disabled(action.busy)
             .interactiveDismissDisabled(action.busy)
-            .overlay { if action.busy { ProgressView().padding().background(.regularMaterial, in: Circle()) } }
+            .overlay {
+                if action.busy {
+                    CloudWave(active: true).frame(width: 44, height: 36).padding()
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+                        .accessibilityHidden(false)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("正在处理")
+                }
+            }
             .alert("操作失败", isPresented: Binding(
                 get: { action.failure != nil }, set: { if !$0 { action.failure = nil } }
             )) { Button("好", role: .cancel) {} } message: { Text(action.failure ?? "") }

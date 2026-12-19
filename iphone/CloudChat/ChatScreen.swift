@@ -10,9 +10,11 @@ struct ChatScreen: View {
     @State private var choosingModel = false
     @State private var models: [Model] = []
     @State private var catalogFailure: String?
+    @State private var catalogRequest = UUID()
     @State private var confirmSwitch = false
     @State private var destination: Conversation?
     @State private var drafts: [String: String] = [:]
+    @FocusState private var focused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var phase
 
@@ -24,31 +26,37 @@ struct ChatScreen: View {
 
     var body: some View {
         NavigationStack {
-            Timeline(chat: chat)
+            Timeline(chat: chat, focused: $focused)
                 .id(ObjectIdentifier(chat))
                 .safeAreaInset(edge: .bottom) {
-                    Composer(chat: chat, options: $options, supportsImages: selected?.supportsImages != false)
+                    Composer(chat: chat, options: $options, supportsImages: selected?.supportsImages != false,
+                             focused: $focused)
                         .id(ObjectIdentifier(chat))
                 }
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(Color.cloudPaper, for: .navigationBar)
                 .toolbarBackground(.visible, for: .navigationBar)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button("历史对话", systemImage: "sidebar.left") { history = true }
+                        Button("历史对话", systemImage: "line.3.horizontal") { history = true }
                             .disabled(chat.busy || chat.importing)
                     }
                     ToolbarItem(placement: .principal) { modelMenu }
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Button("设置", systemImage: "gearshape") { settings = true }
                             .disabled(chat.busy || chat.importing)
-                        Button("新对话", systemImage: "square.and.pencil") {
-                            open(nil)
+                        if chat.id != nil || !chat.draft.isEmpty || !chat.attachments.isEmpty ||
+                            chat.skill != nil || chat.plan || chat.workspace != nil || chat.approvalOverride != nil ||
+                            chat.modelOverride != nil || chat.effortOverride != nil {
+                            Button("新对话", systemImage: "square.and.pencil") {
+                                open(nil)
+                            }
+                            .disabled(chat.busy || chat.importing)
                         }
-                        .disabled(chat.busy || chat.importing)
                     }
                 }
                 .sheet(isPresented: $history) {
-                    History(api: api, current: chat.id, select: open) { id in
+                    History(api: api, current: chat.id, drafts: drafts, select: open) { id in
                         drafts[id] = nil
                         if chat.id == id { chat = Chat(api: api) }
                     }
@@ -68,7 +76,7 @@ struct ChatScreen: View {
                 .sheet(isPresented: $choosingModel) {
                     ModelChooser(chat: chat, models: models, selected: selected, failure: catalogFailure,
                                  refresh: loadModels)
-                        .presentationDetents(typeSize.isAccessibilitySize || models.count > 6 ? [.large] : [.medium, .large])
+                        .presentationDetents(typeSize >= .xxLarge || models.count > 3 ? [.large] : [.medium, .large])
                         .presentationDragIndicator(.visible)
                 }
                 .task { await loadModels() }
@@ -92,6 +100,7 @@ struct ChatScreen: View {
     }
 
     private func switchTo(_ row: Conversation?) {
+        focused = false
         let next = Chat(api: api, conversation: row)
         if let row { next.draft = drafts.removeValue(forKey: row.id) ?? "" }
         chat = next
@@ -105,7 +114,7 @@ struct ChatScreen: View {
                         .font(.headline)
                     Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
                 }
-                if let selected, !selected.efforts.isEmpty {
+                if let selected, !selected.efforts.isEmpty && chat.effort != .standard {
                     Text("思考 · \(selected.effortLabel(chat.effort))")
                         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 }
@@ -127,11 +136,15 @@ struct ChatScreen: View {
     }
 
     private func loadModels() async {
+        let request = UUID()
+        catalogRequest = request
         do {
             let catalog: [Model] = try await api.get("models")
+            guard request == catalogRequest, !Task.isCancelled else { return }
             models = catalog.filter { $0.category != "other" }
             catalogFailure = nil
         } catch {
+            guard request == catalogRequest, !Task.isCancelled else { return }
             catalogFailure = error.localizedDescription
         }
     }
@@ -139,10 +152,16 @@ struct ChatScreen: View {
 
 private struct Timeline: View {
     let chat: Chat
+    @FocusState.Binding var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     @State private var following = true
     @State private var bottomVisible = true
     @State private var contentTop: CGFloat?
+
+    private var hasConversation: Bool {
+        !chat.transcript.messages.isEmpty || chat.root != nil
+    }
 
     private var streamKey: String {
         guard chat.ready, let run = chat.root, !run.waiting, phase != .background else { return "" }
@@ -153,6 +172,25 @@ private struct Timeline: View {
         GeometryReader { bounds in
             ScrollViewReader { proxy in
                 ScrollView {
+                    if !hasConversation {
+                        Group {
+                            if let error = chat.error {
+                                RetryNotice(message: error, retry: chat.refresh).padding(24)
+                            } else if chat.ready && !chat.busy {
+                                if bounds.size.height > 210 {
+                                    ConversationStart(compact: focused || !chat.draft.isEmpty || chat.importing ||
+                                                      !chat.attachments.isEmpty || chat.skill != nil) { prompt in
+                                        guard chat.draft.isEmpty else { return }
+                                        chat.draft = prompt
+                                        focused = true
+                                    }
+                                }
+                            } else {
+                                CloudLoading(title: chat.busy ? "正在处理…" : "正在同步对话…")
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: max(0, bounds.size.height - 26))
+                    }
                     LazyVStack(alignment: .leading, spacing: 22) {
                         ForEach(chat.transcript.displayMessages(runs: chat.runs)) { message in
                             if !coveredByApproval(message) {
@@ -172,7 +210,10 @@ private struct Timeline: View {
                             if run.waiting {
                                 WaitingView(run: run, chat: chat)
                             } else if chat.live.isEmpty {
-                                ProgressView("正在处理…").font(.subheadline).foregroundStyle(.secondary)
+                                HStack(spacing: 10) {
+                                    CloudWave(active: true).frame(width: 36, height: 30)
+                                    Text("正在处理…").font(.subheadline).foregroundStyle(.secondary)
+                                }
                             } else {
                                 Reply(text: chat.live)
                             }
@@ -199,33 +240,19 @@ private struct Timeline: View {
                 .simultaneousGesture(DragGesture().onChanged { value in
                     if value.translation.height > 8 { following = false }
                 })
-                .overlay {
-                    if chat.transcript.messages.isEmpty && chat.root == nil && chat.error == nil && bounds.size.height > 220 {
-                        if chat.ready && !chat.busy {
-                            VStack(spacing: 16) {
-                                HarnessMark(size: 54)
-                                Text("今天想做点什么？").font(.title2.weight(.semibold))
-                                    .multilineTextAlignment(.center)
-                                    .padding(.horizontal, 20)
-                            }
-                            .allowsHitTesting(false)
-                        } else {
-                            ProgressView()
-                        }
-                    }
-                }
                 .overlay(alignment: .bottom) {
-                    if !bottomVisible && chat.pending?.waitReason == "APPROVAL" {
-                        Button("查看待审批请求", systemImage: "hand.raised") {
+                    if !bottomVisible && (chat.pending?.waitReason == "APPROVAL" || chat.answering) {
+                        Button(chat.answering ? "查看问题" : "查看待审批请求",
+                               systemImage: chat.answering ? "bubble.left" : "hand.raised") {
                             following = true
-                            proxy.scrollTo("bottom", anchor: .bottom)
+                            withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
                         }
                         .controlSize(.large).buttonStyle(.borderedProminent)
                         .padding(.bottom, 8)
-                    } else if !following && !bottomVisible {
+                    } else if hasConversation && !following && !bottomVisible {
                         Button {
                             following = true
-                            proxy.scrollTo("bottom", anchor: .bottom)
+                            withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
                         } label: {
                             Image(systemName: "arrow.down")
                                 .frame(width: 44, height: 44).contentShape(Circle())
@@ -236,7 +263,7 @@ private struct Timeline: View {
                     }
                 }
                 .onChange(of: chat.transcript.cursor) { _, _ in
-                    if following { proxy.scrollTo("bottom", anchor: .bottom) }
+                    if following && hasConversation { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
                 .onChange(of: chat.live.count) { _, _ in
                     if following { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -245,7 +272,7 @@ private struct Timeline: View {
                     if busy { following = true }
                 }
                 .onChange(of: bounds.size.height) { _, _ in
-                    if following { proxy.scrollTo("bottom", anchor: .bottom) }
+                    if following && hasConversation { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
             }
         }
@@ -268,12 +295,21 @@ private struct Composer: View {
     @Bindable var chat: Chat
     @Binding var options: Bool
     let supportsImages: Bool
-    @FocusState private var focused: Bool
+    @FocusState.Binding var focused: Bool
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var showingError = false
+    @State private var editingApproval = false
 
     private var stopping: Bool { chat.root != nil && !chat.answering }
     private var taskStatus: String {
-        chat.pending?.waitReason == "APPROVAL" ? "等待审批" : "任务进行中"
+        switch chat.pending?.waitReason {
+        case "APPROVAL": "等待审批"
+        case "CHILD": "等待子任务"
+        case "BUDGET": "预算已用尽"
+        default: chat.pending?.waiting == true ? "任务已暂停" : "任务进行中"
+        }
     }
     private var blockedImage: Bool {
         chat.root == nil && !supportsImages && chat.attachments.contains(where: \.isImage)
@@ -281,33 +317,61 @@ private struct Composer: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if let error = chat.error {
-                HStack {
-                    Text(error).font(.footnote)
-                    Spacer()
-                    Button("刷新") { chat.refresh() }.frame(minWidth: 44, minHeight: 44)
+            if let error = chat.error, chat.root != nil || !chat.transcript.messages.isEmpty {
+                HStack(spacing: 8) {
+                    Button { showingError = true } label: {
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .lineLimit(2).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
+                    .accessibilityHint("查看完整错误信息")
+                    Button("刷新", systemImage: "arrow.clockwise") { chat.refresh() }
+                        .labelStyle(.iconOnly).frame(width: 44, height: 44).foregroundStyle(Color.cloudBlue)
                 }
-                .padding(.horizontal)
-            }
-            if let workspace = chat.workspace, chat.id == nil {
-                Button { options = true } label: {
-                    Label(URL(fileURLWithPath: workspace).lastPathComponent, systemImage: "folder")
-                        .font(.subheadline)
-                }
+                .font(.footnote)
+                .padding(.leading, 12)
+                .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 16))
+                .alert("操作未完成", isPresented: $showingError) {
+                    Button("刷新") { chat.refresh() }
+                    Button("关闭", role: .cancel) {}
+                } message: { Text(error) }
             }
             if chat.root == nil {
-                if chat.approval != .ask || chat.approvalOverride != nil || chat.preferences?.workMode == "plan" {
+                if chat.approval != .ask || chat.preferences?.workMode == "plan" {
                     HStack {
-                        if chat.preferences?.workMode == "plan" { Text("计划模式") }
-                        Label(chat.approval.label, systemImage: chat.approval.icon)
+                        if chat.preferences?.workMode == "plan" {
+                            Label("计划模式", systemImage: "list.bullet.clipboard")
+                        }
+                        if chat.approval != .ask {
+                            Button {
+                                focused = false
+                                editingApproval = true
+                            } label: {
+                                Label(chat.approval.label, systemImage: chat.approval.icon)
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .background(Color.cloudSurface, in: Capsule())
+                                    .frame(minHeight: 44)
+                            }
+                            .buttonStyle(CloudPress())
+                            .disabled(chat.busy || chat.importing || !chat.ready)
+                            .accessibilityHint("更改审批模式")
+                            .sheet(isPresented: $editingApproval) {
+                                NavigationStack {
+                                    ApprovalPicker(chat: chat) { editingApproval = false }
+                                }
+                            }
+                        }
                     }
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote.weight(.medium))
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if !chat.attachments.isEmpty || chat.skill != nil || chat.plan {
                     DraftStrip(chat: chat)
                 }
                 if let progress = chat.uploadProgress {
-                    ProgressView("正在上传 · \(progress.formatted(.percent))", value: progress).font(.footnote)
+                    ProgressView("正在上传 · \(progress.formatted(.percent))", value: progress)
+                        .font(.footnote.monospacedDigit()).tint(.cloudBlue)
+                        .animation(reduceMotion ? nil : .linear(duration: 0.15), value: progress)
                 } else if chat.importing {
                     ProgressView("正在读取附件…").font(.footnote)
                 } else if blockedImage {
@@ -317,76 +381,128 @@ private struct Composer: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            if chat.answering {
-                HStack {
-                    Label("等待回答", systemImage: "bubble.left")
-                        .foregroundStyle(.secondary)
-                    Spacer()
+            let empty = chat.answering ? chat.answer.isEmpty : chat.draft.isEmpty
+            let compact = verticalSize == .compact || stopping ||
+                (empty && !focused && !typeSize.isAccessibilitySize && chat.attachments.isEmpty && chat.skill == nil)
+            let layout = compact ? AnyLayout(HStackLayout(spacing: 2)) : AnyLayout(VStackLayout(spacing: 4))
+            HStack(alignment: .bottom, spacing: 2) {
+                if chat.root == nil {
+                    AttachmentMenu(chat: chat, supportsImages: supportsImages)
+                } else if chat.answering {
                     Button {
                         Task { await chat.stop() }
                     } label: {
-                        Label("停止任务", systemImage: "stop.circle")
-                            .frame(minHeight: 44)
+                        Image(systemName: "stop.circle").font(.title2)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
+                    .buttonStyle(CloudPress())
+                    .accessibilityLabel("停止任务")
                     .disabled(chat.busy)
                 }
-                .font(.subheadline)
-                .padding(.horizontal, 10)
-            }
-            HStack(alignment: .bottom, spacing: 8) {
-                Button { focused = false; options = true } label: {
-                    Image(systemName: "folder")
-                        .font(.title3)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .frame(width: 46, height: 46)
-                        .background(Color(uiColor: .secondarySystemBackground), in: Circle())
-                        .contentShape(Circle())
-                }
-                    .accessibilityLabel("云端工作区与文件")
-                    .disabled(chat.busy || chat.importing)
-                    .padding(.bottom, 3)
-                HStack(alignment: .bottom, spacing: 4) {
-                    TextField(chat.answering ? "输入回答" : (stopping ? taskStatus : "发送消息"),
-                              text: chat.answering ? $chat.answer : $chat.draft, axis: .vertical)
-                        .focused($focused)
-                        .font(.body)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
-                        .padding(.leading, 17)
-                        .padding(.vertical, 15)
-                        .disabled(chat.busy || stopping || !chat.ready)
-                    if chat.root == nil {
-                        AttachmentMenu(chat: chat, supportsImages: supportsImages)
-                    }
-                    Button {
-                        focused = false
-                        if stopping {
-                            Task { await chat.stop() }
-                        } else {
-                            Task { await chat.submit() }
-                        }
-                    } label: {
-                        Image(systemName: stopping ? "stop.fill" : "arrow.up")
-                            .font(.body.bold())
-                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                            .foregroundStyle(Color(uiColor: .systemBackground))
-                            .frame(width: 36, height: 36)
-                            .background(Color.primary, in: Circle())
-                            .opacity(!stopping && (!chat.canSend || blockedImage) ? 0.32 : 1)
-                            .frame(width: 48, height: 52)
+                layout {
+                    if stopping {
+                        Text(taskStatus).font(.callout.weight(.medium))
+                            .padding(.leading, 12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        TextField(chat.answering ? "输入回答" : "发送消息",
+                                  text: chat.answering ? $chat.answer : $chat.draft, axis: .vertical)
+                            .focused($focused)
+                            .font(.body)
+                            .tint(.cloudBlue)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .lineLimit(1...(typeSize.isAccessibilitySize || compact ? 2 : 5))
+                            .padding(.horizontal, 6)
+                            .padding(.top, compact ? 0 : 9)
+                            .padding(.bottom, compact ? 0 : 5)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(Rectangle())
+                            .onTapGesture { focused = true }
+                            .disabled(chat.busy || !chat.ready)
                     }
-                    .accessibilityLabel(stopping ? "停止运行" : (chat.answering ? "发送回答" : "发送"))
-                    .disabled(stopping ? chat.busy : !chat.canSend || blockedImage)
-                    .padding(.trailing, 2)
+                    HStack(spacing: 2) {
+                        Button { focused = false; options = true } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: chat.workspace == nil ? "folder" : "folder.fill")
+                                    .font(.body)
+                                    .foregroundStyle(chat.workspace == nil ? Color.secondary : .cloudBlue)
+                                if !compact && !typeSize.isAccessibilitySize {
+                                    Text(chat.workspace.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "工作区")
+                                        .font(.subheadline.weight(.medium))
+                                        .lineLimit(1).truncationMode(.middle)
+                                }
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("云端工作区与文件")
+                        .accessibilityValue(chat.workspace ?? "默认工作区")
+                        .buttonStyle(CloudPress())
+                        .disabled(chat.busy || chat.importing)
+                        if !compact { Spacer(minLength: 0) }
+                        if focused && !compact {
+                            Button { focused = false } label: {
+                                Image(systemName: "keyboard.chevron.compact.down")
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                            }
+                            .foregroundStyle(.secondary)
+                            .buttonStyle(CloudPress())
+                            .accessibilityLabel("收起键盘")
+                        }
+                        submitButton
+                    }
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 }
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 26))
             }
+            .padding(7)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 29))
+            .overlay {
+                RoundedRectangle(cornerRadius: 29)
+                    .strokeBorder(focused ? Color.cloudBlue.opacity(0.55) : Color.primary.opacity(0.12))
+            }
+            .shadow(color: .black.opacity(0.08), radius: 12, y: 3)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.23), value: compact)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: stopping)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(Color(uiColor: .systemBackground))
+        .padding(.vertical, 6)
+        .background(Color.cloudPaper)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: chat.attachments.count)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: chat.plan)
+    }
+
+    private var submitButton: some View {
+        let disabled = stopping ? chat.busy : !chat.canSend || blockedImage
+        return Button {
+            focused = false
+            if stopping {
+                Task { await chat.stop() }
+            } else {
+                Task { await chat.submit() }
+            }
+        } label: {
+            Group {
+                if chat.busy {
+                    ProgressView().tint(.secondary)
+                } else {
+                    Image(systemName: stopping ? "stop.fill" : "arrow.up")
+                        .font(.title3.bold())
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                }
+            }
+            .foregroundStyle(disabled ? Color.secondary : .cloudPaper)
+            .frame(width: 40, height: 40)
+            .background(disabled ? Color.primary.opacity(0.08) : stopping ? .primary : .cloudBlue, in: Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CloudPress())
+        .accessibilityLabel(chat.busy ? "正在处理" : stopping ? "停止运行" : (chat.answering ? "发送回答" : "发送"))
+        .disabled(disabled)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: disabled)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: stopping)
     }
 }
 
@@ -412,7 +528,9 @@ private struct WorkspaceSheet: View {
                             files = true
                         }
                     } label: {
-                        Label("浏览工作区文件", systemImage: "folder.fill").frame(minHeight: 38)
+                        Label(chat.id == nil ? "新建会话并浏览文件" : "浏览文件", systemImage: "folder.fill")
+                            .frame(minHeight: 38)
+                            .foregroundStyle(Color.primary, Color.cloudBlue)
                     }
                     if let latest = chat.runs.last(where: { $0.parentId == nil }) {
                         NavigationLink {
@@ -420,36 +538,51 @@ private struct WorkspaceSheet: View {
                                 .onAppear { size = .large }
                         } label: {
                             Label("最近一轮变更", systemImage: "doc.badge.clock")
+                                .foregroundStyle(Color.primary, Color.cloudBlue).frame(minHeight: 38)
                         }
                     }
-                } footer: {
-                    if chat.id == nil { Text("浏览文件会在选定工作区创建云端会话。") }
                 }
-                Section(chat.id == nil ? "选择工作区" : "当前工作区") {
+                Section {
                     if chat.id != nil {
-                        Text(chat.workspace ?? "默认工作区").textSelection(.enabled)
+                        Label(chat.workspace ?? "默认工作区", systemImage: "folder")
+                            .foregroundStyle(Color.primary, Color.cloudBlue).textSelection(.enabled)
                     } else if let roots {
                         ForEach(roots.paths, id: \.self) { path in
                             Button {
                                 chat.workspace = path
-                                dismiss()
                             } label: {
                                 HStack {
-                                    Text(path)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack {
+                                            Text(URL(fileURLWithPath: path).lastPathComponent).fontWeight(.medium)
+                                            if path == roots.default {
+                                                Text("默认").font(.caption.weight(.medium)).foregroundStyle(Color.cloudBlue)
+                                                    .padding(.horizontal, 8).padding(.vertical, 3)
+                                                    .background(Color.cloudBlue.opacity(0.09), in: Capsule())
+                                                    .fixedSize()
+                                            }
+                                        }
+                                        Text(path).font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                    .multilineTextAlignment(.leading)
                                     Spacer()
-                                    if path == (chat.workspace ?? roots.default) { Image(systemName: "checkmark") }
+                                    if path == (chat.workspace ?? roots.default) {
+                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cloudBlue)
+                                    }
                                 }
                                 .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
+                            .accessibilityAddTraits(path == (chat.workspace ?? roots.default) ? .isSelected : [])
                         }
                     } else if let failure {
-                        Text(failure)
-                        Button("重新加载", systemImage: "arrow.clockwise") { reload += 1 }
+                        RetryNotice(message: failure) { reload += 1 }
                     } else {
-                        ProgressView()
+                        CloudLoading(title: "正在读取工作区…")
                     }
                 }
             }
+            .sensoryFeedback(.selection, trigger: chat.workspace)
             .navigationDestination(isPresented: $files) {
                 FileBrowser(chat: chat, path: "") { dismiss() }
             }
@@ -464,6 +597,7 @@ private struct WorkspaceSheet: View {
             }
         }
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large], selection: $size)
+        .presentationDragIndicator(.visible)
         .onAppear { if typeSize.isAccessibilitySize { size = .large } }
         .settingsAction(action)
     }

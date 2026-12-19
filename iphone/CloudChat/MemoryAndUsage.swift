@@ -22,6 +22,8 @@ struct MemoriesPage: View {
     @State private var query = ""
     @State private var scope = "all"
     @State private var archived = false
+    @State private var reloadID = UUID()
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         CloudPage {
@@ -35,38 +37,52 @@ struct MemoriesPage: View {
                     && (query.isEmpty || $0.content.localizedCaseInsensitiveContains(query) || $0.type.contains(query))
             }
             List {
-                Picker("范围", selection: $scope) {
-                    Text("全部").tag("all")
-                    Text("项目").tag("project")
-                    Text("全局").tag("global")
+                CloudChoices(title: "记忆范围", options: ["all", "project", "global"], selection: $scope) {
+                    ["all": "全部", "project": "项目", "global": "全局"][$0] ?? $0
                 }
-                .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: scope)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 if filtered.isEmpty {
-                    ContentUnavailableView(query.isEmpty ? (archived ? "暂无归档记忆" : "暂无记忆") : "没有匹配的记忆", systemImage: "brain")
-                        .listRowBackground(Color.clear)
+                    if query.isEmpty {
+                        EmptySettings(symbol: archived ? "archivebox" : "brain",
+                                      title: archived ? "暂无已归档记忆" : "暂无记忆")
+                    } else {
+                        ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
+                    }
                 }
                 ForEach(filtered) { entry in
                     VStack(alignment: .leading, spacing: 9) {
                         HStack {
-                            if entry.pinned { Image(systemName: "pin.fill").accessibilityLabel("置顶") }
-                            Text(entry.scope == "global" ? "全局" : "项目")
-                            Text("·")
-                            Text(entry.type)
-                            Spacer()
-                            Text(String(entry.updatedAt.prefix(10)))
+                            if entry.pinned {
+                                Image(systemName: "pin.fill").foregroundStyle(Color.cloudBlue).accessibilityLabel("置顶")
+                            }
+                            Text("\(entry.scope == "global" ? "全局" : "项目") · \(entry.type)")
+                            if !typeSize.isAccessibilitySize {
+                                Spacer()
+                                Text(String(entry.updatedAt.prefix(10)))
+                            }
                         }
                         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                         Text(entry.content).lineSpacing(3).textSelection(.enabled)
-                        Text("引用 \(entry.hitCount) 次").font(.caption).foregroundStyle(.secondary)
+                        if typeSize.isAccessibilitySize {
+                            Text(String(entry.updatedAt.prefix(10))).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Label("引用 \(entry.hitCount) 次", systemImage: "quote.bubble")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 6)
+                    .contextMenu {
+                        Button("复制记忆", systemImage: "doc.on.doc") { UIPasteboard.general.string = entry.content }
+                    }
                 }
             }
-            .searchable(text: $query, prompt: "搜索内容或类型")
+            .refreshable { reloadID = UUID() }
         }
+        .id(reloadID)
+        .searchable(text: $query, prompt: "搜索内容或类型")
         .navigationTitle(archived ? "已归档记忆" : "记忆")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button(archived ? "当前记忆" : "已归档", systemImage: archived ? "tray" : "archivebox") {
                 archived.toggle()
@@ -114,16 +130,16 @@ struct UsageReport: Decodable {
 struct UsagePage: View {
     let api: CloudAPI
     @State private var days = 30
+    @State private var reloadID = UUID()
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("时间范围", selection: $days) {
-                Text("30 天").tag(30)
-                Text("90 天").tag(90)
-                Text("一年").tag(365)
+            CloudChoices(title: "时间范围", options: [30, 90, 365], selection: $days) {
+                $0 == 365 ? "一年" : "\($0) 天"
             }
-            .pickerStyle(.segmented)
+            .sensoryFeedback(.selection, trigger: days)
             .padding(.horizontal)
+            .padding(.top, 8)
             CloudPage {
                 let report: UsageReport = try await api.get("usage", query: [
                     URLQueryItem(name: "days", value: String(days)),
@@ -132,12 +148,15 @@ struct UsagePage: View {
                 return report
             } content: { report in
                 UsageDetails(report: report, points: report.calendarDays)
+                    .refreshable { reloadID = UUID() }
             }
             .id(days)
+            .id(reloadID)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("用量")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -145,16 +164,33 @@ private struct UsageDetails: View {
     let report: UsageReport
     let points: [UsageReport.Daily]
     @State private var index: Int?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let summary = report.summary
         List {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Token 总量").font(.subheadline).foregroundStyle(.secondary)
-                    Text(summary.totalTokens.formatted())
-                        .font(.largeTitle.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
-                    Text("\(report.startDate) 至 \(report.endDate)").font(.footnote).foregroundStyle(.secondary)
+                    let selected = index.flatMap { points.indices.contains($0) ? points[$0] : nil }
+                    let total = selected?.totalTokens ?? summary.totalTokens
+                    HStack {
+                        Text(selected == nil ? "Token 总量" : "当日 Token").font(.subheadline).foregroundStyle(.secondary)
+                        Spacer()
+                        if selected != nil {
+                            Button("查看区间总量", systemImage: "arrow.uturn.backward") { index = nil }
+                                .labelStyle(.iconOnly).buttonStyle(.borderless).tint(.cloudBlue)
+                                .frame(width: 44, height: 44)
+                        }
+                    }
+                    .frame(minHeight: 44)
+                    Text(total.formatted())
+                        .font(typeSize.isAccessibilitySize ? .title3.bold() : .largeTitle.bold())
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                        .contentTransition(reduceMotion ? .identity : .numericText(value: Double(total)))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: total)
+                    Text(selected?.date ?? "\(report.startDate) 至 \(report.endDate)")
+                        .font(.footnote).foregroundStyle(.secondary)
                     if summary.totalTokens == 0 {
                         Label("这段时间暂无用量", systemImage: "chart.bar")
                             .foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 100)
@@ -162,7 +198,7 @@ private struct UsageDetails: View {
                         Chart(points.indices, id: \.self) { day in
                             BarMark(x: .value("天", day), y: .value("Token", points[day].totalTokens))
                                 .cornerRadius(points.count <= 30 ? 2 : 0)
-                                .foregroundStyle(Color.teal.opacity(index == nil || index == day ? 1 : 0.3))
+                                .foregroundStyle(Color.cloudBlue.opacity(index == nil || index == day ? 1 : 0.3))
                                 .accessibilityLabel(points[day].date)
                                 .accessibilityValue("\(points[day].totalTokens.formatted()) Token")
                             if index == day {
@@ -173,24 +209,21 @@ private struct UsageDetails: View {
                         .chartXAxis {
                             AxisMarks(values: [0, points.count / 2, points.count - 1]) { value in
                                 if let day = value.as(Int.self), points.indices.contains(day) {
-                                    AxisValueLabel(anchor: .top, collisionResolution: .disabled) {
+                                    AxisValueLabel(anchor: .top) {
                                         Text(String(points[day].date.suffix(5)))
                                     }
                                 }
                             }
                         }
                         .chartXSelection(value: $index)
-                        .frame(height: 125)
-                        if let index, points.indices.contains(index) {
-                            let day = points[index]
-                            Text("\(day.date) 当日用量 · \(day.totalTokens.formatted()) Token")
-                                .font(.footnote).monospacedDigit()
-                        } else {
-                            Text("轻点或拖动查看当日用量").font(.footnote).foregroundStyle(.secondary)
-                        }
+                        .sensoryFeedback(.selection, trigger: index)
+                        .frame(height: typeSize.isAccessibilitySize ? 180 : 144)
+                        .accessibilityHint("轻点或拖动查看当日用量")
                     }
                 }
                 .padding(.vertical, 8)
+            }
+            Section("区间统计") {
                 LabeledContent("模型调用", value: summary.modelCalls.formatted())
                 LabeledContent("活跃天数", value: "\(summary.activeDays) 天")
                 let cost = summary.estimatedCostUsd?.formatted(.currency(code: "USD").precision(.fractionLength(2...5)))
@@ -215,7 +248,7 @@ private struct UsageDetails: View {
                                 Text(provider).font(.caption).foregroundStyle(.secondary)
                             }
                             HStack {
-                                ProgressView(value: row.share).tint(.teal)
+                                ProgressView(value: row.share).tint(.cloudBlue)
                                 Text(row.share.formatted(.percent.precision(.fractionLength(1))))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
