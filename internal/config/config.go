@@ -167,6 +167,7 @@ type Config struct {
 // BrowserConfig configures the host-installed Chromium runtime. Enabled
 // defaults to true in serve/run processes; false is an explicit host opt-out.
 type BrowserConfig struct {
+	HighDPI       bool   `json:"-"` // Enabled by the native desktop host.
 	Enabled       *bool  `json:"enabled,omitempty"`
 	Binary        string `json:"binary,omitempty"`
 	IdleTimeoutMS int    `json:"idle_timeout_ms,omitempty"`

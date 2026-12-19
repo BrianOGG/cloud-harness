@@ -12,7 +12,7 @@ extension APIClient {
     func runDetails(_ session: String) async throws -> [RunDetail] { try await get(Self.session(session) + "/runs") }
     func trace(_ run: String) async throws -> RunTrace { try await get(Self.run(run) + "/trace") }
     func memoryRecall(_ run: String) async throws -> [MemoryRecallItem] { try await get(Self.run(run) + "/memory-recall") }
-    func modelReasoning() async throws -> [ModelReasoning] { try await get("/v1/models") }
+
 
     /// Starts a run with every option the plan and retry flows need.
     func startRun(_ session: String, message: String, preferences: SessionPreferences?, plan: Bool = false, planRun: String? = nil) async throws -> RunView {

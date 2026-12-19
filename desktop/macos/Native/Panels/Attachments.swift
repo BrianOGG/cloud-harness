@@ -19,7 +19,7 @@ final class AttachmentsModel {
         var isEmpty: Bool { files.isEmpty && images.isEmpty }
     }
 
-    static let maxFiles = 20
+    static let maxFiles = 10
     static let maxImages = 10
     static let maxImageBytes = 10 << 20
     static let maxTotalBytes = 20 << 20
@@ -80,6 +80,23 @@ final class AttachmentsModel {
         }
     }
 
+    func chooseUploads() {
+        let panel = NSOpenPanel()
+        panel.prompt = "上传"
+        panel.message = "文件和文件夹会复制到当前工作区。可通过「引用工作区文件」添加到对话。"
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        guard panel.runModal() == .OK else { return }
+        let files = FilesModel(api: store.api, session: store.selection)
+        files.root = store.selectedSession?.workspace ?? store.workspace.path
+        let urls = panel.urls
+        Task {
+            let count = await files.upload(urls, into: "")
+            if let error = files.error { notice = error }
+            else if count > 0 { notice = "已上传 \(count) 个文件到工作区" }
+        }
+    }
+
     func chooseImages() {
         let panel = NSOpenPanel()
         panel.prompt = "添加"
@@ -135,27 +152,24 @@ final class AttachmentsModel {
 /// above the editor only after something is attached.
 struct AttachmentControl: View {
     let store: WorkspaceStore
-    @State private var picking = false
+    @Binding var picking: Bool
+    let expanded: Bool
+    let toggle: () -> Void
     @State private var targeted = false
 
     var body: some View {
         if let model = WorkspacePanels.state(for: store)?.attachments {
-            Menu {
-                Button("引用工作区文件…", systemImage: "doc.badge.plus") { picking = true }
-                Button("添加图片…", systemImage: "photo.badge.plus") { model.chooseImages() }
-                Button("粘贴图片", systemImage: "doc.on.clipboard") { model.paste() }
-                Divider()
-                Button(store.planMode ? "关闭计划模式" : "计划模式", systemImage: "list.bullet.clipboard") { store.planMode.toggle() }
-            } label: {
+            Button(action: toggle) {
                 Image(systemName: "plus")
                     .font(.system(size: 16))
-                    .foregroundStyle(targeted ? Color.accentColor : .secondary)
+                    .foregroundStyle(targeted ? Color.accentColor : .primary)
                     .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+                    .background(Color.primary.opacity(expanded ? 0.08 : 0), in: Circle())
+                    .contentShape(Circle())
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .accessibilityLabel("添加附件或切换计划模式")
-            .help("引用文件、添加图片或切换计划模式")
+            .buttonStyle(NativeQuietButtonStyle())
+            .accessibilityLabel("附件与命令")
+            .help("添加附件、设定目标或使用命令（/）")
             .popover(isPresented: $picking, arrowEdge: .top) { ProjectFilePicker(store: store, model: model) }
             .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
                 for provider in providers {
@@ -223,6 +237,7 @@ struct AttachmentsBar: View {
                         }
                 }
             }
+            .frame(height: 32)
             .controlSize(.small)
             .padding(.vertical, 2)
             .background { if targeted { RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.15)) } }

@@ -36,7 +36,7 @@ final class RunsStore {
     var goalRuns: [GoalRunLink] = []
     var followUps: [FollowUpItem] = []
     var compaction: CompactionJob?
-    var reasoning: [String: ModelReasoning] = [:]
+
     var busy: Set<String> = []
     var notice: String?
     var rewind: RewindRequest?
@@ -71,9 +71,6 @@ final class RunsStore {
     func watch(_ id: String?) async {
         if session != id { reset(id) }
         guard id != nil else { return }
-        if reasoning.isEmpty, let models = try? await api.modelReasoning() {
-            reasoning = Dictionary(models.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        }
         while !Task.isCancelled {
             await refresh()
             let lively = activeRoot != nil || goal?.running == true || followUps.contains(where: \.pending)

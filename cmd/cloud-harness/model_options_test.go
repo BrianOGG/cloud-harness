@@ -22,6 +22,23 @@ func TestBuildProviderRejectsMock(t *testing.T) {
 	}
 }
 
+func TestDesktopModels(t *testing.T) {
+	cfg := config.Config{Provider: "openai", OpenAIModel: "configured"}
+	rows := desktopModels(configuredModelOptions(cfg), "")
+	if len(rows) != 1 || rows[0].Name != "configured" {
+		t.Fatalf("configured provider lost: %+v", rows)
+	}
+	cfg.ModelProfiles = map[string]config.ModelProfile{"a": {Model: "first"}, "z": {Model: "executor"}}
+	cfg.ModelRoles.Executor = "z"
+	rows = desktopModels(configuredModelOptions(cfg), cfg.ModelRoles.Executor)
+	if len(rows) != 2 || rows[0].ID != "profile:z" || rows[1].ID != "profile:a" {
+		t.Fatalf("executor order: %+v", rows)
+	}
+	if rows := desktopModels(configuredModelOptions(config.Config{}), ""); rows == nil || len(rows) != 0 {
+		t.Fatalf("unconfigured desktop models: %+v", rows)
+	}
+}
+
 func TestConfiguredModelOptions(t *testing.T) {
 	cfg := config.Config{Provider: "anthropic", AnthropicModel: "default-anthropic", ModelProfiles: map[string]config.ModelProfile{"z": {Model: "last"}, "a": {Model: "first", FallbackModel: "backup"}}}
 	rows := configuredModelOptions(cfg)

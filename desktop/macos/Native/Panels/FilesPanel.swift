@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
@@ -125,7 +126,8 @@ final class FilesModel {
                     result = NSImage(data: data).map { .image($0, entry) } ?? .other(entry)
                 } else {
                     let file = try await api.fileContent(session: session, path: entry.path)
-                    result = file.content != nil && file.binary != true ? .text(file) : .other(entry)
+                    let hasText = file.content != nil && file.binary != true
+                    result = hasText || file.invalidUtf8 == true ? .text(file) : .other(entry)
                 }
                 if !Task.isCancelled { preview = result }
             } catch {
@@ -134,20 +136,32 @@ final class FilesModel {
         }
     }
 
-    /// Loads just enough of the parent listing to preview one file in a standalone tab.
+    /// Reveal the ancestor chain even when a link opened the file directly.
     func openPreview(path: String) async {
         previewTask?.cancel()
-        selection = path
         preview = .loading
         do {
+            var directory = ""
+            for part in path.split(separator: "/").dropLast() {
+                directory = Self.join(directory, String(part))
+                expanded.insert(directory)
+            }
             let parent = Self.parent(path)
-            let tree = try await api.fileTree(session: session, path: parent, showHidden: true)
-            if parent.isEmpty { root = tree.workspace }
-            children[parent] = tree.entries
+            for folder in [""] + expanded.sorted() where children[folder] == nil || folder == parent {
+                let tree = try await api.fileTree(session: session, path: folder, showHidden: showHidden || path.hasPrefix(".") || path.contains("/."))
+                try Task.checkCancellation()
+                root = tree.workspace
+                children[folder] = tree.entries
+            }
+            guard let file = children[parent]?.first(where: { $0.path == path }), !file.isDir else {
+                preview = .failed("工作区内找不到该文件。")
+                return
+            }
+            selection = path
             error = nil
             showPreview()
         } catch {
-            preview = .failed(panelMessage(error))
+            if !Task.isCancelled { preview = .failed(panelMessage(error)) }
         }
     }
 
@@ -181,8 +195,12 @@ final class FilesModel {
     private func perform(_ work: () async throws -> Void) async {
         do {
             try await work()
-            error = nil
-        } catch { self.error = panelMessage(error) }
+        } catch {
+            let failure = panelMessage(error)
+            await reload()
+            self.error = failure
+            return
+        }
         await reload()
     }
 
@@ -221,7 +239,8 @@ final class FilesModel {
         }
     }
 
-    func upload(_ urls: [URL], into directory: String? = nil) async {
+    @discardableResult
+    func upload(_ urls: [URL], into directory: String? = nil) async -> Int {
         let directory = directory ?? targetDirectory
         var files: [(URL, String)] = []
         for url in urls {
@@ -242,7 +261,7 @@ final class FilesModel {
         let rootURL = URL(fileURLWithPath: root, isDirectory: true)
         func destination(_ path: String) -> URL { rootURL.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath() }
         if !root.isEmpty { files.removeAll { $0.0.standardizedFileURL.resolvingSymlinksInPath() == destination($0.1) } }
-        guard !files.isEmpty else { return }
+        guard !files.isEmpty else { return 0 }
         let existing = root.isEmpty ? [] : files.filter { FileManager.default.fileExists(atPath: destination($0.1).path) }
         if !existing.isEmpty {
             let alert = NSAlert()
@@ -251,16 +270,19 @@ final class FilesModel {
             alert.informativeText = "替换后原有内容无法恢复。"
             alert.addButton(withTitle: "替换")
             alert.addButton(withTitle: "取消")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard alert.runModal() == .alertFirstButtonReturn else { return 0 }
         }
+        var uploaded = 0
         await perform {
             defer { progress = nil }
             for (index, file) in files.enumerated() {
                 progress = "正在上传 \(index + 1)/\(files.count)：\(file.0.lastPathComponent)"
                 try await api.uploadFile(session: session, from: file.0, to: file.1)
+                uploaded += 1
             }
             if !directory.isEmpty { expanded.insert(directory) }
         }
+        return uploaded
     }
 
     func chooseUploads() {
@@ -272,11 +294,6 @@ final class FilesModel {
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls
         Task { await upload(urls) }
-    }
-
-    func saveText(_ text: String, to entry: WorkspaceFileEntry) async throws {
-        guard let data = text.data(using: .utf8) else { throw APIError(status: 0, message: "文本编码失败") }
-        try await api.writeFile(session: session, path: entry.path, data: data)
     }
 
     func download(_ entry: WorkspaceFileEntry) {
@@ -303,18 +320,25 @@ final class FileEditorState {
     var editingPath: String?
     var sessionID: String?
     var draft = ""
+    private(set) var originalHash = ""
     var saving = false
 
     func begin(path: String, session: String?, content: String) {
         editingPath = path
         sessionID = session
         draft = content
+        updateBase(content)
+    }
+
+    func updateBase(_ content: String) {
+        originalHash = Data(SHA256.hash(data: Data(content.utf8))).base64EncodedString()
     }
 
     func clear() {
         editingPath = nil
         sessionID = nil
         draft = ""
+        originalHash = ""
         saving = false
     }
 }
@@ -330,6 +354,8 @@ struct FilesPanel: View {
     @State private var deleting: WorkspaceFileEntry?
     @State private var dropTarget = false
     @State private var searchExpanded = false
+    @State private var showList = true
+    @State private var showSource = false
 
     private enum Naming: Identifiable {
         case folder
@@ -351,9 +377,23 @@ struct FilesPanel: View {
             headerBar
             Rectangle().fill(NativeDesign.hairline.opacity(0.8)).frame(height: 0.5)
             if let error = model.error { PanelError(message: error) { Task { await model.reload() } } }
-            if openedFile != nil || previewingFile {
-                preview
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if openedFile != nil {
+                GeometryReader { bounds in
+                    let narrow = bounds.size.width < 400
+                    let layout = narrow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                    layout {
+                        preview.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if showList {
+                            Rectangle().fill(NativeDesign.hairline)
+                                .frame(width: narrow ? nil : 1, height: narrow ? 1 : nil)
+                            previewList
+                                .frame(width: narrow ? nil : min(235, max(128, bounds.size.width * 0.28)),
+                                       height: narrow ? min(185, bounds.size.height * 0.35) : nil)
+                        }
+                    }
+                }
+            } else if previewingFile {
+                preview.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 tree
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -364,9 +404,7 @@ struct FilesPanel: View {
             }
         }
         .task {
-            if let openedFile {
-                await model.openPreview(path: openedFile)
-            } else {
+            if openedFile == nil {
                 await model.reload()
                 if let editingPath = editor.editingPath, editor.sessionID == model.session, model.entry(editingPath) != nil {
                     model.selection = editingPath
@@ -375,17 +413,17 @@ struct FilesPanel: View {
             }
         }
         .task(id: openedFile) {
-            guard let openedFile, model.selection != openedFile else { return }
+            guard let openedFile else { return }
+            showSource = false
             await model.openPreview(path: openedFile)
         }
         .task(id: model.search) {
+            if openedFile != nil && !model.searching { return }
             try? await Task.sleep(for: .milliseconds(200))
             if !Task.isCancelled { await model.reload() }
         }
         .onChange(of: model.selection) {
-            if model.selection != editor.editingPath || editor.sessionID != model.session {
-                editor.clear()
-            }
+            guard openedFile == nil else { return }
             model.showPreview()
             if openedFile == nil, let selection = model.selection,
                let entry = model.entry(selection), !entry.isDir {
@@ -493,19 +531,27 @@ struct FilesPanel: View {
                 if case .text(let file) = model.preview {
                     if editor.editingPath == file.path {
                         toolButton("checkmark", help: editor.saving ? "正在保存…" : "保存编辑") { saveEdit(file) }
-                            .disabled(editor.saving || file.truncated == true)
-                        toolButton("xmark", help: "取消编辑") { editor.clear() }
+                            .disabled(editor.saving || file.readOnlyReason != nil)
+                        toolButton("xmark", help: "取消编辑") {
+                            editor.clear()
+                            model.error = nil
+                            model.showPreview()
+                        }
                             .disabled(editor.saving)
                     } else {
-                        toolButton("square.and.pencil", help: file.truncated == true ? "文件过大，不能在线编辑截断内容" : "编辑此文本文件") {
+                        toolButton("square.and.pencil", help: file.readOnlyReason ?? "编辑此文本文件") {
                             editor.begin(path: file.path, session: model.session, content: file.content ?? "")
                         }
-                        .disabled(file.truncated == true)
+                        .disabled(file.readOnlyReason != nil)
                     }
                 }
                 toolButton("eye", help: "快速查看") { model.look(entry) }
                 toolButton("arrow.down.circle", help: "下载此文件") { model.download(entry) }
                 toolButton("arrow.up.forward.app", help: "在访达中显示") { model.reveal(entry) }
+            }
+            if openedFile != nil {
+                toolButton("folder", help: showList ? "收起文件列表" : "显示文件列表") { showList.toggle() }
+                    .foregroundStyle(showList ? Color.accentColor : Color.secondary)
             }
         }
         .padding(.leading, (openedFile == nil && previewingFile) ? 4 : 12)
@@ -516,8 +562,9 @@ struct FilesPanel: View {
 
     private var displayPath: String {
         if let openedFile {
-            let root = model.root.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            return root.isEmpty ? openedFile : "/" + root + "/" + openedFile
+            let workspace = (model.root as NSString).lastPathComponent
+            return ([workspace] + openedFile.components(separatedBy: "/"))
+                .filter { !$0.isEmpty }.joined(separator: " / ")
         }
         if previewingFile, let selection = model.selection {
             let root = model.root.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -540,6 +587,67 @@ struct FilesPanel: View {
 
     private var namingTitle: String { if case .rename = naming { "重新命名" } else { "新建文件夹" } }
     private var namingConfirm: String { if case .rename = naming { "重新命名" } else { "创建" } }
+
+    private var previewList: some View {
+        @Bindable var model = model
+        return VStack(spacing: 6) {
+            HStack(spacing: 4) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("筛选文件", text: $model.search).textFieldStyle(.plain)
+                if model.searching {
+                    Button("清除", systemImage: "xmark.circle.fill") { model.search = "" }
+                        .labelStyle(.iconOnly).buttonStyle(.plain)
+                } else {
+                    Button("刷新", systemImage: "arrow.clockwise") { Task { await model.reload() } }
+                        .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle())
+                }
+            }
+            .font(.callout).padding(7)
+            .background(.quaternary.opacity(0.5), in: Capsule()).padding(.horizontal, 7)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 1) {
+                        ForEach(model.rows) { row in
+                            let entry = row.entry
+                            Button {
+                                if entry.isDir {
+                                    if model.searching { model.search = "" }
+                                    model.toggle(entry)
+                                } else {
+                                    openFile?(entry.path)
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if entry.isDir {
+                                        Image(systemName: model.expanded.contains(entry.path) ? "chevron.down" : "chevron.right")
+                                            .font(.system(size: 9)).foregroundStyle(.secondary)
+                                    }
+                                    Image(systemName: entry.isDir ? "folder" : "doc")
+                                        .foregroundStyle(.secondary)
+                                    Text(model.searching ? entry.path : entry.name)
+                                        .lineLimit(1).truncationMode(.middle)
+                                }
+                                .font(.system(size: 12))
+                                .padding(.leading, CGFloat(min(5, row.depth)) * 10 + 7)
+                                .frame(maxWidth: .infinity, minHeight: 25, alignment: .leading)
+                                .background(Color.primary.opacity(openedFile == entry.path ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(NativeQuietButtonStyle()).help(entry.path)
+                            .disabled(editor.saving)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+                .onChange(of: model.selection, initial: true) {
+                    if let row = model.rows.first(where: { $0.entry.path == openedFile }) {
+                        proxy.scrollTo(row.id, anchor: .center)
+                    }
+                }
+            }
+        }
+        .padding(.top, 8)
+    }
 
     private var tree: some View {
         @Bindable var model = model
@@ -625,12 +733,20 @@ struct FilesPanel: View {
     }
 
     private func saveEdit(_ file: WorkspaceFileContent) {
-        guard let entry = model.entry(file.path) else { return }
+        guard file.readOnlyReason == nil, editor.sessionID == model.session, editor.editingPath == file.path,
+              !editor.saving, let entry = model.entry(file.path) else { return }
+        let draft = editor.draft
+        let originalHash = editor.originalHash
         editor.saving = true
         Task {
             do {
-                try await model.saveText(editor.draft, to: entry)
-                editor.clear()
+                try await model.api.writeFile(session: model.session, path: entry.path, data: Data(draft.utf8), expectedHash: originalHash)
+                if editor.draft.utf8.elementsEqual(draft.utf8) {
+                    editor.clear()
+                } else {
+                    editor.updateBase(draft)
+                }
+                model.error = nil
                 model.showPreview()
             } catch { model.error = panelMessage(error) }
             editor.saving = false
@@ -648,11 +764,39 @@ struct FilesPanel: View {
             ContentUnavailableView("无法预览", systemImage: "exclamationmark.triangle", description: Text(message))
         case .text(let file):
             VStack(spacing: 0) {
+                if let reason = file.readOnlyReason {
+                    Text(reason).font(.caption).foregroundStyle(.secondary).padding(6)
+                }
+                let html = file.kind == "html" && file.truncated != true
+                if html && editor.editingPath != file.path {
+                    HStack(spacing: 2) {
+                        ForEach([false, true], id: \.self) { source in
+                            Button { showSource = source } label: {
+                                Label(source ? "代码" : "页面", systemImage: source ? "chevron.left.forwardslash.chevron.right" : "globe")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .padding(.horizontal, 9).frame(height: 25)
+                                    .background(Color.primary.opacity(showSource == source ? 0.08 : 0), in: Capsule())
+                            }
+                            .buttonStyle(NativeQuietButtonStyle())
+                            .accessibilityAddTraits(showSource == source ? .isSelected : [])
+                        }
+                        Spacer()
+                        toolButton("arrow.clockwise", help: "重新读取文件") { model.showPreview() }
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    Divider()
+                }
                 if editor.editingPath == file.path {
                     TextEditor(text: Binding(get: { editor.draft }, set: { editor.draft = $0 }))
+                        .disabled(file.readOnlyReason != nil)
                         .font(.system(.body, design: .monospaced))
                         .padding(8)
                         .background(Color(nsColor: .textBackgroundColor))
+                } else if file.binary == true {
+                    ContentUnavailableView("无法显示文本", systemImage: "doc", description: Text("可使用“快速查看”打开原文件。"))
+                } else if html && !showSource {
+                    HTMLPreview(file: file, api: model.api, session: model.session)
+                        .id(file.path)
                 } else {
                     ScrollView([.vertical, .horizontal]) {
                         let source = file.content ?? ""

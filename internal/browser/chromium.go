@@ -124,6 +124,7 @@ type chromiumRuntime struct {
 	viewportMu     sync.RWMutex
 	viewportWidth  int
 	viewportHeight int
+	pixelRatio     int
 
 	statusMu    sync.Mutex
 	fatalErr    error
@@ -194,6 +195,12 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 		cleanupDir()
 		return nil, err
 	}
+	// Chromium caps screencasts at the compositor surface size. Both the
+	// surface and page metrics must use the same ratio for a sharp preview.
+	pixelRatio := 1
+	if opts.HighDPI {
+		pixelRatio = 2
+	}
 	args := []string{
 		"--headless=new",
 		"--remote-debugging-address=127.0.0.1",
@@ -215,7 +222,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 		"--mute-audio",
 		"--password-store=basic",
 		"--use-mock-keychain",
-		"--force-device-scale-factor=1",
+		"--force-device-scale-factor=" + strconv.Itoa(pixelRatio),
 		"--window-size=" + strconv.Itoa(browserViewportWidth) + "," + strconv.Itoa(browserViewportHeight+160),
 	}
 	if chromiumNeedsNoSandbox() {
@@ -254,7 +261,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 	}
 	rt := &chromiumRuntime{
 		cmd: cmd, targetID: "", dir: sessionDir, relocatedBase: relocatedBase, stderr: stderr, waitCh: waitCh,
-		viewportWidth: browserViewportWidth, viewportHeight: browserViewportHeight,
+		viewportWidth: browserViewportWidth, viewportHeight: browserViewportHeight, pixelRatio: pixelRatio,
 		processDone: make(chan struct{}), done: make(chan struct{}), waiters: map[string][]chan struct{}{}, listeners: map[chan Frame]struct{}{},
 	}
 	wsURL := "ws://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) + wsPath
@@ -301,7 +308,7 @@ func StartChromium(ctx context.Context, sessionID string, opts SessionOptions) (
 		return cleanup(fmt.Errorf("enable browser page events: %w", err))
 	}
 	if err := conn.call(ctx, rt.cdpSession, "Emulation.setDeviceMetricsOverride", map[string]any{
-		"width": browserViewportWidth, "height": browserViewportHeight, "deviceScaleFactor": 1, "mobile": false,
+		"width": browserViewportWidth, "height": browserViewportHeight, "deviceScaleFactor": pixelRatio, "mobile": false,
 	}, nil); err != nil {
 		return cleanup(fmt.Errorf("configure browser viewport: %w", err))
 	}
@@ -822,12 +829,33 @@ func (r *chromiumRuntime) Screenshot(ctx context.Context, fullPage bool) (Screen
 	}
 	var data []byte
 	var width, height int
+	vw, vh := r.viewportSize()
+	// The live preview uses device pixels. Agent clicks use CSS pixels, so
+	// request a CSS-sized JPEG without changing the live device scale.
+	var clip map[string]any
+	if r.pixelRatio > 1 {
+		var metrics struct {
+			Viewport struct{ PageX, PageY float64 }  `json:"cssVisualViewport"`
+			Content  struct{ Width, Height float64 } `json:"cssContentSize"`
+		}
+		if err := r.conn.call(ctx, r.cdpSession, "Page.getLayoutMetrics", nil, &metrics); err != nil {
+			return Screenshot{}, fmt.Errorf("measure browser screenshot: %w", err)
+		}
+		clip = map[string]any{"x": metrics.Viewport.PageX, "y": metrics.Viewport.PageY, "width": vw, "height": vh}
+		if fullPage {
+			clip = map[string]any{"x": 0, "y": 0, "width": metrics.Content.Width, "height": metrics.Content.Height}
+		}
+	}
 	for _, scale := range []float64{1, 0.75, 0.5} {
 		var capture struct {
 			Data string `json:"data"`
 		}
 		params := map[string]any{
-			"format": "jpeg", "quality": 82, "fromSurface": true, "captureBeyondViewport": fullPage, "scale": scale,
+			"format": "jpeg", "quality": 82, "fromSurface": true, "captureBeyondViewport": fullPage,
+		}
+		if clip != nil {
+			clip["scale"] = scale / float64(r.pixelRatio)
+			params["clip"] = clip
 		}
 		if err := r.conn.call(ctx, r.cdpSession, "Page.captureScreenshot", params, &capture); err != nil {
 			return Screenshot{}, fmt.Errorf("capture browser screenshot: %w", err)
@@ -849,7 +877,7 @@ func (r *chromiumRuntime) Screenshot(ctx context.Context, fullPage bool) (Screen
 	if len(data) == 0 {
 		return Screenshot{}, fmt.Errorf("screenshot exceeds the 10 MiB image limit")
 	}
-	return Screenshot{URL: page.URL, Title: page.Title, OK: true, Data: data, MediaType: "image/jpeg", Width: width, Height: height}, nil
+	return Screenshot{ViewportWidth: vw, ViewportHeight: vh, URL: page.URL, Title: page.Title, OK: true, Data: data, MediaType: "image/jpeg", Width: width, Height: height}, nil
 }
 
 func (r *chromiumRuntime) viewportSize() (int, int) {
@@ -879,7 +907,7 @@ func (r *chromiumRuntime) SetViewport(ctx context.Context, width, height int) er
 		return err
 	}
 	if err := r.conn.call(ctx, r.cdpSession, "Emulation.setDeviceMetricsOverride", map[string]any{
-		"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false,
+		"width": width, "height": height, "deviceScaleFactor": max(1, r.pixelRatio), "mobile": false,
 	}, nil); err != nil {
 		return fmt.Errorf("resize browser viewport: %w", err)
 	}
@@ -895,9 +923,13 @@ func (r *chromiumRuntime) SetViewport(ctx context.Context, width, height int) er
 	return nil
 }
 
-func screencastParams() map[string]any {
+func (r *chromiumRuntime) screencastParams() map[string]any {
+	quality, width, height := screencastJPEGQuality, screencastMaxWidth, screencastMaxHeight
+	if r.pixelRatio == 2 {
+		quality, width, height = 94, width*2, height*2
+	}
 	return map[string]any{
-		"format": "jpeg", "quality": screencastJPEGQuality, "maxWidth": screencastMaxWidth, "maxHeight": screencastMaxHeight, "everyNthFrame": 1,
+		"format": "jpeg", "quality": quality, "maxWidth": width, "maxHeight": height, "everyNthFrame": 1,
 	}
 }
 
@@ -917,7 +949,7 @@ func (r *chromiumRuntime) ensureScreencast() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	err := r.conn.call(ctx, r.cdpSession, "Page.startScreencast", screencastParams(), nil)
+	err := r.conn.call(ctx, r.cdpSession, "Page.startScreencast", r.screencastParams(), nil)
 	if err != nil && strings.Contains(err.Error(), "already active") {
 		return nil
 	}
@@ -936,7 +968,7 @@ func (r *chromiumRuntime) restartScreencast() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = r.conn.call(ctx, r.cdpSession, "Page.stopScreencast", nil, nil)
-	if err := r.conn.call(ctx, r.cdpSession, "Page.startScreencast", screencastParams(), nil); err != nil {
+	if err := r.conn.call(ctx, r.cdpSession, "Page.startScreencast", r.screencastParams(), nil); err != nil {
 		r.invalidateScreencast()
 	}
 }

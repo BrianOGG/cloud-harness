@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ChatView: View {
     @Bindable var store: WorkspaceStore
+    @State private var historyID: String?
 
     var body: some View {
         Group {
@@ -26,6 +27,7 @@ struct ChatView: View {
                 }
             }
         }
+        .coordinateSpace(name: "chat")
         .background(NativeDesign.canvas)
     }
 
@@ -38,6 +40,7 @@ struct ChatView: View {
                         if let row = NativeRegistry.transcriptRow {
                             let turn = message.runId == nil ? [message] : turns[message.runId] ?? [message]
                             row(store, message, turn)
+                                .id(message.id)
                         } else {
                             MessageRow(message: message)
                         }
@@ -70,13 +73,93 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity)
             }
             .overlay { if store.loadingMessages && store.messages.isEmpty { ProgressView() } }
-            .onChange(of: store.messages.count) { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("end", anchor: .bottom) } }
-            .onChange(of: store.liveText) { proxy.scrollTo("end", anchor: .bottom) }
-            .onChange(of: store.blockedRun?.id) { proxy.scrollTo("end", anchor: .bottom) }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+            .overlay(alignment: .leading) {
+                let prompts = store.messages.filter { $0.role == "user" }
+                if prompts.count > 1 {
+                    HistoryRail(prompts: prompts, turns: turns, selected: historyID) { id in
+                        historyID = id
+                        proxy.scrollTo(id, anchor: .top)
+                    }
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if historyID != nil {
+                    Button("回到最新", systemImage: "arrow.down") {
+                        historyID = nil
+                        proxy.scrollTo("end", anchor: .bottom)
+                    }
+                    .controlSize(.small).padding(.bottom, 6)
+                }
+            }
+            .onChange(of: store.selection) { historyID = nil }
+            .onChange(of: store.messages.count) {
+                if let historyID, store.messages.contains(where: { $0.id == historyID }) { return }
+                historyID = nil
                 proxy.scrollTo("end", anchor: .bottom)
             }
+            .onChange(of: store.liveText) { if historyID == nil { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: store.blockedRun?.id) { if historyID == nil { proxy.scrollTo("end", anchor: .bottom) } }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                if historyID == nil { proxy.scrollTo("end", anchor: .bottom) }
+            }
         }
+    }
+}
+
+private struct HistoryRail: View {
+    let prompts: [SessionMessage]
+    let turns: [String?: [SessionMessage]]
+    let selected: String?
+    let jump: (String) -> Void
+    @State private var hovered: SessionMessage?
+    @State private var pointerY: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { bounds in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(prompts) { prompt in
+                        let active = prompt.id == (hovered?.id ?? selected ?? prompts.last?.id)
+                        Button {
+                            jump(prompt.id)
+                        } label: {
+                            Capsule().fill(Color.primary.opacity(active ? 0.75 : 0.22))
+                                .frame(width: active ? 14 : 8, height: 2)
+                                .frame(width: 26, height: 20)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(prompt.content.prefix(100)))
+                        .onHover { inside in
+                            if inside { hovered = prompt }
+                            else if hovered?.id == prompt.id { hovered = nil }
+                        }
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .frame(width: 26, height: min(bounds.size.height, CGFloat(prompts.count) * 20))
+            .frame(height: bounds.size.height)
+            .onContinuousHover { phase in
+                if case .active(let point) = phase { pointerY = point.y }
+                else { hovered = nil }
+            }
+            if let hovered {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(hovered.content).fontWeight(.medium).lineLimit(2)
+                    if let id = hovered.runId,
+                       let reply = turns[id]?.last(where: { $0.kind == "response" }) {
+                        Text(reply.content).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                .font(.callout)
+                .padding(10).frame(width: 240, alignment: .leading)
+                .nativeFloatingCard(radius: 10, shadow: true)
+                .position(x: 150, y: min(max(50, pointerY), bounds.size.height - 50))
+                .allowsHitTesting(false)
+            }
+        }
+        .frame(width: 26)
     }
 }
 

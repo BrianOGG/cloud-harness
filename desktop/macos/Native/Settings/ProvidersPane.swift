@@ -267,10 +267,6 @@ private struct ProviderCard: View {
                     Text(provider.baseUrl).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                 }
                 GridRow {
-                    Text("默认模型").foregroundStyle(.secondary)
-                    Text(provider.model).textSelection(.enabled)
-                }
-                GridRow {
                     Text("密钥").foregroundStyle(.secondary)
                     HStack(spacing: 8) {
                         Label(provider.keySummary, systemImage: provider.keyStorage == "keychain" ? "key.fill" : "key")
@@ -290,7 +286,7 @@ private struct ProviderCard: View {
                                 HStack(spacing: 6) {
                                     Text(spec.title).fontWeight(.medium)
                                     if spec.title != id { Text(id).font(.caption.monospaced()).foregroundStyle(.secondary) }
-                                    if id == provider.model { SettingsChip("默认", tint: .accentColor) }
+
                                 }
                                 ModelSpecTags(item: spec)
                             }
@@ -365,15 +361,46 @@ private struct ModelRolesSection: View {
         let primary = primaryID.flatMap { id in model.roleModels.first { $0.id == id } }
         let options = model.roleModels.filter { candidate in primary.map { $0.sameProvider(candidate) } ?? true }
         let binding = Binding<String>(get: { model.roles?[keyPath: path] ?? "" }, set: { model.roles?[keyPath: path] = $0; model.rolesSaveError = nil; model.rolesNotice = nil })
-        return Picker(title, selection: binding) {
-            Text("未配置").tag("")
-            ForEach(options) { option in Text(option.label).tag(option.id).help(option.id) }
-            if !value.isEmpty, !options.contains(where: { $0.id == value }) {
-                // A stale choice stays visible so saving does not silently drop it.
-                let selected = model.roleModels.first { $0.id == value }
-                Text("\(selected?.label ?? value)（\(selected == nil ? "已不可用" : "供应商不同")）").tag(value)
-            }
+        var choices = [(id: "", label: "未配置")] + options.map { (id: $0.id, label: $0.label) }
+        if !value.isEmpty, !options.contains(where: { $0.id == value }) {
+            let selected = model.roleModels.first { $0.id == value }
+            choices.append((value, "\(selected?.label ?? value)（\(selected == nil ? "已不可用" : "供应商不同")）"))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        return ProviderChoice(title: title, options: choices, selection: binding)
+    }
+}
+
+struct ProviderChoice: View {
+    let title: String
+    let options: [(id: String, label: String)]
+    @Binding var selection: String
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing.toggle() } label: {
+            HStack {
+                Text(title).foregroundStyle(.secondary).fixedSize()
+                Spacer(minLength: 4)
+                Text(options.first { $0.id == selection }?.label ?? selection).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption2)
+            }
+            .padding(.horizontal, 8).frame(height: 28)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(NativeQuietButtonStyle())
+        .popover(isPresented: $showing) {
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(options, id: \.id) { option in
+                        ChoiceRow(title: option.label, detail: nil, selected: option.id == selection) {
+                            if selection != option.id { selection = option.id }
+                            showing = false
+                        }
+                    }
+                }
+            }
+            .frame(width: 262, height: min(260, CGFloat(options.count) * 36))
+            .padding(8)
+        }
     }
 }

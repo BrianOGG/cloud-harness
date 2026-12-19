@@ -259,9 +259,12 @@ func (s *Server) browserFrames(w http.ResponseWriter, r *http.Request) {
 		if mediaType == "" {
 			mediaType = "image/jpeg"
 		}
+		if shot.ViewportWidth <= 0 || shot.ViewportHeight <= 0 {
+			shot.ViewportWidth, shot.ViewportHeight = shot.Width, shot.Height
+		}
 		_ = writeFrame(browser.Frame{
 			Data: shot.Data, MediaType: mediaType,
-			ViewportWidth: shot.Width, ViewportHeight: shot.Height,
+			ViewportWidth: shot.ViewportWidth, ViewportHeight: shot.ViewportHeight,
 			ImageWidth: shot.Width, ImageHeight: shot.Height,
 			At: time.Now().UTC(),
 		})

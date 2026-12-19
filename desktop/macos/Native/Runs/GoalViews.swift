@@ -217,7 +217,7 @@ struct GoalEditorSheet: View {
     var body: some View {
         let errors = attempted ? checked.errors : [:]
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.headline).padding(.horizontal, 20).padding(.top, 16)
+            Label(title, systemImage: "target").font(.system(size: 17, weight: .semibold)).padding(.horizontal, 20).padding(.top, 18)
             Form {
                 if mode != .limits {
                     Section {

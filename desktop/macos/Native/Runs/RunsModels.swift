@@ -329,12 +329,3 @@ struct BudgetExtension {
         return body
     }
 }
-
-/// Reasoning metadata of a model; the shell's `ModelOption` only carries names.
-struct ModelReasoning: Codable, Hashable {
-    let id: String
-    var thinking: String?
-    var reasoningType: String?
-    var reasoningValues: [String]?
-    enum CodingKeys: String, CodingKey { case id, thinking; case reasoningType = "reasoning_type", reasoningValues = "reasoning_values" }
-}

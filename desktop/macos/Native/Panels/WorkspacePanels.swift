@@ -59,9 +59,18 @@ final class PanelsState {
 
     let store: WorkspaceStore
     let attachments: AttachmentsModel
-    let fileEditor = FileEditorState()
+    @ObservationIgnored private var editors: [String?: FileEditorState] = [:]
+    var fileEditor: FileEditorState {
+        let session = store.selection
+        if let existing = editors[session] { return existing }
+        let editor = FileEditorState()
+        editors[session] = editor
+        return editor
+    }
     var tab = PanelTab.start
     var openedFile: String?
+    var pendingFile: (path: String, editor: FileEditorState)?
+    var browserDestination: URL?
     var visible = false
     var compactPresented = false
     var width: Double?
@@ -83,9 +92,32 @@ final class PanelsState {
     }
 
     func openFile(_ path: String) {
+        if fileEditor.saving { return }
+        if let editing = fileEditor.editingPath, editing != path || fileEditor.sessionID != store.selection {
+            pendingFile = (path, fileEditor)
+            return
+        }
         openedFile = path
         tab = .file
         visible = true
+    }
+
+    func openLink(_ url: URL, relativeTo folder: String = "") -> OpenURLAction.Result {
+        if let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+           url.host != nil, url.user == nil, url.password == nil {
+            guard store.selection != nil else { return .systemAction }
+            browserDestination = url
+            show(.browser)
+            return .handled
+        }
+        let root = store.selectedSession?.workspace ?? store.workspace.path
+        guard let path = MessageLinks.filePath(url, root: root, relativeTo: folder) else {
+            store.errorMessage = "只能打开当前工作区的文件或 HTTP、HTTPS 网址。"
+            return .discarded
+        }
+        show(.file)
+        openFile(path)
+        return .handled
     }
 
     func closeFile() {
@@ -118,7 +150,7 @@ enum WorkspacePanels {
     private static var states: [ObjectIdentifier: PanelsState] = [:]
     private static var registered = false
 
-    /// Adds the panel toolbar items and the attachment row; called once per opened workspace.
+    /// Adds the attachment row; called once per opened workspace.
     static func register(_ store: WorkspaceStore) {
         let state = PanelsState(store: store)
         // Only the current workspace has panels; the previous one's window goes with it.
@@ -130,63 +162,10 @@ enum WorkspacePanels {
         }
         guard !registered else { return }
         registered = true
-        NativeRegistry.toolbarItems.append { store in AnyView(WorkspaceSwitcher(store: store)) }
-        NativeRegistry.composerLeading.append { store in AnyView(AttachmentControl(store: store)) }
         NativeRegistry.composerAccessories.append { store in AnyView(AttachmentsBar(store: store)) }
     }
 
     static func state(for store: WorkspaceStore) -> PanelsState? { states[ObjectIdentifier(store)] }
-}
-
-/// Toolbar menu for switching to a recent workspace or choosing another folder.
-private struct WorkspaceSwitcher: View {
-    let store: WorkspaceStore
-    @State private var recent: [String] = []
-
-    var body: some View {
-        Menu {
-            Section("最近工作区") {
-                ForEach(recent, id: \.self) { path in
-                    Button { open(path) } label: {
-                        Label((path as NSString).abbreviatingWithTildeInPath, systemImage: path == store.workspace.path ? "checkmark" : "folder")
-                    }
-                    .disabled(path == store.workspace.path)
-                }
-            }
-            Divider()
-            Button("打开工作区…", systemImage: "folder.badge.plus") { perform("chooseWorkspace", nil) }
-            Button("在访达中显示", systemImage: "arrow.up.forward.app") { NSWorkspace.shared.activateFileViewerSelecting([store.workspace]) }
-        } label: {
-            Image(systemName: "folder")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(NativeQuietButtonStyle())
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(store.workspace.path)
-        .onAppear(perform: reload)
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in reload() }
-    }
-
-    private func reload() {
-        let paths = UserDefaults.standard.stringArray(forKey: "recentWorkspaces") ?? []
-        if paths != recent { recent = paths }
-    }
-
-    private func open(_ path: String) {
-        let item = NSMenuItem()
-        item.representedObject = path
-        perform("openRecent:", item)
-    }
-
-    /// The app delegate owns workspace switching (unsaved-work checks, helper restart); reuse its menu actions.
-    private func perform(_ action: String, _ sender: Any?) {
-        NSApp.sendAction(Selector(action), to: NSApp.delegate, from: sender)
-    }
 }
 
 /// Embedded right-hand workbench: one tab per panel, following the selected session.
@@ -240,20 +219,34 @@ struct EmbeddedPanelsView: View {
                     panels.openFile(path)
                 }
                 case .terminal: TerminalPanel(api: store.api, session: store.selection)
-                case .browser: BrowserPanel(api: store.api, session: store.selection)
+                case .browser: BrowserPanel(api: store.api, session: store.selection, destination: $panels.browserDestination)
                 case .changes: WorktreePanel(api: store.api, session: store.selection)
                 case .file:
                     if let openedFile = panels.openedFile {
-                        FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments, editor: panels.fileEditor, openedFile: openedFile)
+                        FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments,
+                                   editor: panels.fileEditor, openedFile: openedFile, openFile: panels.openFile)
+                            .environment(\.openURL, OpenURLAction { panels.openLink($0, relativeTo: FilesModel.parent(openedFile)) })
                     } else {
                         ContentUnavailableView("没有打开的文件", systemImage: "doc.text")
                     }
                 }
             }
-            .id(panels.tab.rawValue + (panels.openedFile ?? "") + (store.selection ?? ""))
+            .id(panels.tab.rawValue + (store.selection ?? ""))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(NativeDesign.canvas)
+        .confirmationDialog("放弃未保存的编辑并切换文件？", isPresented: Binding(
+            get: { panels.pendingFile?.editor === panels.fileEditor },
+            set: { if !$0 { panels.pendingFile = nil } }
+        ), presenting: panels.pendingFile) { pending in
+            Button("放弃并切换", role: .destructive) {
+                guard pending.editor === panels.fileEditor, !pending.editor.saving else { return }
+                pending.editor.clear()
+                panels.openFile(pending.path)
+            }
+            Button("取消", role: .cancel) {}
+        }
+        .onChange(of: store.selection) { panels.pendingFile = nil }
     }
 
     private var toolPicker: some View {

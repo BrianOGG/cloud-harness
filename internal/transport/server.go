@@ -84,10 +84,11 @@ type Server struct {
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration
 
-	uploads    imageUploads
-	streamOnce sync.Once
-	termOnce   sync.Once
-	hub        *trace.Hub
+	fileCommitMu sync.Mutex
+	uploads      imageUploads
+	streamOnce   sync.Once
+	termOnce     sync.Once
+	hub          *trace.Hub
 }
 
 // stream returns the hub that carries run activity to SSE subscribers. The

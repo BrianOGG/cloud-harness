@@ -85,32 +85,14 @@ struct SidebarView: View {
     }
 
     private var brandRow: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "cloud.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 24, height: 24)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 5) {
-                    Text("cloud")
-                        .font(.system(size: 18, weight: .semibold))
-                        .tracking(0.7)
-                        .lineLimit(1)
-                        .fixedSize()
-                    Text("HARNESS")
-                        .font(.system(size: 6.5, weight: .medium))
-                        .tracking(0.4)
-                        .foregroundStyle(NativeDesign.canvas)
-                        .padding(.horizontal, 3)
-                        .frame(height: 10)
-                        .background(Color.primary, in: RoundedRectangle(cornerRadius: 2, style: .continuous))
-                        .fixedSize()
-                }
-                Text("cloud")
-                    .font(.system(size: 18, weight: .semibold))
-                    .tracking(0.7)
-                    .lineLimit(1)
-            }
+        HStack(spacing: 7) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable().frame(width: 30, height: 30)
+                .accessibilityHidden(true)
+            Text("Cloud Harness")
+                .font(.system(size: 15, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             Spacer(minLength: 0)
         }
         .frame(height: 60)

@@ -8,13 +8,9 @@ enum NativeRegistry {
     static var inspector: ((WorkspaceStore) -> AnyView)?
     /// Extra content shown above the composer for the active run (plan review, goal card, follow-ups).
     static var composerAccessories: [(WorkspaceStore) -> AnyView] = []
-    /// Leading controls inside the composer, closest to the add/attachment action.
-    static var composerLeading: [(WorkspaceStore) -> AnyView] = []
     /// Ways to resume a run paused on budget or an unconfirmed tool result, shown beside Stop.
     static var blockedRunActions: [(WorkspaceStore, RunView) -> AnyView] = []
-    /// Extra actions in the integrated center chrome (workspace and run controls).
-    static var toolbarItems: [(WorkspaceStore) -> AnyView] = []
-    /// Tabs of the in-window Settings overlay, in display order.
+    /// Tabs of the Settings page, in display order.
     static var settingsPanes: [SettingsPane] = []
 }
 
@@ -98,6 +94,12 @@ struct RootView: View {
                             panels?.compactPresented = panels?.fits(in: detailWidth) == false
                         }
                         .frame(maxWidth: .infinity)
+                        .environment(\.openURL, OpenURLAction { url in
+                            guard let panels else { return .discarded }
+                            let result = panels.openLink(url)
+                            if panels.visible { panels.compactPresented = !panels.fits(in: detailWidth) }
+                            return result
+                        })
                         if let panels, let panelWidth {
                             WorkbenchDivider(leadingTint: .textBackgroundColor, trailingTint: .textBackgroundColor, lineAtTrailingEdge: true) { translation, ended in
                                 if panels.dragWidth == nil { panels.dragWidth = panelWidth }
@@ -114,6 +116,7 @@ struct RootView: View {
                     .background(NativeDesign.canvas)
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
+                .allowsHitTesting(!store.settingsVisible)
                 .disabled(store.settingsVisible || compactSidebarPresented || panels?.compactPresented == true)
                 .accessibilityHidden(store.settingsVisible || compactSidebarPresented || panels?.compactPresented == true)
 
@@ -138,7 +141,7 @@ struct RootView: View {
                 }
 
                 if store.settingsVisible {
-                    SettingsOverlayView(store: store)
+                    SettingsView(store: store)
                         .transition(.opacity)
                         .zIndex(10)
                 }
@@ -157,6 +160,7 @@ struct RootView: View {
                 if panelWidth != nil { panels?.compactPresented = false }
             }
             .onReceive(NotificationCenter.default.publisher(for: .nativeCommand)) { note in
+                guard !store.settingsVisible else { return }
                 if note.object as? String == "sidebar" {
                     toggleSidebar(compact: compact)
                     return
@@ -187,6 +191,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .nativeCommand)) { note in
             switch note.object as? String {
             case "new-chat":
+                store.closeSettings()
                 compactSidebarPresented = false
                 store.newChat()
             case "settings": NativeSettings.show(store)
@@ -237,12 +242,10 @@ private struct CenterColumnView: View {
                     .truncationMode(.tail)
                     .help(title)
                 Spacer(minLength: 8)
-                ForEach(Array(NativeRegistry.toolbarItems.enumerated()), id: \.offset) { _, item in
-                    item(store)
-                }
                 if !panelVisible {
                     Button("工作台", systemImage: "sidebar.right", action: openPanel)
-                        .labelStyle(.titleAndIcon)
+                        .labelStyle(.iconOnly)
+                        .frame(width: 28, height: 28)
                         .buttonStyle(NativeQuietButtonStyle())
                         .fixedSize()
                         .keyboardShortcut("0", modifiers: [.command, .option])

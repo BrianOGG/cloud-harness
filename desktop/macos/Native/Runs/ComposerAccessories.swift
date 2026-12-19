@@ -324,7 +324,9 @@ struct FollowUpTray: View {
         .disabled(hasAttachments || runs.busy.contains("follow-up"))
     }
 
-    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var empty: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !ComposerAction.matches(text).isEmpty
+    }
 
     private func send(_ mode: String) {
         guard let selected, !empty, !hasAttachments else { return }
@@ -381,36 +383,3 @@ private struct FollowUpRow: View {
 }
 
 // MARK: Toolbar
-
-/// Session-level actions that have no place in the transcript: compact, rewind, goal.
-struct RunsToolbarMenu: View {
-    let store: WorkspaceStore
-    @Bindable var runs: RunsStore
-
-    var body: some View {
-        Menu {
-            Button("压缩上下文", systemImage: "arrow.down.right.and.arrow.up.left") { Task { await runs.compact() } }
-                .disabled(store.selection == nil || runs.compacting || runs.activeRoot != nil)
-            Button("回滚上一轮对话…", systemImage: "arrow.uturn.backward") {
-                if let run = runs.latestRoot { runs.rewind = RewindRequest(run: run, retry: false) }
-            }
-            .keyboardShortcut("z", modifiers: [.command, .shift, .option])
-            .disabled(runs.latestRoot == nil || runs.activeRoot != nil)
-            Divider()
-            Button("设定持久目标…", systemImage: "target") { runs.editingGoal = true }
-                .disabled(runs.goal?.open == true)
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel("对话操作")
-        .menuStyle(.button)
-        .buttonStyle(NativeQuietButtonStyle())
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(runs.compacting ? "正在压缩上下文…" : "压缩上下文、回滚、持久目标")
-    }
-}

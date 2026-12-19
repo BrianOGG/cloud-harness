@@ -17,13 +17,15 @@ type Page struct {
 // Screenshot is a JPEG image suitable for a vision model. Data is transient
 // and is never written to the event store by the browser package.
 type Screenshot struct {
-	URL       string `json:"url"`
-	Title     string `json:"title"`
-	OK        bool   `json:"ok"`
-	Data      []byte `json:"-"`
-	MediaType string `json:"media_type,omitempty"`
-	Width     int    `json:"width,omitempty"`
-	Height    int    `json:"height,omitempty"`
+	ViewportWidth  int    `json:"-"`
+	ViewportHeight int    `json:"-"`
+	URL            string `json:"url"`
+	Title          string `json:"title"`
+	OK             bool   `json:"ok"`
+	Data           []byte `json:"-"`
+	MediaType      string `json:"media_type,omitempty"`
+	Width          int    `json:"width,omitempty"`
+	Height         int    `json:"height,omitempty"`
 }
 
 // Frame is one live screencast frame. Frames are ephemeral by design.
@@ -142,6 +144,7 @@ type ViewportRuntime interface {
 
 // SessionOptions are the launch settings for one session browser.
 type SessionOptions struct {
+	HighDPI    bool
 	BinaryPath string
 	BaseDir    string
 }

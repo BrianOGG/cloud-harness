@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -13,8 +14,76 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/workspaceroot"
 )
+
+func TestWorkspaceConcurrentUploadAndSave(t *testing.T) {
+	var server Server
+	dir := t.TempDir()
+	path := filepath.Join(dir, "shared.txt")
+	staged := filepath.Join(dir, "draft")
+	base := bytes.Repeat([]byte("a"), 1<<20)
+	expected := sha256.Sum256(base)
+	if err := os.WriteFile(path, base, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, []byte("editor"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	save := make(chan error, 1)
+	go func() {
+		save <- server.commitWorkspaceFile(staged, path, expected[:])
+	}()
+	uploadErr := server.writeWorkspaceChunk(path, workspaceFileUploadRequest{Data: []byte("upload")})
+	saveErr := <-save
+	if uploadErr != nil || (saveErr != nil && !domain.IsCode(saveErr, domain.CodeConflict)) {
+		t.Fatalf("upload: %v, save: %v", uploadErr, saveErr)
+	}
+	// Either the editor committed first, or it rejected a stale draft.
+	if content, err := os.ReadFile(path); err != nil || string(content) != "upload" {
+		t.Fatalf("concurrent upload lost: size=%d err=%v", len(content), err)
+	}
+}
+
+func TestWorkspaceFilePreviewEncoding(t *testing.T) {
+	dir := t.TempDir()
+	server := Server{WorkspaceRoots: &workspaceroot.Roots{Default: canonicalWorkspacePath(dir)}}
+	for _, tc := range []struct {
+		path                       string
+		content                    string
+		invalid, binary, truncated bool
+	}{
+		{"legacy.md", "# caf\xe9", true, false, false},
+		{"legacy.html", "<p>\xff</p>", true, false, false},
+		{"legacy.svg", "<text>\xff</text>", true, false, false},
+		{"legacy.txt", "caf\xe9", true, true, false},
+		{"late.txt", strings.Repeat("a", 8192) + "\xff", true, true, false},
+		{"unicode.txt", strings.Repeat("a", 8191) + "界", false, false, false},
+		{"valid.md", "原文含有 �", false, false, false},
+		{"large.md", strings.Repeat("a", maxWorkspacePreviewBytes-1) + "界", false, false, true},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(dir, tc.path), []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/v1/workspace-files/content?path="+tc.path, nil)
+			server.workspaceFileContent(rec, req)
+			var got WorkspaceFileContentResponse
+			if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusOK || got.InvalidUTF8 != tc.invalid || got.Binary != tc.binary || got.Truncated != tc.truncated {
+				t.Fatalf("status=%d invalid=%t binary=%t truncated=%t", rec.Code, got.InvalidUTF8, got.Binary, got.Truncated)
+			}
+			if !tc.invalid && !tc.truncated && got.Content != tc.content {
+				t.Fatal("valid UTF-8 content changed")
+			}
+		})
+	}
+}
 
 func TestWorkspaceFilesBrowsePreviewDownloadAndCRUD(t *testing.T) {
 	base := t.TempDir()
@@ -241,6 +310,7 @@ func TestWorkspaceFilesBrowsePreviewDownloadAndCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeID := "atomic-write-test-0001"
+	original := sha256.Sum256([]byte("old"))
 	a1 := doJSON(http.MethodPost, "/v1/workspace-files/upload", map[string]any{
 		"path": "artifacts/atomic.txt", "offset": 0, "total_size": total, "data": base64.StdEncoding.EncodeToString(part1),
 		"atomic": true, "write_id": writeID,
@@ -254,11 +324,20 @@ func TestWorkspaceFilesBrowsePreviewDownloadAndCRUD(t *testing.T) {
 	}
 	a2 := doJSON(http.MethodPost, "/v1/workspace-files/upload", map[string]any{
 		"path": "artifacts/atomic.txt", "offset": len(part1), "total_size": total, "data": base64.StdEncoding.EncodeToString(part2),
-		"atomic": true, "write_id": writeID,
+		"atomic": true, "write_id": writeID, "expected_sha256": original[:],
 	})
 	_ = a2.Body.Close()
 	if a2.StatusCode != http.StatusOK {
 		t.Fatalf("atomic upload chunk 2 status = %d", a2.StatusCode)
+	}
+	// A second editor started from the same version before the first saved.
+	stale := doJSON(http.MethodPost, "/v1/workspace-files/upload", map[string]any{
+		"path": "artifacts/atomic.txt", "total_size": 5, "data": []byte("stale"),
+		"atomic": true, "write_id": "atomic-write-test-0002", "expected_sha256": original[:],
+	})
+	_ = stale.Body.Close()
+	if stale.StatusCode != http.StatusConflict {
+		t.Fatalf("stale editor save status = %d", stale.StatusCode)
 	}
 	if raw, err := os.ReadFile(atomicPath); err != nil || string(raw) != "hello world!" {
 		t.Fatalf("atomic content = %q err=%v", string(raw), err)
@@ -266,7 +345,7 @@ func TestWorkspaceFilesBrowsePreviewDownloadAndCRUD(t *testing.T) {
 	if info, err := os.Stat(atomicPath); err != nil || info.Mode().Perm() != 0o400 {
 		t.Fatalf("atomic mode = %v err=%v", info.Mode().Perm(), err)
 	}
-	if matches, err := filepath.Glob(filepath.Join(ws, "artifacts", ".cloud-harness-write-"+writeID)); err != nil || len(matches) != 0 {
+	if matches, err := filepath.Glob(filepath.Join(ws, "artifacts", ".cloud-harness-write-*")); err != nil || len(matches) != 0 {
 		t.Fatalf("atomic staging cleanup matches=%v err=%v", matches, err)
 	}
 

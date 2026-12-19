@@ -1,8 +1,10 @@
 package browser
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,15 +12,24 @@ import (
 )
 
 func TestChromiumNavigateScreencastAndScreenshot(t *testing.T) {
+	t.Run("standard", func(t *testing.T) { testChromiumScreencast(t, 1) })
+	t.Run("desktop", func(t *testing.T) { testChromiumScreencast(t, 2) })
+}
+
+func testChromiumScreencast(t *testing.T, ratio int) {
 	if _, err := FindBinary(""); err != nil {
 		t.Skip(err)
 	}
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		_, _ = fmt.Fprint(w, `<!doctype html><title>Harness browser test</title><body style="background:#246">browser</body>`)
+		// Linux scrollbars otherwise reserve 15px of the full-page content width.
+		_, _ = fmt.Fprint(w, `<!doctype html><title>Harness browser test</title>
+<style>html{scrollbar-width:none}::-webkit-scrollbar{display:none}</style>
+<body style="margin:0;background:red"><div style="height:640px">browser</div>
+<div style="height:640px;background:blue"></div><script>scrollTo(0,640)</script></body>`)
 	}))
 	defer page.Close()
-	rt, err := StartChromium(context.Background(), "testsession", SessionOptions{BaseDir: t.TempDir()})
+	rt, err := StartChromium(context.Background(), "testsession", SessionOptions{BaseDir: t.TempDir(), HighDPI: ratio == 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +90,7 @@ resizeWait:
 	for {
 		select {
 		case frame := <-frames:
-			if frame.ViewportWidth == 420 && frame.ViewportHeight == 640 && sameAspectRatio(frame.ImageWidth, frame.ImageHeight, 420, 640) {
+			if frame.ViewportWidth == 420 && frame.ViewportHeight == 640 && frame.ImageWidth == 420*ratio && frame.ImageHeight == 640*ratio {
 				break resizeWait
 			}
 		case <-resizeDeadline:
@@ -91,11 +102,31 @@ resizeWait:
 	if err != nil {
 		t.Fatal(err)
 	}
+	if shot.Width != 420 || shot.Height != 640 {
+		t.Fatalf("agent screenshot = %dx%d, want CSS pixels", shot.Width, shot.Height)
+	}
+	if shot.ViewportWidth != 420 || shot.ViewportHeight != 640 {
+		t.Fatalf("input viewport = %dx%d", shot.ViewportWidth, shot.ViewportHeight)
+	}
 	if !shot.OK || len(shot.Data) == 0 || shot.MediaType != "image/jpeg" || shot.Width <= 0 || shot.Height <= 0 {
 		t.Fatalf("screenshot metadata = %+v bytes=%d", shot, len(shot.Data))
 	}
 	if shot.Data[0] != 0xff || shot.Data[1] != 0xd8 {
 		t.Fatal("screenshot is not a JPEG")
+	}
+	pageShot, err := rt.Screenshot(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pageShot.Width != 420 || pageShot.Height != 1280 {
+		t.Fatalf("full screenshot = %dx%d", pageShot.Width, pageShot.Height)
+	}
+	img, err := jpeg.Decode(bytes.NewReader(shot.Data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if red, _, blue, _ := img.At(210, 320).RGBA(); blue <= red {
+		t.Fatal("viewport screenshot missed the scrolled blue area")
 	}
 }
 

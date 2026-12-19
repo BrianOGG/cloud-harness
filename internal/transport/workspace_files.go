@@ -3,6 +3,7 @@ package transport
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -51,17 +52,18 @@ type WorkspaceTreeResponse struct {
 
 // WorkspaceFileContentResponse is returned by GET /v1/workspace-files/content.
 type WorkspaceFileContentResponse struct {
-	Workspace  string `json:"workspace"`
-	Path       string `json:"path"`
-	Name       string `json:"name"`
-	Size       int64  `json:"size"`
-	ModTime    string `json:"mod_time"`
-	MimeType   string `json:"mime_type"`
-	Kind       string `json:"kind"`
-	Content    string `json:"content,omitempty"`
-	Truncated  bool   `json:"truncated,omitempty"`
-	Binary     bool   `json:"binary,omitempty"`
-	PreviewURL string `json:"preview_url,omitempty"`
+	Workspace   string `json:"workspace"`
+	Path        string `json:"path"`
+	Name        string `json:"name"`
+	Size        int64  `json:"size"`
+	ModTime     string `json:"mod_time"`
+	MimeType    string `json:"mime_type"`
+	Kind        string `json:"kind"`
+	Content     string `json:"content,omitempty"`
+	Truncated   bool   `json:"truncated,omitempty"`
+	Binary      bool   `json:"binary,omitempty"`
+	InvalidUTF8 bool   `json:"invalid_utf8,omitempty"`
+	PreviewURL  string `json:"preview_url,omitempty"`
 }
 
 func (s *Server) resolveWorkspaceRoot(ctx context.Context, sessionID string) (string, error) {
@@ -402,7 +404,11 @@ func (s *Server) workspaceFileContent(w http.ResponseWriter, r *http.Request) {
 		if truncated {
 			buf = buf[:maxWorkspacePreviewBytes]
 		}
-		if kind == "text" && looksBinary(buf) {
+		// JSON replaces invalid bytes with U+FFFD. Detect that loss before
+		// encoding, without mistaking a truncated final rune for a bad file.
+		resp.InvalidUTF8 = !truncated && !utf8.Valid(buf)
+		sample := buf[:min(len(buf), 8192)]
+		if kind == "text" && (bytes.IndexByte(sample, 0) >= 0 || resp.InvalidUTF8 || (truncated && !utf8.Valid(sample))) {
 			resp.Kind = "binary"
 			resp.Binary = true
 		} else {
@@ -415,20 +421,6 @@ func (s *Server) workspaceFileContent(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, resp)
-}
-
-func looksBinary(data []byte) bool {
-	if len(data) == 0 {
-		return false
-	}
-	sample := data
-	if len(sample) > 8192 {
-		sample = sample[:8192]
-	}
-	if bytes.IndexByte(sample, 0) >= 0 {
-		return true
-	}
-	return !utf8.Valid(sample)
 }
 
 func (s *Server) workspaceFileRaw(w http.ResponseWriter, r *http.Request) {
@@ -541,13 +533,14 @@ func (s *Server) workspaceFileMkdir(w http.ResponseWriter, r *http.Request) {
 }
 
 type workspaceFileUploadRequest struct {
-	SessionID string `json:"session_id"`
-	Path      string `json:"path"`
-	Offset    int64  `json:"offset"`
-	TotalSize int64  `json:"total_size"`
-	Data      []byte `json:"data"`
-	Atomic    bool   `json:"atomic"`
-	WriteID   string `json:"write_id"`
+	SessionID      string `json:"session_id"`
+	Path           string `json:"path"`
+	Offset         int64  `json:"offset"`
+	TotalSize      int64  `json:"total_size"`
+	Data           []byte `json:"data"`
+	Atomic         bool   `json:"atomic"`
+	WriteID        string `json:"write_id"`
+	ExpectedSHA256 []byte `json:"expected_sha256,omitempty"`
 }
 
 func validAtomicWriteID(id string) bool {
@@ -567,6 +560,10 @@ func (s *Server) workspaceFileUpload(w http.ResponseWriter, r *http.Request) {
 	var body workspaceFileUploadRequest
 	if err := decode(r, &body); err != nil {
 		writeErr(w, err)
+		return
+	}
+	if body.ExpectedSHA256 != nil && (!body.Atomic || len(body.ExpectedSHA256) != sha256.Size) {
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "文件版本校验参数无效"))
 		return
 	}
 	if body.TotalSize < 0 || body.TotalSize > maxWorkspaceUploadBytes {
@@ -610,35 +607,9 @@ func (s *Server) workspaceFileUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if body.Offset == 0 {
-		f, err := os.OpenFile(absPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-		if err != nil {
-			writeErr(w, domain.E(domain.CodeToolError, "写入文件失败"))
-			return
-		}
-		_, writeErrVal := f.Write(body.Data)
-		closeErr := f.Close()
-		if writeErrVal != nil || closeErr != nil {
-			writeErr(w, domain.E(domain.CodeToolError, "写入文件失败"))
-			return
-		}
-	} else {
-		info, err := os.Stat(absPath)
-		if err != nil || info.Size() != body.Offset {
-			writeErr(w, domain.E(domain.CodeConflict, "上传分块位置与已写入字节不匹配"))
-			return
-		}
-		f, err := os.OpenFile(absPath, os.O_WRONLY|os.O_APPEND, 0o644)
-		if err != nil {
-			writeErr(w, domain.E(domain.CodeToolError, "追加文件失败"))
-			return
-		}
-		_, writeErrVal := f.Write(body.Data)
-		closeErr := f.Close()
-		if writeErrVal != nil || closeErr != nil {
-			writeErr(w, domain.E(domain.CodeToolError, "追加文件失败"))
-			return
-		}
+	if err := s.writeWorkspaceChunk(absPath, body); err != nil {
+		writeErr(w, err)
+		return
 	}
 
 	info, err := os.Stat(absPath)
@@ -656,6 +627,38 @@ func (s *Server) workspaceFileUpload(w http.ResponseWriter, r *http.Request) {
 		MimeType: mimeType,
 		Kind:     kind,
 	})
+}
+
+func (s *Server) writeWorkspaceChunk(path string, body workspaceFileUploadRequest) error {
+	// Never truncate or append between an editor's version check and rename.
+	s.fileCommitMu.Lock()
+	defer s.fileCommitMu.Unlock()
+
+	// Opening a FIFO for writing can wait indefinitely for a reader.
+	info, err := os.Stat(path)
+	if err == nil && !info.Mode().IsRegular() {
+		return domain.E(domain.CodeConflict, "目标路径不是普通文件")
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return domain.E(domain.CodeToolError, "无法读取目标文件状态")
+	}
+	flags := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	if body.Offset > 0 {
+		if err != nil || info.Size() != body.Offset {
+			return domain.E(domain.CodeConflict, "上传分块位置与已写入字节不匹配")
+		}
+		flags = os.O_WRONLY | os.O_APPEND
+	}
+	file, err := os.OpenFile(path, flags, 0o644)
+	if err != nil {
+		return domain.E(domain.CodeToolError, "写入文件失败")
+	}
+	_, writeErr := file.Write(body.Data)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		return domain.E(domain.CodeToolError, "写入文件失败")
+	}
+	return nil
 }
 
 // workspaceFileAtomicUpload stages every chunk beside the destination and only
@@ -722,26 +725,15 @@ func (s *Server) workspaceFileAtomicUpload(w http.ResponseWriter, absPath, clean
 		return
 	}
 
-	mode := os.FileMode(0o644)
-	if info, err := os.Stat(absPath); err == nil {
-		if !info.Mode().IsRegular() {
-			writeErr(w, domain.E(domain.CodeConflict, "目标路径不是普通文件"))
-			return
-		}
-		mode = info.Mode().Perm()
-	} else if !errors.Is(err, os.ErrNotExist) {
-		writeErr(w, domain.E(domain.CodeToolError, "无法读取目标文件状态"))
-		return
-	}
-	if err := os.Chmod(tempPath, mode); err != nil {
-		writeErr(w, domain.E(domain.CodeToolError, "设置文件权限失败"))
-		return
-	}
-	if err := os.Rename(tempPath, absPath); err != nil {
-		writeErr(w, domain.E(domain.CodeToolError, "替换目标文件失败"))
-		return
+	err = s.commitWorkspaceFile(tempPath, absPath, body.ExpectedSHA256)
+	if err != nil {
+		_ = os.Remove(tempPath)
 	}
 	_ = os.Remove(stagingDir)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 
 	info, err := os.Stat(absPath)
 	if err != nil {
@@ -758,6 +750,53 @@ func (s *Server) workspaceFileAtomicUpload(w http.ResponseWriter, absPath, clean
 		MimeType: mimeType,
 		Kind:     kind,
 	})
+}
+
+func (s *Server) commitWorkspaceFile(tempPath, absPath string, expected []byte) error {
+	// Serialize the version check and rename across editors sharing a workspace.
+	s.fileCommitMu.Lock()
+	defer s.fileCommitMu.Unlock()
+
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(absPath); err == nil {
+		if !info.Mode().IsRegular() {
+			return domain.E(domain.CodeConflict, "目标路径不是普通文件")
+		}
+		mode = info.Mode().Perm()
+		if expected != nil {
+			if err := checkWorkspaceVersion(absPath, expected); err != nil {
+				return err
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return domain.E(domain.CodeToolError, "无法读取目标文件状态")
+	} else if expected != nil {
+		return domain.E(domain.CodeConflict, "文件已被移除，草稿已保留。")
+	}
+	if err := os.Chmod(tempPath, mode); err != nil {
+		return domain.E(domain.CodeToolError, "设置文件权限失败")
+	}
+	if err := os.Rename(tempPath, absPath); err != nil {
+		return domain.E(domain.CodeToolError, "替换目标文件失败")
+	}
+	return nil
+}
+
+func checkWorkspaceVersion(path string, expected []byte) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return domain.E(domain.CodeToolError, "无法打开原文件")
+	}
+	defer func() { _ = file.Close() }()
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(file, maxWorkspaceUploadBytes+1))
+	if err != nil {
+		return domain.E(domain.CodeToolError, "无法校验原文件版本")
+	}
+	if n > maxWorkspaceUploadBytes || !bytes.Equal(hash.Sum(nil), expected) {
+		return domain.E(domain.CodeConflict, "文件已被修改，草稿已保留。请先复制草稿，再取消编辑并重新打开文件。")
+	}
+	return nil
 }
 
 func (s *Server) workspaceFileRename(w http.ResponseWriter, r *http.Request) {

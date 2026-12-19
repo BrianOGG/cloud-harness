@@ -13,7 +13,20 @@ final class WorkspaceStore {
     var messages: [SessionMessage] = []
     var runs: [RunView] = []
     var models: [ModelOption] = []
-    var preferences: SessionPreferences?
+    private var savedPreferences: SessionPreferences?
+    var preferences: SessionPreferences? {
+        get {
+            guard let first = models.first else { return savedPreferences }
+            if var saved = savedPreferences,
+               let option = models.first(where: { $0.id == saved.modelId || $0.legacyID == saved.modelId }) {
+                saved.modelId = option.id
+                return saved
+            }
+            return SessionPreferences(approvalMode: savedPreferences?.approvalMode ?? "ask",
+                                      modelId: first.id, reasoningEffort: "default")
+        }
+        set { savedPreferences = newValue }
+    }
     var liveText = ""
     var stoppedReplies: [String: String] = [:]
     var needsProvider = false
@@ -194,7 +207,9 @@ final class WorkspaceStore {
         await reloadConversation(id)
         loadingMessages = false
         guard selection == id else { return }
-        preferences = try? await api.preferences(id)
+        let loaded = try? await api.preferences(id)
+        guard selection == id else { return }
+        preferences = loaded
         if let run = runningRun ?? activeRun { follow(run.id, in: id) }
     }
 
@@ -221,6 +236,7 @@ final class WorkspaceStore {
         sending = true
         defer { sending = false }
         do {
+            let draftPreferences = preferences
             var id = selection
             var createdSession = false
             if id == nil {
@@ -239,8 +255,9 @@ final class WorkspaceStore {
                 return true
             }
             await preferenceWrite?.value
-            var runPreferences = preferences
-            if !createdSession {
+            var runPreferences = createdSession ? draftPreferences : preferences
+            if !createdSession, let saved = savedPreferences,
+               models.contains(where: { $0.id == saved.modelId || $0.legacyID == saved.modelId }) {
                 // Existing sessions already store reasoning server-side. Omitting the cached
                 // value lets the server honor a newer preference saved by another client.
                 runPreferences?.reasoningEffort = nil

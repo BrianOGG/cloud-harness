@@ -1,5 +1,13 @@
 import AppKit
 import Darwin
+import Observation
+
+@MainActor
+@Observable
+final class UpdateActivity {
+    var label = ""
+    var busy: Bool { !label.isEmpty }
+}
 
 @MainActor
 final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -17,7 +25,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var quitting = false
     private var checkingSwitch = false
     private var openingWorkspace = false
-    private var checkingUpdates = false
+    let updateActivity = UpdateActivity()
 
     init(smokeWorkspace: URL?) {
         self.smokeWorkspace = smokeWorkspace
@@ -334,12 +342,12 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    @objc private func checkForUpdates() {
-        guard !checkingUpdates, !quitting, window.attachedSheet == nil else { return }
-        checkingUpdates = true
+    @objc func checkForUpdates() {
+        guard !updateActivity.busy, !quitting, window.attachedSheet == nil else { return }
+        updateActivity.label = "正在检查更新…"
         runHelperUpdate(arguments: ["update", "--check", "--json"]) { [weak self] code, stdout, stderr in
             guard let self else { return }
-            self.checkingUpdates = false
+            self.updateActivity.label = ""
             guard !self.quitting else { return }
             guard code == 0, let status = self.decodeUpdateStatus(stdout) else {
                 self.notify("无法检查更新：" + self.updateErrorText(stdout: stdout, stderr: stderr))
@@ -362,11 +370,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func installAvailableUpdate() {
-        guard !checkingUpdates, !quitting else { return }
-        checkingUpdates = true
+        guard !updateActivity.busy, !quitting else { return }
+        updateActivity.label = "正在安装更新…"
         runHelperUpdate(arguments: ["update", "--yes", "--json"]) { [weak self] code, stdout, stderr in
             guard let self else { return }
-            self.checkingUpdates = false
+            self.updateActivity.label = ""
             guard !self.quitting else { return }
             guard code == 0, let result = self.decodeUpdateStatus(stdout), result.updated else {
                 self.notify("无法安装更新：" + self.updateErrorText(stdout: stdout, stderr: stderr))
@@ -461,7 +469,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard page?.commandsAvailable == true, !checkingSwitch, window.attachedSheet == nil else { return false }
             return true
         }
-        return !checkingSwitch && !checkingUpdates && window.attachedSheet == nil && !quitting
+        return !checkingSwitch && !updateActivity.busy && window.attachedSheet == nil && !quitting
     }
 
     private func installMenu() {

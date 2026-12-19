@@ -57,7 +57,9 @@ func TestBuildUsageAnalyticsTimezoneStreaksAndModelFilter(t *testing.T) {
 		},
 	}
 
-	got := buildUsageAnalytics(records, now, 30, 480, "")
+	localNow := now.In(time.FixedZone("client", 480*60))
+	start, _ := usageStart(localNow, "", 30)
+	got := buildUsageAnalytics(records, start, localNow, "", false)
 	if got.EndDate != "2026-12-03" || got.Days != 30 {
 		t.Fatalf("range=%s..%s days=%d", got.StartDate, got.EndDate, got.Days)
 	}
@@ -84,7 +86,7 @@ func TestBuildUsageAnalyticsTimezoneStreaksAndModelFilter(t *testing.T) {
 	}
 
 	// Filtering to gpt-5 narrows summary + daily while retaining full by_model catalog.
-	filtered := buildUsageAnalytics(records, now, 30, 480, "gpt-5")
+	filtered := buildUsageAnalytics(records, start, localNow, "gpt-5", false)
 	if filtered.Summary.TotalTokens != 3600 || filtered.Summary.ModelCalls != 2 || len(filtered.Daily) != 2 {
 		t.Fatalf("filtered summary=%+v daily=%+v", filtered.Summary, filtered.Daily)
 	}
@@ -150,5 +152,50 @@ func TestUsageEndpointHTTPAuthValidationAndReadOnlySQLite(t *testing.T) {
 	}
 	if body.Days != 90 || body.Summary.TotalTokens != 4800 || len(body.Daily) != 1 || len(body.ByModel) != 1 || body.ByModel[0].Model != "step-5" {
 		t.Fatalf("unexpected usage response: %+v", body)
+	}
+}
+
+func TestUsageSkippedMidnight(t *testing.T) {
+	loc, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 3, 8, 23, 45, 0, 0, loc)
+	start, ok := usageStart(now, "day", 0)
+	if !ok || start.Format("2006-01-02 15:04") != "2026-03-08 01:00" {
+		t.Fatalf("start = %v", start)
+	}
+	records := []sqlite.UsageRecord{{CreatedAt: start.Add(-time.Minute)}, {CreatedAt: start}, {CreatedAt: now}}
+	got := buildUsageAnalytics(records, start, now, "", true)
+	if got.Days != 1 || got.Summary.ModelCalls != 2 || got.Hourly[1].ModelCalls != 1 || got.Hourly[23].ModelCalls != 1 {
+		t.Fatalf("daily report = %+v", got)
+	}
+	start, _ = usageStart(now, "week", 0)
+	got = buildUsageAnalytics(records, start, now, "", false)
+	if got.Days != 7 || got.Summary.CurrentStreak != 2 {
+		t.Fatalf("weekly report = %+v", got)
+	}
+}
+
+func TestUsageCalendarPeriods(t *testing.T) {
+	now := time.Date(2026, 12, 3, 14, 0, 0, 0, time.FixedZone("client", 8*3600))
+	var records []sqlite.UsageRecord
+	for _, at := range []time.Time{now.AddDate(-2, 0, 0), now.AddDate(0, 0, -3), now.AddDate(0, 0, -2), now.Add(-14 * time.Hour)} {
+		records = append(records, sqlite.UsageRecord{CreatedAt: at.UTC(), Usage: domain.Usage{InputTokens: 3, OutputTokens: 2}})
+	}
+	for _, tc := range []struct {
+		period, first string
+		calls         int
+	}{
+		{"day", "2026-12-03", 1}, {"week", "2026-11-30", 3}, {"month", "2026-12-01", 2}, {"all", "2024-12-03", 4},
+	} {
+		start, ok := usageStart(now, tc.period, 0)
+		got := buildUsageAnalytics(records, start, now, "", tc.period == "day")
+		if !ok || got.StartDate != tc.first || got.Summary.ModelCalls != tc.calls {
+			t.Fatalf("%s: start=%s calls=%d", tc.period, got.StartDate, got.Summary.ModelCalls)
+		}
+		if tc.period == "day" && (len(got.Hourly) != 24 || got.Hourly[0].TotalTokens != 5 || got.Hourly[0].ModelCalls != 1) {
+			t.Fatalf("hours = %+v", got.Hourly)
+		}
 	}
 }

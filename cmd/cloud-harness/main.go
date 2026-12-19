@@ -388,6 +388,7 @@ func openManager(ctx context.Context, cfg config.Config, workspace string) (*age
 	baseDir, baseErr := browser.DefaultBaseDir()
 	if baseErr == nil {
 		browserManager = browser.NewManager(browser.Options{
+			HighDPI:    cfg.Browser.HighDPI,
 			BinaryPath: cfg.Browser.Binary, BaseDir: baseDir, Disabled: !cfg.Browser.EnabledValue(),
 			IdleTimeout: time.Duration(cfg.Browser.IdleTimeoutMS) * time.Millisecond,
 		})
@@ -804,11 +805,15 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 		}
 	}
+	models := modelOptionsBuilder(cfg)
+	if *desktop {
+		models = desktopModels(models, cfg.ModelRoles.Executor)
+	}
 	apiServer := &transport.Server{
 		GitHub:        githubClient,
 		WorktreeMerge: sessionMergeOptions(mgr.Provider, db, *mergeGate),
 		ModelsDev:     catalog,
-		Manager:       mgr, Models: modelOptionsBuilder(cfg), ProviderSettings: providerStore, ProviderName: healthProviderName, Token: cfg.HTTPToken, Stats: diagnostics.stats, Usage: diagnostics.usage, Doctor: diagnostics.doctor, WorkspaceRoots: &workspaceRoots,
+		Manager:       mgr, Models: models, ProviderSettings: providerStore, ProviderName: healthProviderName, Token: cfg.HTTPToken, Stats: diagnostics.stats, Usage: diagnostics.usage, Doctor: diagnostics.doctor, WorkspaceRoots: &workspaceRoots,
 		MCP:          mcpSet,
 		Preview:      previewProxy,
 		Terminals:    terminals,
@@ -889,6 +894,26 @@ func shutdownServe(srv *http.Server) {
 		// deferred store cleanup, also canceling any remaining request contexts.
 		_ = srv.Close()
 	}
+}
+
+// Replace the synthetic default label with the configured executor. The
+// provider's own model is the executor when no profile is bound to that role.
+func desktopModels(models []transport.ModelOption, executor string) []transport.ModelOption {
+	if len(models) == 0 || models[0].ID != "default" {
+		return models
+	}
+	profiles := models[1:]
+	for i, option := range profiles {
+		if option.ID == "profile:"+executor {
+			copy(profiles[1:i+1], profiles[:i])
+			profiles[0] = option
+			return profiles
+		}
+	}
+	if models[0].Model != "" {
+		models[0].Name = models[0].Model
+	}
+	return models
 }
 
 func configuredModelOptions(cfg config.Config) []transport.ModelOption {
