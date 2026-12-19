@@ -171,7 +171,7 @@ extension APIClient {
     }
 
     /// Atomically replaces one text file through the chunked workspace upload path.
-    func writeFile(session: String?, path: String, data: Data) async throws {
+    func writeFile(session: String?, path: String, data: Data, expectedHash: String) async throws {
         let writeID = UUID().uuidString
         var offset = 0
         repeat {
@@ -179,7 +179,7 @@ extension APIClient {
             let chunk = data[offset..<end]
             let body = Self.compact(["session_id": session, "path": path]).merging([
                 "offset": offset, "total_size": data.count, "data": chunk.base64EncodedString(),
-                "atomic": true, "write_id": writeID,
+                "atomic": true, "write_id": writeID, "expected_sha256": expectedHash,
             ]) { $1 }
             try await send(request("/v1/workspace-files/upload", method: "POST", body: try JSONSerialization.data(withJSONObject: body)))
             offset = end

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
@@ -294,11 +295,6 @@ final class FilesModel {
         Task { await upload(urls) }
     }
 
-    func saveText(_ text: String, to entry: WorkspaceFileEntry) async throws {
-        guard let data = text.data(using: .utf8) else { throw APIError(status: 0, message: "文本编码失败") }
-        try await api.writeFile(session: session, path: entry.path, data: data)
-    }
-
     func download(_ entry: WorkspaceFileEntry) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = entry.name
@@ -323,18 +319,25 @@ final class FileEditorState {
     var editingPath: String?
     var sessionID: String?
     var draft = ""
+    private(set) var originalHash = ""
     var saving = false
 
     func begin(path: String, session: String?, content: String) {
         editingPath = path
         sessionID = session
         draft = content
+        updateBase(content)
+    }
+
+    func updateBase(_ content: String) {
+        originalHash = Data(SHA256.hash(data: Data(content.utf8))).base64EncodedString()
     }
 
     func clear() {
         editingPath = nil
         sessionID = nil
         draft = ""
+        originalHash = ""
         saving = false
     }
 }
@@ -528,7 +531,11 @@ struct FilesPanel: View {
                     if editor.editingPath == file.path {
                         toolButton("checkmark", help: editor.saving ? "正在保存…" : "保存编辑") { saveEdit(file) }
                             .disabled(editor.saving || file.truncated == true)
-                        toolButton("xmark", help: "取消编辑") { editor.clear() }
+                        toolButton("xmark", help: "取消编辑") {
+                            editor.clear()
+                            model.error = nil
+                            model.showPreview()
+                        }
                             .disabled(editor.saving)
                     } else {
                         toolButton("square.and.pencil", help: file.truncated == true ? "文件过大，不能在线编辑截断内容" : "编辑此文本文件") {
@@ -728,11 +735,17 @@ struct FilesPanel: View {
         guard editor.sessionID == model.session, editor.editingPath == file.path,
               !editor.saving, let entry = model.entry(file.path) else { return }
         let draft = editor.draft
+        let originalHash = editor.originalHash
         editor.saving = true
         Task {
             do {
-                try await model.saveText(draft, to: entry)
-                if editor.draft == draft { editor.clear() }
+                try await model.api.writeFile(session: model.session, path: entry.path, data: Data(draft.utf8), expectedHash: originalHash)
+                if editor.draft.utf8.elementsEqual(draft.utf8) {
+                    editor.clear()
+                } else {
+                    editor.updateBase(draft)
+                }
+                model.error = nil
                 model.showPreview()
             } catch { model.error = panelMessage(error) }
             editor.saving = false
