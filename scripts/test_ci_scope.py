@@ -6,6 +6,17 @@ import ci_scope as ci
 
 
 class ScopeTests(unittest.TestCase):
+    def test_ci_only_keeps_scope_check_and_skips_platform_jobs(self):
+        paths = [".github/workflows/ci.yml", ".github/workflows/cleanup.yml",
+                 ".github/workflows/dev-release.yml", "scripts/ci_scope.py",
+                 "scripts/test_ci_scope.py", "docs/release.md"]
+        self.assertEqual(ci.job_plan("pull_request", *ci.select(paths)), ([], []))
+        for path in ["web/index.html", "iphone/CloudChat/Chat.swift", "internal/agent/run.go",
+                     ".github/workflows/release.yml", "scripts/install.sh"]:
+            with self.subTest(path=path):
+                self.assertEqual(ci.select(paths + [path]), ci.select([path]))
+                self.assertTrue(ci.select([path])[0])
+
     def test_client_only(self):
         for path, jobs, modes in [
             ("web/dist/index.html", ["go-test", "web"], ["web"]),

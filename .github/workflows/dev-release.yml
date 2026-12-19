@@ -52,6 +52,8 @@ jobs:
               while IFS= read -r -d '' path; do
                 [ -n "$path" ] || continue
                 case "$path" in
+                  .github/workflows/ci.yml|.github/workflows/cleanup.yml|.github/workflows/dev-release.yml|scripts/ci_scope.py|scripts/test_ci_scope.py)
+                    ;;
                   iphone/*|scripts/test-ios.sh)
                     ;;
                   README|README.*|CHANGELOG|CHANGELOG.*|LICENSE|LICENSE.*|NOTICE|NOTICE.*|CONTRIBUTING|CONTRIBUTING.*|SECURITY|SECURITY.*|docs/*|*.md|*.mdx|*.rst)
@@ -68,7 +70,7 @@ jobs:
             fi
           fi
           if [ "$release_relevant" = 0 ]; then
-            echo "Only documentation or iPhone client changes; skipping dev release tag"
+            echo "Only CI, documentation or iPhone client changes; skipping dev release tag"
           fi
           echo "release_relevant=$release_relevant" >> "$GITHUB_OUTPUT"
       - name: Create next patch tag
