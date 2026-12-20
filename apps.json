@@ -1,0 +1,33 @@
+{
+  "name": "Cloud Harness",
+  "identifier": "com.brianogg.cloudharness.source",
+  "sourceURL": "https://raw.githubusercontent.com/BrianOGG/cloud-harness/dev/apps.json",
+  "apps": [
+    {
+      "name": "CloudChat",
+      "bundleIdentifier": "com.brianogg.cloudharness.chat",
+      "developerName": "BrianOGG",
+      "localizedDescription": "在 iPhone 和 iPad 上连接 Cloud Harness，查看云端任务、处理审批和管理工作区。",
+      "iconURL": "https://raw.githubusercontent.com/BrianOGG/cloud-harness/dev/iphone/CloudChat/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "versions": [
+        {
+          "version": "1.0.523",
+          "buildVersion": "523",
+          "date": "2026-12-20T09:08:21Z",
+          "size": 2791224,
+          "downloadURL": "https://github.com/BrianOGG/cloud-harness/releases/download/v1.0.523/CloudChat.ipa",
+          "minOSVersion": "17.0"
+        }
+      ],
+      "version": "1.0.523",
+      "versionDate": "2026-12-20T09:08:21Z",
+      "size": 2791224,
+      "downloadURL": "https://github.com/BrianOGG/cloud-harness/releases/download/v1.0.523/CloudChat.ipa",
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}
