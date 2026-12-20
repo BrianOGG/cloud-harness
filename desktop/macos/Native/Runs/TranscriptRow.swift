@@ -139,9 +139,12 @@ struct TranscriptRow: View {
     /// Output tokens, generation speed and cache hit rate of the turn.
     static func metrics(_ budget: RunBudget?) -> String? {
         guard let budget else { return nil }
-        let input = budget.usedInputTokens ?? 0, output = budget.usedOutputTokens ?? 0
-        let cached = budget.usedCachedInputTokens ?? 0, latency = budget.usedModelLatencyMs ?? 0
-        let hasCache = (budget.cacheReported == true || cached > 0) && input > 0
+        let reply = budget.replyUsage
+        let input = reply?.input ?? budget.usedInputTokens ?? 0
+        let output = reply?.output ?? budget.usedOutputTokens ?? 0
+        let cached = reply?.cached ?? budget.usedCachedInputTokens ?? 0
+        let latency = reply?.latency ?? budget.usedModelLatencyMs ?? 0
+        let hasCache = ((reply?.cacheReported ?? budget.cacheReported) == true || cached > 0) && input > 0
         var items: [String] = []
         if output > 0 { items.append("输出 \(RunsFormat.count(output))") }
         if output > 0, latency > 0 { items.append(String(format: "%.1f tok/s", Double(output) / (Double(latency) / 1000))) }

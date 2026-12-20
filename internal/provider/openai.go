@@ -178,7 +178,7 @@ func (p *OpenAICompatible) Complete(ctx context.Context, req Request) (_ domain.
 	if replayMode != ReasoningReplayMessage && replayMode != ReasoningReplayOmit {
 		return domain.ModelResponse{}, domain.E(domain.CodeProviderConfig, "invalid openai_reasoning_replay: "+p.ReasoningReplay)
 	}
-	body := chatRequest{Model: model, Stream: true, StreamOptions: &streamOptions{IncludeUsage: true}}
+	body := chatRequest{Model: model, MaxTokens: req.MaxOutputTokens, Stream: true, StreamOptions: &streamOptions{IncludeUsage: true}}
 	names := newWireToolNames(req.Tools)
 	for _, msg := range req.Messages {
 		cm := chatMessage{Role: msg.Role, ToolCallID: msg.ToolCallID}
@@ -521,6 +521,7 @@ func truncate(s string, n int) string {
 }
 
 type chatRequest struct {
+	MaxTokens          int                 `json:"max_tokens,omitempty"`
 	ChatTemplateKwargs *ChatTemplateKwargs `json:"chat_template_kwargs,omitempty"`
 	ReasoningEffort    string              `json:"reasoning_effort,omitempty"`
 	ExtraBody          *GeminiExtraBody    `json:"extra_body,omitempty"`

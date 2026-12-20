@@ -28,6 +28,11 @@ func (m *Manager) concurrentDelegatesEligible(ctx context.Context, run storage.R
 	if m.Depth != 0 || st == nil || st.planTools != nil || batch == nil || len(batch.Invocations) < 2 || !batch.Accepted() {
 		return false
 	}
+	// Goal children spend from one ledger. Serialize their calls so each
+	// preflight sees the previous child's actual charges.
+	if _, linked, err := m.Store.GoalRunForRun(ctx, run.ID); err != nil || linked {
+		return false
+	}
 	parent, err := m.Store.GetRun(ctx, run.ID)
 	if err != nil || parent.Status != domain.RunRunning || parent.Budget.SpendErr() != nil {
 		return false

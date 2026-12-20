@@ -119,6 +119,7 @@ func (p *OpenAIResponses) Complete(ctx context.Context, req Request) (domain.Mod
 }
 
 type openAIResponsesRequest struct {
+	MaxOutputTokens    int                   `json:"max_output_tokens,omitempty"`
 	Model              string                `json:"model"`
 	PreviousResponseID string                `json:"previous_response_id,omitempty"`
 	Instructions       string                `json:"instructions,omitempty"`
@@ -162,7 +163,7 @@ type openAIResponsesFunctionOutput struct {
 }
 
 func buildOpenAIResponsesRequest(model string, req Request, names *wireToolNames, omitReasoning bool) (openAIResponsesRequest, error) {
-	out := openAIResponsesRequest{Model: model, Instructions: openAIResponsesInstructions(req.Messages), Store: req.UsePreviousResponseID}
+	out := openAIResponsesRequest{Model: model, MaxOutputTokens: req.MaxOutputTokens, Instructions: openAIResponsesInstructions(req.Messages), Store: req.UsePreviousResponseID}
 	if req.UsePreviousResponseID {
 		out.PreviousResponseID = strings.TrimSpace(req.PreviousResponseID)
 	}

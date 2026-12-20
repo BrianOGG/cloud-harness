@@ -224,3 +224,13 @@ func TestPolicyAuditValidationAndErrors(t *testing.T) {
 		t.Fatalf("unsafe event decode error: %v", err)
 	}
 }
+
+func TestAuditAcceptsSessionMode(t *testing.T) {
+	db := newPolicyAuditDB(t)
+	addPolicyAuditRun(t, db, "run-a", "session-a")
+	addPolicyAuditEvent(t, db, "run-a", "allowed", 1, security.PolicyDecision{Effect: security.EffectAllow, Source: "session_mode", Tool: "read_file"})
+	records, err := ListPolicyDecisions(t.Context(), db, PolicyDecisionQuery{})
+	if err != nil || len(records) != 1 || records[0].Source != "session_mode" {
+		t.Fatalf("records: %v, %v", records, err)
+	}
+}

@@ -211,7 +211,7 @@ struct ProviderEditor: View {
             detected = true
             alternatives = result.alternatives ?? []
         } catch {
-            if identity == generation { detectError = "获取模型列表失败，可手填模型名并保存。" }
+            if identity == generation { detectError = "\(settingsErrorText(error))。可手填模型名并保存。" }
         }
         if identity == generation { detecting = false }
     }

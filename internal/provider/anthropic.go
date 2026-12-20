@@ -114,6 +114,13 @@ func (p *Anthropic) Complete(ctx context.Context, req Request) (domain.ModelResp
 	if wire.Thinking != nil && wire.Thinking.Type == "enabled" {
 		wire.MaxTokens = max(wire.MaxTokens, wire.Thinking.BudgetTokens+8000)
 	}
+	if req.MaxOutputTokens > 0 {
+		maxTokens = min(maxTokens, req.MaxOutputTokens)
+		wire.MaxTokens = min(wire.MaxTokens, req.MaxOutputTokens)
+		if wire.Thinking != nil && wire.Thinking.BudgetTokens >= wire.MaxTokens {
+			wire.Thinking = nil
+		}
+	}
 	onDelta := req.OnDelta
 	if req.oracle {
 		onDelta = nil

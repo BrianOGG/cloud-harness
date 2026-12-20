@@ -91,6 +91,18 @@ final class PanelsState {
         visible = false
     }
 
+    func fileRenamed(from old: String, to new: String) {
+        func updated(_ path: String?) -> String? {
+            guard let path, path == old || path.hasPrefix(old + "/") else { return path }
+            return new + path.dropFirst(old.count)
+        }
+        openedFile = updated(openedFile)
+        fileEditor.editingPath = updated(fileEditor.editingPath)
+        if let pendingFile, let path = updated(pendingFile.path) {
+            self.pendingFile = (path, pendingFile.editor)
+        }
+    }
+
     func openFile(_ path: String) {
         if fileEditor.saving { return }
         if let editing = fileEditor.editingPath, editing != path || fileEditor.sessionID != store.selection {
@@ -215,7 +227,7 @@ struct EmbeddedPanelsView: View {
                 switch panels.tab {
                 case .start: WorkbenchStart(panels: panels)
                 case .inspector: NativeRegistry.inspector?(store)
-                case .files: FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments, editor: panels.fileEditor) { path in
+                case .files: FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments, editor: panels.fileEditor, didRename: panels.fileRenamed) { path in
                     panels.openFile(path)
                 }
                 case .terminal: TerminalPanel(api: store.api, session: store.selection)
@@ -224,7 +236,7 @@ struct EmbeddedPanelsView: View {
                 case .file:
                     if let openedFile = panels.openedFile {
                         FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments,
-                                   editor: panels.fileEditor, openedFile: openedFile, openFile: panels.openFile)
+                                   editor: panels.fileEditor, openedFile: openedFile, didRename: panels.fileRenamed, openFile: panels.openFile)
                             .environment(\.openURL, OpenURLAction { panels.openLink($0, relativeTo: FilesModel.parent(openedFile)) })
                     } else {
                         ContentUnavailableView("没有打开的文件", systemImage: "doc.text")

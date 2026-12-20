@@ -65,3 +65,20 @@ func TestOracleEventUsageBreakdownPresence(t *testing.T) {
 		})
 	}
 }
+
+func TestReplyUsageSurvivesBackgroundCharges(t *testing.T) {
+	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{withUsageBreakdown(textOnly("done"), 50, 298, 0, 0, 0, false, false)}})
+	m.SkipPlanner = true
+	ctx := t.Context()
+	run, err := m.RunMessage(ctx, routingSession(t, m), "count reply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ChargeUsage(ctx, run.ID, domain.UsageCharge{OutputTokens: 1095}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := db.GetRun(ctx, run.ID)
+	if err != nil || !updated.Budget.Reply.Captured || updated.Budget.Reply.Output != 298 || updated.Budget.UsedOutputTokens != 1393 {
+		t.Fatalf("budget %+v, %v", updated.Budget, err)
+	}
+}

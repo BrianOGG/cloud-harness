@@ -842,6 +842,11 @@ func (m *Manager) finishTransition(ctx context.Context, run storage.Run, event d
 	if err != nil {
 		return storage.Run{}, err
 	}
+	if next.Status == domain.RunCompleted {
+		b := &current.Budget
+		b.Reply = domain.ReplyUsage{Captured: true, Input: b.UsedInputTokens, Output: b.UsedOutputTokens, Cached: b.UsedCachedInputTokens,
+			Reasoning: b.UsedReasoningTokens, LatencyMS: b.UsedModelLatencyMS, CacheReported: b.CacheReported}
+	}
 	current.Status = next.Status
 	current.WaitReason = next.Reason
 	current.FinalAnswer = answer

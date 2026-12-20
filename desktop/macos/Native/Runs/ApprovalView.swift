@@ -27,6 +27,7 @@ struct ApprovalRequestView: View {
     /// The helper explains its built-in approval rules in English; a policy's own reason is shown as written.
     static func localized(_ reason: String) -> String {
         let subjects = [
+            ("dangerous command matches destructive/shell guard", "命令包含可能破坏文件或执行脚本的操作，需要你明确批准"),
             ("file modification requires approval", "修改文件需要你批准"),
             ("command execution requires approval", "执行命令需要你批准"),
             ("browser access requires origin approval", "访问该网站需要你批准"),

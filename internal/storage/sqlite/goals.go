@@ -251,7 +251,7 @@ func (db *DB) ListGoalsForRunner(ctx context.Context, limit int) ([]storage.Goal
 	}
 	rows, err := db.sql.QueryContext(ctx, "SELECT "+goalColumns+` FROM session_goals
  WHERE status IN ('active','waiting')
-    OR (status='budget_limited' AND NOT EXISTS (
+    OR (status='budget_limited' AND tokens_used < max_tokens AND pause_reason != 'goal_tokens' AND NOT EXISTS (
       SELECT 1 FROM goal_runs gr JOIN runs r ON r.id=gr.run_id
       WHERE gr.goal_id=session_goals.id AND gr.trigger='wrap_up'))
     OR EXISTS (SELECT 1 FROM goal_runs open_gr WHERE open_gr.goal_id=session_goals.id AND open_gr.accounted=0)
@@ -297,7 +297,7 @@ func (db *DB) ReserveGoalTurn(ctx context.Context, in storage.GoalTurnReservatio
 	}
 	eligible := goal.Version == in.ExpectedVersion &&
 		((goal.Status == storage.GoalStatusActive && (in.Trigger == storage.GoalTriggerStart || in.Trigger == storage.GoalTriggerContinue)) ||
-			(goal.Status == storage.GoalStatusBudgetLimited && in.Trigger == storage.GoalTriggerWrapUp))
+			(goal.Status == storage.GoalStatusBudgetLimited && goal.TokensUsed < goal.MaxTokens && goal.PauseReason != "goal_tokens" && in.Trigger == storage.GoalTriggerWrapUp))
 	if !eligible {
 		return storage.GoalTurnReservation{}, nil
 	}

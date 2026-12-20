@@ -369,7 +369,7 @@ func TestGoalRunnerTokenAndTimeCaps(t *testing.T) {
 		goalTick(t, fx)
 		goal = currentGoal(t, fx.db, fx.ses.ID)
 		runs = goalRuns(t, fx.db, fx.ses.ID)
-		if goal.Status != storage.GoalStatusBudgetLimited || len(runs) != 2 || runs[1].Trigger != storage.GoalTriggerWrapUp {
+		if goal.Status != storage.GoalStatusBudgetLimited || goal.TokensUsed != 9990 || len(runs) != 1 || len(mock.Requests) != 0 {
 			t.Fatalf("token cap goal=%+v runs=%+v", goal, runs)
 		}
 	})

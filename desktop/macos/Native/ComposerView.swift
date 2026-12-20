@@ -38,6 +38,13 @@ struct ComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: NativeDesign.space2) {
+            if store.selection == nil {
+                Toggle("新建隔离工作树", isOn: $store.isolateNewSession)
+                    .toggleStyle(.checkbox)
+                    .font(.callout)
+                    .disabled(store.sending)
+                    .help("从当前 Git 仓库的最新提交创建独立分支。发送后可在工作台审阅、合并或丢弃更改。")
+            }
             ForEach(Array(NativeRegistry.composerAccessories.enumerated()), id: \.offset) { _, item in item(store) }
             if let run = waitingApproval {
                 if let custom = NativeRegistry.approvalView { custom(store, run) } else { approval(run) }

@@ -623,6 +623,7 @@ func (m *Manager) resumeApproval(ctx context.Context, run storage.Run, leaseVers
 	}
 	stored := batches[len(batches)-1]
 	batch := domain.Batch{ID: stored.ID, RunID: stored.RunID, Action: stored.Action, Status: stored.Status, Invocations: stored.Invocations}
+	var driveErr error
 	var waiting *domain.Invocation
 	for i := range batch.Invocations {
 		inv := batch.Invocations[i]
@@ -661,12 +662,12 @@ func (m *Manager) resumeApproval(ctx context.Context, run storage.Run, leaseVers
 				return storage.Run{}, err
 			}
 			stopHookHeartbeat := m.startLeaseHeartbeat(ctx, run.ID, leaseVersion)
-			driveErr := m.driveBatch(m.withOracle(ctx, run.ID, leaseVersion, nil), run, &batch, st)
+			driveErr = m.driveBatch(m.withOracle(ctx, run.ID, leaseVersion, nil), run, &batch, st)
 			stopHookHeartbeat()
 			if isDurationBudgetErr(driveErr) {
 				return m.waitForDurationBudget(ctx, run, driveErr, snap.Messages, nil, "", st)
 			}
-			if err := driveErr; err != nil && !errors.Is(err, domain.ErrUnknownOutcome) {
+			if err := driveErr; err != nil && !errors.Is(err, domain.ErrUnknownOutcome) && !errors.Is(err, domain.ErrChildWaiting) {
 				return storage.Run{}, err
 			}
 		}
@@ -682,6 +683,9 @@ func (m *Manager) resumeApproval(ctx context.Context, run storage.Run, leaseVers
 	}
 	if durationErr := batchDurationBudgetError(batch); durationErr != nil {
 		return m.waitForDurationBudget(ctx, run, durationErr, snap.Messages, nil, "", st)
+	}
+	if errors.Is(driveErr, domain.ErrChildWaiting) {
+		return m.waitForChildCheckpoint(ctx, run, snap.Messages, snap.Continuation, snap.ContProvider, st)
 	}
 	messages := append([]provider.Message(nil), snap.Messages...)
 	messages = append(messages, assistantFromContinuation(batch, snap.Continuation, snap.ContProvider))

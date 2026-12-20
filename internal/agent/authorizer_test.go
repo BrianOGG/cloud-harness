@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
+	mockprovider "github.com/BrianOGG/cloud-harness/internal/testutil/mock"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
 )
 
@@ -172,5 +172,82 @@ func TestAuthorizerDecisionsAndApprovalReasons(t *testing.T) {
 	})
 	if err != nil || dec.Gate != domain.GateAllow || dec.Source != AuthSourceInvalidArgs {
 		t.Fatalf("missing cwd passthrough=%+v err=%v", dec, err)
+	}
+}
+
+func TestAskReadonlyMCPWaitsForDecision(t *testing.T) {
+	for _, decision := range []string{"approve", "deny"} {
+		t.Run(decision, func(t *testing.T) {
+			ctx := t.Context()
+			const name = "mcp.local.qa_double"
+			mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
+				toolResp(domain.ToolCall{ProviderCallID: "double", Name: name, Arguments: json.RawMessage(`{"n":37}`)}),
+				textOnly("done"),
+			}}
+			m, _, _ := testManager(t, mock)
+			m.DisableSnapshots = true
+			calls := 0
+			if err := m.Broker.Register(tools.Spec{Name: name, Readonly: true, SideEffectClass: "none", Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+				calls++
+				return json.RawMessage(`{"value":74}`), nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			session, err := m.CreateSession(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := m.RunMessage(ctx, session.ID, "double 37")
+			if err != nil || run.WaitReason != domain.WaitApproval || calls != 0 {
+				t.Fatalf("before decision: %s, calls %d, %v", run.WaitReason, calls, err)
+			}
+			run, err = m.Resume(ctx, run.ID, ResumeInput{Decision: decision})
+			want := 0
+			if decision == "approve" {
+				want = 1
+			}
+			if err != nil || run.Status != domain.RunCompleted || calls != want {
+				t.Fatalf("after decision: %s, calls %d, %v", run.Status, calls, err)
+			}
+		})
+	}
+}
+
+func TestReadonlyMCPApprovalThenChildApproval(t *testing.T) {
+	ctx := t.Context()
+	const name = "mcp.local.double"
+	prov := &m5Provider{responses: []domain.ModelResponse{
+		toolResp(domain.ToolCall{ProviderCallID: "double", Name: name, Arguments: json.RawMessage(`{"n":37}`)},
+			domain.ToolCall{ProviderCallID: "delegate", Name: domain.ToolDelegateTask, Arguments: m5DelegateArgs("write the result")}),
+		toolResp(domain.ToolCall{ProviderCallID: "write", Name: "write_file", Arguments: json.RawMessage(`{"path":"result.txt","content":"74"}`)}),
+		textOnly("child done"), textOnly("parent done"),
+	}}
+	m, db, _ := m5Manager(t, prov)
+	calls := 0
+	if err := m.Broker.Register(tools.Spec{Name: name, Readonly: true, SideEffectClass: "none", Execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
+		calls++
+		return json.RawMessage(`{"value":74}`), nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := m.RunMessage(ctx, routingSession(t, m), "double then delegate")
+	if err != nil || parent.WaitReason != domain.WaitApproval {
+		t.Fatalf("parent wait %s, %v", parent.WaitReason, err)
+	}
+	parent, err = m.Resume(ctx, parent.ID, ResumeInput{Decision: "approve"})
+	if err != nil || parent.WaitReason != domain.WaitChild {
+		t.Fatalf("child wait %s, %v", parent.WaitReason, err)
+	}
+	batch := m5ParentBatch(t, db, parent.ID)
+	if len(batch.Invocations) != 2 || batch.Invocations[0].Status != domain.InvSucceeded {
+		t.Fatalf("batch %+v", batch)
+	}
+	child := m5ChildForInvocation(t, db, parent, batch.Invocations[1].ID)
+	if _, err = m.Resume(ctx, child.ID, ResumeInput{Decision: "approve"}); err != nil {
+		t.Fatal(err)
+	}
+	m5WaitRun(t, db, parent.ID, domain.RunCompleted, domain.WaitNone)
+	if calls != 1 {
+		t.Fatalf("MCP calls = %d", calls)
 	}
 }

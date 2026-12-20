@@ -72,6 +72,9 @@ struct GoalCard: View {
 
     @ViewBuilder private var detail: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if goal.status == "budget_limited", goal.pauseReason == "goal_tokens" {
+                Text("剩余 token 不足，请提高上限后继续。").font(.callout).foregroundStyle(.secondary)
+            }
             if let reason = goal.pauseReason, !reason.isEmpty, goal.status == "paused" || goal.status == "waiting" {
                 Text(goalWaitLabels[reason] ?? reason).font(.caption).foregroundStyle(.secondary)
             }
@@ -250,6 +253,7 @@ struct GoalEditorSheet: View {
                         note("1 万–5000 万，可写“200 万”" + (mode == .limits && goal != nil ? "；已用 \(RunsFormat.tokens(goal!.tokensUsed))" : ""), errors["tokens"])
                     }
                 }
+                Text("按预估输入限制生成量，单次请求的实际用量可能超出上限。").font(.caption).foregroundStyle(.secondary)
                 if !failure.isEmpty {
                     Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout)
                 }

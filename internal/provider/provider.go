@@ -64,6 +64,7 @@ const (
 // Request is one completion. Continuation is the previous response items in order,
 // including opaque bytes that must be replayed unchanged for the same provider.
 type Request struct {
+	MaxOutputTokens     int
 	Model               string
 	ReasoningEffort     string
 	OnReasoningFallback func(ReasoningFallbackEvent) `json:"-"`

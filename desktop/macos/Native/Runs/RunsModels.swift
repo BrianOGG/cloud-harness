@@ -13,6 +13,21 @@ extension JSONValue {
 }
 
 struct RunBudget: Codable, Hashable {
+    struct ReplyUsage: Codable, Hashable {
+        let input: Int
+        let output: Int
+        let cached: Int
+        let latency: Int
+        let cacheReported: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case input = "used_input_tokens", output = "used_output_tokens"
+            case cached = "used_cached_input_tokens", latency = "used_model_latency_ms"
+            case cacheReported = "cache_reported"
+        }
+    }
+
+    var replyUsage: ReplyUsage?
     var maxModelCalls: Int?
     var usedModelCalls: Int?
     var maxToolCalls: Int?
@@ -36,6 +51,7 @@ struct RunBudget: Codable, Hashable {
     var pricedModelCalls: Int?
 
     enum CodingKeys: String, CodingKey {
+        case replyUsage = "reply_usage"
         case maxModelCalls = "max_model_calls", usedModelCalls = "used_model_calls"
         case maxToolCalls = "max_tool_calls", usedToolCalls = "used_tool_calls"
         case maxScriptCalls = "max_script_calls", usedScriptCalls = "used_script_calls"

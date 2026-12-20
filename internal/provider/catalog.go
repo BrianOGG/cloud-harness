@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,7 +15,7 @@ import (
 )
 
 // FetchModelCatalog has no persistent side effects. Each concurrent request is bounded
-// to ten seconds and one megabyte, and redirects are never followed.
+// to ten seconds and MaxCatalogBytes, and redirects are never followed.
 func FetchModelCatalog(ctx context.Context, base, key, protocol string) (modelconfig.Detection, error) {
 	base, err := modelconfig.NormalizeBaseURL(base)
 	if err != nil {
@@ -50,7 +51,7 @@ func FetchModelCatalog(ctx context.Context, base, key, protocol string) (modelco
 			}
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 			if err != nil {
-				results[i].err = err
+				results[i].err = errors.New("模型列表地址无效")
 				return
 			}
 			switch candidate {
@@ -78,8 +79,15 @@ func FetchModelCatalog(ctx context.Context, base, key, protocol string) (modelco
 				return
 			}
 			raw, err := io.ReadAll(io.LimitReader(res.Body, modelconfig.MaxCatalogBytes+1))
-			if err != nil || len(raw) > modelconfig.MaxCatalogBytes || key != "" && strings.Contains(string(raw), key) {
-				results[i].err = errors.New("服务未返回有效的模型列表（最大 1MB）")
+			switch {
+			case err != nil:
+				results[i].err = errors.New("读取模型列表失败，请检查网络连接")
+				return
+			case len(raw) > modelconfig.MaxCatalogBytes:
+				results[i].err = errors.New("模型列表超过 4 MiB，请缩小目录或手动填写模型 ID")
+				return
+			case key != "" && strings.Contains(string(raw), key):
+				results[i].err = errors.New("模型列表包含凭据，已阻止显示")
 				return
 			}
 			var models []modelconfig.Model
@@ -118,7 +126,7 @@ func FetchModelCatalog(ctx context.Context, base, key, protocol string) (modelco
 	successful := map[string][]modelconfig.Model{}
 	var openAIRaw []byte
 	var fetchedAt time.Time
-	status := 0
+	failure := results[0]
 	for i, result := range results {
 		if result.err == nil {
 			successful[result.detection.Protocol] = result.detection.Models
@@ -129,8 +137,9 @@ func FetchModelCatalog(ctx context.Context, base, key, protocol string) (modelco
 		if protocols[i] == "openai" {
 			openAIRaw = result.raw
 		}
-		if status == 0 || result.status == http.StatusUnauthorized {
-			status = result.status
+		// Prefer an actual catalog response over a rejected alternative protocol.
+		if failure.status != http.StatusOK && (failure.status == 0 || result.status == http.StatusOK || result.status == http.StatusUnauthorized) {
+			failure = result
 		}
 	}
 	if auto {
@@ -147,5 +156,9 @@ func FetchModelCatalog(ctx context.Context, base, key, protocol string) (modelco
 		}
 		return modelconfig.Detection{Protocol: protocol, Models: models, FetchedAt: fetchedAt}, nil
 	}
-	return modelconfig.Detection{}, &modelconfig.CatalogError{Message: "模型列表获取失败；请检查地址、凭据和协议，也可手动填写模型 ID", UpstreamStatus: status}
+	message := failure.err.Error()
+	if failure.status != 0 {
+		message = fmt.Sprintf("上游 HTTP %d：%s", failure.status, message)
+	}
+	return modelconfig.Detection{}, &modelconfig.CatalogError{Message: message, UpstreamStatus: failure.status}
 }

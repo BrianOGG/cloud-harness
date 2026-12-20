@@ -182,9 +182,10 @@ function WorkspaceBrowseDialog({ initialPath = '', roots, onSelect, onClose }: {
   </dialog>;
 }
 
-export function WorkspacePicker({ value, onChange, disabled, perRun }: {
+export function WorkspacePicker({ value, onChange, disabled, perRun, isolated = false }: {
   value: string;
-  onChange: (path: string) => void;
+  onChange: (path: string, isolated?: boolean) => void;
+  isolated?: boolean;
   disabled?: boolean;
   perRun?: boolean;
 }) {
@@ -328,7 +329,7 @@ export function WorkspacePicker({ value, onChange, disabled, perRun }: {
 
   const renderDirectory = (item: MenuDirectory) => {
     const display = workspaceDisplay(item.path, menuPaths);
-    const selected = effective === item.path;
+    const selected = !isolated && effective === item.path;
     return <button type="button" key={`${item.kind}:${item.path}`} role="menuitemradio" aria-checked={selected} disabled={!item.exists} title={item.path} className="workspace-menu-item" onClick={() => choose(item.path)}>
       <Icon name="folder" size={16} />
       <span className="workspace-menu-text">
@@ -351,6 +352,19 @@ export function WorkspacePicker({ value, onChange, disabled, perRun }: {
         <div className="workspace-menu-label">最近使用</div>
         {recentRows.map(renderDirectory)}
       </div>}
+      {state.data?.default && <button type="button" role="menuitemradio" aria-checked={isolated}
+        className="workspace-menu-item" title={`从 ${state.data.default} 的最新提交创建隔离工作树`}
+        onClick={() => {
+          onChange(state.data!.default, true);
+          closeMenu();
+        }}>
+        <Icon name="folder" size={16} />
+        <span className="workspace-menu-text">
+          <span className="workspace-menu-name">新建隔离工作树</span>
+          <span className="workspace-menu-path">基于默认 Git 仓库 · {state.data.default}</span>
+        </span>
+        <span className="workspace-menu-check">{isolated && <Icon name="check" size={17} />}</span>
+      </button>}
       {defaultRows.length > 0 && <div className="workspace-menu-group" role="group" aria-label="默认工作区">
         <div className="workspace-menu-label">默认工作区</div>
         {defaultRows.map(renderDirectory)}
@@ -364,9 +378,9 @@ export function WorkspacePicker({ value, onChange, disabled, perRun }: {
 
   return <>
     <button ref={chip} type="button" className="workspace-chip" disabled={disabled || perRun} aria-haspopup="menu" aria-expanded={open} title={effective || '选择工作区目录'}
-      aria-label={effective ? `工作区：${effective}` : '选择工作区目录'} onClick={() => open ? closeMenu(true) : setOpen(true)}>
+      aria-label={effective ? `${isolated ? '隔离工作树' : '工作区'}：${effective}` : '选择工作区目录'} onClick={() => open ? closeMenu(true) : setOpen(true)}>
       <Icon name="folder" size={16} />
-      <span className="workspace-chip-name">{label}</span>
+      <span className="workspace-chip-name">{isolated && '隔离工作树 · '}{label}</span>
       <Icon name="down" size={14} />
     </button>
     {perRun && <span className="workspace-mode-note" title="此服务每次运行都会使用独立工作树，不能选择其他目录">每次运行独立工作树</span>}

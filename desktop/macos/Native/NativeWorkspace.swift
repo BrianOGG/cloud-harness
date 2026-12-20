@@ -7,8 +7,11 @@ final class NativeWorkspace {
     let store: WorkspaceStore
     let contentView: NSView
     private var live = true
+    private let makeWorkbench: () -> WebWorkbench
+    private var workbench: WebWorkbench?
 
     init(origin: HelperOrigin, token: String, workspace: URL) {
+        makeWorkbench = { WebWorkbench(origin: origin, token: token) }
         NativeSettings.register()
         RunsFeature.register()
         store = WorkspaceStore(api: APIClient(origin: origin.url, token: token), workspace: workspace)
@@ -21,7 +24,15 @@ final class NativeWorkspace {
 
     var commandsAvailable: Bool { live }
 
+    func showWebWorkbench() {
+        guard live else { return }
+        if workbench == nil { workbench = makeWorkbench() }
+        workbench?.present()
+    }
+
     func detach() {
+        workbench?.detach()
+        workbench = nil
         live = false
         NativeSettings.close(for: store)
         store.shutdown()

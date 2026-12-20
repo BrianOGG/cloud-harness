@@ -140,6 +140,7 @@ export function GoalCard({ goal, runs, error, onRefresh, onOpenRun, onNewGoal }:
       </button>
       <span className={`goal-badge goal-badge-${goal.status}`}>{statusLabels[goal.status] || goal.status}</span>
     </div>
+    {goal.status === 'budget_limited' && goal.pause_reason === 'goal_tokens' && <p className="goal-card-reason">剩余 token 不足，请提高上限后继续。</p>}
     {pauseLabel && <p className="goal-card-reason">{pauseLabel}</p>}
     {expanded && <div className="goal-card-body">
       <p className="goal-card-text">{goal.objective}</p>

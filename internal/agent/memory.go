@@ -517,7 +517,13 @@ func (m *Manager) runSummaryJob(ctx context.Context, run storage.Run, job storag
 }
 
 func (m *Manager) summarize(ctx context.Context, run storage.Run, answer string) (string, string, []contextpkg.Delta, error) {
-	if m.Summarizer == nil {
+	// A background model summary could race the independent verifier and
+	// charge an already-accounted goal. Use the local summary for these turns.
+	_, linked, err := m.Store.GoalRunForRun(ctx, run.ID)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if m.Summarizer == nil || linked {
 		summary := generatedSummary(answer)
 		return summary, `["posthoc:local"]`, []contextpkg.Delta{{
 			Op: "ADD", Section: "facts", Text: summary, Source: run.TurnID,

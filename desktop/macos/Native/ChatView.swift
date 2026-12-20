@@ -4,6 +4,8 @@ import SwiftUI
 struct ChatView: View {
     @Bindable var store: WorkspaceStore
     @State private var historyID: String?
+    @State private var readingEarlier = false
+    private var followsLatest: Bool { historyID == nil && !readingEarlier }
 
     var body: some View {
         Group {
@@ -22,10 +24,17 @@ struct ChatView: View {
                 }
             } else {
                 VStack(spacing: 0) {
-                    transcript
+                    GeometryReader { viewport in
+                        transcript
+                            .frame(width: viewport.size.width, height: viewport.size.height)
+                    }
                     ComposerView(store: store)
                 }
             }
+        }
+        .onChange(of: store.selection) {
+            historyID = nil
+            readingEarlier = false
         }
         .coordinateSpace(name: "chat")
         .background(NativeDesign.canvas)
@@ -35,7 +44,9 @@ struct ChatView: View {
         let turns = Dictionary(grouping: store.messages, by: \.runId)
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                // A streaming reply can grow by many screenfuls. Keep actual row
+                // heights so scrolling away cannot invalidate lazy height estimates.
+                VStack(alignment: .leading, spacing: 18) {
                     ForEach(store.messages) { message in
                         if let row = NativeRegistry.transcriptRow {
                             let turn = message.runId == nil ? [message] : turns[message.runId] ?? [message]
@@ -69,6 +80,7 @@ struct ChatView: View {
                     Color.clear.frame(height: 12).id("end")
                 }
                 .padding(.horizontal, 28).padding(.vertical, 24)
+                .background(TranscriptScrollObserver(readingEarlier: $readingEarlier))
                 .frame(maxWidth: NativeDesign.contentWidth)
                 .frame(maxWidth: .infinity)
             }
@@ -82,26 +94,27 @@ struct ChatView: View {
                     }
                 }
             }
-            .overlay(alignment: .bottom) {
-                if historyID != nil {
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !followsLatest {
                     Button("回到最新", systemImage: "arrow.down") {
                         historyID = nil
+                        readingEarlier = false
                         proxy.scrollTo("end", anchor: .bottom)
                     }
-                    .controlSize(.small).padding(.bottom, 6)
+                    .controlSize(.small)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity)
+                    .background(NativeDesign.canvas)
                 }
             }
-            .onChange(of: store.selection) { historyID = nil }
             .onChange(of: store.messages.count) {
+                guard !readingEarlier else { return }
                 if let historyID, store.messages.contains(where: { $0.id == historyID }) { return }
                 historyID = nil
                 proxy.scrollTo("end", anchor: .bottom)
             }
-            .onChange(of: store.liveText) { if historyID == nil { proxy.scrollTo("end", anchor: .bottom) } }
-            .onChange(of: store.blockedRun?.id) { if historyID == nil { proxy.scrollTo("end", anchor: .bottom) } }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
-                if historyID == nil { proxy.scrollTo("end", anchor: .bottom) }
-            }
+            .onChange(of: store.liveText) { if followsLatest { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: store.blockedRun?.id) { if followsLatest { proxy.scrollTo("end", anchor: .bottom) } }
         }
     }
 }
@@ -241,5 +254,38 @@ struct InlineErrorCard: View {
         }
         .padding(NativeDesign.space3)
         .nativeFloatingCard(radius: NativeDesign.radiusMedium, shadow: false)
+    }
+}
+
+
+/// Only user scrolling changes the follow preference. New text also changes
+/// the document bounds, so measuring its height alone would stop streaming.
+private struct TranscriptScrollObserver: NSViewRepresentable {
+    @Binding var readingEarlier: Bool
+
+    final class Probe: NSView {
+        var changed: ((Bool) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self, name: NSScrollView.didLiveScrollNotification, object: nil)
+            guard window != nil else { return }
+            NotificationCenter.default.addObserver(self, selector: #selector(scrolled),
+                name: NSScrollView.didLiveScrollNotification, object: nil)
+        }
+
+        @objc private func scrolled(_ note: Notification) {
+            guard let scroll = note.object as? NSScrollView, scroll === enclosingScrollView,
+                  let document = scroll.documentView else { return }
+            let visible = scroll.documentVisibleRect
+            let gap = document.isFlipped ? document.bounds.maxY - visible.maxY : visible.minY - document.bounds.minY
+            changed?(gap > 24)
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.changed = { if readingEarlier != $0 { readingEarlier = $0 } }
     }
 }

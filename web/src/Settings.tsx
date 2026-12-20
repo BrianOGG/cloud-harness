@@ -53,10 +53,11 @@ function serviceOrigin(base: string) {
   catch { return undefined; }
 }
 
-export function Settings({ section: controlledSection, onSectionChange, onModelsChanged, onConnected, onOpenRun, onBack }: {
+export function Settings({ connectionRevision = 0, section: controlledSection, onSectionChange, onModelsChanged, onConnected, onOpenRun, onBack }: {
   section?: SettingsSection;
   onSectionChange?: (section: SettingsSection) => void;
   onModelsChanged: () => Promise<void>;
+  connectionRevision?: number;
   onConnected?: () => void;
   onOpenRun?: (runId: string) => void;
   onBack: () => void;
@@ -99,7 +100,7 @@ export function Settings({ section: controlledSection, onSectionChange, onModels
     </aside>
     <div className="settings-content-col">
       <div className="settings-content-inner">
-        <SettingsPanel active={section === '模型服务'}><ProviderSettings onModelsChanged={onModelsChanged} /></SettingsPanel>
+        <SettingsPanel active={section === '模型服务'}><ProviderSettings key={connectionRevision} onModelsChanged={onModelsChanged} /></SettingsPanel>
         <SettingsPanel active={section === '模型用量'}><ModelUsage /></SettingsPanel>
         <SettingsPanel active={section === '项目记忆'}><ProjectMemories /></SettingsPanel>
         <SettingsPanel active={section === '服务连接'}><HostConnection onConnected={() => onConnected?.()} /></SettingsPanel>
@@ -341,7 +342,7 @@ function ProviderForm({ provider, saving, onSave, onCancel }: { provider?: Custo
       setFetchedAt(result.fetched_at); setDetected(true); setAlternatives(result.alternatives || []);
       const first = result.models.find((item) => !isOtherModel(item));
       if (!model && first) { setModel(first.id); setEnabled((previous) => [...new Set([...previous, first.id])]); }
-    } catch { if (identity === generation.current.version) setDetectError('获取模型列表失败，可手填模型名并保存。'); }
+    } catch (reason) { if (identity === generation.current.version) setDetectError(`${errorText(reason)}。可手填模型名并保存。`); }
     finally { if (identity === generation.current.version) setDetecting(false); }
   };
   const choices: CatalogModel[] = [...new Map<string, CatalogModel>([...enabled.map((id) => ({ id })), ...(model ? [{ id: model }] : []), ...catalog].map((item) => [item.id, item] as [string, CatalogModel])).values()];

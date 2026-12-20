@@ -62,6 +62,9 @@ await test('ordinary sessions stay quiet while an isolated worktree can be revie
     assert.deepEqual(actions, ['retain', 'discard']);
     assert.equal(blocked, true);
     assert.match(container.textContent!, /已丢弃/);
+    await act(async () => root.render(<SessionWorkspace key="isolated" sessionId="ses_1" busy={false} onBlocked={onBlocked} missingPath={saved.worktree_path} />));
+    assert.match(container.textContent!, /已丢弃/);
+    assert.doesNotMatch(container.textContent!, /工作区目录不存在/);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

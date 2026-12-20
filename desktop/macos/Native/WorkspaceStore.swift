@@ -32,7 +32,29 @@ final class WorkspaceStore {
     var needsProvider = false
     @ObservationIgnored private var committed = false
     @ObservationIgnored private var lastDelta = ""
+    @ObservationIgnored private var pendingRender: Task<Void, Never>?
+
+    private func resetLiveText() {
+        pendingRender?.cancel()
+        pendingRender = nil
+        lastDelta = ""
+        liveText = ""
+    }
+
+    // Coalesce token bursts before reparsing and laying out the transcript.
+    private func appendDelta(_ text: String) {
+        lastDelta += text
+        guard pendingRender == nil else { return }
+        pendingRender = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, let self else { return }
+            self.liveText = self.lastDelta
+            self.pendingRender = nil
+        }
+    }
+
     var planMode = false
+    var isolateNewSession = false
     var showArchived = false
     var search = ""
     var loadingSessions = true
@@ -161,7 +183,10 @@ final class WorkspaceStore {
         defaults.set(titles, forKey: titlesKey)
     }
 
-    func newChat() { selection = nil; planMode = false }
+    func newChat() {
+        selection = nil
+        planMode = false
+    }
 
     func showSettings(pane: String? = nil) {
         if let pane { settingsPane = pane }
@@ -197,8 +222,7 @@ final class WorkspaceStore {
         stream?.cancel()
         refresh?.cancel()
         committed = false
-        lastDelta = ""
-        liveText = ""
+        resetLiveText()
         messages = []
         runs = []
         preferences = nil
@@ -240,7 +264,8 @@ final class WorkspaceStore {
             var id = selection
             var createdSession = false
             if id == nil {
-                let created = try await api.createSession()
+                let created = try await api.createSession(isolated: isolateNewSession)
+                isolateNewSession = false
                 await reloadSessions()
                 selection = created
                 id = created
@@ -321,8 +346,7 @@ final class WorkspaceStore {
         following = run
         refresh?.cancel()
         committed = false
-        lastDelta = ""
-        liveText = ""
+        resetLiveText()
         let turn = UUID()
         streamTurn = turn
         stream = Task { [weak self] in
@@ -336,7 +360,7 @@ final class WorkspaceStore {
                     for try await event in self.api.events(run, after: after) {
                         guard !Task.isCancelled, self.streamTurn == turn, self.selection == session else { return }
                         if replay && event.type == "stream.delta" {
-                            self.liveText = ""
+                            self.resetLiveText()
                             replay = false
                         }
                         attempts = 0
@@ -366,8 +390,7 @@ final class WorkspaceStore {
             stoppedReplies[run] = lastDelta
         }
         committed = false
-        lastDelta = ""
-        liveText = ""
+        resetLiveText()
     }
 
     private func apply(_ event: ServerEvent, session: String) {
@@ -376,15 +399,17 @@ final class WorkspaceStore {
             guard let object = try? JSONSerialization.jsonObject(with: Data(event.data.utf8)) as? [String: Any] else { return }
             if committed {
                 committed = false
-                liveText = ""
+                resetLiveText()
             }
-            liveText += (object["text"] ?? object["delta"] ?? object["content"]) as? String ?? ""
-            lastDelta = liveText
+            appendDelta((object["text"] ?? object["delta"] ?? object["content"]) as? String ?? "")
         case "stream.reset":
-            liveText = ""
+            resetLiveText()
         default:
             // Durable facts changed: reread once the burst settles, then drop the committed live text.
             if event.type == "model.completed" {
+                pendingRender?.cancel()
+                pendingRender = nil
+                liveText = lastDelta
                 lastDelta = ""
                 committed = true
             }

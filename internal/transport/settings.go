@@ -405,9 +405,10 @@ func writeCatalogError(w http.ResponseWriter, err error) {
 	var catalogError *modelconfig.CatalogError
 	if errors.As(err, &catalogError) {
 		status = catalogError.UpstreamStatus
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": catalogError.Message, "upstream_status": status})
+		return
 	}
-	// Fixed text only: never forward upstream bodies, URLs or error messages.
-	writeJSON(w, http.StatusBadGateway, map[string]any{"error": "模型列表获取失败；请检查地址、凭据和协议，也可手动填写模型 ID", "upstream_status": status})
+	writeJSON(w, http.StatusBadGateway, map[string]any{"error": "模型列表获取失败，请检查地址、凭据和协议", "upstream_status": status})
 }
 func (s *Server) refreshCustomProviderModels(w http.ResponseWriter, r *http.Request) {
 	if s.ProviderSettings.Directory == "" {

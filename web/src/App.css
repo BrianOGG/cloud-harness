@@ -386,9 +386,9 @@
 .markdown :not(pre) > code { font-family: var(--mono); font-size: 0.87em; padding: 1.5px 5.5px; border-radius: var(--radius-sm); background: var(--surface); }
 .markdown blockquote { padding: 2px 0 2px 14px; border-inline-start: 2px solid var(--line-2); color: var(--ink-2); }
 .markdown hr { height: 1px; margin: 0.8em 0; border: 0; background: var(--line); }
-.table-scroll { overflow-x: auto; }
-.markdown table { border-collapse: collapse; font-size: 0.93em; width: 100%; }
-.markdown th, .markdown td { padding: 7px 12px; border-bottom: 1px solid var(--line); text-align: left; }
+.table-scroll { min-width: 0; max-width: 100%; overflow-x: auto; }
+.markdown table { border-collapse: collapse; font-size: 0.93em; min-width: 100%; width: max-content; }
+.markdown th, .markdown td { min-width: 7ch; max-width: 42ch; word-break: normal; overflow-wrap: break-word; padding: 7px 12px; border-bottom: 1px solid var(--line); text-align: left; }
 .markdown th { background: var(--surface); font-weight: 600; }
 
 .code-block { overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--code-bg); }

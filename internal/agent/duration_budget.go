@@ -54,6 +54,9 @@ func (m *Manager) completeRunModel(ctx context.Context, runID string, model prov
 	if err := m.requireRunDuration(ctx, runID); err != nil {
 		return domain.ModelResponse{}, err
 	}
+	if err := m.limitGoalRequest(ctx, runID, model, &req); err != nil {
+		return domain.ModelResponse{}, err
+	}
 	return model.Complete(ctx, req)
 }
 

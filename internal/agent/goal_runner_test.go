@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/provider"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -36,5 +37,28 @@ func TestCompletedGoalPatchBlockerStreakRules(t *testing.T) {
 	empty := completedGoalPatch(base, storage.GoalRun{Trigger: storage.GoalTriggerContinue}, storage.Run{Status: domain.RunCompleted}, true)
 	if empty.BlockerStreak != 1 || empty.LastBlocker != "empty_response" {
 		t.Fatalf("empty response audit: %+v", empty)
+	}
+}
+
+func TestGoalTokenAllowance(t *testing.T) {
+	req := provider.Request{Messages: []provider.Message{{Role: "user", Content: "hello"}}}
+	if err := capGoalRequest(nil, &req, 1000); err != nil || req.MaxOutputTokens <= 0 || req.MaxOutputTokens >= 1000 {
+		t.Fatalf("allowance %d, %v", req.MaxOutputTokens, err)
+	}
+	if err := capGoalRequest(nil, &req, 1); !domain.IsCode(err, domain.CodeBudget) {
+		t.Fatalf("input over allowance: %v", err)
+	}
+	goal := storage.Goal{MaxTokens: 10000, TokensUsed: 4000, Status: storage.GoalStatusActive}
+	link := storage.GoalRun{ReportStatus: "complete", ReportSummary: "done", ReportEvidence: []storage.GoalEvidenceItem{{Evidence: "tested"}}, Verdict: "met"}
+	run := storage.Run{Status: domain.RunCompleted, Budget: domain.Budget{UsedInputTokens: 5000, UsedOutputTokens: 1200}}
+	patch := completedGoalPatch(goal, link, run, false)
+	if patch.Status != storage.GoalStatusBudgetLimited || patch.PauseReason != goalTokenLimit {
+		t.Fatalf("over-budget verdict: %+v", patch)
+	}
+	m := &Manager{}
+	goal.Status = patch.Status
+	goal.TokensUsed += run.Budget.UsedTokens()
+	if err := m.maybeStartNextGoalTurn(t.Context(), goal, storage.GoalRun{Outcome: "COMPLETED"}, true, nil); err != nil {
+		t.Fatal(err)
 	}
 }

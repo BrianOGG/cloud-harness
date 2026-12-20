@@ -34,7 +34,8 @@ export interface TurnReplyMetrics {
 
 // Compact secondary metrics displayed beside reply actions: output tokens,
 // generation speed (tok/s), and prompt-cache hit rate.
-export function getTurnReplyMetrics(budget: Budget | undefined): TurnReplyMetrics | null {
+export function getTurnReplyMetrics(total: Budget | undefined): TurnReplyMetrics | null {
+  const budget = total?.reply_usage ?? total;
   if (!budget) return null;
   const input = budget.used_input_tokens ?? 0;
   const output = budget.used_output_tokens ?? 0;

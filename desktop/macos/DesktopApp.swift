@@ -324,7 +324,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func workspaceCommand(_ item: NSMenuItem) {
         guard let command = item.representedObject as? String else { return }
         window.makeKeyAndOrderFront(nil)
-        page?.performCommand(command)
+        if command == "web-workbench" { page?.showWebWorkbench() }
+        else { page?.performCommand(command) }
     }
 
 
@@ -517,6 +518,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         command(view, "运行详情", "i", "toggle-inspector")
         view.items.last?.keyEquivalentModifierMask = [.command, .option]
         command(view, "停止运行", ".", "stop")
+        command(view, "打开 Web 工作台", "", "web-workbench")
         let openBrowser = view.addItem(withTitle: "内置浏览器", action: #selector(showBrowser), keyEquivalent: "b")
         openBrowser.keyEquivalentModifierMask = [.command, .option]
         openBrowser.target = self

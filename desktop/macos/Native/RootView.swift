@@ -36,7 +36,9 @@ struct RootView: View {
     private func toggleSidebar(compact: Bool) {
         withAnimation(sidebarAnimation) {
             if compact {
-                WorkspacePanels.state(for: store)?.close()
+                if WorkspacePanels.state(for: store)?.compactPresented == true {
+                    WorkspacePanels.state(for: store)?.close()
+                }
                 compactSidebarPresented.toggle()
             } else {
                 sidebarVisible.toggle()
@@ -50,11 +52,11 @@ struct RootView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let compact = proxy.size.width < 640
+            let panels = WorkspacePanels.state(for: store)
+            let compact = proxy.size.width < 640 || (panels?.visible == true && proxy.size.width < 1280)
             let inlineSidebar = !compact && sidebarVisible
             let sidebar = inlineSidebar ? min(clampedSidebarWidth(sidebarWidth), max(264, proxy.size.width - PanelsState.chatMinimumWidth)) : 0.0
             let detailWidth = max(0.0, Double(proxy.size.width) - sidebar)
-            let panels = WorkspacePanels.state(for: store)
             let panelWidth: Double? = {
                 guard let panels, panels.visible, panels.fits(in: detailWidth) else { return nil }
                 return panels.width(viewportWidth: Double(proxy.size.width), detailWidth: detailWidth)

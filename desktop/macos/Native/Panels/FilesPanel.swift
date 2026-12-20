@@ -212,7 +212,7 @@ final class FilesModel {
         }
     }
 
-    func rename(_ entry: WorkspaceFileEntry, to name: String) async {
+    func rename(_ entry: WorkspaceFileEntry, to name: String, didRename: (String, String) -> Void) async {
         let target = Self.join(Self.parent(entry.path), name)
         guard target != entry.path else { return }
         await perform {
@@ -222,6 +222,7 @@ final class FilesModel {
             } else {
                 try await api.renameFile(session: session, from: entry.path, to: target)
             }
+            didRename(entry.path, target)
             if selection == entry.path { selection = target }
         }
     }
@@ -348,6 +349,7 @@ struct FilesPanel: View {
     let attachments: AttachmentsModel
     let editor: FileEditorState
     let openedFile: String?
+    let didRename: (String, String) -> Void
     let openFile: ((String) -> Void)?
     @State private var naming: Naming?
     @State private var name = ""
@@ -363,11 +365,12 @@ struct FilesPanel: View {
         var id: String { if case .rename(let entry) = self { entry.path } else { "" } }
     }
 
-    init(api: APIClient, session: String?, attachments: AttachmentsModel, editor: FileEditorState, openedFile: String? = nil, openFile: ((String) -> Void)? = nil) {
+    init(api: APIClient, session: String?, attachments: AttachmentsModel, editor: FileEditorState, openedFile: String? = nil, didRename: @escaping (String, String) -> Void, openFile: ((String) -> Void)? = nil) {
         _model = State(initialValue: FilesModel(api: api, session: session))
         self.attachments = attachments
         self.editor = editor
         self.openedFile = openedFile
+        self.didRename = didRename
         self.openFile = openFile
     }
 
@@ -441,7 +444,7 @@ struct FilesPanel: View {
                 Task {
                     switch action {
                     case .folder: await model.makeFolder(value)
-                    case .rename(let entry): await model.rename(entry, to: value)
+                    case .rename(let entry): await model.rename(entry, to: value, didRename: didRename)
                     }
                 }
             }
@@ -545,7 +548,7 @@ struct FilesPanel: View {
                         .disabled(file.readOnlyReason != nil)
                     }
                 }
-                toolButton("eye", help: "快速查看") { model.look(entry) }
+                toolButton("eye", help: "快速查看") { quickPreview(entry) }
                 toolButton("arrow.down.circle", help: "下载此文件") { model.download(entry) }
                 toolButton("arrow.up.forward.app", help: "在访达中显示") { model.reveal(entry) }
             }
@@ -689,7 +692,7 @@ struct FilesPanel: View {
         .onDeleteCommand { deleting = model.entry(model.selection) }
         .onKeyPress(.space) {
             guard let entry = model.entry(model.selection), !entry.isDir else { return .ignored }
-            model.look(entry)
+            quickPreview(entry)
             return .handled
         }
     }
@@ -697,7 +700,7 @@ struct FilesPanel: View {
     @ViewBuilder
     private func menu(_ entry: WorkspaceFileEntry) -> some View {
         if !entry.isDir {
-            Button("快速查看") { model.look(entry) }
+            Button("快速查看") { quickPreview(entry) }
             Button("下载…") { model.download(entry) }
             Button("附加到消息") { attachments.addReference(entry.path) }
             Divider()
@@ -730,6 +733,19 @@ struct FilesPanel: View {
             Task { @MainActor in await model.upload(urls, into: directory) }
         }
         return !providers.isEmpty
+    }
+
+    private static func isMarkdown(_ path: String) -> Bool {
+        ["md", "markdown", "mdown", "mkd"].contains((path as NSString).pathExtension.lowercased())
+    }
+
+    private func quickPreview(_ entry: WorkspaceFileEntry) {
+        if Self.isMarkdown(entry.path), let openFile {
+            showSource = false
+            openFile(entry.path)
+        } else {
+            model.look(entry)
+        }
     }
 
     private func saveEdit(_ file: WorkspaceFileContent) {
@@ -768,11 +784,16 @@ struct FilesPanel: View {
                     Text(reason).font(.caption).foregroundStyle(.secondary).padding(6)
                 }
                 let html = file.kind == "html" && file.truncated != true
-                if html && editor.editingPath != file.path {
+                let markdownFile = Self.isMarkdown(file.path) && file.binary != true
+                let markdown = markdownFile && file.truncated != true && (file.content?.utf8.count ?? 0) <= 128 * 1024
+                if markdownFile && !markdown {
+                    Text("文件较大，仅显示源码。").font(.caption).foregroundStyle(.secondary).padding(6)
+                }
+                if (html || markdown) && editor.editingPath != file.path {
                     HStack(spacing: 2) {
                         ForEach([false, true], id: \.self) { source in
                             Button { showSource = source } label: {
-                                Label(source ? "代码" : "页面", systemImage: source ? "chevron.left.forwardslash.chevron.right" : "globe")
+                                Label(source ? "源码" : "预览", systemImage: source ? "chevron.left.forwardslash.chevron.right" : "eye")
                                     .font(.system(size: 12, weight: .medium))
                                     .padding(.horizontal, 9).frame(height: 25)
                                     .background(Color.primary.opacity(showSource == source ? 0.08 : 0), in: Capsule())
@@ -794,6 +815,11 @@ struct FilesPanel: View {
                         .background(Color(nsColor: .textBackgroundColor))
                 } else if file.binary == true {
                     ContentUnavailableView("无法显示文本", systemImage: "doc", description: Text("可使用“快速查看”打开原文件。"))
+                } else if markdown && !showSource {
+                    ScrollView {
+                        MarkdownText(file.content ?? "").padding(14)
+                    }
+                    .id(file.path)
                 } else if html && !showSource {
                     HTMLPreview(file: file, api: model.api, session: model.session)
                         .id(file.path)
@@ -828,7 +854,7 @@ struct FilesPanel: View {
             } description: {
                 Text(Self.size(entry.size) + " · 此类型不支持内联预览")
             } actions: {
-                Button("快速查看") { model.look(entry) }
+                Button("快速查看") { quickPreview(entry) }
                 Button("在访达中显示") { model.reveal(entry) }
             }
         }
@@ -840,7 +866,7 @@ struct FilesPanel: View {
             Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             Spacer()
             if let entry {
-                Button("快速查看", systemImage: "eye") { model.look(entry) }.help("快速查看（空格）")
+                Button("快速查看", systemImage: "eye") { quickPreview(entry) }.help("快速查看（空格）")
                 Button("下载", systemImage: "arrow.down.circle") { model.download(entry) }.help("下载此文件")
                 Button("在访达中显示", systemImage: "arrow.up.forward.app") { model.reveal(entry) }.help("在访达中显示")
             }

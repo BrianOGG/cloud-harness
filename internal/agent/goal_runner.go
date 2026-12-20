@@ -250,6 +250,11 @@ func (m *Manager) finishGoalRun(ctx context.Context, goal storage.Goal, link sto
 		PauseReason:     goal.PauseReason,
 	}
 	if runnerControlled(goal.Status) {
+		if run.Status != domain.RunCancelled && (goalTokensSpent(goal, run) || run.Error != nil && run.Error.LimitKind == goalTokenLimit) {
+			patch.Status = storage.GoalStatusBudgetLimited
+			patch.PauseReason = goalTokenLimit
+			return m.Store.ApplyGoalRunOutcome(ctx, patch)
+		}
 		switch run.Status {
 		case domain.RunCancelled:
 			patch.Status = storage.GoalStatusPaused
@@ -286,6 +291,11 @@ func completedGoalPatch(goal storage.Goal, link storage.GoalRun, run storage.Run
 		LastBlocker:     "",
 		LastVerdict:     goal.LastVerdict,
 		PauseReason:     "",
+	}
+	if goalTokensSpent(goal, run) || link.VerdictReason == goalTokenNotice {
+		patch.Status = storage.GoalStatusBudgetLimited
+		patch.PauseReason = goalTokenLimit
+		return patch
 	}
 	if acceptGoalCompletion(link) {
 		patch.Status = storage.GoalStatusComplete
@@ -371,7 +381,7 @@ func (m *Manager) maybeStartNextGoalTurn(ctx context.Context, goal storage.Goal,
 	case storage.GoalStatusActive:
 		return m.startGoalTurn(ctx, goal, &latest, storage.GoalTriggerContinue, starter)
 	case storage.GoalStatusBudgetLimited:
-		if hasLatest && latest.Trigger == storage.GoalTriggerWrapUp {
+		if goal.TokensUsed >= goal.MaxTokens || goal.PauseReason == goalTokenLimit || hasLatest && latest.Trigger == storage.GoalTriggerWrapUp {
 			return nil
 		}
 		return m.startGoalTurn(ctx, goal, &latest, storage.GoalTriggerWrapUp, starter)

@@ -77,9 +77,9 @@ final class APIClient: Sendable {
 
     func sessions() async throws -> [SessionView] { try await get("/v1/sessions") }
 
-    func createSession() async throws -> String {
+    func createSession(isolated: Bool = false) async throws -> String {
         struct Created: Decodable { let id: String }
-        let created: Created = try await post("/v1/sessions")
+        let created: Created = try await post(isolated ? "/v1/sessions?workspace_mode=isolated" : "/v1/sessions")
         return created.id
     }
 

@@ -467,12 +467,12 @@ func TestMCPToolFollowsPolicyFile(t *testing.T) {
 
 func TestMCPReadonlyServerToolIsNotGrantedByDefault(t *testing.T) {
 	env := newMCPTestEnv(t, echoScript, oneEchoServer(true))
-	status, _, _, _ := env.run("echo hello through readonly mcp")
+	status, wait, _, _ := env.run("echo hello through readonly mcp")
 	if calls := env.calls(); len(calls) != 0 {
 		t.Fatalf("readonly mcp tool ran without a policy allow: %v (status %s)", calls, status)
 	}
-	if status != domain.RunCompleted || !strings.Contains(env.lastToolResults(), domain.CodeAuthDenied) {
-		t.Fatalf("status %s results %q", status, env.lastToolResults())
+	if status != domain.RunWaiting || wait != domain.WaitApproval {
+		t.Fatalf("status %s wait %s", status, wait)
 	}
 }
 

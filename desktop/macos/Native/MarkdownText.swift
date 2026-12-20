@@ -39,27 +39,7 @@ struct MarkdownText: View {
                 case .rule:
                     Divider()
                 case .table(let rows):
-                    ScrollView(.horizontal) {
-                        Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 0) {
-                            ForEach(Array(rows.enumerated()), id: \.offset) { index, cells in
-                                if index > 0 {
-                                    Rectangle().fill(NativeDesign.hairline)
-                                        .frame(height: index == 1 ? 1 : 0.5)
-                                        .gridCellUnsizedAxes(.horizontal)
-                                }
-                                GridRow {
-                                    ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
-                                        inline(cell).fontWeight(index == 0 ? .semibold : .regular)
-                                            .frame(minWidth: 44, maxWidth: 320, alignment: .leading)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                            .padding(.vertical, 7)
-                                    }
-                                }
-                            }
-                        }
-                        .font(.system(size: 12.5))
-                        .padding(.horizontal, 4)
-                    }
+                    table(rows)
                 }
             }
         }
@@ -67,6 +47,42 @@ struct MarkdownText: View {
         .lineSpacing(3)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func table(_ rows: [[String]]) -> some View {
+        // Propose a concrete width before measuring multiline cells. With an
+        // unconstrained horizontal Grid, long paths could get a one-line row.
+        var widths: [CGFloat] = []
+        for row in rows {
+            for (index, cell) in row.enumerated() {
+                if index == widths.count { widths.append(64) }
+                let width = (cell as NSString).size(withAttributes: [.font: NSFont.boldSystemFont(ofSize: 13)]).width
+                widths[index] = max(widths[index], min(224, ceil(width)))
+            }
+        }
+        return ScrollView(.horizontal) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, cells in
+                    HStack(alignment: .top, spacing: 16) {
+                        ForEach(Array(cells.enumerated()), id: \.offset) { column, cell in
+                            inline(cell)
+                                .fontWeight(index == 0 ? .semibold : .regular)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(width: widths[column], alignment: .leading)
+                        }
+                    }
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(NativeDesign.hairline).frame(height: index == 0 ? 1 : 0.5)
+                    }
+                }
+            }
+            .font(.system(size: 12.5))
+            .padding(.horizontal, 4)
+        }
+        .scrollIndicators(.visible, axes: .horizontal)
+        .accessibilityHint("可左右滚动查看其余列")
     }
 
     private func inline(_ text: String) -> Text {
@@ -79,25 +95,33 @@ struct MarkdownText: View {
         var blocks: [Block] = []
         var paragraph: [String] = []
         var fence: (language: String, lines: [String])?
-        var tableOpen = false
+        var tableRows: [[String]] = []
         func cells(_ row: String) -> [String] {
             var parts = row.replacingOccurrences(of: "\\|", with: "\u{1}").components(separatedBy: "|")
             if parts.first?.isEmpty == true { parts.removeFirst() }
             if parts.last?.isEmpty == true { parts.removeLast() }
             return parts.map { $0.replacingOccurrences(of: "\u{1}", with: "|").trimmingCharacters(in: .whitespaces) }
         }
+        func flushTable() {
+            guard !tableRows.isEmpty else { return }
+            blocks.append(.table(tableRows))
+            tableRows = []
+        }
         func flush() {
+            flushTable()
             if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))); paragraph = [] }
         }
         for line in source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if var open = fence {
-                if trimmed.hasPrefix("```") { blocks.append(.code(open.language, open.lines.joined(separator: "\n"))); fence = nil }
-                else { open.lines.append(line); fence = open }
+            if fence != nil {
+                if trimmed.hasPrefix("```"), let open = fence {
+                    blocks.append(.code(open.language, open.lines.joined(separator: "\n")))
+                    fence = nil
+                } else {
+                    fence?.lines.append(line)
+                }
                 continue
             }
-            let inTable = tableOpen
-            tableOpen = false
             if trimmed.hasPrefix("```") {
                 flush()
                 fence = (String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces), [])
@@ -112,8 +136,7 @@ struct MarkdownText: View {
                 // A delimiter row turns the line above it into a table header.
                 paragraph.removeLast()
                 flush()
-                blocks.append(.table([cells(header.trimmingCharacters(in: .whitespaces))]))
-                tableOpen = true
+                tableRows.append(cells(header.trimmingCharacters(in: .whitespaces)))
             } else if ["---", "***", "___"].contains(trimmed) {
                 flush(); blocks.append(.rule)
             } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
@@ -123,11 +146,10 @@ struct MarkdownText: View {
                 flush(); blocks.append(.bullet(trimmed[..<dot] + ".", String(trimmed[dot...].dropFirst(2))))
             } else if trimmed.hasPrefix(">") {
                 flush(); blocks.append(.quote(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)))
-            } else if inTable, trimmed.contains("|"), case .table(let rows)? = blocks.last {
-                // Reached only by a line that starts no other block, so a list or quote ends the table.
-                blocks[blocks.count - 1] = .table(rows + [cells(trimmed)])
-                tableOpen = true
+            } else if !tableRows.isEmpty, trimmed.contains("|") {
+                tableRows.append(cells(trimmed))
             } else {
+                flushTable()
                 paragraph.append(line)
             }
         }

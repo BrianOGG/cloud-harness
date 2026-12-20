@@ -341,6 +341,22 @@ await test('new conversation sends the selected workspace, keeps drafts after cr
   root = undefined;
 });
 
+await test('isolation starts from the default Git root without sending a conflicting workspace', async () => {
+  rootsData = rootsResponse();
+  const { requests } = await mountApp();
+  await click(chip());
+  await click(menuItems().find(item => item.textContent?.includes('新建隔离工作树'))!);
+  assert.match(chip().textContent!, /隔离工作树/);
+  assert.equal(chip().title, workspace);
+  await typeDraft('隔离任务');
+  await sendDraft();
+  const creation = requests.find(request => request.method === 'POST' && request.path.startsWith('/v1/sessions'));
+  assert.equal(creation?.path, '/v1/sessions?workspace_mode=isolated');
+  assert.equal(creation.body, '');
+  await act(async () => root!.unmount());
+  root = undefined;
+});
+
 await test('missing session directories render a warning and the 409 guidance while preserving the draft', async () => {
   await mountApp({ existingMissing: true });
   await flush();

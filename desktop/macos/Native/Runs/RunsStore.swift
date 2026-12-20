@@ -277,7 +277,8 @@ final class RunsStore {
     func createGoal(_ body: [String: Any]) async throws {
         var id = store.selection
         if id == nil {
-            let created = try await api.createSession()
+            let created = try await api.createSession(isolated: store.isolateNewSession)
+            store.isolateNewSession = false
             await store.reloadSessions()
             if let objective = body["objective"] as? String { store.rename(created, to: WorkspaceStore.suggestedTitle(objective)) }
             store.selection = created

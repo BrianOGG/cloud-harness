@@ -31,6 +31,7 @@ export function GoalLimitsFields({ draft, onChange, errors, requireAboveUsage, u
     <label>tokens 上限
       <input {...field('tokens')} placeholder={formatTokensCompact(GOAL_DEFAULTS.max_tokens)} />
       <small>1 万–5000 万，可写“200 万”{requireAboveUsage && usage ? `；已用 ${formatTokensCompact(usage.tokens)}` : ''}</small>
+      <small>按预估输入限制生成量，单次请求的实际用量可能超出上限。</small>
       {errors?.tokens && <span role="alert" id="goal-tokens-error">{errors.tokens}</span>}
     </label>
   </div>;

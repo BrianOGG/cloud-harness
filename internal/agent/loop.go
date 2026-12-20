@@ -410,6 +410,9 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		// call of its own, and the step must not run on a budget it used up.
 		compacted, err := m.compactContext(ctx, run, leaseVersion, messages, st)
 		if err != nil {
+			if cause := asDomain(err); cause.LimitKind == goalTokenLimit {
+				return m.finish(ctx, run, domain.EventFatal, "", cause)
+			}
 			return m.finishWithCheckpoint(ctx, run, domain.EventBudgetExhausted, "", asDomain(err), messages, continuation, contProvider, st)
 		}
 		messages = compacted
@@ -451,6 +454,9 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		m.chargeUsage(ctx, run.ID, usage)
 		if err != nil {
 			m.recordFailedUsage(ctx, run.ID, resp, usage)
+			if cause := asDomain(err); cause.LimitKind == goalTokenLimit {
+				return m.finish(ctx, run, domain.EventFatal, "", cause)
+			}
 			if isDurationBudgetErr(err) {
 				return m.waitForDurationBudget(ctx, run, err, messages, continuation, contProvider, st)
 			}

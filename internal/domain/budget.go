@@ -14,14 +14,15 @@ import (
 // enforced on the next model charge: a run can pass MaxTokens or MaxCostUSD
 // by at most one call. Zero for any maximum means no limit.
 type Budget struct {
-	MaxModelCalls   int `json:"max_model_calls"`
-	UsedModelCalls  int `json:"used_model_calls"`
-	MaxToolCalls    int `json:"max_tool_calls"`
-	UsedToolCalls   int `json:"used_tool_calls"`
-	MaxScriptCalls  int `json:"max_script_calls"`
-	UsedScriptCalls int `json:"used_script_calls"`
-	MaxChildRuns    int `json:"max_child_runs"`
-	UsedChildRuns   int `json:"used_child_runs"`
+	Reply           ReplyUsage `json:"reply_usage,omitzero"`
+	MaxModelCalls   int        `json:"max_model_calls"`
+	UsedModelCalls  int        `json:"used_model_calls"`
+	MaxToolCalls    int        `json:"max_tool_calls"`
+	UsedToolCalls   int        `json:"used_tool_calls"`
+	MaxScriptCalls  int        `json:"max_script_calls"`
+	UsedScriptCalls int        `json:"used_script_calls"`
+	MaxChildRuns    int        `json:"max_child_runs"`
+	UsedChildRuns   int        `json:"used_child_runs"`
 
 	// MaxChildConcurrency bounds simultaneously active child runs. It is
 	// configuration carried by the budget; enforcement belongs to child
@@ -51,6 +52,17 @@ type Budget struct {
 	UsedCostUSD float64 `json:"used_cost_usd"`
 	// Compared with UsedModelCalls to distinguish partial pricing and a known zero.
 	PricedModelCalls int `json:"priced_model_calls,omitempty"`
+}
+
+// ReplyUsage captures the run at completion before summaries and verification.
+type ReplyUsage struct {
+	Captured      bool  `json:"captured"`
+	Input         int64 `json:"used_input_tokens"`
+	Output        int64 `json:"used_output_tokens"`
+	Cached        int64 `json:"used_cached_input_tokens"`
+	Reasoning     int64 `json:"used_reasoning_tokens"`
+	LatencyMS     int64 `json:"used_model_latency_ms"`
+	CacheReported bool  `json:"cache_reported"`
 }
 
 // UsageCharge is what one model call spent.

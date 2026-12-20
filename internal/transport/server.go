@@ -445,6 +445,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 }
 
 type sessionView struct {
+	Isolated        bool             `json:"isolated,omitempty"`
 	ID              string           `json:"id"`
 	Title           string           `json:"title,omitempty"`
 	Workspace       string           `json:"workspace"`
@@ -467,7 +468,8 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	for _, session := range sessions {
 		workspace := s.workspaceForSessionRecord(session.WorkspacePath, session.WorktreePath)
 		out = append(out, sessionView{
-			ID: session.ID, Title: session.Title, Workspace: workspace, WorkspaceExists: workspaceDirExists(workspace),
+			Isolated: session.WorktreePath != "",
+			ID:       session.ID, Title: session.Title, Workspace: workspace, WorkspaceExists: workspaceDirExists(workspace),
 			CreatedAt: session.CreatedAt, UpdatedAt: session.UpdatedAt, ArchivedAt: session.ArchivedAt,
 			RunCount: session.RunCount, LatestRunStatus: session.LatestRunStatus, LatestRunAt: session.LatestRunAt,
 		})

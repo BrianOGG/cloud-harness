@@ -54,7 +54,7 @@ struct WorktreePanel: View {
         if let session {
             WorktreeSessionView(model: WorktreeModel(api: api, session: session))
         } else {
-            ContentUnavailableView("没有选中的对话", systemImage: "arrow.triangle.branch", description: Text("选择对话后可查看工作树和更改。"))
+            ContentUnavailableView("没有选中的对话", systemImage: "arrow.triangle.branch", description: Text("在新对话中勾选“新建隔离工作树”，发送后即可审阅更改。"))
         }
     }
 }
@@ -92,7 +92,7 @@ private struct WorktreeSessionView: View {
                 Divider()
                 changes
             } else if model.status != nil {
-                ContentUnavailableView("直接使用工作区", systemImage: "folder", description: Text("此对话的更改会直接写入当前工作区。"))
+                ContentUnavailableView("直接使用工作区", systemImage: "folder", description: Text("此对话直接写入当前工作区。如需隔离，请新建对话并勾选“新建隔离工作树”。"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contextMenu {
                         Button("刷新") { Task { await model.reload() } }.disabled(model.busy)
@@ -112,7 +112,7 @@ private struct WorktreeSessionView: View {
                             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { action in
             Button(action == "merge" ? "确认合并" : "确认丢弃", role: action == "merge" ? nil : .destructive) { Task { await model.apply(action) } }
         } message: { action in
-            Text(action == "merge" ? "将提交工作树更改，在工作树和当前分支运行 go test ./...。通过后合并并移除工作树。" : "将删除此工作树及其分支，未合并的更改会丢失。")
+            Text(action == "merge" ? "合并需要可用的测试命令。将提交工作树更改并运行项目测试，通过后合并并移除工作树。" : "将删除此工作树及其分支，未合并的更改会丢失。")
         }
     }
 

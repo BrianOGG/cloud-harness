@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { req } from './api';
+import { SessionDirectory } from './SessionDirectory';
 import { startVisiblePolling } from './polling';
 
 type WorkspaceMode = 'shared' | 'isolated';
@@ -19,7 +20,8 @@ const states = { ready: '可继续使用', retained: '已保留', merged: '已�
 const message = (reason: unknown) => reason instanceof Error ? reason.message : '工作树请求失败';
 
 
-export function SessionWorkspace({ sessionId, busy, onBlocked }: {
+export function SessionWorkspace({ sessionId, busy, onBlocked, missingPath }: {
+  missingPath?: string;
   sessionId: string; busy: boolean; onBlocked: (sessionId: string, blocked: boolean) => void;
 }) {
   const [status, setStatus] = useState<WorkspaceStatus>();
@@ -69,8 +71,11 @@ export function SessionWorkspace({ sessionId, busy, onBlocked }: {
     }
   }
 
-  if (!status || status.mode !== 'isolated') return null;
-  return <details className="session-workspace" onToggle={event => {
+  const warning = missingPath && !closed && (status || error)
+    ? <div className="flash" role="status"><SessionDirectory path={missingPath} missing /></div>
+    : null;
+  if (!status || status.mode !== 'isolated') return warning;
+  const worktree = <details className="session-workspace" onToggle={event => {
     if (event.currentTarget.open) setRevision(n => n + 1);
     else { setConfirm(undefined); setPatch(undefined); }
   }}>
@@ -92,7 +97,7 @@ export function SessionWorkspace({ sessionId, busy, onBlocked }: {
         </div>}
         {status.cleanup_pending && <button type="button" disabled={disabled} onClick={() => setConfirm('discard')}>清理剩余工作树</button>}
         {confirm && <div className="workspace-confirm">
-          <p>{confirm === 'merge' ? '将提交工作树更改，在工作树和当前分支运行 go test ./...。通过后合并并移除工作树。' : '将删除此工作树及其分支，未合并的更改会丢失。'}</p>
+          <p>{confirm === 'merge' ? '合并需要可用的测试命令。将提交工作树更改并运行项目测试，通过后合并并移除工作树。' : '将删除此工作树及其分支，未合并的更改会丢失。'}</p>
           <button type="button" onClick={() => setConfirm(undefined)}>取消</button>
           <button type="button" disabled={disabled} onClick={() => void act(confirm)}>确认{confirm === 'merge' ? '合并' : '丢弃'}</button>
         </div>}
@@ -105,4 +110,5 @@ export function SessionWorkspace({ sessionId, busy, onBlocked }: {
       {error && <div role={status ? "alert" : "status"}>{error} <button type="button" onClick={() => {setError('');setRevision(n => n + 1);}}>刷新状态</button></div>}
     </div>
   </details>;
+  return <>{warning}{worktree}</>;
 }

@@ -89,7 +89,7 @@ func (m *Manager) askOracle(ctx context.Context, runID string, leaseVersion int6
 	defer cancel()
 	started := time.Now()
 	primary := model.Model
-	resp, err := model.Complete(callCtx, provider.OracleRequest(input.Text))
+	resp, err := m.completeRunModel(callCtx, runID, model, provider.OracleRequest(input.Text))
 	if model.Model != primary && onSwitch != nil {
 		onSwitch()
 	}

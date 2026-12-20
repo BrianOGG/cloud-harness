@@ -71,7 +71,7 @@ export function MCPConnectorForm({ initial, editing, operator, localEdit, busy, 
     <h3>{editing ? '编辑 MCP 服务' : '添加 MCP 服务'}</h3>
     <fieldset disabled={busy} className="provider-form-fields">
       {!editing && <label>连接方式<Select id="mcp-connection" menuLabel="连接方式" value={local ? 'stdio' : 'http'} onChange={(value) => setLocal(value === 'stdio')} options={[
-        { value: 'http', label: '远程 URL' }, { value: 'stdio', label: '本地命令（stdio）' },
+        { value: 'http', label: '远程 URL' }, { value: 'stdio', label: localForm ? '本地命令（stdio）' : '本地命令（stdio，需运维配置）' },
       ]} /></label>}
       {local && localForm && <>
         <label>服务名称<input name="name" required maxLength={64} pattern="[A-Za-z0-9_\-]+" value={name} disabled={editing} onChange={(e) => setName(e.target.value)} placeholder="例如 local_docs" /></label>

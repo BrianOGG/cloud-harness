@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sort"
 	"time"
@@ -135,9 +136,9 @@ func visitPolicyDecisions(ctx context.Context, store PolicyAuditStore, runID str
 				return errors.New("invalid policy.decided effect")
 			}
 			switch d.Source {
-			case "workspace", "global", "builtin", "default":
+			case "workspace", "global", "builtin", "default", "session_mode":
 			default:
-				return errors.New("invalid policy.decided source")
+				return fmt.Errorf("运行 %s 的策略记录来源无法识别，请核对客户端版本和运行轨迹", event.RunID)
 			}
 			visit(PolicyDecisionRecord{
 				Time: event.CreatedAt, RunID: event.RunID, InvocationID: event.InvocationID,

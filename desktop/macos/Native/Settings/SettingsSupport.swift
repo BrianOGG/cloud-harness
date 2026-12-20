@@ -141,7 +141,6 @@ enum SettingsFormat {
 /// Each settings pane scrolls beneath a fixed header in the main window.
 struct SettingsPage<Actions: View, Content: View>: View {
     @Environment(WorkspaceStore.self) private var store
-    @State private var scrolled = false
     private let search: Binding<String>?
     private let prompt: String
     private let actions: Actions
@@ -198,14 +197,9 @@ struct SettingsPage<Actions: View, Content: View>: View {
                         .padding(.top, search == nil ? 12 : 16)
                         .padding(.bottom, compact ? 12 : 24)
                         .frame(minHeight: bounds.size.height, alignment: .top)
-                        .onGeometryChange(for: Bool.self) { proxy in
-                            proxy.frame(in: .scrollView).minY < -1
-                        } action: { scrolled = $0 }
                 }
                 .scrollIndicators(.hidden)
-                .overlay(alignment: .top) {
-                    if scrolled { Divider() }
-                }
+                .overlay(alignment: .top) { Divider() }
             }
         }
     }
@@ -424,7 +418,8 @@ struct SettingsFlowLayout: Layout {
             row = max(row, size.height)
             widest = max(widest, x - spacing)
         }
-        return (CGSize(width: widest, height: y + row), origins)
+        // Keep the wrapping width identical during measurement and placement.
+        return (CGSize(width: width.isFinite ? width : widest, height: y + row), origins)
     }
 }
 

@@ -23,7 +23,6 @@ import { welcomeContent } from './welcome';
 import { GoalEditor } from './GoalEditor';
 import { GoalCard } from './GoalCard';
 import { emptyGoalDraft, goalPayload, openGoalStatus, useSessionGoal, type GoalDraft, type WorkMode } from './goalUtils';
-import { SessionDirectory } from './SessionDirectory';
 import { preferredWorkspace } from './workspacePaths';
 import { RunBudget } from './RunBudget';
 import { RunEventStatus } from './RunEventStatus';
@@ -170,6 +169,7 @@ export default function App() {
   const [modelsError, setModelsError] = useState('');
   const [connectionRevision, setConnectionRevision] = useState(0);
   const [workspaceSelection, setWorkspaceSelection] = useState('');
+  const [isolatedDraft, setIsolatedDraft] = useState(false);
   const [workspaceOverride, setWorkspaceOverride] = useState('');
   const [workspaceBlocked, setWorkspaceBlocked] = useState('');
   const onWorkspaceBlocked = useCallback((id: string, blocked: boolean) => {
@@ -253,9 +253,8 @@ export default function App() {
   const selectionVersion = useRef(0);
   const navRevision = useRef(0);
   const selectSession = useCallback((sessionId: string | null, updateURL = true, trusted = true) => {
-    setWorkspaceOverride('');
-    const selectedWorkspace = sessionId ? sessionsRef.current.find(session => session.id === sessionId)?.workspace : '';
-    if (selectedWorkspace) setWorkspaceSelection(selectedWorkspace);
+    const selected = sessionId ? sessionsRef.current.find(session => session.id === sessionId) : undefined;
+    if (selected?.workspace && !selected.isolated) setWorkspaceSelection(selected.workspace);
     if (trusted && sessionId) trustedSessionIds.add(sessionId);
     setMissingSession(null);
     setSessionLinkId(null);
@@ -835,16 +834,18 @@ export default function App() {
           workspace = roots ? preferredWorkspace(roots) || undefined : undefined;
           if (workspace) setWorkspaceSelection(workspace);
         }
-        sessionId = (await api.createSession(workspace)).id;
+        sessionId = (await api.createSession(workspace, isolatedDraft)).id;
         created = true;
         const saved = await api.savePreferences(sessionId, { ...effectivePreferences });
         const now = new Date().toISOString();
-        const row = { id: sessionId, workspace, workspace_exists: true, created_at: now, updated_at: now, run_count: 0 };
+        const row = { id: sessionId, workspace, isolated: isolatedDraft, workspace_exists: true, created_at: now, updated_at: now, run_count: 0 };
         setSessions((previous) => [row, ...previous.filter(item => item.id !== row.id)]);
         setRuns((previous) => ({ ...previous, [sessionId as string]: [] }));
         if (selectionVersion.current === originVersion) {
           setDrafts(previous => ({ ...previous, [sessionId as string]: previous[''] ?? '', '': '' }));
           setGoalDrafts(previous => ({ ...previous, [sessionId as string]: previous[''] ?? emptyGoalDraft, '': emptyGoalDraft }));
+          setWorkspaceOverride('');
+          setIsolatedDraft(false);
           selectSession(sessionId);
           setLoadedPreferences({ sessionId, value: saved });
         }
@@ -892,15 +893,17 @@ export default function App() {
           workspace = roots ? preferredWorkspace(roots) || undefined : undefined;
           if (workspace) setWorkspaceSelection(workspace);
         }
-        sessionId = (await api.createSession(workspace)).id;
+        sessionId = (await api.createSession(workspace, isolatedDraft)).id;
         const saved = await api.savePreferences(sessionId, selectedPreferences);
         const now = new Date().toISOString();
-        const created = { id: sessionId, workspace, workspace_exists: true, created_at: now, updated_at: now, run_count: 0 };
+        const created = { id: sessionId, workspace, isolated: isolatedDraft, workspace_exists: true, created_at: now, updated_at: now, run_count: 0 };
         setSessions((previous) => [created, ...previous.filter(item => item.id !== created.id)]);
         setRuns((previous) => ({ ...previous, [created.id]: [] }));
         if (selectionVersion.current === originVersion) {
           setDrafts(previous => ({ ...previous, [created.id]: previous[''] ?? '', '': '' }));
           setDraftContexts(previous => ({ ...previous, [created.id]: previous[''] ?? emptyContext, '': emptyContext }));
+          setWorkspaceOverride('');
+          setIsolatedDraft(false);
           selectSession(sessionId);
           setLoadedPreferences({ sessionId, value: saved });
         }
@@ -1761,9 +1764,6 @@ export default function App() {
             ? <button type="button" className="ghost-button" onClick={() => openSession(null)}>新建对话</button>
             : listState === 'error' && <button type="button" className="ghost-button" onClick={() => { setListState('loading'); void refreshSessions(); }}>重试</button>}
         </div>}
-        {view === 'chat' && loadedSession && sessionSummary?.workspace && sessionSummary.workspace_exists === false && <div className="flash" role="status">
-          <SessionDirectory path={sessionSummary.workspace} missing />
-        </div>}
         {view === 'chat' && loadedSession && sessionSummary?.archived_at && <div className="archived-banner" role="status">
           <Icon name="archive" size={14} />
           <span>此对话已归档</span>
@@ -1782,7 +1782,13 @@ export default function App() {
           <button type="button" className="ghost-button" onClick={() => setAnswerRun(null)}>结束此次答复</button>
         </div>}
 
-        {view === 'chat' && loadedSession && <SessionWorkspace key={loadedSession + connectionRevision} sessionId={loadedSession} busy={sending || activeRuns.some(isActive)} onBlocked={onWorkspaceBlocked} />}
+        {view === 'chat' && loadedSession && <SessionWorkspace
+          key={loadedSession + connectionRevision}
+          sessionId={loadedSession}
+          missingPath={sessionSummary?.workspace_exists === false ? sessionSummary.workspace : undefined}
+          busy={sending || activeRuns.some(isActive)}
+          onBlocked={onWorkspaceBlocked}
+        />}
 
         {view === 'chat' && empty && (
           <div className="home welcome">
@@ -1793,7 +1799,12 @@ export default function App() {
             <div className="composer-wrap">
               <div className="tray">
                 {!activeSession && <div className="tray-top session-context-row">
-                  <WorkspacePicker value={workspaceOverride || sessionSummary?.workspace || workspaceSelection} onChange={value => { setWorkspaceOverride(value); setWorkspaceSelection(value); }} disabled={sending} perRun={perRunDefault} />
+                  <WorkspacePicker value={workspaceOverride || sessionSummary?.workspace || workspaceSelection} isolated={isolatedDraft}
+                    onChange={(value, isolated = false) => {
+                      setWorkspaceOverride(value);
+                      setWorkspaceSelection(value);
+                      setIsolatedDraft(isolated);
+                    }} disabled={sending || goalStarting} perRun={perRunDefault} />
                 </div>}
                 {composer}
               </div>
@@ -1841,6 +1852,7 @@ export default function App() {
               <Skeleton className="h-64 w-full rounded-lg" />
             </div>}>
               <Settings
+                connectionRevision={connectionRevision}
                 section={settingsSection}
                 onSectionChange={(next) => showPage('settings', next)}
                 onModelsChanged={refreshModels}

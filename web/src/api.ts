@@ -26,6 +26,7 @@ export interface Budget {
   max_tokens?: number;
   used_input_tokens?: number;
   used_output_tokens?: number;
+  reply_usage?: Pick<Budget, 'used_input_tokens' | 'used_output_tokens' | 'used_cached_input_tokens' | 'used_reasoning_tokens' | 'used_model_latency_ms' | 'cache_reported'>;
   used_cached_input_tokens?: number;
   used_cache_creation_input_tokens?: number;
   used_reasoning_tokens?: number;
@@ -98,6 +99,7 @@ export interface PreviewStatus {
 }
 
 export interface SessionView {
+  isolated?: boolean;
   id: string;
   title?: string;
   workspace?: string;
@@ -664,9 +666,9 @@ function requestPreviewPorts(sessionId?: string): Promise<PreviewStatus> {
 export const api = {
   health: () => req<{ status: string; provider: string; workspace_mode?: 'per_run' }>('/healthz'),
   listSessions: () => req<SessionView[]>('/v1/sessions'),
-  createSession: (workspace?: string) => req<{ id: string }>('/v1/sessions', {
+  createSession: (workspace?: string, isolated = false) => req<{ id: string }>(isolated ? '/v1/sessions?workspace_mode=isolated' : '/v1/sessions', {
     method: 'POST',
-    body: workspace ? JSON.stringify({ workspace }) : undefined,
+    body: workspace && !isolated ? JSON.stringify({ workspace }) : undefined,
   }),
   setSessionArchived: (sessionId: string, archived: boolean) => req<{ id: string; archived: boolean; archived_at?: string }>(
     `/v1/sessions/${encodeURIComponent(sessionId)}`,

@@ -113,6 +113,10 @@ func Decide(grants []domain.Grant, req Request) Decision {
 	if req.Readonly && req.SideEffectClass == SideNone && listed(req.DefaultAllow, req.Tool) && len(req.Resources) == 0 {
 		return Decision{Allow: true, Reason: "readonly tool with no resource scope"}
 	}
+	// A read-only MCP tool still delegates work to a separate process.
+	if req.ApprovalPossible && req.Readonly && req.SideEffectClass == SideNone && strings.HasPrefix(req.Tool, "mcp.") {
+		return Decision{NeedsApproval: true, Reason: "external MCP tool requires approval"}
+	}
 	if req.ApprovalPossible && (req.SideEffectClass == SideReversible || req.SideEffectClass == SideIrreversible || req.SideEffectClass == SideObservation) {
 		reason := "side effect requires approval"
 		if req.SideEffectClass == SideObservation {

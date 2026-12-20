@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const MaxCatalogBytes = 1 << 20
+const MaxCatalogBytes = 4 << 20
 const MaxCatalogModels = 1000
 
 type Model struct {
@@ -85,7 +85,7 @@ func ThinkingSupport(protocol, model string) string {
 }
 func parseObject(raw []byte) (map[string]json.RawMessage, error) {
 	if len(raw) > MaxCatalogBytes {
-		return nil, errors.New("模型列表响应超过 1MB")
+		return nil, errors.New("模型列表响应超过 4 MiB")
 	}
 	var obj map[string]json.RawMessage
 	if json.Unmarshal(raw, &obj) != nil || obj == nil {
@@ -145,6 +145,9 @@ type capSupport struct {
 }
 
 func (c *capSupport) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return nil
+	}
 	var b bool
 	if json.Unmarshal(data, &b) == nil {
 		c.Supported = &b
@@ -152,9 +155,13 @@ func (c *capSupport) UnmarshalJSON(data []byte) error {
 	}
 	var obj struct {
 		Supported *bool `json:"supported"`
+		Enabled   *bool `json:"enabled"`
 	}
 	if json.Unmarshal(data, &obj) == nil {
 		c.Supported = obj.Supported
+		if c.Supported == nil {
+			c.Supported = obj.Enabled
+		}
 	}
 	return nil
 }
@@ -240,14 +247,14 @@ func parseData(raw []byte, protocol string) ([]Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	var rows []struct {
+	type catalogRow struct {
 		ID                  string            `json:"id"`
 		DisplayName         string            `json:"display_name"`
 		Name                string            `json:"name"`
 		Object              string            `json:"object"`
 		Type                string            `json:"type"`
 		Thinking            thinkingField     `json:"thinking"`
-		Reasoning           *bool             `json:"reasoning"`
+		Reasoning           capSupport        `json:"reasoning"`
 		ReasoningOptions    []reasoningOption `json:"reasoning_options"`
 		ContextWindow       int               `json:"context_window"`
 		ContextLength       int               `json:"context_length"`
@@ -279,10 +286,10 @@ func parseData(raw []byte, protocol string) ([]Model, error) {
 		Architecture struct {
 			InputModalities []string `json:"input_modalities"`
 		} `json:"architecture"`
-		InputModalities     []string `json:"input_modalities"`
-		SupportsVision      *bool    `json:"supports_vision"`
-		Vision              *bool    `json:"vision"`
-		SupportedParameters []string `json:"supported_parameters"`
+		InputModalities     []string   `json:"input_modalities"`
+		SupportsVision      capSupport `json:"supports_vision"`
+		Vision              capSupport `json:"vision"`
+		SupportedParameters []string   `json:"supported_parameters"`
 		Capabilities        struct {
 			ImageInput capSupport `json:"image_input"`
 			Vision     capSupport `json:"vision"`
@@ -303,12 +310,23 @@ func parseData(raw []byte, protocol string) ([]Model, error) {
 			} `json:"effort"`
 		} `json:"capabilities"`
 	}
-	if data, ok := obj["data"]; !ok || string(data) == "null" || json.Unmarshal(data, &rows) != nil {
+	var rows []json.RawMessage
+	if json.Unmarshal(obj["data"], &rows) != nil || rows == nil {
 		return nil, errors.New("服务未返回有效的模型列表")
 	}
 	out := make([]Model, 0, min(len(rows), MaxCatalogModels))
 	seen := map[string]bool{}
-	for _, row := range rows {
+	for _, item := range rows {
+		// Gateways use incompatible types for optional metadata. encoding/json
+		// still decodes the remaining fields after an UnmarshalTypeError.
+		var row catalogRow
+		if err := json.Unmarshal(item, &row); err != nil {
+			var mismatch *json.UnmarshalTypeError
+			if !errors.As(err, &mismatch) {
+				continue
+			}
+		}
+		row.ID = strings.TrimSpace(row.ID)
 		if row.ID == "" || len(row.ID) > 200 || seen[row.ID] {
 			continue
 		}
@@ -363,8 +381,8 @@ func parseData(raw []byte, protocol string) ([]Model, error) {
 			}
 			addIf(row.Capabilities.ImageInput.Supported, "image")
 			addIf(row.Capabilities.Vision.Supported, "image")
-			addIf(row.SupportsVision, "image")
-			addIf(row.Vision, "image")
+			addIf(row.SupportsVision.Supported, "image")
+			addIf(row.Vision.Supported, "image")
 			addIf(row.Capabilities.VideoInput.Supported, "video")
 			addIf(row.Capabilities.Video.Supported, "video")
 			addIf(row.Capabilities.AudioInput.Supported, "audio")
@@ -381,9 +399,9 @@ func parseData(raw []byte, protocol string) ([]Model, error) {
 		if row.Thinking.Value != "" {
 			thinking = row.Thinking.Value
 			explicitThinking = true
-		} else if row.Reasoning != nil {
+		} else if row.Reasoning.Supported != nil {
 			explicitThinking = true
-			if *row.Reasoning {
+			if *row.Reasoning.Supported {
 				thinking = "supported"
 			} else {
 				thinking = "unsupported"
@@ -454,6 +472,9 @@ func parseData(raw []byte, protocol string) ([]Model, error) {
 		if len(out) == MaxCatalogModels {
 			break
 		}
+	}
+	if len(rows) > 0 && len(out) == 0 {
+		return nil, errors.New("模型列表中没有有效的模型 ID")
 	}
 	return out, nil
 }
@@ -576,23 +597,42 @@ func DetectProtocol(raw []byte) (string, []Model, error) {
 
 // LooksLikeOpenAI reports whether raw is an OpenAI-compatible model catalog.
 func LooksLikeOpenAI(raw []byte) bool {
+	return looksLikeOpenAI(raw, true)
+}
+
+func hasOpenAIMarker(raw []byte) bool {
+	return looksLikeOpenAI(raw, false)
+}
+
+func looksLikeOpenAI(raw []byte, allowBareID bool) bool {
 	obj, err := parseObject(raw)
 	if err != nil {
 		return false
 	}
-	var rows []map[string]json.RawMessage
-	if json.Unmarshal(obj["data"], &rows) != nil || string(obj["data"]) == "null" || obj["data"] == nil {
+	var rows []json.RawMessage
+	if json.Unmarshal(obj["data"], &rows) != nil || rows == nil {
 		return false
 	}
 	if string(obj["object"]) == `"list"` {
 		return true
 	}
-	for _, row := range rows {
+	_, anthropic := obj["has_more"]
+	hasID := false
+	for _, item := range rows {
+		var row map[string]json.RawMessage
+		if json.Unmarshal(item, &row) != nil {
+			continue
+		}
 		if string(row["object"]) == `"model"` {
 			return true
 		}
+		anthropic = anthropic || string(row["type"]) == `"model"`
+		var id string
+		if json.Unmarshal(row["id"], &id) == nil && strings.TrimSpace(id) != "" {
+			hasID = true
+		}
 	}
-	return false
+	return allowBareID && hasID && !anthropic
 }
 
 // LooksLikeAnthropic reports whether raw uses the Anthropic models shape.
@@ -688,6 +728,8 @@ func SelectAutoProtocol(successful map[string][]Model, openAIRaw []byte) (string
 	_, openaiOK := successful["openai"]
 	if hint != "" && (hinted || openaiOK) {
 		pick = hint
+	} else if _, ok := successful["anthropic"]; ok && openaiOK && LooksLikeAnthropic(openAIRaw) && !hasOpenAIMarker(openAIRaw) {
+		pick = "anthropic"
 	} else {
 		for _, protocol := range protocolPreference {
 			if _, ok := successful[protocol]; ok {

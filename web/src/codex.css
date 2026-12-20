@@ -701,6 +701,11 @@
     margin: 0;
     box-shadow: var(--sh-pop);
   }
+}
+@media (min-width: 1280px) {
+  .with-sidebar .browser-dock { max-width: calc(100vw - var(--side-w) - 550px); }
+}
+@media (max-width: 1279px) {
   .browser-dock-backdrop {
     display: block;
     position: fixed;

@@ -206,3 +206,28 @@ func equalStrings(got, want []string) bool {
 	}
 	return true
 }
+
+func TestCatalogPartialMetadataAndProbeFailure(t *testing.T) {
+	for _, invalid := range []bool{false, true} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") == "" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			if invalid {
+				_, _ = io.WriteString(w, "not a catalog")
+				return
+			}
+			_, _ = io.WriteString(w, `{"data":[{"max_tokens":"auto","id":"glm-5.3-flash","reasoning":{"enabled":true},"context_window":8192},{"id":7}]}`)
+		}))
+		defer srv.Close()
+		got, err := FetchModelCatalog(t.Context(), srv.URL, "fixture-key", "")
+		if invalid {
+			if e, ok := err.(*modelconfig.CatalogError); !ok || e.UpstreamStatus != 200 {
+				t.Fatalf("diagnosis: %v", err)
+			}
+		} else if err != nil || got.Protocol != "openai" || len(got.Models) != 1 || got.Models[0].ContextWindow != 8192 || got.Models[0].Thinking != "supported" {
+			t.Fatalf("catalog: %+v %v", got, err)
+		}
+	}
+}
