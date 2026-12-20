@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ChatScreen: View {
     let api: CloudAPI
@@ -13,6 +14,12 @@ struct ChatScreen: View {
     @State private var benchWidth: CGFloat = 400
     @State private var bench = Workbench.Tab.files
     @State private var dropping = false
+    @State private var dropProblem: String?
+    @State private var palette = false
+    @State private var inbox = false
+    @State private var tasks = false
+    @State private var titles: [String: String] = [:]
+    @Environment(\.supportsMultipleWindows) private var multipleWindows
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var restoreSidebar = false
     @Environment(\.horizontalSizeClass) private var horizontalSize
@@ -30,10 +37,10 @@ struct ChatScreen: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var phase
 
-    init(api: CloudAPI, disconnect: @escaping () -> Void) {
+    init(api: CloudAPI, conversation: Conversation? = nil, disconnect: @escaping () -> Void) {
         self.api = api
         self.disconnect = disconnect
-        _chat = State(initialValue: Chat(api: api))
+        _chat = State(initialValue: Chat(api: api, conversation: conversation))
     }
 
     var body: some View {
@@ -116,6 +123,22 @@ struct ChatScreen: View {
                 .presentationDetents(typeSize >= .xxLarge || models.count > 3 ? [.large] : [.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $inbox) {
+            Inbox(api: api, titles: titles) { openSession($0) }
+                .task {
+                    let rows: [Conversation] = (try? await api.get("sessions")) ?? []
+                    titles = Dictionary(rows.map { ($0.id, $0.label) }, uniquingKeysWith: { first, _ in first })
+                }
+        }
+        .sheet(isPresented: $tasks) { TaskCenter(api: api) { openSession($0) } }
+        .overlay {
+            if palette {
+                Palette(api: api, commands: commands, open: { open($0) }) { palette = false }
+            }
+        }
+        .alert("无法添加", isPresented: Binding(get: { dropProblem != nil }, set: { _ in dropProblem = nil })) {
+            Button("好", role: .cancel) {}
+        } message: { Text(dropProblem ?? "") }
         .confirmationDialog("放弃未发送的内容？", isPresented: $confirmSwitch, titleVisibility: .visible) {
             Button("放弃并切换", role: .destructive) { switchTo(destination) }
             Button("保留草稿", role: .cancel) {}
@@ -129,7 +152,7 @@ struct ChatScreen: View {
 
     private func conversations(sidebar: Bool) -> some View {
         History(api: api, chat: chat, sidebar: sidebar, searching: $searching,
-                drafts: drafts, select: open) { id in
+                drafts: drafts, select: open, inbox: { inbox = true }, tasks: { tasks = true }) { id in
             drafts[id] = nil
             if chat.id == id { switchTo(nil) }
         }
@@ -144,20 +167,11 @@ struct ChatScreen: View {
                          focused: $focused)
                     .id(ObjectIdentifier(chat))
             }
-            .dropDestination(for: String.self) { items, _ in
-                guard chat.root == nil, chat.ready, !chat.busy else { return false }
-                for item in items {
-                    if item.hasPrefix(WorkspaceEntry.reference) {
-                        let path = String(item.dropFirst(WorkspaceEntry.reference.count))
-                        if !chat.attachments.contains(where: { $0.path == path }) {
-                            try? chat.add([Attachment(reference: path)])
-                        }
-                    } else {
-                        chat.draft += item
-                    }
-                }
+            .onDrop(of: [.item], isTargeted: $dropping) { providers in
+                guard chat.root == nil, chat.ready, !chat.busy, !chat.importing else { return false }
+                receive(providers)
                 return true
-            } isTargeted: { dropping = $0 }
+            }
             .overlay {
                 if dropping {
                     RoundedRectangle(cornerRadius: 24).strokeBorder(Color.cloudBlue, lineWidth: 2)
@@ -190,6 +204,17 @@ struct ChatScreen: View {
                 }
             }
             .background {
+                Button("命令面板") {
+                    focused = false
+                    palette.toggle()
+                }
+                .keyboardShortcut("k")
+                .opacity(0)
+                .accessibilityHidden(true)
+                Button("任务中心") { tasks = true }
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
+                    .opacity(0)
+                    .accessibilityHidden(true)
                 Button("搜索对话") {
                     focused = false
                     if pad {
@@ -201,11 +226,106 @@ struct ChatScreen: View {
                     }
                     searching = true
                 }
-                .keyboardShortcut("k")
+                .keyboardShortcut("f")
                 .disabled(chat.busy || chat.importing)
                 .opacity(0)
                 .accessibilityHidden(true)
             }
+    }
+
+    private var commands: [Command] {
+        let idle = !chat.busy && !chat.importing
+        var list: [Command] = []
+        if idle {
+            list.append(Command(id: "new", title: "新对话", symbol: "square.and.pencil", keys: "⌘N") { open(nil) })
+        }
+        if chat.pending != nil {
+            list.append(Command(id: "stop", title: "停止任务", symbol: "stop.fill", keys: "⌘.") { Task { await chat.stop() } })
+        }
+        list.append(Command(id: "inbox", title: "待处理看板", symbol: "tray.full", keys: "⇧⌘I") { inbox = true })
+        list.append(Command(id: "tasks", title: "任务中心", symbol: "calendar.badge.clock", keys: "⇧⌘T") { tasks = true })
+        if pad && horizontalSize == .regular {
+            for (index, tab) in Workbench.Tab.allCases.enumerated() {
+                list.append(Command(id: "bench-\(index)", title: "工作台 · " + tab.rawValue, symbol: tab.symbol, keys: "⌘\(index + 1)") {
+                    bench = tab
+                    options = true
+                })
+            }
+        }
+        if multipleWindows {
+            list.append(Command(id: "window", title: "新窗口", symbol: "macwindow.badge.plus") {
+                UIApplication.shared.requestSceneSessionActivation(nil, userActivity: nil, options: nil)
+            })
+        }
+        list.append(Command(id: "model", title: "模型", symbol: "cpu") { choosingModel = true })
+        if idle {
+            list.append(Command(id: "settings", title: "设置", symbol: "gearshape", keys: "⌘,") { settings = true })
+        }
+        return list
+    }
+
+    private func openSession(_ id: String) {
+        Task {
+            let rows: [Conversation] = (try? await api.get("sessions")) ?? []
+            if let row = rows.first(where: { $0.id == id }) { open(row) }
+        }
+    }
+
+    /// Accepts workbench file references, plain text, and files or images dragged in from other apps.
+    private func receive(_ providers: [NSItemProvider]) {
+        chat.importing = true
+        Task {
+            defer { chat.importing = false }
+            do {
+                var items: [Attachment] = []
+                for provider in providers {
+                    let image = provider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+                    if !image, provider.suggestedName == nil, provider.canLoadObject(ofClass: String.self) {
+                        let text = await withCheckedContinuation { done in
+                            _ = provider.loadObject(ofClass: String.self) { value, _ in done.resume(returning: value ?? "") }
+                        }
+                        if text.hasPrefix(WorkspaceEntry.reference) {
+                            let path = String(text.dropFirst(WorkspaceEntry.reference.count))
+                            if !(chat.attachments + items).contains(where: { $0.path == path }) {
+                                items.append(Attachment(reference: path))
+                            }
+                        } else {
+                            chat.draft += text
+                        }
+                        continue
+                    }
+                    let type = image ? UTType.image.identifier
+                                     : provider.registeredTypeIdentifiers.first ?? UTType.data.identifier
+                    let copy: URL = try await withCheckedThrowingContinuation { done in
+                        _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
+                            guard let url else {
+                                done.resume(throwing: error ?? CloudError("无法读取拖入的内容。"))
+                                return
+                            }
+                            // The provided file disappears when this callback returns.
+                            let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+                            let target = folder.appending(path: url.lastPathComponent)
+                            do {
+                                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                                try FileManager.default.copyItem(at: url, to: target)
+                                done.resume(returning: target)
+                            } catch {
+                                done.resume(throwing: error)
+                            }
+                        }
+                    }
+                    defer { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
+                    items.append(try await Attachment.read(copy))
+                    try Attachment.validate(chat.attachments + items)
+                }
+                guard selected?.supportsImages != false || !items.contains(where: \.isImage) else {
+                    throw CloudError("请切换到支持图片的模型后再添加。")
+                }
+                try chat.add(items)
+            } catch {
+                dropProblem = error.localizedDescription
+            }
+        }
     }
 
     private func showDetail() {

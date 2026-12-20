@@ -1,6 +1,6 @@
 import Foundation
 
-struct Conversation: Decodable, Identifiable {
+struct Conversation: Codable, Hashable, Identifiable {
     let id: String
     let title: String?
     let workspace: String?

@@ -96,7 +96,16 @@ final class TerminalLink {
         _ = try? await api.write("POST", "terminal/sessions/\(id)/resize", body: ["cols": cols, "rows": rows])
     }
 
+    /// Leaving the pane keeps the cloud shell alive so it can be resumed.
     func disconnect() { stream?.cancel() }
+
+    func close() async {
+        guard let id else { return }
+        stream?.cancel()
+        try? await api.action("DELETE", "terminal/sessions/\(id)")
+        self.id = nil
+        running = false
+    }
 }
 
 /// An invisible first responder that turns software and hardware keys into terminal input.
@@ -264,6 +273,7 @@ struct TerminalPane: View {
                     symbol(focused ? "keyboard.chevron.compact.down" : "keyboard", focused ? "收起键盘" : "键盘") {
                         focused.toggle()
                     }
+                    symbol("xmark", "结束终端") { Task { await link.close() } }
                 } else if link.failure == nil {
                     Button { Task { await start(restart: true) } } label: {
                         Label("重新开始", systemImage: "arrow.clockwise").font(.footnote.weight(.medium))

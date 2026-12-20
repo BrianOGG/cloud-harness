@@ -9,6 +9,10 @@ struct History: View {
     @Environment(\.scenePhase) private var phase
     let drafts: [String: String]
     let select: (Conversation?) -> Void
+    let inbox: () -> Void
+    let tasks: () -> Void
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var multipleWindows
     let deleted: (String) -> Void
     @State private var rows: [Conversation] = []
     @State private var query = ""
@@ -16,7 +20,6 @@ struct History: View {
     @State private var generation = 0
     @State private var failure: String?
     @State private var removal: Conversation?
-    @State private var inbox = false
     @State private var pendingArchive: Conversation?
     @State private var action = SettingsAction()
     private enum Scope { case all, waiting, archived }
@@ -156,20 +159,16 @@ struct History: View {
             } while !Task.isCancelled
         }
         .toolbar {
-            ToolbarItem(placement: sidebar ? .topBarTrailing : .topBarLeading) {
-                Button("待处理看板", systemImage: "tray.full") { inbox = true }
+            ToolbarItemGroup(placement: sidebar ? .topBarTrailing : .topBarLeading) {
+                Button("待处理看板", systemImage: "tray.full", action: inbox)
                     .keyboardShortcut("i", modifiers: [.command, .shift])
+                Button("任务中心", systemImage: "calendar.badge.clock", action: tasks)
             }
             if !sidebar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("新对话", systemImage: "square.and.pencil") { choose(nil) }
                         .keyboardShortcut("n")
                 }
-            }
-        }
-        .sheet(isPresented: $inbox) {
-            Inbox(api: api, titles: Dictionary(rows.map { ($0.id, $0.label) }, uniquingKeysWith: { first, _ in first })) { id in
-                if let row = rows.first(where: { $0.id == id }) { choose(row) }
             }
         }
         .settingsAction(action)
@@ -207,6 +206,9 @@ struct History: View {
     @ViewBuilder
     private func actions(_ row: Conversation) -> some View {
         let restoring = row.archivedAt != nil
+        if multipleWindows {
+            Button("在新窗口打开", systemImage: "macwindow.badge.plus") { openWindow(id: "chat", value: row) }
+        }
         Button(restoring ? "取消归档" : "归档", systemImage: restoring ? "tray.and.arrow.up" : "archivebox") {
             if !restoring && (row.latestRunStatus == "WAITING" || row.latestRunStatus == "RUNNING") {
                 pendingArchive = row

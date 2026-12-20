@@ -4,6 +4,16 @@ import SwiftUI
 struct Workbench: View {
     enum Tab: String, CaseIterable {
         case files = "文件", changes = "变更", run = "运行", terminal = "终端", browser = "浏览器"
+
+        var symbol: String {
+            switch self {
+            case .files: "folder"
+            case .changes: "plusminus"
+            case .run: "waveform.path.ecg"
+            case .terminal: "terminal"
+            case .browser: "safari"
+            }
+        }
     }
 
     let chat: Chat

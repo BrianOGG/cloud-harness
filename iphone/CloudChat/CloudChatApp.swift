@@ -7,10 +7,11 @@ struct CloudChatApp: App {
     @State private var failure: String?
 
     var body: some Scene {
-        WindowGroup {
+        // One scene serves the first window and every conversation opened beside it.
+        WindowGroup(id: "chat", for: Conversation.self) { conversation in
             Group {
                 if let connection {
-                    ChatScreen(api: CloudAPI(connection: connection)) {
+                    ChatScreen(api: CloudAPI(connection: connection), conversation: conversation.wrappedValue) {
                         self.connection = nil
                     }
                 } else if restored {
