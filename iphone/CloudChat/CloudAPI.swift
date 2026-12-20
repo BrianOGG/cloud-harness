@@ -183,6 +183,10 @@ struct CloudAPI {
         return try await data(request)
     }
 
+    func send(_ request: URLRequest) async throws {
+        _ = try await data(request)
+    }
+
     func action(_ method: String, _ path: String) async throws {
         var request = try request(path)
         request.httpMethod = method
@@ -270,6 +274,33 @@ struct CloudAPI {
             if !page.more { return snapshot }
         }
         throw CloudError("云端返回了重复的消息游标。")
+    }
+
+    /// Server-sent events of a long-lived endpoint, one element per event.
+    func events(_ path: String) -> AsyncThrowingStream<(name: String, data: Data), Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    var request = try request(path)
+                    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    request.timeoutInterval = 3600
+                    let (bytes, response) = try await Self.session.bytes(for: request)
+                    try validate(response)
+                    var name = ""
+                    for try await line in bytes.lines {
+                        if line.hasPrefix("event:") {
+                            name = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                        } else if line.hasPrefix("data:") {
+                            continuation.yield((name, Data(line.dropFirst(5).utf8)))
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     func stream(_ id: String, update: @MainActor (String) -> Void) async throws {

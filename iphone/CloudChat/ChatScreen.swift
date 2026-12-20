@@ -441,7 +441,10 @@ private struct Composer: View {
     @State private var showingError = false
     @State private var editingApproval = false
 
-    private var stopping: Bool { chat.root != nil && !chat.answering }
+    private var locked: Bool { chat.root != nil && !chat.answering && chat.steerable == nil }
+    private var stopping: Bool {
+        chat.root != nil && !chat.answering && (locked || chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
     private var taskStatus: String {
         switch chat.pending?.waitReason {
         case "APPROVAL": "等待审批"
@@ -475,6 +478,8 @@ private struct Composer: View {
                     Button("关闭", role: .cancel) {}
                 } message: { Text(error) }
             }
+            FollowUpStrip(chat: chat)
+            GoalBar(chat: chat)
             if chat.root == nil {
                 if chat.approval != .ask || chat.preferences?.workMode == "plan" {
                     HStack {
@@ -521,13 +526,13 @@ private struct Composer: View {
                 }
             }
             let empty = chat.answering ? chat.answer.isEmpty : chat.draft.isEmpty
-            let compact = verticalSize == .compact || stopping ||
+            let compact = verticalSize == .compact || locked ||
                 (empty && !focused && !typeSize.isAccessibilitySize && chat.attachments.isEmpty && chat.skill == nil)
             let layout = compact ? AnyLayout(HStackLayout(spacing: 2)) : AnyLayout(VStackLayout(spacing: 4))
             HStack(alignment: .bottom, spacing: 2) {
                 if chat.root == nil {
                     AttachmentMenu(chat: chat, supportsImages: supportsImages)
-                } else if chat.answering {
+                } else if chat.answering || !stopping {
                     Button {
                         Task { await chat.stop() }
                     } label: {
@@ -540,12 +545,12 @@ private struct Composer: View {
                     .disabled(chat.busy)
                 }
                 layout {
-                    if stopping {
+                    if locked {
                         Text(taskStatus).font(.callout.weight(.medium))
                             .padding(.leading, 12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        TextField(chat.answering ? "输入回答" : "发送消息",
+                        TextField(chat.answering ? "输入回答" : chat.root == nil ? "发送消息" : "补充说明",
                                   text: chat.answering ? $chat.answer : $chat.draft, axis: .vertical)
                             .focused($focused)
                             .font(.body)
@@ -605,7 +610,7 @@ private struct Composer: View {
             }
             .shadow(color: .black.opacity(0.08), radius: 12, y: 3)
             .animation(reduceMotion ? nil : .smooth(duration: 0.23), value: compact)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: stopping)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: locked)
         }
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
@@ -614,6 +619,7 @@ private struct Composer: View {
         .background(Color.cloudPaper)
         .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: chat.attachments.count)
         .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: chat.plan)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: chat.followUps.filter(\.open).count)
     }
 
     private var submitButton: some View {
@@ -642,6 +648,12 @@ private struct Composer: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(CloudPress())
+        .contextMenu {
+            if chat.steerable != nil && !stopping {
+                Button("立即插话", systemImage: "arrow.turn.down.right") { Task { await chat.follow("steer") } }
+                Button("排到下一轮", systemImage: "clock") { Task { await chat.follow("next") } }
+            }
+        }
         .keyboardShortcut(stopping ? "." : .return, modifiers: .command)
         .accessibilityLabel(chat.busy ? "正在处理" : stopping ? "停止运行" : (chat.answering ? "发送回答" : "发送"))
         .disabled(disabled)

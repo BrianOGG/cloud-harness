@@ -41,10 +41,11 @@ struct AttachmentMenu: View {
     @State private var problem: String?
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var choices = false
+    @State private var goal = false
     private enum Option { case photos, files, skills, approval }
     @State private var pending: Option?
     @State private var destination: Option?
-    private static let compactPanel = PresentationDetent.height(268)
+    private static let compactPanel = PresentationDetent.height(326)
     @State private var panelSize = compactPanel
     private var photoSlots: Int { 10 - chat.attachments.filter(\.isImage).count }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -154,6 +155,27 @@ struct AttachmentMenu: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(CloudPress())
+                Divider()
+                Button { goal = true } label: {
+                    HStack {
+                        Label("持久目标", systemImage: "scope")
+                        Spacer()
+                        if let current = chat.goal, current.open {
+                            Text(current.label).foregroundStyle(.secondary)
+                        }
+                        Image(systemName: "chevron.right").font(.footnote.bold())
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(.tertiary)
+                    }
+                    .frame(minHeight: 46)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(CloudPress())
+                .sheet(isPresented: $goal) {
+                    GoalSheet(chat: chat) {
+                        goal = false
+                        choices = false
+                    }
+                }
             }
             .padding(.horizontal, 22).padding(.top, 28)
         }

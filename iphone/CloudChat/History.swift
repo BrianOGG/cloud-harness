@@ -16,6 +16,7 @@ struct History: View {
     @State private var generation = 0
     @State private var failure: String?
     @State private var removal: Conversation?
+    @State private var inbox = false
     @State private var pendingArchive: Conversation?
     @State private var action = SettingsAction()
     private enum Scope { case all, waiting, archived }
@@ -155,11 +156,20 @@ struct History: View {
             } while !Task.isCancelled
         }
         .toolbar {
+            ToolbarItem(placement: sidebar ? .topBarTrailing : .topBarLeading) {
+                Button("待处理看板", systemImage: "tray.full") { inbox = true }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
+            }
             if !sidebar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("新对话", systemImage: "square.and.pencil") { choose(nil) }
                         .keyboardShortcut("n")
                 }
+            }
+        }
+        .sheet(isPresented: $inbox) {
+            Inbox(api: api, titles: Dictionary(rows.map { ($0.id, $0.label) }, uniquingKeysWith: { first, _ in first })) { id in
+                if let row = rows.first(where: { $0.id == id }) { choose(row) }
             }
         }
         .settingsAction(action)

@@ -3,7 +3,7 @@ import SwiftUI
 /// The iPad side panel: files, the last run's changes and its execution trace next to the conversation.
 struct Workbench: View {
     enum Tab: String, CaseIterable {
-        case files = "文件", changes = "变更", run = "运行"
+        case files = "文件", changes = "变更", run = "运行", terminal = "终端", browser = "浏览器"
     }
 
     let chat: Chat
@@ -36,10 +36,19 @@ struct Workbench: View {
                     EmptySettings(symbol: "doc.badge.clock", title: "发送任务后查看变更").frame(maxHeight: .infinity)
                 }
             case .run:
+                GoalBar(chat: chat, placeholder: true).padding(.horizontal, 16).padding(.top, 6)
                 if let latest {
                     RunInspector(chat: chat, run: latest).id(latest.id)
                 } else {
                     EmptySettings(symbol: "waveform.path.ecg", title: "发送任务后查看运行").frame(maxHeight: .infinity)
+                }
+            case .terminal:
+                TerminalPane(api: chat.api, session: chat.id).id(chat.id)
+            case .browser:
+                if let id = chat.id {
+                    BrowserPane(api: chat.api, session: id).id(id)
+                } else {
+                    EmptySettings(symbol: "safari", title: "发送任务后使用浏览器").frame(maxHeight: .infinity)
                 }
             }
         }
@@ -310,7 +319,7 @@ struct RunInspector: View {
                             result: pretty(result?["error"] ?? result?["data"]),
                             failed: result?["ok"] as? Bool == false)
             }
-            return Step(id: step["id"] as? String ?? "\(index)", title: titles[action.uppercased()] ?? action,
+            return Step(id: step["id"] as? String ?? "\(index)", title: titles[action.uppercased()] ?? (action.isEmpty ? "模型回复" : action),
                         calls: calls)
         }
     }

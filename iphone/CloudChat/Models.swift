@@ -161,6 +161,8 @@ struct Run: Decodable, Identifiable {
     var pendingInvocation: Invocation?
     let workspace: String?
     let version: Int
+    var waitKind: String?
+    var budget: Budget?
 
     var active: Bool { status == "RUNNING" || status == "WAITING" }
     var waiting: Bool { status == "WAITING" }

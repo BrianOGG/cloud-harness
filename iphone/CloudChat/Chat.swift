@@ -11,6 +11,10 @@ final class Chat {
     private(set) var preferences: Preferences?
     private(set) var transcript = Transcript()
     private(set) var runs: [Run] = []
+    private(set) var followUps: [FollowUp] = []
+    private(set) var goal: Goal?
+    /// Turns the goal started by itself, by run; their generated prompts are not shown.
+    private(set) var goalTurns: [String: GoalTurn] = [:]
     private(set) var live = ""
     private(set) var revision = 0
     private(set) var busy = false
@@ -65,11 +69,16 @@ final class Chat {
         runs.last { $0.waiting && ["USER", "APPROVAL"].contains($0.waitReason ?? "") } ?? root
     }
     var answering: Bool { pending?.waitReason == "USER" }
+    /// The top-level run can take extra instructions while it works or waits for its children.
+    var steerable: Run? {
+        guard let root, pending?.id == root.id, !root.waiting || root.waitReason == "CHILD" else { return nil }
+        return root
+    }
     var canSend: Bool {
         guard ready, !busy, !importing else { return false }
         if answering { return !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        return root == nil && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                || !attachments.isEmpty || skill != nil)
+        let text = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return root == nil ? text || !attachments.isEmpty || skill != nil : text && steerable != nil
     }
 
     func refresh() {
@@ -93,7 +102,14 @@ final class Chat {
                 }
                 let rows = try await api.runs(id)
                 let messages = try await api.sync(id, previous: transcript)
+                let queue: [FollowUp] = (try? await api.get("sessions/\(id)/follow-ups")) ?? []
+                let target: Goal? = try? await api.get("sessions/\(id)/goal")
+                let links: [GoalTurn] = target == nil ? [] : (try? await api.get("sessions/\(id)/goal/runs")) ?? []
                 guard generation == revision, !Task.isCancelled else { return }
+                followUps = queue
+                goal = target
+                goalTurns = Dictionary(links.filter { $0.trigger != "user" }.map { ($0.runId, $0) },
+                                       uniquingKeysWith: { first, _ in first })
                 let oldPending = pending
                 runs = rows
                 if oldPending?.waitReason == "USER",
@@ -113,6 +129,10 @@ final class Chat {
                 repeat {
                     try await Task.sleep(for: .seconds(3))
                     if active.waitReason == "CHILD" { break }
+                    if followUps.contains(where: \.open) {
+                        let queue: [FollowUp] = try await api.get("sessions/\(id)/follow-ups")
+                        if queue.filter(\.open).count != followUps.filter(\.open).count { break }
+                    }
                     let current: Run = try await api.get("runs/\(active.id)")
                     if current.version != active.version || current.status != active.status { break }
                 } while !Task.isCancelled && generation == revision
@@ -157,6 +177,10 @@ final class Chat {
         let message = (answering ? answer : draft).trimmingCharacters(in: .whitespacesAndNewlines)
         if let run = pending, answering {
             await respond(run, fields: ["answer": message])
+            return
+        }
+        if steerable != nil {
+            await follow("steer")
             return
         }
         await perform {
@@ -209,6 +233,74 @@ final class Chat {
             effortOverride = nil
             approvalOverride = nil
         }
+    }
+
+    func follow(_ mode: String) async {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let id, let run = steerable, !busy, !text.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let item: FollowUp = try await api.post("sessions/\(id)/runs/\(run.id)/follow-ups",
+                                                    body: ["id": UUID().uuidString, "mode": mode, "content": text])
+            draft = ""
+            followUps.append(item)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func withdraw(_ item: FollowUp) async -> Bool {
+        do {
+            _ = try await api.write("DELETE", "sessions/\(item.sessionId)/runs/\(item.runId)/follow-ups/\(item.id)",
+                                    body: ["revision": item.revision])
+            followUps.removeAll { $0.id == item.id }
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    func extend(_ run: Run) async {
+        await perform {
+            _ = try await api.write("POST", "runs/\(run.id)/budget", body: run.topUp.fields,
+                                    query: [URLQueryItem(name: "wait", value: "0")])
+        }
+    }
+
+    func saveGoal(_ body: Goal.Edit) async throws {
+        if id == nil { try await bindWorkspace() }
+        guard let id else { return }
+        var body = body
+        if let goal, goal.open {
+            body.version = goal.version
+            _ = try await api.write("PATCH", "sessions/\(id)/goal", body: body)
+        } else {
+            _ = try await api.write("POST", "sessions/\(id)/goal", body: body)
+        }
+        refresh()
+    }
+
+    func goalAction(_ verb: String) async throws {
+        guard let id, let goal else { return }
+        if verb == "clear" {
+            try await api.action("DELETE", "sessions/\(id)/goal")
+        } else {
+            _ = try await api.write("POST", "sessions/\(id)/goal/\(verb)", body: ["version": goal.version])
+        }
+        refresh()
+    }
+
+    func rewind(to run: String, mode: String) async throws {
+        guard let id else { return }
+        struct Result: Decodable { let prompt: String }
+        let result: Result = try await api.post("sessions/\(id)/rewind", body: ["run_id": run, "mode": mode])
+        transcript = Transcript()
+        runs = []
+        draft = result.prompt
+        refresh()
     }
 
     private func perform(_ operation: () async throws -> Void) async {

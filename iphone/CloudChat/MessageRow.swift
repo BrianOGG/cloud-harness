@@ -4,6 +4,7 @@ struct MessageRow: View {
     let message: Message
     let chat: Chat
     @State private var preview: String?
+    @State private var rewinding: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var childTask: Bool {
@@ -14,7 +15,26 @@ struct MessageRow: View {
         }
     }
 
+    private var goalTurn: GoalTurn? {
+        guard message.role == "user", message.kind == "input" else { return nil }
+        if let id = message.runId { return chat.goalTurns[id] }
+        return chat.runs.first { $0.parentId == nil && $0.turnId != nil && $0.turnId == message.turnId }
+            .flatMap { chat.goalTurns[$0.id] }
+    }
+
     var body: some View {
+        if let goalTurn {
+            Label(goalTurn.label, systemImage: "scope")
+                .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                .padding(.horizontal, 12).frame(minHeight: 30)
+                .background(Color.cloudSurface, in: Capsule())
+                .frame(maxWidth: .infinity)
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         switch message.role {
         case "user":
             let input = UserInput(message.content)
@@ -50,6 +70,22 @@ struct MessageRow: View {
             .background(delegated ? Color.cloudSurface : Color.cloudBlue.opacity(0.09), in: UnevenRoundedRectangle(
                 topLeadingRadius: 22, bottomLeadingRadius: 22, bottomTrailingRadius: delegated ? 22 : 7, topTrailingRadius: 22
             ))
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 22))
+            .contextMenu {
+                if !input.text.isEmpty {
+                    Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = input.text }
+                }
+                if !delegated, message.kind == "input", chat.root == nil, let run = chat.runs.first(where: { run in
+                    run.parentId == nil && (run.id == message.runId || (run.turnId != nil && run.turnId == message.turnId))
+                }) {
+                    Button("回滚到这里", systemImage: "arrow.uturn.backward") { rewinding = run.id }
+                }
+            }
+            .sheet(isPresented: Binding(get: { rewinding != nil }, set: { if !$0 { rewinding = nil } })) {
+                if let rewinding {
+                    RewindSheet(chat: chat, run: rewinding) { self.rewinding = nil }
+                }
+            }
             .padding(delegated ? .trailing : .leading, typeSize.isAccessibilitySize ? 8 : 44)
             .frame(maxWidth: .infinity, alignment: delegated ? .leading : .trailing)
             .sheet(isPresented: Binding(get: { preview != nil }, set: { if !$0 { preview = nil } })) {
@@ -368,7 +404,7 @@ struct WaitingView: View {
                 .disabled(chat.busy || !chat.ready)
             }
         case "CHILD": Text("正在等待子任务…").foregroundStyle(.secondary)
-        case "BUDGET": Text("已达到预算上限，请在云端调整预算。")
+        case "BUDGET": BudgetCard(run: run, chat: chat)
         default: Text("运行已暂停，请在云端查看详情。")
         }
     }
