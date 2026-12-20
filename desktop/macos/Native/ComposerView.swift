@@ -195,7 +195,6 @@ struct ComposerView: View {
                         if approvalMode.id != "ask" {
                             Text(approvalMode.label).font(.callout)
                         }
-                        Image(systemName: "chevron.down").font(.caption2)
                     }
                     .foregroundStyle(approvalMode.id == "ask" ? Color.secondary : Color.orange)
                     .frame(minWidth: 26, minHeight: 28)

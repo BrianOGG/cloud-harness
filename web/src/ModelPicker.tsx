@@ -29,7 +29,7 @@ export function ModelPicker({ models, selectedModel, loading, disabled, onChange
   return <div className="composer-model" ref={ref} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false); }}>
     <button ref={button} type="button" className="value-chip composer-model-button" aria-label="会话模型" aria-haspopup="listbox" aria-expanded={expanded} aria-controls={expanded ? listId : undefined} aria-busy={loading} title="下一轮模型" disabled={disabled} data-model-id={selectedModel?.id} onClick={() => setOpen(!expanded)} onKeyDown={(event) => {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); }
-    }}><span>{selectedModel?.name || (loading ? '加载中…' : models.length === 0 ? '未配置模型' : '模型不可用')}</span><Icon name="down" /></button>
+    }}><span>{selectedModel?.name || (loading ? '加载中…' : models.length === 0 ? '未配置模型' : '模型不可用')}</span></button>
     {expanded && <div className="composer-model-popover"><ModelPickerList models={models} selectedModel={selectedModel} onChange={(id) => {
       setOpen(false);
       if (id !== selectedModel?.id) onChange(id);

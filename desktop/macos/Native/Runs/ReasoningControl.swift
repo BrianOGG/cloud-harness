@@ -81,6 +81,7 @@ struct ModelControl: View {
                 }
             }
             .font(.system(size: 12.5))
+            .padding(.horizontal, 8)
             .frame(minHeight: 28).contentShape(Rectangle())
         }
         .buttonStyle(NativeQuietButtonStyle())
@@ -174,6 +175,7 @@ struct ModelControl: View {
             saveEffort(index + (direction == .increment ? 1 : -1))
         }
         .focusable()
+        .focusEffectDisabled()
         .onKeyPress(.leftArrow) { saveEffort(index - 1); return .handled }
         .onKeyPress(.rightArrow) { saveEffort(index + 1); return .handled }
     }

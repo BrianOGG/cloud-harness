@@ -703,6 +703,8 @@
 .reasoning-title { min-height: 20px; margin-bottom: 10px; color: var(--ink); font-size: var(--fs-sm); font-weight: 600; text-align: center; }
 .reasoning-title[data-unsupported='true'] { color: var(--ink-3); }
 .reasoning-track { position: relative; width: 100%; height: 28px; overflow: hidden; border-radius: var(--radius-pill); background: var(--surface-2); cursor: pointer; touch-action: none; user-select: none; }
+.reasoning-track:focus-visible { outline: none; }
+.reasoning-track:focus-visible .reasoning-thumb { border-color: var(--ink-3); }
 .reasoning-track[aria-disabled='true'] { background: var(--disabled); cursor: not-allowed; }
 .reasoning-track[data-dragging='true'] { cursor: grabbing; }
 .reasoning-fill { position: absolute; z-index: 1; top: 0; left: 0; height: 28px; border-radius: var(--radius-pill); background: var(--ink-3); pointer-events: none; }
