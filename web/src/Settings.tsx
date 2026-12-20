@@ -23,12 +23,11 @@ export type SettingsSection = '模型服务' | '模型用量' | '项目记忆' |
 
 const navGroups: { heading: string; items: { value: SettingsSection; label: string; icon: IconName }[] }[] = [
   {
-    heading: '核心配置',
+    heading: '模型',
     items: [
       { value: '模型服务', label: '模型服务', icon: 'provider' },
       { value: '模型用量', label: '模型用量', icon: 'chart' },
       { value: '项目记忆', label: '记忆中心', icon: 'bookmark' },
-      { value: '服务连接', label: '服务连接', icon: 'settings' },
     ],
   },
   {
@@ -39,11 +38,15 @@ const navGroups: { heading: string; items: { value: SettingsSection; label: stri
     ],
   },
   {
-    heading: '运行状态',
+    heading: '运行',
     items: [
       { value: '任务中心', label: '任务中心', icon: 'goal' },
       { value: '观测', label: '观测', icon: 'activity' },
     ],
+  },
+  {
+    heading: '通用',
+    items: [{ value: '服务连接', label: '服务连接', icon: 'settings' }],
   },
 ];
 const protocolNames: Record<ProviderProtocol, string> = { openai: 'OpenAI 兼容', anthropic: 'Anthropic', gemini: 'Gemini' };
@@ -64,6 +67,12 @@ export function Settings({ connectionRevision = 0, section: controlledSection, o
 }) {
   const [internalSection, setInternalSection] = useState<SettingsSection>(controlledSection ?? '模型服务');
   const section = controlledSection ?? internalSection;
+  const [search, setSearch] = useState('');
+  const query = search.trim().toLowerCase();
+  const groups = navGroups.map(group => ({
+    ...group,
+    items: group.items.filter(item => (item.label + item.value + group.heading + (item.value === 'Skills' ? '技能' : '')).toLowerCase().includes(query)),
+  })).filter(group => group.items.length > 0);
   useEffect(() => {
     document.querySelector('.settings-nav-item.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
   }, [section]);
@@ -73,8 +82,18 @@ export function Settings({ connectionRevision = 0, section: controlledSection, o
   };
   return <section className="settings-shell settings-page" aria-label="设置">
     <aside className="settings-nav-col">
+      <div className="settings-nav-foot">
+        <button type="button" className="link-button" onClick={onBack}>
+          <Icon name="left" size={14} /><span>返回会话</span>
+        </button>
+      </div>
+      <label className="settings-search">
+        <Icon name="search" size={14} />
+        <input type="search" placeholder="搜索设置" aria-label="搜索设置" value={search} onChange={event => setSearch(event.target.value)} />
+      </label>
       <nav className="settings-nav" aria-label="设置类别">
-        {navGroups.map((group) => (
+        {!groups.length && <span role="status">没有匹配的设置</span>}
+        {groups.map((group) => (
           <div key={group.heading} className="settings-nav-group">
             <h3>{group.heading}</h3>
             {group.items.map((item) => (
@@ -92,11 +111,6 @@ export function Settings({ connectionRevision = 0, section: controlledSection, o
           </div>
         ))}
       </nav>
-      <div className="settings-nav-foot">
-        <button type="button" className="link-button" onClick={onBack}>
-          <Icon name="left" size={14} /><span>返回会话</span>
-        </button>
-      </div>
     </aside>
     <div className="settings-content-col">
       <div className="settings-content-inner">

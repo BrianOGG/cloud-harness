@@ -9,10 +9,19 @@ import (
 
 // List only frontmatter. DiscoverSkills resolves names across both layers,
 // skips invalid files and sorts the summaries before returning.
-func (s *Server) skills(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) skills(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if s.Manager != nil {
-		catalog := contextpkg.DiscoverSkills(s.Manager.Workspace)
+		root := s.Manager.Workspace
+		if r.URL.Query().Has("workspace") || r.URL.Query().Has("session_id") {
+			var err error
+			root, err = s.workspaceRequestRoot(r, r.URL.Query().Get("session_id"))
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+		}
+		catalog := contextpkg.DiscoverSkills(root)
 		if len(catalog.Skills) > 0 {
 			writeJSON(w, http.StatusOK, catalog.Skills)
 			return
@@ -27,8 +36,8 @@ func (s *Server) skills(w http.ResponseWriter, _ *http.Request) {
 
 // Resolve the skill at send time using the CLI loader. Only the short command
 // goes into the transcript and history index.
-func (s *Server) loadRequestedSkill(name, task string) (*contextpkg.LoadedSkill, string, error) {
-	skill, err := contextpkg.LoadSkill(s.Manager.Workspace, name)
+func loadRequestedSkill(root, name, task string) (*contextpkg.LoadedSkill, string, error) {
+	skill, err := contextpkg.LoadSkill(root, name)
 	if err != nil {
 		return nil, "", domain.E(domain.CodeInvalidArgument, "无法加载所选技能，请检查技能名称或文件")
 	}

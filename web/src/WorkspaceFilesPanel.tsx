@@ -1,3 +1,4 @@
+import type { WorkspaceScope } from './workspacePaths';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type FormEvent } from 'react';
 import {
   ArrowLeft,
@@ -43,8 +44,7 @@ import {
   AlertDialogTitle,
 } from './components/ui/alert-dialog';
 
-export interface WorkspaceFilesPanelProps {
-  sessionId?: string;
+export interface WorkspaceFilesPanelProps extends WorkspaceScope {
   requestedPath?: string;
   requestNonce?: number;
   resizing?: boolean;
@@ -101,6 +101,7 @@ function previewAspectRatio(content: string): number {
 
 export function WorkspaceFilesPanel({
   sessionId,
+  draftWorkspace,
   requestedPath,
   requestNonce = 0,
   resizing = false,
@@ -175,6 +176,7 @@ export function WorkspaceFilesPanel({
     setTreeError('');
     workspaceFileApi.listTree({
       sessionId,
+      draftWorkspace,
       path: currentDir,
       q: debouncedQuery || undefined,
       showHidden,
@@ -191,7 +193,7 @@ export function WorkspaceFilesPanel({
       }
     });
     return () => controller.abort();
-  }, [sessionId, currentDir, debouncedQuery, showHidden, treeNonce]);
+  }, [sessionId, draftWorkspace, currentDir, debouncedQuery, showHidden, treeNonce]);
 
   // Load selected file content/metadata.
   useEffect(() => {
@@ -206,6 +208,7 @@ export function WorkspaceFilesPanel({
     setFileError('');
     workspaceFileApi.readContent({
       sessionId,
+      draftWorkspace,
       path: selectedPath,
       signal: controller.signal,
     }).then(next => {
@@ -222,7 +225,7 @@ export function WorkspaceFilesPanel({
       }
     });
     return () => controller.abort();
-  }, [sessionId, selectedPath, fileNonce]);
+  }, [sessionId, draftWorkspace, selectedPath, fileNonce]);
 
   // Load authenticated blob URL fallback for image/pdf when PreviewProxy isn't enabled.
   useEffect(() => {
@@ -232,7 +235,7 @@ export function WorkspaceFilesPanel({
     }
     const controller = new AbortController();
     let created = '';
-    workspaceFileApi.fetchBlob({ sessionId, path: fileData.path, signal: controller.signal })
+    workspaceFileApi.fetchBlob({ sessionId, draftWorkspace, path: fileData.path, signal: controller.signal })
       .then(blob => {
         if (controller.signal.aborted) return;
         created = URL.createObjectURL(blob);
@@ -245,18 +248,18 @@ export function WorkspaceFilesPanel({
       controller.abort();
       if (created) URL.revokeObjectURL(created);
     };
-  }, [fileData, sessionId]);
+  }, [fileData, sessionId, draftWorkspace]);
 
   const refreshTree = useCallback(() => setTreeNonce(n => n + 1), []);
 
   const handleDownload = useCallback(async (path: string) => {
     try {
-      await workspaceFileApi.downloadFile({ sessionId, path });
+      await workspaceFileApi.downloadFile({ sessionId, draftWorkspace, path });
       toast.show(`开始下载 ${baseNameOf(path)}`);
     } catch (reason) {
       toast.show(reason instanceof Error ? reason.message : '下载失败');
     }
-  }, [sessionId, toast]);
+  }, [sessionId, draftWorkspace, toast]);
 
   const handleUploadFiles = useCallback(async (files: FileList | File[]) => {
     const list = Array.from(files);
@@ -267,7 +270,7 @@ export function WorkspaceFilesPanel({
     try {
       for (const file of list) {
         setUploadingLabel(`正在上传 ${file.name}…`);
-        lastEntry = await workspaceFileApi.uploadFile({ sessionId, dir: currentDir, file });
+        lastEntry = await workspaceFileApi.uploadFile({ sessionId, draftWorkspace, dir: currentDir, file });
         uploaded += 1;
       }
       refreshTree();
@@ -283,7 +286,7 @@ export function WorkspaceFilesPanel({
       setActionBusy(false);
       if (uploadInputRef.current) uploadInputRef.current.value = '';
     }
-  }, [currentDir, refreshTree, sessionId, toast]);
+  }, [currentDir, refreshTree, sessionId, draftWorkspace, toast]);
 
   const submitNewDir = async (event: FormEvent) => {
     event.preventDefault();
@@ -295,7 +298,7 @@ export function WorkspaceFilesPanel({
     const targetPath = currentDir ? `${currentDir}/${name}` : name;
     setActionBusy(true);
     try {
-      await workspaceFileApi.mkdir({ sessionId, path: targetPath });
+      await workspaceFileApi.mkdir({ sessionId, draftWorkspace, path: targetPath });
       setNewDirName('');
       setCreatingDir(false);
       refreshTree();
@@ -323,7 +326,7 @@ export function WorkspaceFilesPanel({
     }
     setActionBusy(true);
     try {
-      await workspaceFileApi.rename({ sessionId, from: renamingEntry.path, to });
+      await workspaceFileApi.rename({ sessionId, draftWorkspace, from: renamingEntry.path, to });
       if (selectedPath === renamingEntry.path) setSelectedPath(to);
       setRenamingEntry(null);
       refreshTree();
@@ -339,7 +342,7 @@ export function WorkspaceFilesPanel({
     if (!pendingDelete) return;
     setActionBusy(true);
     try {
-      await workspaceFileApi.remove({ sessionId, path: pendingDelete.path });
+      await workspaceFileApi.remove({ sessionId, draftWorkspace, path: pendingDelete.path });
       if (selectedPath === pendingDelete.path) setSelectedPath('');
       const name = pendingDelete.name;
       setPendingDelete(null);

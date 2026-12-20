@@ -1,4 +1,5 @@
 import { Button } from './components/ui/button';
+import { projectScopeLabel } from './workspacePaths';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorText } from './format';
@@ -83,7 +84,7 @@ function SkillEditor({ editor, onDone, onCancel }: {
           <label>名称<input value={name} readOnly={!!doc} required pattern="[A-Za-z0-9_\-]+" placeholder="review-code"
             onChange={e => setName(e.target.value)} /></label>}
         <label>作用域<Select menuLabel="作用域" value={scope} disabled={!!doc} onChange={value => setScope(value as SkillScope)} options={[
-          { value: 'project', label: '项目 · 当前工作区' }, { value: 'global', label: '全局 · 所有项目' },
+          { value: 'project', label: projectScopeLabel() }, { value: 'global', label: '全局 · 所有项目' },
         ]} /></label>
       </div>
       {doc?.truncated ? <>

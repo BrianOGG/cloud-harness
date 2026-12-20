@@ -263,3 +263,24 @@ func TestSessionWorktreeServerDefault(t *testing.T) {
 		t.Fatalf("session mode lost: %+v", got)
 	}
 }
+
+func TestIsolatedSessionFilesThroughWorkspaceAlias(t *testing.T) {
+	m, _ := newServer(t)
+	real := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(real, alias); err != nil {
+		t.Fatal(err)
+	}
+	m.Workspace = alias
+	changesGit(t, real, "init", "-q", "--template=")
+	changesGit(t, real, "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "base")
+	h := (&Server{Manager: m}).Handler()
+	response := modelConfigRequest(t, h, "POST", "/v1/sessions?workspace_mode=isolated", nil, 201, "")
+	var reply struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &reply); err != nil || reply.ID == "" {
+		t.Fatal(response.Body.String())
+	}
+	modelConfigRequest(t, h, "GET", "/v1/workspace-files/tree?session_id="+reply.ID, nil, 200, "")
+}

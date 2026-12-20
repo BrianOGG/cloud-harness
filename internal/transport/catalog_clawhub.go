@@ -178,7 +178,14 @@ func (c catalogClient) previewSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if scope != "" && preview.Reason == "" {
-		plan, err := skills.ReviewSkillBundle(*c.workspace, scope, bundle, expected.Digest, expected.Revision)
+		workspace := *c.workspace
+		if c.root != nil {
+			if workspace, err = c.root(r); err != nil {
+				writeErr(w, err)
+				return
+			}
+		}
+		plan, err := skills.ReviewSkillBundle(workspace, scope, bundle, expected.Digest, expected.Revision)
 		if err != nil {
 			writeErr(w, err)
 			return

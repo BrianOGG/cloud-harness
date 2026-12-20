@@ -15,10 +15,13 @@ func (s *Server) skillDefinitions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]*domain.Error{"error": domain.E("unavailable", "技能管理暂不可用")})
 		return
 	}
-	workspace := s.Manager.Workspace
+	workspace, err := s.settingsWorkspace(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	scope, name := r.PathValue("scope"), r.PathValue("name")
 	var result any
-	var err error
 	status := http.StatusOK
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:

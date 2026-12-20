@@ -60,6 +60,8 @@ final class PanelsState {
     let store: WorkspaceStore
     let attachments: AttachmentsModel
     @ObservationIgnored private var editors: [String?: FileEditorState] = [:]
+    var hasOpenEditor: Bool { editors.values.contains { $0.editingPath != nil } }
+
     var fileEditor: FileEditorState {
         let session = store.selection
         if let existing = editors[session] { return existing }

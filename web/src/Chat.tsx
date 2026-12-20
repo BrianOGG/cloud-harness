@@ -701,12 +701,13 @@ export function PendingTurn({ text }: { text: string }) {
   );
 }
 
-export function Composer({ session, context, onContext, followUp, mcpPicker, hasMCPInput, workModeControl, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approval, onApprovalDecision, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+export function Composer({ session, draftWorkspace, context, onContext, followUp, mcpPicker, hasMCPInput, workModeControl, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approval, onApprovalDecision, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
   mcpPicker?: ReactNode;
   hasMCPInput?: boolean;
   workModeControl?: ReactNode;
   followUp?: FollowUpContext;
   session?: string;
+  draftWorkspace?: string;
   context?: DraftContext;
   onContext?: (context: DraftContext) => void;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
@@ -805,9 +806,9 @@ export function Composer({ session, context, onContext, followUp, mcpPicker, has
       <div className="composer" onDragOver={event => { if (contextProps && !contextProps.disabled && Array.from(event.dataTransfer.types).includes('Files')) event.preventDefault(); }} onDrop={handleDrop}>
         {contextProps ? <>
           <ReferenceChips {...contextProps}/>
-          <ContextInput session={session} {...contextProps} inputRef={ref} value={value} placeholder={activePlaceholder} onChange={(next) => { setDropError(''); onChange(next); }} onKeyDown={onKeyDown}/>
+          <ContextInput key={draftWorkspace} session={session} draftWorkspace={draftWorkspace} {...contextProps} inputRef={ref} value={value} placeholder={activePlaceholder} onChange={(next) => { setDropError(''); onChange(next); }} onKeyDown={onKeyDown}/>
           {(imageMismatch || dropError) && <p className="context-notice" role="alert">{dropError || '当前模型不支持图片，请切换模型或移除图片。'}</p>}
-        </> : <SkillInput inputRef={ref} value={value} placeholder={activePlaceholder} enabled={skillsEnabled && !followUpActive} onChange={onChange} onKeyDown={onKeyDown} />}
+        </> : <SkillInput sessionId={session} draftWorkspace={draftWorkspace} inputRef={ref} value={value} placeholder={activePlaceholder} enabled={skillsEnabled && !followUpActive} onChange={onChange} onKeyDown={onKeyDown} />}
         {!followUpActive && mcpPicker}
         <div className="c-bar composer-bar">
           {menuContextProps && <ContextMenu {...menuContextProps} mention={() => {

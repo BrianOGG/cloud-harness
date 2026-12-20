@@ -632,7 +632,11 @@ func (s *Server) prepareRunRequest(ctx context.Context, sessionID string, body r
 		ProviderID: selected.ProviderID, ApprovalMode: body.ApprovalMode, ReasoningEffort: body.ReasoningEffort,
 	}
 	if body.Skill != "" {
-		opts.ExplicitSkill, body.Message, err = s.loadRequestedSkill(body.Skill, body.Message)
+		root, err := s.resolveWorkspaceRoot(ctx, sessionID)
+		if err != nil {
+			return "", agent.RunOptions{}, err
+		}
+		opts.ExplicitSkill, body.Message, err = loadRequestedSkill(root, body.Skill, body.Message)
 		if err != nil {
 			return "", agent.RunOptions{}, err
 		}

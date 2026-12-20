@@ -39,7 +39,16 @@ struct ComposerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: NativeDesign.space2) {
             if store.selection == nil {
-                Toggle("新建隔离工作树", isOn: $store.isolateNewSession)
+                Toggle("新建隔离工作树", isOn: Binding(
+                    get: { store.isolateNewSession },
+                    set: { enabled in
+                        if enabled && !FileManager.default.fileExists(atPath: store.workspace.appendingPathComponent(".git").path) {
+                            store.errorMessage = "隔离工作树需要有提交记录的 Git 仓库。请打开仓库根目录，或直接在当前文件夹中开始对话。"
+                            return
+                        }
+                        store.isolateNewSession = enabled
+                    }
+                ))
                     .toggleStyle(.checkbox)
                     .font(.callout)
                     .disabled(store.sending)

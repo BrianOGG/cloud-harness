@@ -6,7 +6,6 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/tools"
-	"github.com/BrianOGG/cloud-harness/internal/worktree"
 )
 
 func (s *Server) projectFiles(w http.ResponseWriter, r *http.Request) {
@@ -15,7 +14,12 @@ func (s *Server) projectFiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.E(domain.CodeInvalidArgument, "文件名过长"))
 		return
 	}
-	root := s.Manager.Workspace
+	root, err := s.workspaceRequestRoot(r, r.URL.Query().Get("session_id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	project := root
 	if id := r.URL.Query().Get("session_id"); id != "" {
 		session, err := s.Manager.Store.GetSession(r.Context(), id)
 		if err != nil {
@@ -23,19 +27,13 @@ func (s *Server) projectFiles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if session.Worktree != nil {
-			info, err := s.Manager.SessionBinding(session)
-			if err != nil {
-				writeErr(w, err)
-				return
+			project = s.defaultWorkspace()
+			if session.WorkspacePath != "" {
+				project = session.WorkspacePath
 			}
-			if session.Worktree.Closed() || worktree.CheckRetained(r.Context(), root, info) != nil {
-				writeErr(w, domain.E(domain.CodeConflict, "此工作树已结束或绑定已改变"))
-				return
-			}
-			root = info.Path
 		}
 	}
-	files, err := tools.FindProjectFiles(r.Context(), s.Manager.Workspace, root, q)
+	files, err := tools.FindProjectFiles(r.Context(), project, root, q)
 	if err != nil {
 		writeErr(w, err)
 		return

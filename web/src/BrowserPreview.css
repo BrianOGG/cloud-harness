@@ -909,3 +909,24 @@
   .browser-preview-toolbar { flex-wrap: wrap; }
   .browser-preview-toolbar input { min-width: 110px; }
 }
+
+/* The dock shares the chat title bar's baseline. */
+.browser-dock .browser-preview-heading {
+  height: 52px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.browser-dock .browser-preview-heading-actions { flex: 1; gap: 4px; }
+.browser-dock .browser-preview-heading .segmented-control {
+  margin-right: auto;
+  background: transparent;
+  box-shadow: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.browser-dock .browser-preview-heading .segment { flex: none; padding-inline: 8px; }
+.browser-dock .browser-preview-heading .segment > span:last-child { display: inline-flex; align-items: center; gap: 6px; }
+.browser-dock .browser-preview-heading .segment-thumb { background: var(--active); box-shadow: none; }
+@media (max-width: 480px) {
+  .browser-dock .browser-preview-heading .segment svg { display: none; }
+}

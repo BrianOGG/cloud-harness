@@ -20,6 +20,16 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var workspace: URL?
     private var helper: Helper?
     private var page: NativeWorkspace?
+    // Keep unsent content in memory, keyed by the canonical project path.
+    private struct WorkspaceDrafts {
+        let text: [String: String]
+        let attachments: [String: AttachmentsModel.Draft]
+        let selection: String?
+        let isolated: Bool
+        let planMode: Bool
+    }
+    private var drafts: [String: WorkspaceDrafts] = [:]
+    var opensNewChat = false
     private var browser: BrowserWindow?
     private var generation = 0
     private var quitting = false
@@ -103,7 +113,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return .terminateLater
     }
 
-    private var recent: [String] { defaults.stringArray(forKey: "recentWorkspaces") ?? [] }
+    var recent: [String] { defaults.stringArray(forKey: "recentWorkspaces") ?? [] }
     private var ports: [String: Int] { defaults.dictionary(forKey: "workspacePorts") as? [String: Int] ?? [:] }
     private var owners: [String: String] { defaults.dictionary(forKey: "portOwners") as? [String: String] ?? [:] }
 
@@ -133,12 +143,17 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let path = item.representedObject as? String { open(URL(fileURLWithPath: path, isDirectory: true)) }
     }
 
-    @objc private func chooseWorkspace() {
-        guard !quitting, !checkingSwitch, smokeWorkspace == nil, window.attachedSheet == nil else { return }
+    private var canChooseWorkspace: Bool {
+        !quitting && !checkingSwitch && !updateActivity.busy && smokeWorkspace == nil && window.attachedSheet == nil
+    }
+
+    @objc func chooseWorkspace() {
+        guard canChooseWorkspace else { return }
         window.makeKeyAndOrderFront(nil)
         let panel = NSOpenPanel()
         panel.prompt = "打开工作区"
         panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.directoryURL = workspace
@@ -147,12 +162,40 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    @objc func enterWorkspacePath() {
+        guard canChooseWorkspace else { return }
+        window.makeKeyAndOrderFront(nil)
+        let alert = NSAlert()
+        alert.messageText = "输入工作区路径"
+        alert.informativeText = "输入已有文件夹的绝对路径，或用 ~/ 表示个人目录。"
+        let field = NSTextField(string: workspace?.path ?? "")
+        field.placeholderString = "~/Projects"
+        field.frame.size = NSSize(width: 380, height: 24)
+        field.lineBreakMode = .byClipping
+        field.cell?.isScrollable = true
+        field.setAccessibilityLabel("工作区路径")
+        alert.accessoryView = field
+        alert.addButton(withTitle: "打开工作区")
+        alert.addButton(withTitle: "取消")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            let input = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let path = (input as NSString).expandingTildeInPath
+            guard path.hasPrefix("/") else {
+                self?.notify("请输入绝对路径或以 ~/ 开头的路径。")
+                return
+            }
+            self?.open(URL(fileURLWithPath: path, isDirectory: true))
+        }
+    }
+
     @objc private func retry() {
         if let workspace { open(workspace) } else { chooseWorkspace() }
     }
 
-    private func open(_ path: URL) {
-        guard !quitting, !checkingSwitch else { return }
+    func open(_ path: URL) {
+        guard !quitting, !checkingSwitch, !updateActivity.busy else { return }
         let folder = path.standardizedFileURL.resolvingSymlinksInPath()
         let fm = FileManager.default
         func accessible() -> Bool {
@@ -168,7 +211,19 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         if let current = workspace, page != nil || openingWorkspace,
            current.path == folder.path { return }
-        guard let helper, page != nil else { switchTo(folder); return }
+        guard let helper, let page else { switchTo(folder); return }
+        if page.store.sending {
+            notify("正在发送消息，请稍后再切换工作区。")
+            return
+        }
+        if let panels = WorkspacePanels.state(for: page.store), panels.hasOpenEditor {
+            let alert = NSAlert()
+            alert.messageText = "切换工作区会丢弃未保存的文件编辑"
+            alert.informativeText = "可以先留在当前工作区保存文件。"
+            alert.addButton(withTitle: "留在当前工作区")
+            alert.addButton(withTitle: "丢弃编辑并继续").hasDestructiveAction = true
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+        }
         checkingSwitch = true
         let revision = generation
         helper.prepareSwitch { [weak self] state in
@@ -209,6 +264,15 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         openingWorkspace = true
         generation += 1
         let revision = generation
+        if let store = page?.store {
+            let text = store.drafts.filter { !$0.value.isEmpty }
+            let attachments = WorkspacePanels.state(for: store)?.attachments.drafts ?? [:]
+            if !text.isEmpty || !attachments.isEmpty {
+                drafts[store.workspace.path] = WorkspaceDrafts(
+                    text: text, attachments: attachments, selection: store.selection,
+                    isolated: store.isolateNewSession, planMode: store.planMode)
+            }
+        }
         workspace = folder
         page?.detach()
         page = nil
@@ -253,6 +317,18 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             self.remember(folder, port: origin.port)
             let page = NativeWorkspace(origin: origin, token: token, workspace: folder)
+            if let saved = self.drafts.removeValue(forKey: folder.path) {
+                page.store.drafts = saved.text
+                page.store.selection = saved.selection
+                page.store.isolateNewSession = saved.isolated
+                page.store.planMode = saved.planMode
+                WorkspacePanels.state(for: page.store)?.attachments.drafts = saved.attachments
+            }
+            if self.opensNewChat {
+                page.store.selection = nil
+                page.store.opensNewChat = true
+                self.opensNewChat = false
+            }
             if self.smokeWorkspace != nil {
                 Task { [weak self] in
                     let failure = await DesktopSmoke.run(page.store, window: self?.window ?? NSWindow())
@@ -503,6 +579,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         command(file, "删除对话…", "", "delete-session")
         file.addItem(.separator())
         file.addItem(withTitle: "打开工作区…", action: #selector(chooseWorkspace), keyEquivalent: "o").target = self
+        file.addItem(withTitle: "输入工作区路径…", action: #selector(enterWorkspacePath), keyEquivalent: "").target = self
         file.addItem(withTitle: "最近工作区", action: nil, keyEquivalent: "").submenu = recentMenu
         refreshRecent()
         file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")

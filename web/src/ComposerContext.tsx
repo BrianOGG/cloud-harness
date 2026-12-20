@@ -30,14 +30,14 @@ export function ContextInput({ session, context, onContext, imagesAllowed, disab
     if (query === null) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      findProjectFiles(query, controller.signal, session).then(data => {
+      findProjectFiles(query, controller.signal, session, input.draftWorkspace).then(data => {
         if (!controller.signal.aborted) setResult({ query, ...data });
       }).catch(reason => {
         if (!controller.signal.aborted) setResult({ query, files: [], error: errorText(reason) });
       });
     }, 100);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [query, session]);
+  }, [query, session, input.draftWorkspace]);
   useEffect(() => { row.current?.scrollIntoView?.({ block: 'nearest' }); }, [selected]);
 
   const select = (path: string) => {
@@ -71,7 +71,7 @@ export function ContextInput({ session, context, onContext, imagesAllowed, disab
   return <div onPaste={paste} onFocus={() => setFocused(true)} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
   }} onSelect={() => setCursor(input.inputRef.current?.selectionStart ?? 0)}>
-    <SkillInput {...input} completion={query !== null ? { listId, activeId: selected ? `${listId}-${active}` : undefined } : undefined}
+    <SkillInput {...input} sessionId={session} completion={query !== null ? { listId, activeId: selected ? `${listId}-${active}` : undefined } : undefined}
       onChange={value => { setDismissed(false); setNotice(''); setActive(0); setCursor(input.inputRef.current?.selectionStart ?? value.length); input.onChange(value); }}
       onKeyDown={event => {
         if (query !== null && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -113,7 +113,7 @@ export function ContextMenu({ context, onContext, imagesAllowed, disabled, menti
   return <div className="context-menu" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
     onKeyDown={event => { if (event.key === 'Escape' && open) { event.preventDefault(); choose(() => {}); } }}>
     <button type="button" className="composer-icon-btn attach-trigger" ref={toggle} disabled={disabled} aria-expanded={open} aria-label="添加上下文" title="上传附件或引用项目文件"
-      onClick={() => setOpen(!open)}><Icon name="attach" size={16} /></button>
+      onClick={() => setOpen(!open)}><Icon name="plus" size={18} /></button>
     {open && <div className="context-options">
       <button type="button" disabled={!imagesAllowed} title={imagesAllowed ? '上传图片附件' : '当前模型不支持图片'} onClick={() => choose(() => input.current?.click())}><Icon name="image" size={15} />上传图片附件</button>
       <button type="button" onClick={() => choose(mention)}><Icon name="skill" size={15} />引用工作区文件</button>

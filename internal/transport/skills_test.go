@@ -109,3 +109,34 @@ func TestWebExplicitSkillRun(t *testing.T) {
 		t.Fatal("skill-only run did not load the skill")
 	}
 }
+
+func TestSessionSkillFollowsProject(t *testing.T) {
+	t.Setenv("CLOUD_HARNESS_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	m, h := newServer(t)
+	m.Workspace, m.SkipPlanner = t.TempDir(), true
+	b := t.TempDir()
+	installSkill(t, m.Workspace, "review", "review A", "MARKER_PROJECT_A")
+	installSkill(t, b, "review", "review B", "MARKER_PROJECT_B")
+	session, err := m.CreateSessionInWorkspace(t.Context(), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelConfigRequest(t, h, "POST", "/v1/sessions/"+session.ID+"/runs?wait=1", map[string]string{"skill": "review", "message": "check"}, 201, "")
+	mock := m.Provider.(*mockprovider.Mock)
+	messages := mock.Requests[len(mock.Requests)-1].Messages
+	body := messages[len(messages)-1].Content
+	catalog := modelConfigRequest(t, h, "GET", "/v1/skills?session_id="+session.ID, nil, 200, "")
+	if !strings.Contains(catalog.Body.String(), "review B") || strings.Contains(catalog.Body.String(), "review A") {
+		t.Fatalf("wrong catalog: %s", catalog.Body)
+	}
+	if err := os.WriteFile(filepath.Join(b, "only-in-b.txt"), []byte("B"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files := modelConfigRequest(t, h, "GET", "/v1/project-files?session_id="+session.ID, nil, 200, "")
+	if !strings.Contains(files.Body.String(), "only-in-b.txt") {
+		t.Fatalf("wrong file list: %s", files.Body)
+	}
+	if !strings.Contains(body, "MARKER_PROJECT_B") || strings.Contains(body, "MARKER_PROJECT_A") {
+		t.Fatal("skill did not follow project")
+	}
+}

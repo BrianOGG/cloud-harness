@@ -46,6 +46,7 @@ export interface BrowserEntryProps {
 
 export interface BrowserPanelProps {
   sessionId?: string;
+  draftWorkspace?: string;
   docked?: boolean;
   width?: number;
   resizing?: boolean;
@@ -63,17 +64,18 @@ const MODAL_MODE_OPTIONS = [
   { value: 'agent', label: 'Agent 浏览器' },
 ] as const;
 
+const dockIcons = { files: 'folder', terminal: 'terminal', agent: 'globe', port: 'plug' } as const;
 const DOCK_ALL_OPTIONS = [
   { value: 'files', label: '文件' },
   { value: 'port', label: '端口' },
-  { value: 'agent', label: '浏览器' },
   { value: 'terminal', label: '终端' },
+  { value: 'agent', label: '浏览器' },
 ] as const;
 
 const DOCK_NO_PORT_OPTIONS = [
   { value: 'files', label: '文件' },
-  { value: 'agent', label: '浏览器' },
   { value: 'terminal', label: '终端' },
+  { value: 'agent', label: '浏览器' },
 ] as const;
 
 const DOCK_STATE_PREFIX = 'cloud-harness.web-dock:';
@@ -84,9 +86,8 @@ function dockTabLabel(tab: DockTab): string {
 }
 
 function readDockState(sessionId?: string): { tabs: DockTab[]; active: DockTab } | undefined {
-  if (!sessionId) return;
   try {
-    const value = JSON.parse(sessionStorage.getItem(DOCK_STATE_PREFIX + sessionId) || '{}') as { tabs?: unknown; active?: unknown };
+    const value = JSON.parse(sessionStorage.getItem(DOCK_STATE_PREFIX + (sessionId || 'new')) || (sessionId ? sessionStorage.getItem(DOCK_STATE_PREFIX + 'new') : null) || '{}') as { tabs?: unknown; active?: unknown };
     const tabs = Array.isArray(value.tabs) ? value.tabs.filter((tab): tab is DockTab => typeof tab === 'string' && DOCK_TABS.includes(tab as DockTab)) : [];
     const active = typeof value.active === 'string' && DOCK_TABS.includes(value.active as DockTab) ? value.active as DockTab : tabs[0];
     return active ? { tabs: tabs.length ? tabs : [active], active } : undefined;
@@ -284,6 +285,7 @@ async function streamFrames(id: string, signal: AbortSignal, show: (frame: LiveF
 
 export function BrowserPanel({
   sessionId,
+  draftWorkspace,
   docked = false,
   width,
   resizing = false,
@@ -314,8 +316,8 @@ export function BrowserPanel({
     setOpenTabs(previous => previous.includes(next) ? previous : [...previous, next]);
   }, []);
   useEffect(() => {
-    if (!docked || !sessionId) return;
-    try { sessionStorage.setItem(DOCK_STATE_PREFIX + sessionId, JSON.stringify({ tabs: openTabs, active: mode })); } catch { /* best effort */ }
+    if (!docked) return;
+    try { sessionStorage.setItem(DOCK_STATE_PREFIX + (sessionId || 'new'), JSON.stringify({ tabs: openTabs, active: mode })); } catch { /* best effort */ }
   }, [docked, sessionId, openTabs, mode]);
   const closeTab = (tab: DockTab) => {
     if (openTabs.length <= 1) return;
@@ -970,12 +972,15 @@ export function BrowserPanel({
 
   const content = <div className="browser-preview-body">
     <div className="browser-preview-heading">
-      <h2 id="browser-preview-title">{panelHeading}</h2>
+      <h2 className={docked ? 'sr-only' : undefined} id="browser-preview-title">{panelHeading}</h2>
       <div className="browser-preview-heading-actions">
         {modeOptions && <SegmentedControl
           label="预览模式"
           value={activeMode}
-          options={modeOptions}
+          options={docked ? modeOptions.map(option => ({
+            ...option,
+            label: <><Icon name={dockIcons[option.value]} size={14} />{option.label}</>,
+          })) : modeOptions}
           onChange={next => {
             activateMode(next);
           }}
@@ -983,19 +988,23 @@ export function BrowserPanel({
         {docked && openTabs.length > 1 &&
           <button type="button" className="browser-dock-tab-close" aria-label={`关闭${dockTabLabel(activeMode)}标签`} onClick={() => closeTab(activeMode)}>×</button>}
         <button type="button" className="icon-button" aria-label="关闭预览" title="关闭预览" onClick={onClose}>
-          <Icon name="close" />
+          <Icon name={docked ? "panel" : "close"} />
         </button>
       </div>
     </div>
 
     {openTabs.includes('files') && <div className="browser-dock-pane" hidden={activeMode !== 'files'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-lg" /><p>正在加载工作区文件…</p></div>}><WorkspaceFilesPanel
+      key={draftWorkspace}
       sessionId={sessionId}
+      draftWorkspace={draftWorkspace}
       requestedPath={requestedFile.path || undefined}
       requestNonce={requestedFile.nonce}
       resizing={resizing}
     /></Suspense></div>}
     {openTabs.includes('terminal') && <div className="browser-dock-pane" hidden={activeMode !== 'terminal'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-lg" /><p>正在加载工作区终端…</p></div>}><WorkspaceTerminalPanel
+      key={draftWorkspace}
       sessionId={sessionId}
+      draftWorkspace={draftWorkspace}
       onRunningChange={setTerminalRunning}
     /></Suspense></div>}
     {openTabs.includes('port') && <div className="browser-dock-pane" hidden={activeMode !== 'port'}>

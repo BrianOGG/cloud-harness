@@ -432,7 +432,7 @@ func (s *Server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	wsRoot, err := s.resolveWorkspaceRoot(r.Context(), body.SessionID)
+	wsRoot, err := s.workspaceRequestRoot(r, body.SessionID)
 	if err != nil {
 		writeErr(w, err)
 		return

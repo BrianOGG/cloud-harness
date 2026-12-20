@@ -22,6 +22,17 @@ type Props = {
   onDelete: () => void;
 };
 
+function sessionTime(timestamp: string) {
+  const date = new Date(timestamp);
+  const minutes = Math.floor((Date.now() - date.getTime()) / 60000);
+  if (!Number.isFinite(minutes)) return '';
+  if (minutes < 1) return '刚刚';
+  if (minutes < 60) return `${minutes}分前`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}小时前`;
+  if (minutes < 10080) return `${Math.floor(minutes / 1440)}天前`;
+  return date.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
+}
+
 export function SessionRow({ session, title, meta, isCurrent, busy: rowBusy, renameDraft, onRenameDraft, onOpen, onRename, onTogglePin, onArchive, onDelete }: Props) {
   const isSessionActive = session.latest_run_status === 'RUNNING' || session.latest_run_status === 'WAITING';
   const archived = Boolean(session.archived_at);
@@ -46,6 +57,7 @@ export function SessionRow({ session, title, meta, isCurrent, busy: rowBusy, ren
         {session.latest_run_status === 'FAILED' && <span className="dot tone-fail" aria-label="失败" />}
         {unread && <span className="dot tone-run session-unread" aria-label="未读" />}
         <span className="label session-title"><SecretText text={title} /></span>
+        <time dateTime={session.updated_at}>{sessionTime(session.latest_run_at || session.updated_at)}</time>
       </button>}
       {renameDraft === undefined && <Popover>
         <PopoverTrigger asChild>

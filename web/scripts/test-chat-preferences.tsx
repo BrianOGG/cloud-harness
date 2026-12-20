@@ -467,7 +467,7 @@ try {
     assert.equal(document.querySelector('[role="slider"][aria-label="思考强度"]'), null);
     assert.equal(composer.querySelector('.composer-hint'), null);
     assert.doesNotMatch(composer.innerHTML, /Enter|回车/);
-    assert.equal(composer.querySelector('textarea')?.placeholder, '发消息…');
+    assert.equal(composer.querySelector('textarea')?.placeholder, '输入任务或问题，按 / 查看命令');
     assert.ok(composer.querySelector('button[aria-label="发送"]'));
     assert.equal(composer.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.title, '发送');
     assertApprovalMode('ask', '按策略确认');

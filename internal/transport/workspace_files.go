@@ -66,6 +66,36 @@ type WorkspaceFileContentResponse struct {
 	PreviewURL  string `json:"preview_url,omitempty"`
 }
 
+// Before the first message there is no session binding. Validate the draft
+// directory on every request, including mutations and individual upload chunks.
+func (s *Server) workspaceRequestRoot(r *http.Request, sessionID string) (string, error) {
+	paths, supplied := r.URL.Query()["workspace"]
+	if !supplied {
+		return s.resolveWorkspaceRoot(r.Context(), sessionID)
+	}
+	if len(paths) != 1 || sessionID != "" {
+		return "", domain.E(domain.CodeInvalidArgument, "只能指定一个工作区或会话")
+	}
+	root, err := s.validateSessionWorkspace(paths[0])
+	if err != nil {
+		return "", err
+	}
+	if s.Manager != nil && s.Manager.Worktree && root != s.defaultWorkspace() {
+		return "", domain.E(domain.CodeInvalidArgument, "每次运行独立工作树模式只能使用默认工作区")
+	}
+	return root, nil
+}
+
+// settingsWorkspace is the project a settings request manages: the caller's
+// session or draft workspace, else the service workspace.
+func (s *Server) settingsWorkspace(r *http.Request) (string, error) {
+	query := r.URL.Query()
+	if !query.Has("session_id") && !query.Has("workspace") {
+		return s.Manager.Workspace, nil
+	}
+	return s.workspaceRequestRoot(r, query.Get("session_id"))
+}
+
 func (s *Server) resolveWorkspaceRoot(ctx context.Context, sessionID string) (string, error) {
 	root := s.defaultWorkspace()
 	if strings.TrimSpace(sessionID) != "" {
@@ -81,11 +111,8 @@ func (s *Server) resolveWorkspaceRoot(ctx context.Context, sessionID string) (st
 			if err != nil {
 				return "", err
 			}
-			base := s.defaultWorkspace()
-			if session.WorkspacePath != "" {
-				base = canonicalWorkspacePath(session.WorkspacePath)
-			}
-			if session.Worktree.Closed() || worktree.CheckRetained(ctx, base, info) != nil {
+			// SessionBinding ties the worktree to the service workspace as spelled, which may be a symlink alias.
+			if session.Worktree.Closed() || worktree.CheckRetained(ctx, s.Manager.Workspace, info) != nil {
 				return "", domain.E(domain.CodeConflict, "此工作树已结束或绑定已改变")
 			}
 			root = info.Path
@@ -180,7 +207,7 @@ func classifyWorkspaceFile(name string, isDir bool) (kind string, mimeType strin
 }
 
 func (s *Server) workspaceFilesTree(w http.ResponseWriter, r *http.Request) {
-	root, err := s.resolveWorkspaceRoot(r.Context(), r.URL.Query().Get("session_id"))
+	root, err := s.workspaceRequestRoot(r, r.URL.Query().Get("session_id"))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -350,7 +377,7 @@ func searchWorkspaceEntries(root, startDir, query string, showHidden bool) ([]Wo
 }
 
 func (s *Server) workspaceFileContent(w http.ResponseWriter, r *http.Request) {
-	root, err := s.resolveWorkspaceRoot(r.Context(), r.URL.Query().Get("session_id"))
+	root, err := s.workspaceRequestRoot(r, r.URL.Query().Get("session_id"))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -424,7 +451,7 @@ func (s *Server) workspaceFileContent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) workspaceFileRaw(w http.ResponseWriter, r *http.Request) {
-	root, err := s.resolveWorkspaceRoot(r.Context(), r.URL.Query().Get("session_id"))
+	root, err := s.workspaceRequestRoot(r, r.URL.Query().Get("session_id"))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -500,7 +527,7 @@ func (s *Server) workspaceFileMkdir(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	root, err := s.resolveWorkspaceRoot(r.Context(), body.SessionID)
+	root, err := s.workspaceRequestRoot(r, body.SessionID)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -574,7 +601,7 @@ func (s *Server) workspaceFileUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.E(domain.CodeInvalidArgument, "上传分块偏移量无效"))
 		return
 	}
-	root, err := s.resolveWorkspaceRoot(r.Context(), body.SessionID)
+	root, err := s.workspaceRequestRoot(r, body.SessionID)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -810,7 +837,7 @@ func (s *Server) workspaceFileRename(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	root, err := s.resolveWorkspaceRoot(r.Context(), body.SessionID)
+	root, err := s.workspaceRequestRoot(r, body.SessionID)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -869,7 +896,7 @@ func (s *Server) workspaceFileRename(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) workspaceFileDelete(w http.ResponseWriter, r *http.Request) {
-	root, err := s.resolveWorkspaceRoot(r.Context(), r.URL.Query().Get("session_id"))
+	root, err := s.workspaceRequestRoot(r, r.URL.Query().Get("session_id"))
 	if err != nil {
 		writeErr(w, err)
 		return

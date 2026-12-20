@@ -1,5 +1,29 @@
 import type { WorkspaceRoot, WorkspaceRootsResponse } from './api';
 
+export interface WorkspaceScope {
+  sessionId?: string;
+  draftWorkspace?: string;
+}
+
+export function workspaceUrl(endpoint: string, scope: WorkspaceScope, params = new URLSearchParams()) {
+  if (scope.draftWorkspace) params.set('workspace', scope.draftWorkspace);
+  const query = params.toString();
+  return query ? endpoint + '?' + query : endpoint;
+}
+
+/** The project that settings pages manage: the open conversation's, set by App. */
+export const settingsProject: { scope: WorkspaceScope; path?: string } = { scope: {} };
+
+export function settingsUrl(endpoint: string) {
+  const { sessionId, draftWorkspace } = settingsProject.scope;
+  const scope = sessionId ? 'session_id=' + encodeURIComponent(sessionId) : draftWorkspace ? 'workspace=' + encodeURIComponent(draftWorkspace) : '';
+  return scope ? endpoint + (endpoint.includes('?') ? '&' : '?') + scope : endpoint;
+}
+
+export function projectScopeLabel() {
+  return '项目 · ' + (settingsProject.path ? pathBaseName(settingsProject.path) : '当前工作区');
+}
+
 export function pathBaseName(path: string) {
   const trimmed = path.replace(/\/+$/, '');
   if (!trimmed) return '/';

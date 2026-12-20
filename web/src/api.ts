@@ -688,7 +688,12 @@ export const api = {
   listModels: () => req<ModelOption[]>('/v1/models'),
   getModelRoles: (signal?: AbortSignal) => req<ModelRoles>('/v1/settings/model-roles', { signal }),
   saveModelRoles: (value: ModelRoles) => req<ModelRoles>('/v1/settings/model-roles', { method: 'PUT', body: JSON.stringify(value) }),
-  listSkills: (signal?: AbortSignal) => req<SkillSummary[]>('/v1/skills', { signal }),
+  listSkills: (signal?: AbortSignal, sessionId?: string, draftWorkspace?: string) => {
+    const params = new URLSearchParams();
+    if (sessionId) params.set('session_id', sessionId);
+    else if (draftWorkspace) params.set('workspace', draftWorkspace);
+    return req<SkillSummary[]>(params.size ? `/v1/skills?${params}` : '/v1/skills', { signal });
+  },
   listSkillSchedules: (signal?: AbortSignal) => req<SkillSchedule[]>('/v1/tasks/schedules', { signal }),
   createSkillSchedule: (value: SkillScheduleInput) => req<SkillSchedule>('/v1/tasks/schedules', {
     method: 'POST',

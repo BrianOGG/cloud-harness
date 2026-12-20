@@ -16,6 +16,7 @@ import (
 
 type catalogClient struct {
 	workspace  *string
+	root       func(*http.Request) (string, error)
 	httpClient *http.Client
 	cache      *catalogCache
 }
@@ -39,6 +40,7 @@ func (s *Server) catalogRoutes(mux *http.ServeMux) {
 	}
 	if s.Manager != nil {
 		c.workspace = &s.Manager.Workspace
+		c.root = s.settingsWorkspace
 	}
 	mux.HandleFunc("POST /v1/catalog/skills/install", c.previewSkill)
 	mux.HandleFunc("GET /v1/catalog/skills", c.searchSkills)

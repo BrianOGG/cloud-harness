@@ -361,6 +361,13 @@ function ScheduleEditor({ schedule, onSave, onCancel, onOpenSkills }: {
   onOpenSkills: () => void;
 }) {
   const skills = useTaskList(api.listSkills);
+  const [workspace, setWorkspace] = useState('正在读取…');
+  useEffect(() => {
+    const controller = new AbortController();
+    api.workspaceRoots(controller.signal).then(roots => setWorkspace(roots.default))
+      .catch(() => { if (!controller.signal.aborted) setWorkspace('服务默认工作区（路径暂不可用）'); });
+    return () => controller.abort();
+  }, []);
   const [skill, setSkill] = useState(schedule?.skill || '');
   const [prompt, setPrompt] = useState(schedule?.prompt || '');
   const [trigger, setTrigger] = useState<'interval' | 'cron'>(schedule?.cron ? 'cron' : 'interval');
@@ -404,7 +411,7 @@ function ScheduleEditor({ schedule, onSave, onCancel, onOpenSkills }: {
       <form className="flex min-h-0 flex-col" aria-label={schedule ? '编辑定时任务' : '新建定时任务'} onSubmit={(event) => void submit(event)}>
         <DialogHeader className="px-6 pt-6">
           <DialogTitle>{schedule ? '编辑定时任务' : '新建定时任务'}</DialogTitle>
-          <DialogDescription>选择 Skill 并填写每次触发时发送的任务要求。修改触发规则会重新计算下次运行时间。</DialogDescription>
+          <DialogDescription className="break-all">执行工作区 · {workspace}<br />定时任务随该工作区的服务运行。修改触发规则会重新计算下次运行时间。</DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           <fieldset className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0" disabled={saving}>

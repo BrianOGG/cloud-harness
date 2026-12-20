@@ -3,7 +3,7 @@ import WebKit
 
 /// The bundled web app has its own ephemeral store, separate from the general browser.
 @MainActor
-final class WebWorkbench: NSObject, WKNavigationDelegate, WKDownloadDelegate {
+final class WebWorkbench: NSObject, WKNavigationDelegate, WKDownloadDelegate, WKUIDelegate {
     private let origin: HelperOrigin
     private let window: NSWindow
     private let view: WKWebView
@@ -30,6 +30,19 @@ final class WebWorkbench: NSObject, WKNavigationDelegate, WKDownloadDelegate {
         window.contentMinSize = NSSize(width: 640, height: 460)
         window.center()
         view.navigationDelegate = self
+        view.uiDelegate = self
+    }
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        guard frame.isMainFrame, isWorkbench(webView.url) else { completionHandler(nil); return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
     }
 
     func present() {

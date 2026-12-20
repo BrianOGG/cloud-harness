@@ -107,7 +107,7 @@ func (s *Server) schedules(w http.ResponseWriter, r *http.Request) {
 			err = domain.E(domain.CodeInvalidArgument, "间隔应为 1 至 525600 分钟")
 			break
 		}
-		if _, _, err = s.loadRequestedSkill(spec.Skill, spec.Prompt); err != nil {
+		if _, _, err = loadRequestedSkill(s.Manager.Workspace, spec.Skill, spec.Prompt); err != nil {
 			break
 		}
 		if id := r.PathValue("id"); id != "" {

@@ -243,6 +243,15 @@ private struct CenterColumnView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(title)
+                if store.currentDirectory.path != store.workspace.path {
+                    Text(store.currentDirectory.path)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(store.currentDirectory.path)
+                        .accessibilityLabel("会话工作区 " + store.currentDirectory.path)
+                }
                 Spacer(minLength: 8)
                 if !panelVisible {
                     Button("工作台", systemImage: "sidebar.right", action: openPanel)

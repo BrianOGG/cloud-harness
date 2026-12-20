@@ -189,7 +189,7 @@ struct AttachmentControl: View {
             model.addImages([url])
             return
         }
-        let root = store.workspace.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        let root = store.currentDirectory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         if path.hasPrefix(root) {
             model.addReference(String(path.dropFirst(root.count)))
@@ -260,7 +260,7 @@ struct AttachmentsBar: View {
             model.addImages([url])
             return
         }
-        let root = store.workspace.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        let root = store.currentDirectory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         if path.hasPrefix(root) {
             model.addReference(String(path.dropFirst(root.count)))

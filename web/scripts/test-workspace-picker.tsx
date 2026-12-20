@@ -159,8 +159,7 @@ try {
     await mountPicker();
     await click(chip());
     assert.ok(popover());
-    assert.match(popover()!.textContent!, /最近使用/);
-    assert.match(popover()!.textContent!, /默认工作区/);
+    assert.doesNotMatch(popover()!.textContent!, /最近使用|默认工作区|隔离工作树/);
     assert.ok(menuItemFor(alpha));
     assert.ok(menuItemFor(beta));
     assert.ok(menuItemFor(workspace));
@@ -248,6 +247,49 @@ try {
     assert.equal(dialog(), null);
     assert.equal(document.activeElement, chip());
     assert.ok(dirRequests.includes(alpha));
+  });
+
+  await test('confirm validates the typed path instead of accepting a previous folder or row', async () => {
+    dirFailures.clear();
+    await mountPicker({ initial: projects });
+    await click(chip());
+    await click(buttonWithText('选择文件夹…')!);
+    await click(row('alpha')!);
+    await setInput(pathInput(), missing);
+    await click(footerSelect());
+    assert.ok(dialog());
+    assert.deepEqual(changes, []);
+    assert.match(document.querySelector('.workspace-inline-error')!.textContent!, /不存在/);
+    await setInput(pathInput(), home);
+    await click(footerSelect());
+    assert.equal(footerSelect().disabled, true);
+    assert.deepEqual(changes, []);
+    await setInput(pathInput(), beta);
+    await click(footerSelect());
+    assert.deepEqual(changes, [beta]);
+    assert.equal(dialog(), null);
+  });
+
+  await test('editing the path supersedes pending navigation and confirmation', async () => {
+    await mountPicker({ initial: projects });
+    await click(chip());
+    await click(buttonWithText('选择文件夹…')!);
+    const original = globalThis.fetch;
+    let finish!: (response: Response) => void;
+    globalThis.fetch = () => new Promise<Response>(resolve => { finish = resolve; });
+    try {
+      await setInput(pathInput(), alpha);
+      await click(footerSelect());
+      await setInput(pathInput(), beta);
+      await act(async () => finish(Response.json(listings.get(alpha))));
+      await flush();
+      assert.equal(pathInput().value, beta);
+      assert.deepEqual(changes, []);
+    } finally {
+      globalThis.fetch = original;
+    }
+    await click(footerSelect());
+    assert.deepEqual(changes, [beta]);
   });
 
   await test('per-run mode disables the picker and shows a read-only note', async () => {
@@ -345,7 +387,8 @@ await test('isolation starts from the default Git root without sending a conflic
   rootsData = rootsResponse();
   const { requests } = await mountApp();
   await click(chip());
-  await click(menuItems().find(item => item.textContent?.includes('新建隔离工作树'))!);
+  await click(menuItemFor(workspace)!);
+  await click(document.querySelector<HTMLInputElement>('.isolation-option input')!);
   assert.match(chip().textContent!, /隔离工作树/);
   assert.equal(chip().title, workspace);
   await typeDraft('隔离任务');

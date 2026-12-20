@@ -242,7 +242,7 @@ struct TasksPane: View {
         }
         .task { await model.loadAll() }
         .sheet(item: $editor) { target in
-            ScheduleEditor(schedule: target.schedule, model: model, close: { editor = nil }, openSkills: {
+            ScheduleEditor(schedule: target.schedule, workspace: store.workspace.path, model: model, close: { editor = nil }, openSkills: {
                 editor = nil
                 NativeSettings.show(store, pane: NativeSettings.skills)
             })
@@ -398,6 +398,7 @@ private struct OccurrenceRow: View {
 
 /// Sheet for creating or reconfiguring one scheduled skill.
 private struct ScheduleEditor: View {
+    let workspace: String
     let schedule: SkillSchedule?
     let model: TasksModel
     let close: () -> Void
@@ -414,8 +415,9 @@ private struct ScheduleEditor: View {
     @State private var saving = false
     @State private var error: String?
 
-    init(schedule: SkillSchedule?, model: TasksModel, close: @escaping () -> Void, openSkills: @escaping () -> Void) {
+    init(schedule: SkillSchedule?, workspace: String, model: TasksModel, close: @escaping () -> Void, openSkills: @escaping () -> Void) {
         self.schedule = schedule
+        self.workspace = workspace
         self.model = model
         self.close = close
         self.openSkills = openSkills
@@ -441,6 +443,9 @@ private struct ScheduleEditor: View {
         VStack(spacing: 0) {
             Form {
                 Section {
+                    LabeledContent("执行工作区") { Text(workspace).textSelection(.enabled) }
+                    Text("定时任务随该工作区的服务运行。切换工作区会停止当前服务。")
+                        .font(.caption).foregroundStyle(.secondary)
                     if skills == nil && skillsError == nil {
                         LabeledContent("技能") { ProgressView().controlSize(.small) }
                     } else {

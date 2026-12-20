@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { projectScopeLabel, settingsUrl } from './workspacePaths';
 import { req } from './api';
 import { Button } from './components/ui/button';
 import { errorText } from './format';
@@ -19,7 +20,7 @@ function Review({ query, scope, installedName, onDone }: { query: string; instal
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    req<Preview>('/v1/catalog/skills/preview?' + query, { signal: controller.signal })
+    req<Preview>(settingsUrl('/v1/catalog/skills/preview?' + query), { signal: controller.signal })
       .then(result => { if (!controller.signal.aborted) setPreview(result); })
       .catch(e => { if (!controller.signal.aborted) setError(errorText(e)); });
     return () => controller.abort();
@@ -33,7 +34,7 @@ function Review({ query, scope, installedName, onDone }: { query: string; instal
         if (!preview?.content || !plan.manual_import) return;
         await skillSettingsApi.create(scope, preview.content);
       } else {
-        await req('/v1/catalog/skills/install?' + query, { method: 'POST', body: JSON.stringify({ digest: plan.digest, revision: plan.revision }) });
+        await req(settingsUrl('/v1/catalog/skills/install?' + query), { method: 'POST', body: JSON.stringify({ digest: plan.digest, revision: plan.revision }) });
       }
       onDone(`已保存${scope === 'project' ? '项目' : '全局'}技能 ${plan.name}`);
     } catch (e) { setError(errorText(e)); }
@@ -81,7 +82,7 @@ export function ClawHubReview({ origin, lockedScope, installedName, onDone }: {
   return <section className="skill-settings-form" aria-label="审核版本">
     <div className="skill-identity">
       <label>作用域<Select menuLabel="作用域" value={scope} disabled={!!lockedScope} onChange={value => setScope(value as SkillScope)} options={[
-        { value: 'project', label: '项目 · 当前工作区' }, { value: 'global', label: '全局 · 所有项目' },
+        { value: 'project', label: projectScopeLabel() }, { value: 'global', label: '全局 · 所有项目' },
       ]} /></label>
       <form onSubmit={e => { e.preventDefault(); setVersion(draft.trim()); setDraft(draft.trim()); setNotice(''); }}>
         <label>确切版本<input value={draft} maxLength={128} disabled={checking} onChange={e => setDraft(e.target.value)} /></label>

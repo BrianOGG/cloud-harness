@@ -5,6 +5,8 @@ import { api } from './api';
 import { skillCatalogChanged, skillQuery, type SkillSummary } from './skills';
 
 interface Props {
+  sessionId?: string;
+  draftWorkspace?: string;
   completion?: { listId: string; activeId?: string };
   inputRef: RefObject<HTMLTextAreaElement | null>;
   value: string;
@@ -14,7 +16,7 @@ interface Props {
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 
-export function SkillInput({ inputRef, value, placeholder, enabled = true, onChange, onKeyDown, completion }: Props) {
+export function SkillInput({ sessionId, draftWorkspace, inputRef, value, placeholder, enabled = true, onChange, onKeyDown, completion }: Props) {
   const listId = useId();
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -31,7 +33,7 @@ export function SkillInput({ inputRef, value, placeholder, enabled = true, onCha
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    api.listSkills(controller.signal).then(skills => {
+    api.listSkills(controller.signal, sessionId, draftWorkspace).then(skills => {
       if (controller.signal.aborted) return;
       if (!Array.isArray(skills) || !skills.every(skill => typeof skill?.name === 'string' && typeof skill.description === 'string')) {
         setStatus('error');
@@ -43,7 +45,7 @@ export function SkillInput({ inputRef, value, placeholder, enabled = true, onCha
       if (!controller.signal.aborted) setStatus('error');
     });
     return () => controller.abort();
-  }, [open, catalogVersion]);
+  }, [open, catalogVersion, sessionId, draftWorkspace]);
 
   useEffect(() => {
     const refresh = () => {

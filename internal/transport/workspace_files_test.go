@@ -18,6 +18,47 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/workspaceroot"
 )
 
+func TestDraftWorkspaceBindings(t *testing.T) {
+	base := canonicalWorkspacePath(t.TempDir())
+	project := filepath.Join(base, "项目 B + 文件")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	roots, _, err := workspaceroot.New(workspaceroot.Options{Workspace: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{WorkspaceRoots: &roots}
+	query := "?workspace=" + url.QueryEscape(project)
+	rec := httptest.NewRecorder()
+	s.workspaceFileMkdir(rec, httptest.NewRequest("POST", "/v1/workspace-files/mkdir"+query, strings.NewReader(`{"path":"probe"}`)))
+	if rec.Code != 200 || !workspaceDirExists(filepath.Join(project, "probe")) || workspaceDirExists(filepath.Join(base, "probe")) {
+		t.Fatalf("wrong directory: %d %s", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	s.workspaceFilesTree(rec, httptest.NewRequest("GET", "/v1/workspace-files/tree"+query, nil))
+	var tree WorkspaceTreeResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &tree); err != nil || tree.Workspace != project || len(tree.Entries) != 1 || tree.Entries[0].Name != "probe" {
+		t.Fatalf("wrong tree: %s", rec.Body)
+	}
+	for _, invalid := range []string{"?workspace=", "?workspace=relative", "?workspace=" + url.QueryEscape(t.TempDir()), query + "&session_id=another"} {
+		rec = httptest.NewRecorder()
+		s.workspaceFilesTree(rec, httptest.NewRequest("GET", "/v1/workspace-files/tree"+invalid, nil))
+		if rec.Code != http.StatusBadRequest && rec.Code != http.StatusForbidden {
+			t.Fatalf("invalid scope %q accepted: %d %s", invalid, rec.Code, rec.Body)
+		}
+	}
+	if ptySupported {
+		defer s.terminalMgr().Close()
+		rec = httptest.NewRecorder()
+		s.terminalCreate(rec, httptest.NewRequest("POST", "/v1/terminal/sessions"+query, strings.NewReader("{}")))
+		var term TerminalSessionView
+		if err := json.Unmarshal(rec.Body.Bytes(), &term); err != nil || term.Workspace != project {
+			t.Fatalf("wrong terminal: %s", rec.Body)
+		}
+	}
+}
+
 func TestWorkspaceConcurrentUploadAndSave(t *testing.T) {
 	var server Server
 	dir := t.TempDir()

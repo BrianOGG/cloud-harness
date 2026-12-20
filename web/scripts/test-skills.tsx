@@ -42,7 +42,7 @@ async function mount({ catalog = () => Response.json(skills), existing = false, 
     if (path.startsWith('/v1/mcp/') && mcp) return mcp(path, body, init?.method);
     if (path === '/healthz') return Response.json({ status: 'ok' });
     if (path === '/v1/models') return Response.json([{ id: 'default', name: 'Test', model: 'test' }]);
-    if (path === '/v1/skills') {
+    if (path === '/v1/skills' || path === '/v1/skills?session_id=ses_one') {
       catalogRequests.push(init || {});
       return catalog();
     }

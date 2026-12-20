@@ -133,6 +133,10 @@ final class WorkspaceStore {
     }
 
     var selectedSession: SessionView? { sessions.first { $0.id == selection } }
+    var currentDirectory: URL {
+        guard let path = selectedSession?.workspace, !path.isEmpty else { return workspace }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
     var activeRun: RunView? { runs.last { $0.parentId == nil && $0.active } }
     var latestRun: RunView? { runs.last { $0.parentId == nil } }
     /// The run blocked on the user, which may be a delegated child while its parent waits on it.
@@ -153,13 +157,16 @@ final class WorkspaceStore {
     }
     private var runningRun: RunView? { runs.last { $0.status == "RUNNING" } }
 
+    var opensNewChat = false
+
     func start() async {
         await reloadSessions()
         if let options = try? await api.models() {
             models = options
             needsProvider = options.isEmpty
         }
-        if selection == nil { selection = visibleSessions.first?.id }
+        let hasNewDraft = drafts[""] != nil || WorkspacePanels.state(for: self)?.attachments.drafts[""] != nil
+        if selection == nil && !hasNewDraft && !opensNewChat { selection = visibleSessions.first?.id }
     }
 
     func reloadSessions() async {

@@ -8,7 +8,7 @@ import { CompactionControl, Composer, PendingTurn } from './Chat';
 import { RewindDialog, type RewindModalState } from './RewindDialog';
 import { skillInvocation } from './skills';
 import type { TurnActions } from './Chat';
-import { dayGroup, errorText, isActive, shortId, statusName, statusTone, waitLabels } from './format';
+import { errorText, isActive, shortId, statusName, statusTone, waitLabels } from './format';
 import { Icon, type IconName } from './Icon';
 import { BrowserEntry, BrowserPanel, type DockIntent } from './BrowserEntry';
 import { extractLocalPortTarget } from './browserInput';
@@ -17,13 +17,14 @@ import { WorkspaceLinkContext, type WorkspaceLinkActions } from './workspaceLink
 import { useWorkspaceAppearance } from './WorkspaceAppearance';
 import { RuleSources } from './RuleSources';
 import { SessionWorkspace } from './SessionWorkspace';
-import { WorkspacePicker } from './WorkspacePicker';
+import { settingsProject } from './workspacePaths';
+import { WorkspaceBrowseDialog, WorkspacePicker } from './WorkspacePicker';
 import { WorkModeSelector } from './WorkModeSelector';
 import { welcomeContent } from './welcome';
 import { GoalEditor } from './GoalEditor';
 import { GoalCard } from './GoalCard';
 import { emptyGoalDraft, goalPayload, openGoalStatus, useSessionGoal, type GoalDraft, type WorkMode } from './goalUtils';
-import { preferredWorkspace } from './workspacePaths';
+import { preferredWorkspace, workspaceDisplay } from './workspacePaths';
 import { RunBudget } from './RunBudget';
 import { RunEventStatus } from './RunEventStatus';
 import { EventReads, type EventRead } from './eventReads';
@@ -86,7 +87,8 @@ const SESSION_KEY = 'cloud-harness.web-session';
 const trustedSessionIds = new Set<string>();
 const SIDEBAR_KEY = 'cloud-harness.web-sidebar';
 const BROWSER_WIDTH_KEY = 'cloud-harness.web-browser-width';
-const DEFAULT_BROWSER_WIDTH = 560;
+// A zero stored width follows the native workbench's proportional default.
+const DEFAULT_BROWSER_WIDTH = 0;
 const DRAFT_PREFERENCES_KEY = 'cloud-harness.web-draft-preferences';
 const DEFAULT_PREFERENCES: SessionPreferences = { model_id: '', approval_mode: 'ask', work_mode: 'normal' };
 const NARROW = '(max-width: 860px)';
@@ -111,6 +113,7 @@ export default function App() {
   const [browserWidth, setBrowserWidth] = useStored<number>(BROWSER_WIDTH_KEY, DEFAULT_BROWSER_WIDTH);
   const [browserResizing, setBrowserResizing] = useState(false);
   const browserTrigger = useRef<HTMLButtonElement>(null);
+  const sidebarBreakpoint = browserOpen || inspected ? '(max-width: 1279px)' : NARROW;
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
   const drawer = useRef<HTMLDialogElement>(null);
   const openSidebarButton = useRef<HTMLButtonElement>(null);
@@ -123,6 +126,8 @@ export default function App() {
   const [listState, setListState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [listError, setListError] = useState('');
   const listRequest = useRef(0);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [browseRoots, setBrowseRoots] = useState<Awaited<ReturnType<typeof api.workspaceRoots>>>();
   const [sessionQuery, setSessionQuery] = useState('');
   const [workspaceFilter, setWorkspaceFilter] = useState('all');
   const [showArchived, setShowArchived] = useState(false);
@@ -150,7 +155,8 @@ export default function App() {
   // A session selected earlier in this page lifetime is already validated.
   const loadedSession = activeSession && (sessionLinkId !== activeSession || sessions.some((session) => session.id === activeSession)) ? activeSession : null;
   // The empty key belongs to the new-conversation composer until a session exists.
-  const draftKey = loadedSession ?? '';
+  const [workspaceOverride, setWorkspaceOverride] = useState('');
+  const draftKey = loadedSession ?? (workspaceOverride ? `new:${workspaceOverride}` : '');
   const [pendingBySession, setPendingBySession] = useState<Record<string, { text: string; runId?: string }>>({});
   const mcpDraft = useMCPDraft(draftKey);
   const pending = pendingBySession[draftKey];
@@ -170,7 +176,6 @@ export default function App() {
   const [connectionRevision, setConnectionRevision] = useState(0);
   const [workspaceSelection, setWorkspaceSelection] = useState('');
   const [isolatedDraft, setIsolatedDraft] = useState(false);
-  const [workspaceOverride, setWorkspaceOverride] = useState('');
   const [workspaceBlocked, setWorkspaceBlocked] = useState('');
   const onWorkspaceBlocked = useCallback((id: string, blocked: boolean) => {
     setWorkspaceBlocked(current => blocked ? id : current === id ? '' : current);
@@ -317,7 +322,7 @@ export default function App() {
       const sessionLink = linkedSession && !trustedSessionIds.has(linkedSession) ? linkedSession : null;
       selectSession(linkedSession, false, false);
       setSessionLinkId(sessionLink);
-      if (window.matchMedia(NARROW).matches) setSidebarOpen(false);
+      if (drawer.current) setSidebarOpen(false);
     };
     const params = new URLSearchParams(window.location.search);
     if (!params.has('run') && !params.has('session') && activeSessionRef.current) {
@@ -567,19 +572,20 @@ export default function App() {
   // The sidebar is an overlay on a narrow window: it closes when the window
   // becomes narrow and returns to the saved choice when it widens again.
   useEffect(() => {
-    const query = window.matchMedia(NARROW);
+    const query = window.matchMedia(sidebarBreakpoint);
     const onChange = () => {
       setNarrow(query.matches);
       setSidebarOpen(!query.matches && getStored(SIDEBAR_KEY) !== 'closed');
     };
+    onChange();
     query.addEventListener('change', onChange);
     return () => query.removeEventListener('change', onChange);
-  }, []);
+  }, [sidebarBreakpoint]);
 
   const toggleSidebar = useCallback((open: boolean) => {
     setSidebarOpen(open);
-    if (!window.matchMedia(NARROW).matches) persist(SIDEBAR_KEY, open ? 'open' : 'closed');
-  }, []);
+    if (!narrow) persist(SIDEBAR_KEY, open ? 'open' : 'closed');
+  }, [narrow]);
 
   useLayoutEffect(() => {
     const dialog = drawer.current;
@@ -735,7 +741,7 @@ export default function App() {
     setError('');
     focusRun.current = null;
     setView('chat');
-    if (window.matchMedia(NARROW).matches) setSidebarOpen(false);
+    if (drawer.current) setSidebarOpen(false);
     if (window.history.state?.inspectorRun) window.history.replaceState(null, '');
     setInspected(null);
     setAnswerRun(null);
@@ -753,7 +759,7 @@ export default function App() {
     setInspected(null);
     setView(page);
     if (page === 'settings') setSettingsSection(nextSection);
-    if (window.matchMedia(NARROW).matches) setSidebarOpen(false);
+    if (drawer.current) setSidebarOpen(false);
   }, [linkedRun, writeLocation]);
 
   useEffect(() => {
@@ -842,8 +848,8 @@ export default function App() {
         setSessions((previous) => [row, ...previous.filter(item => item.id !== row.id)]);
         setRuns((previous) => ({ ...previous, [sessionId as string]: [] }));
         if (selectionVersion.current === originVersion) {
-          setDrafts(previous => ({ ...previous, [sessionId as string]: previous[''] ?? '', '': '' }));
-          setGoalDrafts(previous => ({ ...previous, [sessionId as string]: previous[''] ?? emptyGoalDraft, '': emptyGoalDraft }));
+          setDrafts(previous => ({ ...previous, [sessionId as string]: previous[draftKey] ?? '', [draftKey]: '' }));
+          setGoalDrafts(previous => ({ ...previous, [sessionId as string]: previous[draftKey] ?? emptyGoalDraft, [draftKey]: emptyGoalDraft }));
           setWorkspaceOverride('');
           setIsolatedDraft(false);
           selectSession(sessionId);
@@ -900,8 +906,8 @@ export default function App() {
         setSessions((previous) => [created, ...previous.filter(item => item.id !== created.id)]);
         setRuns((previous) => ({ ...previous, [created.id]: [] }));
         if (selectionVersion.current === originVersion) {
-          setDrafts(previous => ({ ...previous, [created.id]: previous[''] ?? '', '': '' }));
-          setDraftContexts(previous => ({ ...previous, [created.id]: previous[''] ?? emptyContext, '': emptyContext }));
+          setDrafts(previous => ({ ...previous, [created.id]: previous[draftKey] ?? '', [draftKey]: '' }));
+          setDraftContexts(previous => ({ ...previous, [created.id]: previous[draftKey] ?? emptyContext, [draftKey]: emptyContext }));
           setWorkspaceOverride('');
           setIsolatedDraft(false);
           selectSession(sessionId);
@@ -1180,7 +1186,7 @@ export default function App() {
   const startBrowserResize = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const startX = event.clientX;
-    const startWidth = event.currentTarget.parentElement?.getBoundingClientRect().width || browserWidth;
+    const startWidth = event.currentTarget.parentElement?.getBoundingClientRect().width || browserWidth || window.innerWidth * 0.45;
     setBrowserResizing(true);
     const onMove = (moveEvent: PointerEvent) => {
       const maxWidth = Math.max(460, Math.floor(window.innerWidth * 0.68));
@@ -1289,6 +1295,23 @@ export default function App() {
 
   const workspaceOptions = useMemo(() => [...new Set(sessions.filter(session => !session.archived_at).map(session => session.workspace).filter((workspace): workspace is string => Boolean(workspace)))].sort(), [sessions]);
   const welcomeWorkspace = workspaceOverride || sessionSummary?.workspace || workspaceSelection;
+  const draftWorkspace = loadedSession ? undefined : welcomeWorkspace || undefined;
+  settingsProject.scope = { sessionId: loadedSession || undefined, draftWorkspace };
+  settingsProject.path = sessionSummary?.workspace || draftWorkspace;
+  const chooseWorkspace = (path: string, isolated = false) => {
+    setWorkspaceOverride(path);
+    setWorkspaceSelection(path);
+    setIsolatedDraft(isolated);
+  };
+  const openWorkspaceBrowser = async () => {
+    try {
+      const roots = await api.workspaceRoots();
+      if (drawer.current) setSidebarOpen(false);
+      setBrowseRoots(roots);
+    } catch (reason) {
+      setError(errorText(reason));
+    }
+  };
   const welcome = useMemo(() => welcomeContent(welcomeWorkspace, sessions, session => maskUserText(sessionLabel(session))), [welcomeWorkspace, sessions, sessionLabel]);
   const { groups, archivedSessions } = useMemo(() => {
     const query = sessionQuery.trim().toLowerCase();
@@ -1303,13 +1326,16 @@ export default function App() {
         archived.push(session);
         continue;
       }
-      const label = dayGroup(session.latest_run_at || session.updated_at);
+      const label = session.workspace || '';
       const group = activeGroups.find((item) => item.label === label);
       if (group) group.items.push(session);
       else activeGroups.push({ label, items: [session] });
     }
+    if (draftWorkspace && !query && workspaceFilter === 'all' && !activeGroups.some(group => group.label === draftWorkspace)) {
+      activeGroups.unshift({ label: draftWorkspace, items: [] });
+    }
     return { groups: activeGroups, archivedSessions: archived };
-  }, [sessions, sessionLabel, sessionMeta, sessionQuery, workspaceFilter]);
+  }, [sessions, sessionLabel, sessionMeta, sessionQuery, workspaceFilter, draftWorkspace]);
   const archivedExpanded = showArchived || Boolean(sessionQuery.trim() && archivedSessions.length > 0);
 
   const archiveSessionRef = useRef<(session: SessionView, archived: boolean, force?: boolean) => Promise<void>>(async () => {})
@@ -1365,10 +1391,10 @@ export default function App() {
     if (!path) return []
     return [
       { id: 'open', label: '在右侧预览', icon: 'folder', onSelect: () => openDockIntent({ tab: 'files', filePath: path }) },
-      { id: 'download', label: '下载文件', icon: 'down', onSelect: () => workspaceFileApi.downloadFile({ sessionId: loadedSession || undefined, path }) },
+      { id: 'download', label: '下载文件', icon: 'down', onSelect: () => workspaceFileApi.downloadFile({ sessionId: loadedSession || undefined, draftWorkspace, path }) },
       { id: 'copy-path', label: '复制路径', icon: 'copy', onSelect: () => navigator.clipboard?.writeText(path) },
     ]
-  }), [loadedSession, openDockIntent])
+  }), [loadedSession, draftWorkspace, openDockIntent])
 
   const stopAndArchiveSession = async () => {
     const target = pendingArchive;
@@ -1495,6 +1521,7 @@ export default function App() {
       } : undefined}
       key={draftKey}
       session={loadedSession || undefined}
+      draftWorkspace={draftWorkspace}
       context={draftContext}
       onContext={value => setSessionContext(draftKey, value)}
       inputRef={composerInput}
@@ -1513,7 +1540,7 @@ export default function App() {
       onStop={latestRun && isActive(latestRun) ? () => void stop() : undefined}
       busy={Boolean(busy || (!answering && modelBlocked))}
       stopping={latestRun ? acting[latestRun.id] : false}
-      placeholder={answering ? '回答问题…' : '发消息…'}
+      placeholder={answering ? '回答问题…' : loadedSession ? '发消息…' : '输入任务或问题，按 / 查看命令'}
       skillsEnabled={!answering}
       hint={online === false ? '未连接' : answering ? '回复后继续本轮' : undefined}
       autoFocus={view === 'chat'}
@@ -1541,7 +1568,7 @@ export default function App() {
   const commandItems: CommandItem[] = [
     { id: 'new-chat', group: '快速操作', label: '新建对话', hint: 'New', icon: 'compose', keywords: 'new chat session', onSelect: () => openSession(null) },
     { id: 'start-goal', group: '快速操作', label: '启动持久目标模式 (Goal)', hint: 'Goal', icon: 'goal', keywords: 'goal target objective', onSelect: () => { showPage('chat'); changeWorkMode('goal'); } },
-    { id: 'toggle-sidebar', group: '快速操作', label: sidebarOpen ? '收起左侧悬浮会话栏' : '展开左侧悬浮会话栏', hint: 'Layout', icon: 'sidebar', keywords: 'sidebar zen focus', onSelect: () => toggleSidebar(!sidebarOpen) },
+    { id: 'toggle-sidebar', group: '快速操作', label: sidebarOpen ? '收起侧栏' : '展开侧栏', hint: 'Layout', icon: 'sidebar', keywords: 'sidebar zen focus', onSelect: () => toggleSidebar(!sidebarOpen) },
     {
       id: 'toggle-browser-sidebar',
       group: '快速操作',
@@ -1633,11 +1660,11 @@ export default function App() {
     (events[run.id] || []).some(ev => ev.type === 'tool.result' && ev.data.includes('browser_navigate')),
   );
   const workspaceLinks = useMemo<WorkspaceLinkActions>(() => ({
-    workspace: sessionSummary?.workspace || workspaceSelection || undefined,
+    workspace: sessionSummary?.workspace || draftWorkspace,
     openFile: (relPath: string) => openDockIntent({ tab: 'files', filePath: relPath }),
     downloadFile: (relPath: string) => {
       const name = relPath.split('/').filter(Boolean).at(-1) || relPath;
-      void workspaceFileApi.downloadFile({ sessionId: loadedSession || undefined, path: relPath })
+      void workspaceFileApi.downloadFile({ sessionId: loadedSession || undefined, draftWorkspace, path: relPath })
         .then(() => toast.show(`开始下载 ${name}`))
         .catch(reason => toast.show(reason instanceof Error ? reason.message : '文件下载失败'));
     },
@@ -1649,10 +1676,10 @@ export default function App() {
         openDockIntent({ tab: 'agent', browserUrl: rawUrl });
       }
     },
-  }), [loadedSession, openDockIntent, sessionSummary?.workspace, toast, workspaceSelection]);
+  }), [loadedSession, openDockIntent, sessionSummary?.workspace, toast, draftWorkspace]);
   const Sidebar = narrow ? 'dialog' : 'aside';
   return (
-    <EventReads.Provider value={eventReads}><WorkspaceLinkContext.Provider value={workspaceLinks}><div className={`app ${sidebarOpen ? 'with-sidebar' : 'collapsed'} ${inspectedRun && view === 'chat' ? 'with-inspector' : ''} ${showBrowserDock ? 'with-browser' : ''} ${browserResizing ? 'resizing-browser' : ''}`}>
+    <EventReads.Provider value={eventReads}><WorkspaceLinkContext.Provider value={workspaceLinks}><div className={`app ${view === 'settings' ? 'show-settings' : ''} ${sidebarOpen ? 'with-sidebar' : 'collapsed'} ${inspectedRun && view === 'chat' ? 'with-inspector' : ''} ${showBrowserDock ? 'with-browser' : ''} ${browserResizing ? 'resizing-browser' : ''}`}>
       <Sidebar id="workspace-sidebar" className="sidebar" aria-label="对话列表" hidden={narrow && !sidebarOpen} inert={!sidebarOpen} aria-hidden={!sidebarOpen}
         ref={node => { drawer.current = narrow ? node as HTMLDialogElement : null; }}
         onCancel={event => { event.preventDefault(); toggleSidebar(false); }}
@@ -1671,15 +1698,29 @@ export default function App() {
           <nav className="sidebar-nav" aria-label="新建">
             <button type="button" aria-current={view === 'chat' && !activeSession ? 'page' : undefined} className={`row new nav-item new-chat ${view === 'chat' && !activeSession ? 'current' : ''}`} onClick={() => openSession(null)}><Icon name="compose" size={16} /><span className="label">新对话</span></button>
           </nav>
-          <label className="session-search">
+          <div className="workspace-heading">
+            <span>工作区</span>
+            <button type="button" className="icon-btn" title="搜索对话" aria-label="切换对话搜索" aria-expanded={searchOpen} onClick={() => {
+              setSearchOpen(!searchOpen);
+              if (searchOpen) setSessionQuery('');
+              else requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.session-search input')?.focus());
+            }}><Icon name="search" size={14} /></button>
+            {!perRunDefault && <button type="button" className="icon-btn" title="打开工作区" aria-label="打开工作区" disabled={sending || goalStarting} onClick={() => void openWorkspaceBrowser()}><Icon name="folder-plus" size={15} /></button>}
+            <label className="workspace-filter-control" title="按工作区筛选对话">
+              <Icon name="sliders" size={14} />
+              <select value={workspaceFilter} aria-label="按工作区筛选对话" onChange={event => setWorkspaceFilter(event.target.value)}>
+                <option value="all">全部工作区</option>
+                {workspaceOptions.map(path => <option key={path} value={path}>{workspaceDisplay(path, workspaceOptions).name}</option>)}
+              </select>
+            </label>
+          </div>
+          <label className="session-search" hidden={!narrow && !searchOpen && !sessionQuery}>
             <Icon name="search" size={14} />
-            <input type="search" aria-label="搜索对话" placeholder="筛选对话…" value={sessionQuery} onChange={event => setSessionQuery(event.target.value)} />
+            <input type="search" aria-label="搜索对话" placeholder="搜索对话" value={sessionQuery} onChange={event => setSessionQuery(event.target.value)}
+              onKeyDown={event => { if (event.key === 'Escape') { setSessionQuery(''); setSearchOpen(false); } }} />
           </label>
+          {workspaceFilter !== 'all' && <button className="workspace-filter-reset" type="button" onClick={() => setWorkspaceFilter('all')}>{workspaceDisplay(workspaceFilter, workspaceOptions).name} ×</button>}
         </div>
-        {workspaceOptions.length > 1 && <div className="workspace-filters" aria-label="按工作区筛选对话">
-          <button type="button" data-active={workspaceFilter === 'all' || undefined} onClick={() => setWorkspaceFilter('all')}>全部工作区</button>
-          {workspaceOptions.map(workspace => <button key={workspace} type="button" data-active={workspaceFilter === workspace || undefined} title={workspace} onClick={() => setWorkspaceFilter(workspace)}>{workspace.split('/').filter(Boolean).at(-1) || workspace}</button>)}
-        </div>}
         <div className="side-scroll">
         <div className="session-list">
           {online !== false && listState === 'error' && <div className="sidebar-empty" role="alert">会话加载失败：{listError}
@@ -1693,13 +1734,17 @@ export default function App() {
               <Skeleton className="h-8 w-4/5 rounded-md" />
             </div>
           </div>}
-          {listState === 'ready' && groups.length === 0 && archivedSessions.length === 0 && <p className="sidebar-empty" role="status">{sessionQuery ? '没有匹配的对话' : '历史对话会显示在这里'}</p>}
+          {listState === 'ready' && groups.length === 0 && archivedSessions.length === 0 && <p className="sidebar-empty" role="status">{sessionQuery ? '没有匹配的对话' : '暂无对话'}</p>}
           {listState === 'ready' && groups.length === 0 && archivedSessions.length > 0 && !sessionQuery && <p className="sidebar-empty" role="status">暂无活跃对话</p>}
           {groups.map((group) => (
-            <section key={group.label}>
-              <h2 className="sect">{group.label}</h2>
+            <details key={group.label} className="workspace-group" open>
+              <summary title={group.label}>
+                <Icon name="folder" size={15} />
+                <span>{group.label ? workspaceDisplay(group.label, workspaceOptions).name : '默认工作区'}</span>
+              </summary>
               {group.items.map(renderSessionRow)}
-            </section>
+              {!group.items.length && <p className="sidebar-empty">暂无对话</p>}
+            </details>
           ))}
           {archivedSessions.length > 0 && (
             <div className="archived-section" role="region" aria-label="已归档对话">
@@ -1736,6 +1781,14 @@ export default function App() {
         </div>
       </Sidebar>
 
+      {browseRoots && <WorkspaceBrowseDialog roots={browseRoots.roots} initialPath={welcomeWorkspace || browseRoots.default}
+        onSelect={path => {
+          setBrowseRoots(undefined);
+          chooseWorkspace(path);
+          setWorkspaceFilter('all');
+          openSession(null);
+        }}
+        onClose={() => setBrowseRoots(undefined)} />}
       <main className="main" onClickCapture={event => {
         if (event.target instanceof window.Element && !inspectedRun) inspectorTrigger.current = event.target.closest('button');
       }}>
@@ -1793,28 +1846,29 @@ export default function App() {
         {view === 'chat' && empty && (
           <div className="home welcome">
             <div className="hero">
-              <h2>{welcome.title}</h2>
-              <p className="hero-sub">支持普通对话、只读计划与持久目标模式；键入 / 调用技能，@ 附加上下文</p>
+              <img className="brand-logo brand-logo-light" src="/ui/logo.svg" alt="" />
+              <img className="brand-logo brand-logo-dark" src="/ui/logo-light.svg" alt="" />
+              <h2>{welcomeWorkspace ? '要构建什么？' : welcome.title}</h2>
             </div>
             <div className="composer-wrap">
               <div className="tray">
                 {!activeSession && <div className="tray-top session-context-row">
-                  <WorkspacePicker value={workspaceOverride || sessionSummary?.workspace || workspaceSelection} isolated={isolatedDraft}
-                    onChange={(value, isolated = false) => {
-                      setWorkspaceOverride(value);
-                      setWorkspaceSelection(value);
-                      setIsolatedDraft(isolated);
-                    }} disabled={sending || goalStarting} perRun={perRunDefault} />
+                  <WorkspacePicker value={welcomeWorkspace} isolated={isolatedDraft}
+                    onChange={chooseWorkspace} disabled={sending || goalStarting} perRun={perRunDefault} />
                 </div>}
                 {composer}
               </div>
-              <div className="suggs" role="group" aria-label="示例任务">
+              <details className="starter-tasks">
+                <summary>示例任务</summary>
+                <div className="suggs" role="group" aria-label="示例任务">
                 {welcome.suggestions.map(({ label, icon, prompt, sessionId }) => <button type="button" className="sugg" key={sessionId || label} title={prompt || label} onClick={event => {
                   if (sessionId) { openSession(sessionId); return; }
+                  event.currentTarget.closest('details')?.removeAttribute('open');
                   setDraft(prompt);
                   event.currentTarget.closest('.welcome')?.querySelector('textarea')?.focus();
                 }}><span className="app-ic"><Icon name={icon} size={14} /></span><span>{label}</span></button>)}
-              </div>
+                </div>
+              </details>
             </div>
           </div>
         )}
@@ -1877,6 +1931,7 @@ export default function App() {
           key={loadedSession || 'new-session'}
           docked
           sessionId={loadedSession || undefined}
+          draftWorkspace={draftWorkspace}
           width={browserWidth}
           resizing={browserResizing}
           onResizeStart={startBrowserResize}

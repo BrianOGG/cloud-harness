@@ -1,3 +1,4 @@
+import type { WorkspaceScope } from './workspacePaths';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type CompositionEvent as ReactCompositionEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Eraser, RotateCcw, SquareTerminal, Zap } from 'lucide-react';
 import { terminalApi, type TerminalSessionView } from './terminalApi';
@@ -6,8 +7,7 @@ import { isIMEProcessKey, isPasteShortcut, isPrintableTextKey } from './browserI
 import { Skeleton } from './components/ui/skeleton';
 import { useToast } from './components/ui/toastContext';
 
-export interface WorkspaceTerminalPanelProps {
-  sessionId?: string;
+export interface WorkspaceTerminalPanelProps extends WorkspaceScope {
   onRunningChange?: (running: boolean) => void;
 }
 
@@ -36,7 +36,7 @@ function spanInlineColor(style: CellStyle): { color?: string; backgroundColor?: 
   return { color: fgRgb, backgroundColor: bgRgb };
 }
 
-export function WorkspaceTerminalPanel({ sessionId, onRunningChange }: WorkspaceTerminalPanelProps) {
+export function WorkspaceTerminalPanel({ sessionId, draftWorkspace, onRunningChange }: WorkspaceTerminalPanelProps) {
   const toast = useToast();
   const viewportRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLSpanElement>(null);
@@ -137,6 +137,7 @@ export function WorkspaceTerminalPanel({ sessionId, onRunningChange }: Workspace
       try {
         const created = await terminalApi.ensure({
           sessionId,
+          draftWorkspace,
           cols,
           rows,
           restart: shouldRestart,
@@ -185,7 +186,7 @@ export function WorkspaceTerminalPanel({ sessionId, onRunningChange }: Workspace
       pendingInputRef.current = '';
       controller.abort();
     };
-  }, [sessionId, bootNonce, measureGridSize, scheduleRender]);
+  }, [sessionId, draftWorkspace, bootNonce, measureGridSize, scheduleRender]);
 
   // Keep scrolled to bottom when following live output.
   useLayoutEffect(() => {

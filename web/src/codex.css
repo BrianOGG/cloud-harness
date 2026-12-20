@@ -3,13 +3,18 @@
 
 :root {
   color-scheme: light;
-  --font: "Inter Var", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", sans-serif;
+  --font: -apple-system, BlinkMacSystemFont, "Inter Var", "PingFang SC", "Hiragino Sans GB", "Segoe UI", sans-serif;
   --mono: "JetBrains Mono Var", ui-monospace, "SF Mono", Menlo, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.22, 1, 0.36, 1);
-  --side-w: 266px;
+  --side-w: 272px;
+  --sidebar-bg: #f5f5f7;
+  --fs-nav: 14px;
+  --fs-welcome: 17px;
+  --radius-input: 22px;
+  --radius-row: 12px;
 
   /* Type and radius scales: the only sizes stylesheets and Tailwind classes may use. */
   --fs-2xs: 11px;
@@ -106,6 +111,7 @@
 
   /* Focus Canvas Dark Tokens */
   --frame: #09090B;
+  --sidebar-bg: #1e1e20;
   --sheet: #131316;
   --surface: #1A1A1F;
   --surface-2: #232329;
@@ -143,31 +149,30 @@
   --sh-pop: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 0 0 1px var(--line-2), 0 24px 60px rgba(0, 0, 0, 0.68);
 }
 
-/* ---------- Three-Sheet Floating Stage ---------- */
+/* ---------- Workspace layout ---------- */
 .app {
   display: flex;
   height: 100dvh;
-  padding: 10px;
+  padding: 0;
   gap: 0;
-  background: var(--frame);
+  background: var(--sheet);
   color: var(--ink);
   overflow: hidden;
   overflow-wrap: anywhere;
   transition: background-color 200ms ease, color 200ms ease;
 }
 
-/* Left Floating Sidebar Sheet */
+/* Workspace sidebar */
 .sidebar {
   display: block;
   flex: none;
   width: var(--side-w);
   height: 100%;
-  margin-right: 10px;
+  margin-right: 0;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-lg);
-  background: var(--sheet);
-  box-shadow: var(--sh-sheet);
+  border-right: 1px solid var(--line);
+  background: var(--sidebar-bg);
   color: inherit;
   overflow: hidden;
   max-width: none;
@@ -188,10 +193,10 @@
   flex-direction: column;
 }
 .side-head {
-  height: 52px;
-  padding: 0 10px 0 14px;
+  height: 96px;
+  padding: 0 12px 8px 6px;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 4px;
   flex: none;
@@ -200,7 +205,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-base);
   font-weight: 600;
   letter-spacing: -0.015em;
   padding: 5px 8px 5px 6px;
@@ -210,8 +215,8 @@
 }
 .brand:hover { background: var(--hover); }
 .brand-logo {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   display: block;
   flex: none;
 }
@@ -278,15 +283,17 @@
 }
 .row .icon { flex: none; color: var(--ink-2); }
 .row.new {
-  height: 34px;
+  height: 38px;
+  justify-content: center;
+  border: 1px solid var(--line);
   padding: 0 11px;
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  border-radius: var(--radius-row);
+  background: color-mix(in srgb, var(--sheet) 72%, transparent);
   color: var(--ink);
   font-weight: 500;
 }
 .row.new:hover { background: var(--surface-2); }
-.row.new.current { background: var(--active); }
+.row.new .label { flex: none; }
 
 .sect {
   font-size: var(--fs-2xs);
@@ -300,7 +307,6 @@
 .side-foot {
   flex: none;
   padding: 8px 10px max(8px, env(safe-area-inset-bottom));
-  border-top: 1px solid var(--line);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -331,9 +337,7 @@
   flex: 1;
   min-width: 0;
   height: 100%;
-  border-radius: var(--radius-lg);
   background: var(--sheet);
-  box-shadow: var(--sh-sheet);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -383,8 +387,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 20px 24px 8vh;
+  justify-content: safe center;
+  padding: 24px 28px;
   min-height: 0;
   overflow-y: auto;
 }
@@ -393,27 +397,25 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  margin-bottom: 20px;
+  margin-bottom: 3px;
 }
 .hero h2 {
-  font-size: var(--fs-xl);
+  font-size: var(--fs-welcome);
   font-weight: 550;
   letter-spacing: -0.028em;
   margin: 0;
   text-align: center;
   color: var(--ink);
 }
-.hero-sub {
-  margin: 0;
-  font-size: var(--fs-sm);
-  color: var(--ink-3);
-  text-align: center;
-}
+.hero .brand-logo { width: 38px; height: 38px; margin-bottom: 5px; }
+.starter-tasks { margin-top: 10px; color: var(--ink-3); font-size: var(--fs-xs); }
+.starter-tasks summary { cursor: pointer; width: fit-content; margin-inline: auto; }
+.starter-tasks summary:hover { color: var(--ink); }
 
 /* Composer & Welcome Pills */
 .composer-wrap {
   width: 100%;
-  max-width: 690px;
+  max-width: 580px;
   margin: 0 auto;
 }
 .tray {
@@ -426,8 +428,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: 12px;
   min-height: 32px;
   padding: 0;
   color: var(--ink-2);
@@ -463,19 +465,14 @@
   position: relative;
   z-index: 1;
   width: 100%;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-input);
   background: var(--sheet);
-  box-shadow: var(--sh-comp);
-  padding: 12px 12px 9px 16px;
+  border: 1px solid var(--line-2);
+  padding: 14px 12px 10px 16px;
   cursor: default;
   transition: box-shadow 200ms ease, background-color 200ms ease;
 }
-.composer:focus-within {
-  box-shadow: 0 2px 8px rgba(17, 17, 20, 0.04), 0 16px 40px -10px rgba(17, 17, 20, 0.13), 0 0 0 1px var(--line-2);
-}
-[data-theme="dark"] .composer:focus-within {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 44px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.20);
-}
+.composer:focus-within { box-shadow: 0 0 0 1px var(--line); }
 .composer textarea {
   display: block;
   width: 100%;
@@ -488,7 +485,7 @@
   line-height: 1.5;
   color: var(--ink);
   padding: 0 6px 0 0;
-  min-height: 24px;
+  min-height: 40px;
   max-height: 180px;
 }
 .composer textarea::placeholder { color: var(--ink-3); }
@@ -622,7 +619,7 @@
 }
 .dock .composer-wrap { max-width: 690px; }
 
-/* Right Floating Split Sheet (RunInspector & BrowserDock) */
+/* Workbench */
 .inspector {
   position: relative;
   flex: none;
@@ -631,12 +628,11 @@
   height: 100%;
   max-width: none;
   max-height: none;
-  margin: 0 0 0 10px;
+  margin: 0;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-lg);
+  border-left: 1px solid var(--line-2);
   background: var(--sheet);
-  box-shadow: var(--sh-sheet);
   color: var(--ink);
   overflow: hidden;
 }
@@ -650,13 +646,13 @@
   flex: none;
   display: flex;
   flex-direction: column;
+  width: 45vw;
   min-width: 380px;
   max-width: min(72vw, calc(100vw - 380px));
   height: 100%;
-  margin: 0 0 0 10px;
-  border-radius: var(--radius-lg);
+  margin: 0;
+  border-left: 1px solid var(--line-2);
   background: var(--sheet);
-  box-shadow: var(--sh-sheet);
   color: var(--ink);
   overflow: hidden;
 }
@@ -703,9 +699,9 @@
   }
 }
 @media (min-width: 1280px) {
-  .with-sidebar .browser-dock { max-width: calc(100vw - var(--side-w) - 550px); }
+  .with-sidebar .browser-dock { max-width: calc(100vw - var(--side-w) - 510px); }
 }
-@media (max-width: 1279px) {
+@media (max-width: 959px) {
   .browser-dock-backdrop {
     display: block;
     position: fixed;
@@ -732,6 +728,8 @@
 @media (max-width: 860px) {
   .app { padding: 0; }
   .main { border-radius: 0; box-shadow: none; }
+}
+@media (max-width: 1279px) {
   dialog.sidebar[open] {
     position: fixed;
     inset: 0 auto 0 0;
@@ -742,11 +740,13 @@
     box-shadow: var(--sh-pop);
   }
   dialog.sidebar::backdrop { background: color-mix(in srgb, var(--ink) 36%, transparent); backdrop-filter: blur(4px); }
-  .sidebar .side-inner { width: 100%; }
+  dialog.sidebar .side-inner { width: 100%; }
+}
+@media (max-width: 860px) {
   .home { padding: 16px 14px 6vh; }
   .thread { padding: 10px 14px 20px; }
   .dock { padding: 0 12px max(14px, env(safe-area-inset-bottom)); }
-  .hero h2 { font-size: var(--fs-xl); }
+  .side-head { height: 58px; align-items: center; padding-bottom: 0; }
   .user-bubble { max-width: 90%; }
   .inspector { inset: 0; width: 100vw; height: 100dvh; border-radius: 0; }
   .browser-dock {

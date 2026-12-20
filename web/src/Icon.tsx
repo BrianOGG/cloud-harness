@@ -1,6 +1,6 @@
 import {
   Activity, Archive, ArchiveRestore, ArrowRight, BarChart3, Bookmark, File, ArrowUp, Blocks, Check, ChevronDown, ChevronLeft, ChevronRight,
-  CircleHelp, Command, Ellipsis, Copy, Cpu, DollarSign, Eye, FileText, Flame, Folder, FolderPen, GitBranch, Globe, ImagePlus, ListChecks, ListPlus, Paperclip, LoaderCircle, Moon, PanelLeft, Plug,
+  CircleHelp, Command, Ellipsis, Copy, Cpu, DollarSign, Eye, FileText, Flame, Folder, FolderPen, FolderPlus, SlidersHorizontal, GitBranch, Globe, ImagePlus, ListChecks, ListPlus, Paperclip, LoaderCircle, Moon, PanelLeft, Plug,
   PanelRight, Plus, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, Sigma, Sparkles, Square,
   SquarePen, Sun, Target, Terminal, ThumbsDown, ThumbsUp, Trash2, TriangleAlert, Undo2, Wrench, X, Zap,
 } from 'lucide-react';
@@ -50,6 +50,8 @@ const icons = {
   question: CircleHelp,
   eye: Eye,
   folder: Folder,
+  'folder-plus': FolderPlus,
+  sliders: SlidersHorizontal,
   'folder-edit': FolderPen,
   bolt: Zap,
   refresh: RefreshCw,

@@ -188,11 +188,24 @@ private struct WelcomeView: View {
                 .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
             Text(store.needsProvider ? "添加模型服务后即可开始对话" : "要构建什么？")
                 .font(.system(size: 17, weight: .medium))
-            Text(store.workspace.lastPathComponent)
+            Menu {
+                WorkspaceMenuItems(workspace: store.workspace)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "folder")
+                    Text(store.workspace.lastPathComponent)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Image(systemName: "chevron.down").font(.caption2)
+                }
                 .font(.callout)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel("切换工作区，当前为" + store.workspace.path)
+            .help(store.workspace.path)
         }
         .frame(maxWidth: NativeDesign.emptyComposerWidth)
     }

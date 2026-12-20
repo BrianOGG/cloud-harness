@@ -1,3 +1,4 @@
+import { workspaceUrl, type WorkspaceScope } from './workspacePaths';
 import { fetchWithToken, req } from './api';
 import { EventStreamDecoder } from './sse';
 
@@ -20,8 +21,8 @@ function base64ToBytes(b64: string): Uint8Array {
 }
 
 export const terminalApi = {
-  ensure: (options: { sessionId?: string; cols: number; rows: number; restart?: boolean }) =>
-    req<TerminalSessionView>('/v1/terminal/sessions', {
+  ensure: (options: WorkspaceScope & { cols: number; rows: number; restart?: boolean }) =>
+    req<TerminalSessionView>(workspaceUrl('/v1/terminal/sessions', options), {
       method: 'POST',
       body: JSON.stringify({
         session_id: options.sessionId || undefined,
