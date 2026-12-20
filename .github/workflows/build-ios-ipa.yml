@@ -1,21 +1,22 @@
-name: Build unsigned iOS IPA
+name: Publish CloudChat for AltStore
 
 on:
-  # The ci workflow calls this on every dev push and manual run.
+  # Both dev pushes and manual runs use ci's run_number sequence.
   workflow_call:
-  workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
-    name: Build and upload unsigned IPA
+    name: Publish CloudChat IPA and AltStore source
     runs-on: macos-latest
+    env:
+      VERSION: 1.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          persist-credentials: false
+          fetch-depth: 0
 
       - name: Build CloudChat for iPhone and iPad
         run: |
@@ -26,6 +27,8 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
@@ -35,13 +38,51 @@ jobs:
           app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/CloudChat.app"
           mkdir "$RUNNER_TEMP/Payload"
           ditto "$app" "$RUNNER_TEMP/Payload/CloudChat.app"
-          ditto -c -k --norsrc --keepParent "$RUNNER_TEMP/Payload" CloudChat-unsigned.ipa
-          unzip -tq CloudChat-unsigned.ipa
+          ditto -c -k --norsrc --keepParent "$RUNNER_TEMP/Payload" "$RUNNER_TEMP/CloudChat.ipa"
+          unzip -tq "$RUNNER_TEMP/CloudChat.ipa"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$VERSION"
+          test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = "$GITHUB_RUN_NUMBER"
 
-      - name: Upload unsigned IPA
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: CloudChat-unsigned
-          path: CloudChat-unsigned.ipa
-          if-no-files-found: error
-          compression-level: 0
+      - name: Publish IPA to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.0.${{ github.run_number }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The annotated tag distinguishes iOS builds from CLI and macOS releases.
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            test "$(git rev-list -1 "refs/tags/$TAG")" = "$GITHUB_SHA"
+            test "$(git tag -l "$TAG" --format='%(subject)')" = "CloudChat iOS $TAG"
+          else
+            git tag -a "$TAG" -m "CloudChat iOS $TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
+
+          ipa="$RUNNER_TEMP/CloudChat.ipa"
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
+            # A retry can resume an interrupted upload. Published assets stay immutable.
+            if [ "$draft" = true ]; then
+              gh release upload "$TAG" "$ipa" --clobber
+              gh release edit "$TAG" --draft=false --latest=false
+            fi
+          else
+            gh release create "$TAG" "$ipa" --verify-tag --latest=false \
+              --title "CloudChat $VERSION" --notes "Unsigned IPA for AltStore Classic on iPhone and iPad."
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"
+
+      - name: Update AltStore source on dev
+        run: |
+          cp iphone/update_altstore.py "$RUNNER_TEMP/update_altstore.py"
+          # Reapply only the source update if another build or push wins the race.
+          for attempt in 1 2 3 4 5; do
+            git fetch --no-tags origin dev
+            git switch --detach FETCH_HEAD
+            python3 -B "$RUNNER_TEMP/update_altstore.py"
+            git add apps.json
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m "Update CloudChat $VERSION in AltStore [skip ci]"
+            if git push origin HEAD:refs/heads/dev; then exit 0; fi
+          done
+          exit 1

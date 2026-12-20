@@ -11,6 +11,7 @@ ALL = {"go", "web", "macos", "ios"}
 # The scope job already tests these rules. Packaging workflows and build
 # scripts can change release artifacts and still need platform checks.
 CI_ONLY = {
+    "apps.json",
     ".github/workflows/ci.yml", ".github/workflows/cleanup.yml",
     ".github/workflows/dev-release.yml", "scripts/ci_scope.py", "scripts/test_ci_scope.py",
 }
@@ -84,13 +85,21 @@ def changed_paths(base, revision):
     return [os.fsdecode(path) for path in diff.split(b"\0") if path]
 
 
+def harness_tags(*filters):
+    """List product releases newest first, excluding annotated CloudChat builds."""
+    tags = git("tag", "-l", "--sort=-v:refname", "--format=%(refname:strip=2) %(subject)", *filters)
+    for line in tags.splitlines():
+        tag, _, subject = line.partition(" ")
+        if re.fullmatch(r"v\d+\.\d+\.\d+", tag) and subject != f"CloudChat iOS {tag}":
+            yield tag
+
+
 def plan(event, base):
     if event != "push" or not base or base == "0" * 40:
         return ALL, ["./..."]
 
     # Include earlier unreleased changes if another push failed or is still running.
-    tags = git("tag", "--merged", "HEAD", "--sort=-v:refname").splitlines()
-    latest = next((tag for tag in tags if re.fullmatch(r"v\d+\.\d+\.\d+", tag)), None)
+    latest = next(harness_tags("--merged", "HEAD"), None)
     if not latest:
         return ALL, ["./..."]
     released = git("rev-list", "-1", latest)
@@ -121,6 +130,11 @@ def job_plan(checks, packages):
 
 
 def main():
+    if sys.argv[1:2] == ["tags"]:
+        for tag in harness_tags(*sys.argv[2:]):
+            print(tag)
+        return
+
     if sys.argv[1:] == ["race"]:
         packages = affected_packages(json.loads(os.environ["RACE_DIRS"]))
         print("Race packages:", *packages, flush=True)

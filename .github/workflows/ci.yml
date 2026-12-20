@@ -235,6 +235,10 @@ jobs:
         run: scripts/test-ios.sh
 
   ios-ipa:
+    needs: verified
+    if: "!cancelled() && needs.verified.result == 'success' && github.ref == 'refs/heads/dev'"
+    permissions:
+      contents: write
     uses: ./.github/workflows/build-ios-ipa.yml
 
   verified:

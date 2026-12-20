@@ -9,13 +9,17 @@ class ScopeTests(unittest.TestCase):
     def test_ci_only_keeps_scope_check_and_skips_platform_jobs(self):
         paths = [".github/workflows/ci.yml", ".github/workflows/cleanup.yml",
                  ".github/workflows/dev-release.yml", "scripts/ci_scope.py",
-                 "scripts/test_ci_scope.py", "docs/release.md"]
+                 "scripts/test_ci_scope.py", "docs/release.md", "apps.json"]
         self.assertEqual(ci.job_plan(*ci.select(paths)), ([], []))
         for path in ["web/index.html", "iphone/CloudChat/Chat.swift", "internal/agent/run.go",
                      ".github/workflows/release.yml", "scripts/install.sh"]:
             with self.subTest(path=path):
                 self.assertEqual(ci.select(paths + [path]), ci.select([path]))
                 self.assertTrue(ci.select([path])[0])
+
+    @patch.object(ci, "git", return_value="v1.0.43 CloudChat iOS v1.0.43\nv0.0.23 Cloud Harness v0.0.23\nv0.0.1")
+    def test_ios_tags_do_not_advance_the_product_release(self, _git):
+        self.assertEqual(list(ci.harness_tags()), ["v0.0.23", "v0.0.1"])
 
     def test_client_only(self):
         for path, jobs, modes in [
