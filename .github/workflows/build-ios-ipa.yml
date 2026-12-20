@@ -1,0 +1,47 @@
+name: Build unsigned iOS IPA
+
+on:
+  # The ci workflow calls this on every dev push and manual run.
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and upload unsigned IPA
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build CloudChat for iPhone and iPad
+        run: |
+          xcodebuild build \
+            -project iphone/CloudChat.xcodeproj \
+            -scheme CloudChat \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        run: |
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/CloudChat.app"
+          mkdir "$RUNNER_TEMP/Payload"
+          ditto "$app" "$RUNNER_TEMP/Payload/CloudChat.app"
+          ditto -c -k --norsrc --keepParent "$RUNNER_TEMP/Payload" CloudChat-unsigned.ipa
+          unzip -tq CloudChat-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: CloudChat-unsigned
+          path: CloudChat-unsigned.ipa
+          if-no-files-found: error
+          compression-level: 0

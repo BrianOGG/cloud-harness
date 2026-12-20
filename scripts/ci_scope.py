@@ -35,7 +35,9 @@ def select(paths):
             packages.add(str(PurePosixPath(path).parent))
         elif path.startswith("web/"):
             checks.add("web")
-        elif path.startswith(("iphone/", "ios/")) or path == "scripts/test-ios.sh":
+        elif path.startswith(("iphone/", "ios/")) or path in (
+            "scripts/test-ios.sh", ".github/workflows/build-ios-ipa.yml"
+        ):
             checks.add("ios")
         elif path.startswith("desktop/macos/") or path in (
             "scripts/build-macos.sh", "scripts/test-macos-browser.py"

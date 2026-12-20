@@ -234,6 +234,9 @@ jobs:
       - name: Build and test Cloud Chat on an iPhone simulator
         run: scripts/test-ios.sh
 
+  ios-ipa:
+    uses: ./.github/workflows/build-ios-ipa.yml
+
   verified:
     name: Verify selected checks
     needs: [scope, go-test, go-lint, go-test-macos, go-cross-build, web, ios]

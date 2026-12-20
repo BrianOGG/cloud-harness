@@ -22,6 +22,7 @@ class ScopeTests(unittest.TestCase):
             ("web/dist/index.html", ["go-test", "web"], ["web"]),
             ("desktop/macos/Native/ChatView.swift", ["go-test-macos"], []),
             ("iphone/CloudChat/Connection.swift", ["ios"], []),
+            (".github/workflows/build-ios-ipa.yml", ["ios"], []),
             ("docs/release.md", [], []),
         ]:
             with self.subTest(path=path):

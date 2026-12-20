@@ -54,7 +54,7 @@ jobs:
                 case "$path" in
                   .github/workflows/ci.yml|.github/workflows/cleanup.yml|.github/workflows/dev-release.yml|scripts/ci_scope.py|scripts/test_ci_scope.py)
                     ;;
-                  iphone/*|scripts/test-ios.sh)
+                  iphone/*|scripts/test-ios.sh|.github/workflows/build-ios-ipa.yml)
                     ;;
                   README|README.*|CHANGELOG|CHANGELOG.*|LICENSE|LICENSE.*|NOTICE|NOTICE.*|CONTRIBUTING|CONTRIBUTING.*|SECURITY|SECURITY.*|docs/*|*.md|*.mdx|*.rst)
                     ;;
