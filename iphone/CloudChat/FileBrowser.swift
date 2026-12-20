@@ -8,6 +8,8 @@ struct WorkspaceEntry: Decodable, Identifiable {
     let size: Int64
     let isDir: Bool
     var id: String { path }
+    /// Marks a dragged string as a workspace path, so other dropped text is not mistaken for one.
+    static let reference = "cloud-harness-file:"
     var icon: String {
         switch kind {
         case "dir": "folder.fill"
@@ -76,6 +78,7 @@ struct FileBrowser: View {
                         }
                         .frame(minHeight: 46)
                     }
+                    .draggable(WorkspaceEntry.reference + item.path)
                     .contextMenu {
                         Button("复制相对路径", systemImage: "doc.on.doc") {
                             UIPasteboard.general.string = item.path
@@ -155,6 +158,7 @@ private struct FileDetails: Decodable {
     let truncated: Bool?
     let kind: String
     let size: Int64
+    let invalidUtf8: Bool?
 }
 
 struct FilePreview: View {
@@ -168,6 +172,10 @@ struct FilePreview: View {
     @State private var preview: URL?
     @State private var local: URL?
     @State private var action = SettingsAction()
+    @State private var draft: String?
+    @State private var revision = 0
+    @State private var discarding = false
+    @FocusState private var editing: Bool
 
     private var query: [URLQueryItem] {
         [.init(name: "session_id", value: chat.id), .init(name: "path", value: path)]
@@ -195,7 +203,15 @@ struct FilePreview: View {
                     }
                     .padding(.horizontal, 16)
                     Divider()
-                    if content.isEmpty {
+                    if draft != nil {
+                        TextEditor(text: Binding(get: { draft ?? "" }, set: { draft = $0 }))
+                            .font(.footnote.monospaced()).lineSpacing(4)
+                            .autocorrectionDisabled().textInputAutocapitalization(.never)
+                            .scrollContentBackground(.hidden)
+                            .focused($editing)
+                            .padding(.horizontal, 11)
+                            .onAppear { editing = true }
+                    } else if content.isEmpty {
                         ContentUnavailableView("空文件", systemImage: "doc")
                     } else if rendered {
                         ScrollView {
@@ -226,6 +242,29 @@ struct FilePreview: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .toolbar {
+                if let text = draft, let original = details.content {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") {
+                            if text == original { draft = nil } else { discarding = true }
+                        }
+                        .keyboardShortcut(.cancelAction)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") {
+                            action.run {
+                                try await chat.api.save(session: chat.id, path: path, text: text, replacing: original)
+                                draft = nil
+                                revision += 1
+                            }
+                        }
+                        .keyboardShortcut("s")
+                        .disabled(text == original)
+                    }
+                } else { ToolbarItemGroup(placement: .topBarTrailing) {
+                if let content = details.content, details.truncated != true, details.invalidUtf8 != true {
+                    Button("编辑", systemImage: "square.and.pencil") { draft = content }
+                        .keyboardShortcut("e")
+                }
                 Menu("文件操作", systemImage: "ellipsis.circle") {
                     if details.kind == "markdown" {
                         Button(source ? "查看排版" : "查看原文", systemImage: "doc.text") { source.toggle() }
@@ -235,9 +274,10 @@ struct FilePreview: View {
                         Button("快速查看与分享", systemImage: "square.and.arrow.up") { download() }
                     }
                 }
+                } }
             }
             .safeAreaInset(edge: .bottom) {
-                if chat.root == nil {
+                if chat.root == nil && draft == nil {
                     let included = chat.attachments.contains { $0.path == path }
                     Button {
                         do {
@@ -258,8 +298,14 @@ struct FilePreview: View {
                 }
             }
         }
+        .id(revision)
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(draft != nil)
+        .confirmationDialog("放弃未保存的修改？", isPresented: $discarding, titleVisibility: .visible) {
+            Button("放弃修改", role: .destructive) { draft = nil }
+            Button("继续编辑", role: .cancel) {}
+        }
         .quickLookPreview($preview)
         .settingsAction(action)
         .onDisappear {

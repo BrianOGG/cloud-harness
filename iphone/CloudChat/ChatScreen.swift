@@ -5,6 +5,18 @@ struct ChatScreen: View {
     let disconnect: () -> Void
     @State private var chat: Chat
     @State private var history = false
+    @State private var searching = false
+    @State private var columns = NavigationSplitViewVisibility.all
+    @State private var compactColumn = NavigationSplitViewColumn.detail
+    @State private var fitsThreeColumns = false
+    @State private var width: CGFloat = 1024
+    @State private var benchWidth: CGFloat = 400
+    @State private var bench = Workbench.Tab.files
+    @State private var dropping = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var restoreSidebar = false
+    @Environment(\.horizontalSizeClass) private var horizontalSize
+    private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     @State private var options = false
     @State private var settings = false
     @State private var choosingModel = false
@@ -25,70 +37,190 @@ struct ChatScreen: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Timeline(chat: chat, focused: $focused)
-                .id(ObjectIdentifier(chat))
-                .safeAreaInset(edge: .bottom) {
-                    Composer(chat: chat, options: $options, supportsImages: selected?.supportsImages != false,
-                             focused: $focused)
+        Group {
+            if pad {
+                let wide = horizontalSize == .regular
+                let limit = max(320, width - 380)
+                HStack(spacing: 0) {
+                NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
+                    conversations(sidebar: true)
+                        .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
+                } detail: {
+                    conversation
+                }
+                .navigationSplitViewStyle(.balanced)
+                if options && wide {
+                    SplitHandle(width: $benchWidth, range: 320...limit, standard: 400)
+                        .background(Color.cloudPaper)
+                    Workbench(chat: chat, tab: $bench) { options = false }
                         .id(ObjectIdentifier(chat))
+                        .frame(width: min(benchWidth, limit))
+                        .transition(.move(edge: .trailing))
                 }
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbarBackground(Color.cloudPaper, for: .navigationBar)
-                .toolbarBackground(.visible, for: .navigationBar)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("历史对话", systemImage: "line.3.horizontal") { history = true }
-                            .disabled(chat.busy || chat.importing)
-                    }
-                    ToolbarItem(placement: .principal) { modelMenu }
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        Button("设置", systemImage: "gearshape") { settings = true }
-                            .disabled(chat.busy || chat.importing)
-                        if chat.id != nil || !chat.draft.isEmpty || !chat.attachments.isEmpty ||
-                            chat.skill != nil || chat.plan || chat.workspace != nil || chat.approvalOverride != nil ||
-                            chat.modelOverride != nil || chat.effortOverride != nil {
-                            Button("新对话", systemImage: "square.and.pencil") {
-                                open(nil)
-                            }
-                            .disabled(chat.busy || chat.importing)
+                }
+                .background(Color.cloudPaper)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: options)
+                .sheet(isPresented: Binding(get: { options && !wide }, set: { options = $0 })) {
+                    WorkspaceSheet(chat: chat) { options = false }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                    width = $0
+                    // Leave room for both side panels and a readable conversation.
+                    fitsThreeColumns = $0 >= 1180
+                }
+                .background {
+                    ForEach(Array(Workbench.Tab.allCases.enumerated()), id: \.offset) { index, tab in
+                        Button(tab.rawValue) {
+                            if options && bench == tab { options = false } else { bench = tab; options = true }
                         }
+                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+                    }
+                    .opacity(0).accessibilityHidden(true)
+                }
+                .onChange(of: options && !fitsThreeColumns && horizontalSize == .regular) { _, collapse in
+                    if collapse && columns != .detailOnly {
+                        restoreSidebar = true
+                        columns = .detailOnly
+                    } else if !collapse && restoreSidebar {
+                        restoreSidebar = false
+                        columns = .all
                     }
                 }
-                .sheet(isPresented: $history) {
-                    History(api: api, current: chat.id, drafts: drafts, select: open) { id in
-                        drafts[id] = nil
-                        if chat.id == id { chat = Chat(api: api) }
+                .onChange(of: columns) { _, visible in
+                    if visible == .all && !fitsThreeColumns && horizontalSize == .regular {
+                        options = false
                     }
                 }
-                .confirmationDialog("放弃未发送的内容？", isPresented: $confirmSwitch, titleVisibility: .visible) {
-                    Button("放弃并切换", role: .destructive) { switchTo(destination) }
-                    Button("保留草稿", role: .cancel) {}
+            } else {
+                Drawer(open: $history, enabled: !chat.busy && !chat.importing) {
+                    NavigationStack { conversation }
+                } panel: {
+                    NavigationStack { conversations(sidebar: false) }
                 }
-                .sheet(isPresented: $options) {
-                    WorkspaceSheet(chat: chat)
-                }
-                .sheet(isPresented: $settings, onDismiss: {
-                    Task { await loadModels() }
-                }) {
-                    CloudSettings(api: api, disconnect: disconnect)
-                }
-                .sheet(isPresented: $choosingModel) {
-                    ModelChooser(chat: chat, models: models, selected: selected, failure: catalogFailure,
-                                 refresh: loadModels)
-                        .presentationDetents(typeSize >= .xxLarge || models.count > 3 ? [.large] : [.medium, .large])
-                        .presentationDragIndicator(.visible)
-                }
-                .task { await loadModels() }
+                    .onChange(of: history) { _, open in
+                        if open { focused = false }
+                    }
+                    .sheet(isPresented: $options) {
+                        WorkspaceSheet(chat: chat) { options = false }
+                    }
+            }
         }
+        .sheet(isPresented: $settings, onDismiss: {
+            Task { await loadModels() }
+        }) {
+            CloudSettings(api: api, disconnect: disconnect)
+        }
+        .sheet(isPresented: $choosingModel) {
+            ModelChooser(chat: chat, models: models, selected: selected, failure: catalogFailure,
+                         refresh: loadModels)
+                .presentationDetents(typeSize >= .xxLarge || models.count > 3 ? [.large] : [.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .confirmationDialog("放弃未发送的内容？", isPresented: $confirmSwitch, titleVisibility: .visible) {
+            Button("放弃并切换", role: .destructive) { switchTo(destination) }
+            Button("保留草稿", role: .cancel) {}
+        }
+        .task { await loadModels() }
         .environment(\.locale, Locale(identifier: "zh-Hans"))
         .onChange(of: phase) { _, next in
             if next == .active { chat.refresh() }
         }
     }
 
+    private func conversations(sidebar: Bool) -> some View {
+        History(api: api, chat: chat, sidebar: sidebar, searching: $searching,
+                drafts: drafts, select: open) { id in
+            drafts[id] = nil
+            if chat.id == id { switchTo(nil) }
+        }
+        .disabled(chat.busy || chat.importing)
+    }
+
+    private var conversation: some View {
+        Timeline(chat: chat, focused: $focused)
+            .id(ObjectIdentifier(chat))
+            .safeAreaInset(edge: .bottom) {
+                Composer(chat: chat, options: $options, supportsImages: selected?.supportsImages != false,
+                         focused: $focused)
+                    .id(ObjectIdentifier(chat))
+            }
+            .dropDestination(for: String.self) { items, _ in
+                guard chat.root == nil, chat.ready, !chat.busy else { return false }
+                for item in items {
+                    if item.hasPrefix(WorkspaceEntry.reference) {
+                        let path = String(item.dropFirst(WorkspaceEntry.reference.count))
+                        if !chat.attachments.contains(where: { $0.path == path }) {
+                            try? chat.add([Attachment(reference: path)])
+                        }
+                    } else {
+                        chat.draft += item
+                    }
+                }
+                return true
+            } isTargeted: { dropping = $0 }
+            .overlay {
+                if dropping {
+                    RoundedRectangle(cornerRadius: 24).strokeBorder(Color.cloudBlue, lineWidth: 2)
+                        .background(Color.cloudBlue.opacity(0.05), in: RoundedRectangle(cornerRadius: 24))
+                        .padding(8).allowsHitTesting(false)
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Color.cloudPaper, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                if !pad {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("历史对话", systemImage: "line.3.horizontal") { history = true }
+                            .disabled(chat.busy || chat.importing)
+                    }
+                }
+                ToolbarItem(placement: .principal) { modelMenu }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("设置", systemImage: "gearshape") { settings = true }
+                        .keyboardShortcut(",")
+                        .disabled(chat.busy || chat.importing)
+                    if pad || chat.id != nil || !chat.draft.isEmpty || !chat.attachments.isEmpty ||
+                        chat.skill != nil || chat.plan || chat.workspace != nil || chat.approvalOverride != nil ||
+                        chat.modelOverride != nil || chat.effortOverride != nil {
+                        Button("新对话", systemImage: "square.and.pencil") { open(nil) }
+                            .keyboardShortcut("n")
+                            .disabled(chat.busy || chat.importing)
+                    }
+                }
+            }
+            .background {
+                Button("搜索对话") {
+                    focused = false
+                    if pad {
+                        if !fitsThreeColumns { options = false }
+                        columns = .all
+                        if horizontalSize == .compact { compactColumn = .sidebar }
+                    } else {
+                        history = true
+                    }
+                    searching = true
+                }
+                .keyboardShortcut("k")
+                .disabled(chat.busy || chat.importing)
+                .opacity(0)
+                .accessibilityHidden(true)
+            }
+    }
+
+    private func showDetail() {
+        history = false
+        compactColumn = .detail
+    }
+
     private func open(_ row: Conversation?) {
-        if let row, row.id == chat.id { chat.refresh(); return }
+        guard !chat.busy, !chat.importing else { return }
+        if let row, row.id == chat.id {
+            showDetail()
+            chat.refresh()
+            return
+        }
+        history = false
         if !chat.answer.isEmpty || !chat.attachments.isEmpty || chat.skill != nil || chat.plan
             || (chat.id == nil && !chat.draft.isEmpty) {
             destination = row
@@ -101,6 +233,8 @@ struct ChatScreen: View {
 
     private func switchTo(_ row: Conversation?) {
         focused = false
+        options = false
+        showDetail()
         let next = Chat(api: api, conversation: row)
         if let row { next.draft = drafts.removeValue(forKey: row.id) ?? "" }
         chat = next
@@ -220,6 +354,8 @@ private struct Timeline: View {
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }
+                    .frame(maxWidth: 760)
+                    .frame(maxWidth: .infinity)
                     .padding(.horizontal, 20)
                     .padding(.top, 18)
                     .onGeometryChange(for: CGRect.self) { geometry in
@@ -262,6 +398,9 @@ private struct Timeline: View {
                         .padding(.bottom)
                     }
                 }
+                .onAppear {
+                    if hasConversation && following { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
                 .onChange(of: chat.transcript.cursor) { _, _ in
                     if following && hasConversation { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
@@ -271,7 +410,7 @@ private struct Timeline: View {
                 .onChange(of: chat.busy) { _, busy in
                     if busy { following = true }
                 }
-                .onChange(of: bounds.size.height) { _, _ in
+                .onChange(of: bounds.size) { _, _ in
                     if following && hasConversation { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
             }
@@ -396,6 +535,7 @@ private struct Composer: View {
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(CloudPress())
+                    .keyboardShortcut(".")
                     .accessibilityLabel("停止任务")
                     .disabled(chat.busy)
                 }
@@ -422,7 +562,7 @@ private struct Composer: View {
                             .disabled(chat.busy || !chat.ready)
                     }
                     HStack(spacing: 2) {
-                        Button { focused = false; options = true } label: {
+                        Button { focused = false; options.toggle() } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: chat.workspace == nil ? "folder" : "folder.fill")
                                     .font(.body)
@@ -437,6 +577,7 @@ private struct Composer: View {
                             .padding(.horizontal, 6)
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                         }
+                        .keyboardShortcut("o")
                         .accessibilityLabel("云端工作区与文件")
                         .accessibilityValue(chat.workspace ?? "默认工作区")
                         .buttonStyle(CloudPress())
@@ -466,6 +607,8 @@ private struct Composer: View {
             .animation(reduceMotion ? nil : .smooth(duration: 0.23), value: compact)
             .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: stopping)
         }
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .background(Color.cloudPaper)
@@ -499,6 +642,7 @@ private struct Composer: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(CloudPress())
+        .keyboardShortcut(stopping ? "." : .return, modifiers: .command)
         .accessibilityLabel(chat.busy ? "正在处理" : stopping ? "停止运行" : (chat.answering ? "发送回答" : "发送"))
         .disabled(disabled)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: disabled)
@@ -506,9 +650,10 @@ private struct Composer: View {
     }
 }
 
-private struct WorkspaceSheet: View {
+struct WorkspaceSheet: View {
     let chat: Chat
-    @Environment(\.dismiss) private var dismiss
+    var embedded = false
+    let close: () -> Void
     @State private var roots: Workspaces?
     @State private var failure: String?
     @State private var files = false
@@ -584,11 +729,11 @@ private struct WorkspaceSheet: View {
             }
             .sensoryFeedback(.selection, trigger: chat.workspace)
             .navigationDestination(isPresented: $files) {
-                FileBrowser(chat: chat, path: "") { dismiss() }
+                FileBrowser(chat: chat, path: "", close: close)
             }
             .navigationTitle("云端工作区")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { dismiss() } }
+            .toolbar { if !embedded { Button("完成", action: close) } }
             .task(id: reload) {
                 guard chat.id == nil else { return }
                 failure = nil
@@ -600,5 +745,65 @@ private struct WorkspaceSheet: View {
         .presentationDragIndicator(.visible)
         .onAppear { if typeSize.isAccessibilitySize { size = .large } }
         .settingsAction(action)
+    }
+}
+
+/// A panel that follows the finger in from the leading edge and settles by where the swipe was heading.
+private struct Drawer<Content: View, Panel: View>: View {
+    @Binding var open: Bool
+    let enabled: Bool
+    @ViewBuilder let content: Content
+    @ViewBuilder let panel: Panel
+    @GestureState private var drag: CGFloat = 0
+    @State private var settling = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var motion: Animation { reduceMotion ? .easeOut(duration: 0.16) : .interpolatingSpring(duration: 0.34, bounce: 0) }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = min(360, geometry.size.width * 0.86)
+            let offset = min(0, max(-width, (open ? 0 : -width) + drag))
+            let progress = 1 + offset / width
+            let pan = DragGesture(minimumDistance: 10)
+                .updating($drag) { value, state, _ in state = value.translation.width }
+                .onEnded { value in
+                    let end = value.predictedEndTranslation.width
+                    settling = true
+                    withAnimation(motion) { open = open ? end > -width / 2 : end > width / 2 } completion: {
+                        settling = false
+                    }
+                }
+            ZStack(alignment: .leading) {
+                content
+                Color.black.opacity(0.3 * progress)
+                    .ignoresSafeArea()
+                    .onTapGesture { withAnimation(motion) { open = false } }
+                    .gesture(pan)
+                    .allowsHitTesting(open)
+                    .accessibilityHidden(true)
+                if !open && enabled {
+                    Color.clear
+                        .frame(width: 18)
+                        .padding(.top, 60)
+                        .padding(.bottom, 84)
+                        .contentShape(Rectangle())
+                        .gesture(pan)
+                        .accessibilityHidden(true)
+                }
+                if progress > 0 || settling {
+                    panel
+                        .frame(width: width)
+                        .background(Color.cloudPaper)
+                        .clipShape(.rect(bottomTrailingRadius: 28, topTrailingRadius: 28))
+                        .shadow(color: .black.opacity(0.12 * progress), radius: 24, x: 8)
+                        .ignoresSafeArea(edges: .vertical)
+                        .offset(x: offset)
+                        .accessibilityAction(.escape) { open = false }
+                        .accessibilityAddTraits(.isModal)
+                }
+            }
+            .animation(motion, value: open)
+        }
     }
 }

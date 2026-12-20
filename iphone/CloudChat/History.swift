@@ -2,11 +2,14 @@ import SwiftUI
 
 struct History: View {
     let api: CloudAPI
-    let current: String?
+    let chat: Chat
+    let sidebar: Bool
+    @Binding var searching: Bool
+    private var current: String? { chat.id }
+    @Environment(\.scenePhase) private var phase
     let drafts: [String: String]
     let select: (Conversation?) -> Void
     let deleted: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var rows: [Conversation] = []
     @State private var query = ""
     @State private var loading = true
@@ -40,140 +43,155 @@ struct History: View {
     }
 
     var body: some View {
-        NavigationStack {
-            let results = filtered
-            List {
-                let waiting = rows.filter { $0.archivedAt == nil && $0.latestRunStatus == "WAITING" }.count
-                CloudChoices(title: "对话范围", options: [.all, .waiting, .archived], selection: $scope) { item in
-                    switch item {
-                    case .all: "全部"
-                    case .waiting: waiting > 0 ? "待处理 \(waiting)" : "待处理"
-                    case .archived: "已归档"
+        let results = filtered
+        List {
+            let waiting = rows.filter { $0.archivedAt == nil && $0.latestRunStatus == "WAITING" }.count
+            CloudChoices(title: "对话范围", options: [.all, .waiting, .archived], selection: $scope) { item in
+                switch item {
+                case .all: "全部"
+                case .waiting: waiting > 0 ? "待处理 \(waiting)" : "待处理"
+                case .archived: "已归档"
+                }
+            }
+            .listRowSeparator(.hidden)
+            .padding(.vertical, 6)
+            if let failure {
+                RetryNotice(message: failure) { Task { await load() } }
+            }
+            if loading {
+                CloudLoading(title: "正在加载对话…").listRowSeparator(.hidden)
+            } else if results.isEmpty && failure == nil {
+                ContentUnavailableView {
+                    Label(emptyTitle, systemImage: query.isEmpty ? "bubble.left.and.bubble.right" : "magnifyingglass")
+                } actions: {
+                    if !query.isEmpty {
+                        Button("清除搜索") { query = "" }
+                    } else if scope != .all {
+                        Button("查看全部对话") { scope = .all }
+                    } else {
+                        Button("新对话") { choose(nil) }
                     }
+                }
+                .tint(.cloudBlue)
+                .listRowSeparator(.hidden)
+            }
+            ForEach(results) { row in
+                Button {
+                    choose(row)
+                } label: {
+                    let large = typeSize.isAccessibilitySize
+                    let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                       : AnyLayout(HStackLayout(spacing: 12))
+                    layout {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(row.label).font(.body.weight(.medium)).lineLimit(large ? nil : 2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let draft = drafts[row.id] {
+                                Label("草稿 · \(draft)", systemImage: "pencil")
+                                    .font(.footnote).foregroundStyle(Color.cloudBlue).lineLimit(1)
+                            }
+                            layout {
+                                if let path = row.workspace {
+                                    Label(URL(fileURLWithPath: path).lastPathComponent, systemImage: "folder")
+                                        .lineLimit(1).truncationMode(.middle)
+                                }
+                                if let date = row.updatedDate {
+                                    Text(date, format: .relative(presentation: .named))
+                                }
+                            }
+                            .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if !large { Spacer(minLength: 0) }
+                        HStack(spacing: 8) {
+                            if row.latestRunStatus == "WAITING" {
+                                Text("待处理").font(.caption.weight(.medium)).foregroundStyle(Color.cloudBlue)
+                                    .padding(.horizontal, 9).padding(.vertical, 5)
+                                    .background(Color.cloudBlue.opacity(0.09), in: Capsule())
+                                    .fixedSize()
+                            } else if row.latestRunStatus == "RUNNING" {
+                                ProgressView().controlSize(.small).accessibilityLabel("运行中")
+                            } else if row.latestRunStatus == "FAILED" {
+                                Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
+                                    .accessibilityLabel("运行失败")
+                            }
+                            if row.id == current && !sidebar {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cloudBlue)
+                                    .accessibilityLabel("当前对话")
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(.leading)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
                 }
                 .listRowSeparator(.hidden)
-                .padding(.vertical, 6)
-                if let failure {
-                    RetryNotice(message: failure) { Task { await load() } }
-                }
-                if loading {
-                    CloudLoading(title: "正在加载对话…").listRowSeparator(.hidden)
-                } else if results.isEmpty && failure == nil {
-                    ContentUnavailableView {
-                        Label(emptyTitle, systemImage: query.isEmpty ? "bubble.left.and.bubble.right" : "magnifyingglass")
-                    } actions: {
-                        if !query.isEmpty {
-                            Button("清除搜索") { query = "" }
-                        } else if scope != .all {
-                            Button("查看全部对话") { scope = .all }
-                        } else {
-                            Button("新对话") { select(nil); dismiss() }
-                        }
-                    }
-                    .tint(.cloudBlue)
-                    .listRowSeparator(.hidden)
-                }
-                ForEach(results) { row in
-                    Button {
-                        select(row)
-                        dismiss()
-                    } label: {
-                        let large = typeSize.isAccessibilitySize
-                        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                                           : AnyLayout(HStackLayout(spacing: 12))
-                        layout {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(row.label).font(.body.weight(.medium)).lineLimit(large ? nil : 2)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                if let draft = drafts[row.id] {
-                                    Label("草稿 · \(draft)", systemImage: "pencil")
-                                        .font(.footnote).foregroundStyle(Color.cloudBlue).lineLimit(1)
-                                }
-                                layout {
-                                    if let path = row.workspace {
-                                        Label(URL(fileURLWithPath: path).lastPathComponent, systemImage: "folder")
-                                            .lineLimit(1).truncationMode(.middle)
-                                    }
-                                    if let date = row.updatedDate {
-                                        Text(date, format: .relative(presentation: .named))
-                                    }
-                                }
-                                .font(.footnote).foregroundStyle(.secondary)
-                            }
-                            if !large { Spacer(minLength: 0) }
-                            HStack(spacing: 8) {
-                                if row.latestRunStatus == "WAITING" {
-                                    Text("待处理").font(.caption.weight(.medium)).foregroundStyle(Color.cloudBlue)
-                                        .padding(.horizontal, 9).padding(.vertical, 5)
-                                        .background(Color.cloudBlue.opacity(0.09), in: Capsule())
-                                        .fixedSize()
-                                } else if row.latestRunStatus == "RUNNING" {
-                                    ProgressView().controlSize(.small).accessibilityLabel("运行中")
-                                } else if row.latestRunStatus == "FAILED" {
-                                    Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
-                                        .accessibilityLabel("运行失败")
-                                }
-                                if row.id == current {
-                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cloudBlue)
-                                        .accessibilityLabel("当前对话")
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .multilineTextAlignment(.leading)
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
-                    }
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(row.id == current ? Color.cloudBlue.opacity(0.05) : Color.clear)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) { actions(row) }
-                    .contextMenu { actions(row) }
-                    .accessibilityAddTraits(row.id == current ? .isSelected : [])
-                }
-            }
-            .listStyle(.plain)
-            .scrollDismissesKeyboard(.interactively)
-            .sensoryFeedback(.selection, trigger: scope)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.23), value: scope)
-            .navigationTitle("对话")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: typeSize.isAccessibilitySize ? "搜索" : "搜索标题或工作区")
-            .refreshable { await load() }
-            .task { await load() }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("关闭", systemImage: "xmark") { dismiss() }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("新对话", systemImage: "square.and.pencil") {
-                        select(nil)
-                        dismiss()
-                    }
-                }
-            }
-            .settingsAction(action)
-            .confirmationDialog("停止任务并归档？", isPresented: Binding(
-                get: { pendingArchive != nil }, set: { if !$0 { pendingArchive = nil } }
-            ), titleVisibility: .visible, presenting: pendingArchive) { row in
-                Button("停止并归档", role: .destructive) { archive(row) }
-            } message: { row in
-                Text("「\(row.label)」中进行的任务会停止。")
-            }
-            .confirmationDialog("永久删除这条云端对话？", isPresented: Binding(
-                get: { removal != nil }, set: { if !$0 { removal = nil } }
-            ), titleVisibility: .visible, presenting: removal) { row in
-                Button("删除对话", role: .destructive) {
-                    action.run {
-                        try await api.action("DELETE", "sessions/\(row.id)")
-                        deleted(row.id)
-                        await load()
-                    }
-                }
-            } message: { row in
-                Text("「\(row.label)」的消息和运行记录将永久删除。")
+                .listRowBackground(
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(row.id == current ? Color.cloudBlue.opacity(0.10) : Color.clear)
+                        .padding(.horizontal, 6)
+                )
+                .hoverEffect(.highlight)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) { actions(row) }
+                .contextMenu { actions(row) }
+                .accessibilityAddTraits(row.id == current ? .isSelected : [])
             }
         }
+        .listStyle(.plain)
+        .scrollDismissesKeyboard(.interactively)
+        .sensoryFeedback(.selection, trigger: scope)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.23), value: scope)
+        .navigationTitle("对话")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: typeSize.isAccessibilitySize ? "搜索" : "搜索标题或工作区")
+        .refreshable { await load() }
+        .task(id: refreshKey) {
+            guard phase != .background else { return }
+            repeat {
+                await load()
+                guard sidebar else { return }
+                try? await Task.sleep(for: .seconds(15))
+            } while !Task.isCancelled
+        }
+        .toolbar {
+            if !sidebar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("新对话", systemImage: "square.and.pencil") { choose(nil) }
+                        .keyboardShortcut("n")
+                }
+            }
+        }
+        .settingsAction(action)
+        .confirmationDialog("停止任务并归档？", isPresented: Binding(
+            get: { pendingArchive != nil }, set: { if !$0 { pendingArchive = nil } }
+        ), titleVisibility: .visible, presenting: pendingArchive) { row in
+            Button("停止并归档", role: .destructive) { archive(row) }
+        } message: { row in
+            Text("「\(row.label)」中进行的任务会停止。")
+        }
+        .confirmationDialog("永久删除这条云端对话？", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }
+        ), titleVisibility: .visible, presenting: removal) { row in
+            Button("删除对话", role: .destructive) {
+                action.run {
+                    try await api.action("DELETE", "sessions/\(row.id)")
+                    deleted(row.id)
+                    await load()
+                }
+            }
+        } message: { row in
+            Text("「\(row.label)」的消息和运行记录将永久删除。")
+        }
+    }
+
+    private var refreshKey: String {
+        "\(phase)-\(current ?? "")-\(chat.root?.status ?? "")-\(chat.busy)"
+    }
+
+    private func choose(_ row: Conversation?) {
+        searching = false
+        select(row)
     }
 
     @ViewBuilder

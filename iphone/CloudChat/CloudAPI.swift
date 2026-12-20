@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct Transcript {
@@ -197,6 +198,35 @@ struct CloudAPI {
         struct Created: Decodable { let id: String }
         let body = try await data(request("sessions", post: workspace.map { ["workspace": $0] } ?? [:]))
         return try decoder.decode(Created.self, from: body).id
+    }
+
+    /// Arbitrary tool arguments keep their own key names, so these stay untyped.
+    func json(_ path: String) async throws -> Any {
+        try JSONSerialization.jsonObject(with: try await data(request(path)), options: .fragmentsAllowed)
+    }
+
+    /// Atomically replaces a text file; the server rejects the write if the file changed since `original` was read.
+    func save(session: String?, path: String, text: String, replacing original: String) async throws {
+        struct Chunk: Encodable {
+            let sessionId: String?
+            let path: String
+            let offset, totalSize: Int
+            let data: Data
+            var atomic = true
+            let writeId: String
+            let expectedSha256: Data
+        }
+        let bytes = Data(text.utf8)
+        let hash = Data(SHA256.hash(data: Data(original.utf8)))
+        let id = UUID().uuidString
+        var offset = 0
+        repeat {
+            let end = min(bytes.count, offset + 512 * 1024)
+            _ = try await write("POST", "workspace-files/upload", body: Chunk(
+                sessionId: session, path: path, offset: offset, totalSize: bytes.count,
+                data: bytes.subdata(in: offset..<end), writeId: id, expectedSha256: hash))
+            offset = end
+        } while offset < bytes.count
     }
 
     func rawFile(query: [URLQueryItem]) async throws -> Data {
