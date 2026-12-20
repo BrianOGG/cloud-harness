@@ -6,6 +6,7 @@ import { errorText } from './format';
 import { Icon, type IconName } from './Icon';
 import { ProjectMemories } from './ProjectMemory';
 import { HostConnection } from './HostConnection';
+import { RemoteAccess } from './RemoteAccess';
 import { SkillSettings } from './SkillSettings';
 import { MCPSettings } from './MCPSettings';
 import { ModelUsage } from './ModelUsage';
@@ -19,7 +20,7 @@ import { Skeleton } from './components/ui/skeleton';
 import { useToast } from './components/ui/toastContext';
 import { EFFORT_VALUE_OPTIONS, MODALITY_OPTIONS, formatModalities, formatReasoningSpec, formatTokenLimit, hasAnySpec, isOtherModel, specSourceLabel } from './modelSpecs';
 
-export type SettingsSection = '模型服务' | '模型用量' | '项目记忆' | '服务连接' | 'Skills' | 'MCP 服务' | '观测' | '任务中心';
+export type SettingsSection = '模型服务' | '模型用量' | '项目记忆' | '服务连接' | '远程连接' | 'Skills' | 'MCP 服务' | '观测' | '任务中心';
 
 const navGroups: { heading: string; items: { value: SettingsSection; label: string; icon: IconName }[] }[] = [
   {
@@ -46,7 +47,10 @@ const navGroups: { heading: string; items: { value: SettingsSection; label: stri
   },
   {
     heading: '通用',
-    items: [{ value: '服务连接', label: '服务连接', icon: 'settings' }],
+    items: [
+      { value: '服务连接', label: '服务连接', icon: 'settings' },
+      { value: '远程连接', label: '远程连接', icon: 'globe' },
+    ],
   },
 ];
 const protocolNames: Record<ProviderProtocol, string> = { openai: 'OpenAI 兼容', anthropic: 'Anthropic', gemini: 'Gemini' };
@@ -118,6 +122,7 @@ export function Settings({ connectionRevision = 0, section: controlledSection, o
         <SettingsPanel active={section === '模型用量'}><ModelUsage /></SettingsPanel>
         <SettingsPanel active={section === '项目记忆'}><ProjectMemories /></SettingsPanel>
         <SettingsPanel active={section === '服务连接'}><HostConnection onConnected={() => onConnected?.()} /></SettingsPanel>
+        {section === '远程连接' && <RemoteAccess key={connectionRevision} />}
         <SettingsPanel active={section === 'Skills'}><SkillSettings /></SettingsPanel>
         <SettingsPanel active={section === 'MCP 服务'}><MCPSettings /></SettingsPanel>
         <SettingsPanel active={section === '任务中心'}><TaskCenter onOpenRun={(runId) => onOpenRun?.(runId)} onOpenSkills={() => selectSection('Skills')} /></SettingsPanel>

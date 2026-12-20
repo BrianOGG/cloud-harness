@@ -13,6 +13,7 @@ enum NativeSettings {
     nonisolated static let tasks = "settings.tasks"
     nonisolated static let observability = "settings.observability"
     nonisolated static let appearance = "settings.appearance"
+    nonisolated static let remote = "settings.remote"
 
     nonisolated static let updates = "settings.updates"
 
@@ -21,7 +22,7 @@ enum NativeSettings {
         ("模型", [providers, usage, memory]),
         ("扩展", [skills, mcp]),
         ("运行", [tasks, observability]),
-        ("通用", [appearance, updates]),
+        ("通用", [appearance, remote, updates]),
     ]
 
     static func register() {
@@ -34,6 +35,7 @@ enum NativeSettings {
             SettingsPane(id: tasks, title: "任务中心", systemImage: "calendar.badge.clock") { AnyView(TasksPane(store: $0)) },
             SettingsPane(id: observability, title: "观测", systemImage: "waveform.path.ecg") { AnyView(ObservabilityPane(store: $0)) },
             SettingsPane(id: appearance, title: "外观", systemImage: "circle.lefthalf.filled") { _ in AnyView(AppearancePane()) },
+            SettingsPane(id: remote, title: "远程连接", systemImage: "network") { AnyView(RemoteAccessPane(store: $0)) },
             SettingsPane(id: updates, title: "版本更新", systemImage: "arrow.triangle.2.circlepath") { _ in AnyView(UpdatesPane()) },
         ]
         for pane in panes where !NativeRegistry.settingsPanes.contains(where: { $0.id == pane.id }) {

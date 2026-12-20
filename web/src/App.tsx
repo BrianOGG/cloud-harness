@@ -59,6 +59,7 @@ const HASH_TO_SECTION: Record<string, SettingsSection> = {
   usage: '模型用量',
   memory: '项目记忆',
   connection: '服务连接',
+  remote: '远程连接',
   skills: 'Skills',
   mcp: 'MCP 服务',
   tasks: '任务中心',
@@ -69,6 +70,7 @@ const SECTION_TO_HASH: Record<SettingsSection, string> = {
   '模型用量': 'usage',
   '项目记忆': 'memory',
   '服务连接': 'connection',
+  '远程连接': 'remote',
   Skills: 'skills',
   'MCP 服务': 'mcp',
   '任务中心': 'tasks',
@@ -1643,6 +1645,7 @@ export default function App() {
     { id: 'nav-memory', group: '设置', label: '记忆中心', hint: '#memory', icon: 'bookmark', keywords: 'memory center global project preference habit auto 记忆 偏好', onSelect: () => showPage('settings', '项目记忆') },
     { id: 'nav-skills', group: '设置', label: 'Skills 技能与 ClawHub 发现', hint: '#skills', icon: 'skill', keywords: 'skills clawhub extension', onSelect: () => showPage('settings', 'Skills') },
     { id: 'nav-mcp', group: '设置', label: 'MCP 服务连接器', hint: '#mcp', icon: 'plug', keywords: 'mcp server connector', onSelect: () => showPage('settings', 'MCP 服务') },
+    { id: 'nav-remote', group: '设置', label: '远程连接', hint: '#remote', icon: 'globe', keywords: 'tailscale https 手机 iPad', onSelect: () => showPage('settings', '远程连接') },
     { id: 'nav-tasks', group: '设置', label: '任务中心：定时 Skill 与运行收件箱', hint: '#tasks', icon: 'goal', keywords: 'tasks schedules skill inbox cron 任务 定时 收件箱', onSelect: () => showPage('settings', '任务中心') },
     { id: 'nav-obs', group: '设置', label: '观测：统计指标与 Doctor 体检', hint: '#observability', icon: 'activity', keywords: 'stats doctor observability', onSelect: () => showPage('settings', '观测') },
     ...sessions.filter((session) => !session.archived_at).slice(0, 8).map((session) => ({

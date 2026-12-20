@@ -85,6 +85,7 @@ type Server struct {
 	WriteTimeout time.Duration
 
 	fileCommitMu sync.Mutex
+	remote       remoteAccess
 	uploads      imageUploads
 	streamOnce   sync.Once
 	termOnce     sync.Once
@@ -114,9 +115,13 @@ func (s *Server) stream() *trace.Hub {
 
 // NewHTTPServer builds an *http.Server with the default security timeouts.
 func (s *Server) NewHTTPServer(addr string) *http.Server {
+	return s.httpServer(addr, s.Handler())
+}
+
+func (s *Server) httpServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
-		Handler:           s.Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: DefaultReadHeaderTimeout,
 		ReadTimeout:       s.readTimeout(),
 		WriteTimeout:      s.writeTimeout(),
@@ -301,6 +306,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/runs/{id}/budget", s.budget)
 	mux.HandleFunc("POST /v1/runs/{id}/cancel", s.cancel)
 
+	// Only the primary listener can administer the mobile listener.
+	primary := http.NewServeMux()
+	primary.Handle("/", mux)
+	primary.HandleFunc("/v1/settings/remote", func(w http.ResponseWriter, r *http.Request) {
+		s.remoteSettings(w, r, mux)
+	})
 	return s.guard(withUI(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The system browser has a one-time launch ticket, but no API bearer.
 		if r.Method == http.MethodGet && r.URL.EscapedPath() == mcpLaunchPath {
@@ -321,17 +332,21 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		if !requireJSONBody(r) {
-			writeJSON(w, http.StatusUnsupportedMediaType, map[string]*domain.Error{
-				"error": domain.E(domain.CodeInvalidArgument, "request body requires Content-Type: application/json"),
-			})
-			return
-		}
-		if (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) && r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, s.maxBodyBytes())
-		}
-		mux.ServeHTTP(w, r)
+		s.serveAPI(primary, w, r)
 	})))
+}
+
+func (s *Server) serveAPI(mux http.Handler, w http.ResponseWriter, r *http.Request) {
+	if !requireJSONBody(r) {
+		writeJSON(w, http.StatusUnsupportedMediaType, map[string]*domain.Error{
+			"error": domain.E(domain.CodeInvalidArgument, "request body requires Content-Type: application/json"),
+		})
+		return
+	}
+	if (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) && r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, s.maxBodyBytes())
+	}
+	mux.ServeHTTP(w, r)
 }
 
 func checkBearerToken(header, expected string) bool {

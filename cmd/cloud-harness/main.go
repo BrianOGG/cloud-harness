@@ -826,6 +826,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	srv := apiServer.NewHTTPServer(cfg.ListenAddr)
+	defer apiServer.CloseRemote()
 	stopQueue, queueStopped, goalStopped := startServeQueues(ctx, apiServer)
 	defer func() { stopQueue(); <-queueStopped; <-goalStopped }()
 	errCh := make(chan error, 2)

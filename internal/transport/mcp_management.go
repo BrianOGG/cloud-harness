@@ -35,7 +35,7 @@ func operatorBound(c config.MCPServerConfig) bool {
 // The outer guard validates Host, Origin, JSON and any configured bearer.
 // Without a bearer, admit remote settings only for a direct loopback user.
 func (s *Server) canManageMCP(r *http.Request) bool {
-	if s.MCP == nil || s.MCPFile.Path == "" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+	if s.MCP == nil || s.MCPFile.Path == "" || r.Header.Get("Sec-Fetch-Site") == "cross-site" || r.Context().Value(remoteRequestKey{}) == true {
 		return false
 	}
 	if t := s.token(); t != "" {

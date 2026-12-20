@@ -1,0 +1,25 @@
+.remote-access .remote-summary, .remote-access .remote-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 16px 0;
+}
+.remote-access .remote-summary {
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  margin-bottom: 20px;
+}
+.remote-access .remote-summary > div { flex: 1 1 180px; }
+.remote-access .remote-summary p { color: var(--ink-2); margin: 4px 0 0; font-size: var(--fs-sm); }
+.remote-access .remote-field { border-top: 1px solid var(--line); }
+.remote-access .remote-field > span { width: 6em; color: var(--ink-2); }
+.remote-access .remote-field code {
+  flex: 1 1 160px;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+  user-select: all;
+}
+.remote-access input[type=number] { max-width: 10em; }
+.remote-access a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
