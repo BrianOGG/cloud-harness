@@ -92,7 +92,7 @@ func (ts tailscaleInfo) serve(startup, life context.Context, port int, address, 
 			_, _ = io.Copy(io.Discard, reader)
 			return
 		}
-		result <- errors.New("Tailscale Serve 启动失败，请检查当前用户的 Serve 权限或更换 HTTPS 端口。")
+		result <- errors.New("无法启动 Tailscale Serve，请检查当前用户的 Serve 权限或更换 HTTPS 端口。")
 	}()
 	select {
 	case err := <-result:
@@ -100,6 +100,6 @@ func (ts tailscaleInfo) serve(startup, life context.Context, port int, address, 
 	case <-startup.Done():
 		return nil, startup.Err()
 	case <-time.After(10 * time.Second):
-		return nil, errors.New("Tailscale Serve 启动超时，请确认已启用 HTTPS 证书。")
+		return nil, errors.New("启动 Tailscale Serve 超时，请确认已启用 HTTPS 证书。")
 	}
 }
