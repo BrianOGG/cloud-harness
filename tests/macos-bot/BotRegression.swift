@@ -1,5 +1,5 @@
 // Run from desktop/macos with:
-// xcrun swiftc -target arm64-apple-macosx14.0 $(rg --files -g '*.swift' -g '!main.swift') -o /tmp/test-bot && /tmp/test-bot
+// xcrun swiftc -target arm64-apple-macosx14.0 $(rg --files -g '*.swift' -g '!main.swift') ../../tests/macos-bot/BotRegression.swift -o /tmp/test-bot && /tmp/test-bot
 import Foundation
 
 @main
