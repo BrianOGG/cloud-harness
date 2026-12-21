@@ -225,6 +225,12 @@ func copyStableDatabase(sourcePath, destinationPath string) error {
 			}
 			copied[i], stableCopy, err = copyDatabaseFile(path, name)
 			if err != nil {
+				// SQLite can remove the WAL when its last connection closes.
+				// Retry the entire snapshot so the main file includes the checkpoint.
+				var pathErr *os.PathError
+				if i == 1 && errors.As(err, &pathErr) && pathErr.Path == path && errors.Is(err, os.ErrNotExist) {
+					break
+				}
 				return fmt.Errorf("write temporary database snapshot: %w", err)
 			}
 			if !stableCopy {
