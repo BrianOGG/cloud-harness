@@ -441,7 +441,7 @@
   border-top: 1px solid var(--line);
 }
 .sugg { min-width: 0; }
-.sugg > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sugg > svg { flex: none; }
 @media (pointer: coarse) { .context-options button { min-height: 44px; } }
 
 .composer {
@@ -471,7 +471,7 @@
   min-height: 40px;
   max-height: 180px;
 }
-.composer textarea::placeholder { color: var(--ink-3); }
+input::placeholder, textarea::placeholder { color: var(--ink-3); opacity: 1; }
 
 .c-bar {
   display: flex;

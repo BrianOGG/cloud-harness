@@ -407,27 +407,27 @@ function ScheduleEditor({ schedule, onSave, onCancel, onOpenSkills }: {
   };
 
   return <Dialog open onOpenChange={(open) => { if (!open && !saving) onCancel(); }}>
-    <DialogContent className="flex max-h-[88dvh] flex-col gap-0 overflow-hidden p-0" onEscapeKeyDown={(event) => { if (saving) event.preventDefault(); }}>
+    <DialogContent className="schedule-dialog flex max-h-[88dvh] flex-col gap-0 overflow-hidden p-0" onEscapeKeyDown={(event) => { if (saving) event.preventDefault(); }}>
       <form className="flex min-h-0 flex-col" aria-label={schedule ? '编辑定时任务' : '新建定时任务'} onSubmit={(event) => void submit(event)}>
         <DialogHeader className="px-6 pt-6">
           <DialogTitle>{schedule ? '编辑定时任务' : '新建定时任务'}</DialogTitle>
           <DialogDescription className="break-all">执行工作区 · {workspace}<br />定时任务随该工作区的服务运行。修改触发规则会重新计算下次运行时间。</DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-          <fieldset className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0" disabled={saving}>
+        <div className="task-editor min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+          <fieldset className="m-0 flex min-w-0 flex-col gap-3 border-0 p-1" disabled={saving}>
             {skills.error && skills.rows !== null && <LoadError label="Skill 刷新失败" message={skills.error} onRetry={skills.reload} retrying={skills.loading} />}
             <label className="grid min-w-0 gap-1.5 text-sm text-secondary-foreground" htmlFor="task-skill">
               Skill
               {skills.loading && !skills.rows ? <Skeleton className="h-[34px] w-full" /> : <Select id="task-skill" ariaLabel="Skill" menuLabel="选择 Skill" required value={skill} onChange={setSkill} disabled={saving || !skills.rows?.length} options={options} placeholder="选择已安装的 Skill" />}
             </label>
             {skills.error && skills.rows === null && <LoadError label="Skill 加载失败" message={skills.error} onRetry={skills.reload} retrying={skills.loading} />}
-            {!skills.loading && !skills.error && skills.rows?.length === 0 && <SettingsEmpty icon="skill" title="尚未安装 Skill" description="先安装一个 Skill，再为它创建定时任务。">
+            {!skills.loading && !skills.error && skills.rows?.length === 0 && <SettingsEmpty compact icon="skill" title="尚未安装 Skill" description="先安装一个 Skill，再为它创建定时任务。">
               <Button type="button" variant="secondary" onClick={onOpenSkills}>管理 Skills</Button>
               <Button type="button" variant="ghost" onClick={skills.reload}>重新加载 Skills</Button>
             </SettingsEmpty>}
             <label className="grid min-w-0 gap-1.5 text-sm text-secondary-foreground" htmlFor="task-prompt">
               任务要求
-              <textarea id="task-prompt" className="min-h-28 resize-y" required maxLength={4000} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="例如：检查 docs 中的过期说明，并整理需要更新的段落" />
+              <textarea id="task-prompt" className="min-h-20 resize-y" required maxLength={4000} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="例如：检查 docs 中的过期说明，并整理需要更新的段落" />
               <span className="text-xs text-muted-foreground">最多 4000 字；每次触发会将这段要求交给 Skill。</span>
             </label>
             <div className="grid min-w-0 gap-1.5 text-sm text-secondary-foreground">

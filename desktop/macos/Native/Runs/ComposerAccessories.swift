@@ -109,7 +109,7 @@ private struct QuestionCard: View {
         RunsCard(tint: .orange) {
             HStack(spacing: 8) {
                 Label(child ? "子任务在等待你的回答" : "等待你的回答", systemImage: "questionmark.bubble.fill")
-                    .font(.callout.weight(.medium)).foregroundStyle(.orange)
+                    .font(.callout.weight(.semibold)).foregroundStyle(NativeDesign.pendingLabel)
                 Spacer()
                 if hasChoices {
                     Button("跳过") { answer("跳过") }
@@ -170,7 +170,12 @@ private struct QuestionCard: View {
                 .frame(maxHeight: 180)
                 .disabled(answering)
             } else {
-                ScrollView { MarkdownText(question) }.frame(maxHeight: 104)
+                ViewThatFits(in: .vertical) {
+                    MarkdownText(question).fixedSize(horizontal: false, vertical: true)
+                    ScrollView { MarkdownText(question) }
+                }
+                .frame(maxHeight: 104, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
             }
             Text(hasChoices ? "点选一个选项，或在下方输入自定义回答。" : "在下方输入回答后按 Return 发送。")
                 .font(.caption).foregroundStyle(.secondary)

@@ -8,6 +8,7 @@ extension Color {
     })
     static let cloudSurface = Color(uiColor: .secondarySystemBackground)
     static let cloudPaper = Color(uiColor: .systemBackground)
+    static let cloudHint = Color(uiColor: UIColor.label.withAlphaComponent(0.65))
 }
 
 struct CloudPress: ButtonStyle {
@@ -104,17 +105,20 @@ struct CloudMenu<Value: Hashable>: View {
     @Binding var selection: Value
     var symbol: String?
     var showsTitle = true
+    var stacksValue = false
     var detail: (Value) -> String? = { _ in nil }
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showing = false
     @State private var search = ""
+    @State private var menuHeight: CGFloat?
 
     private var current: String { options.first { $0.id == selection }?.label ?? "选择" }
     private var searchable: Bool { options.count > 9 }
 
     var body: some View {
         Button { search = ""; showing = true } label: {
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+            let stacked = stacksValue || typeSize.isAccessibilitySize
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
             layout {
                 if showsTitle {
                     HStack(spacing: 12) {
@@ -125,10 +129,10 @@ struct CloudMenu<Value: Hashable>: View {
                     }.layoutPriority(1)
                 }
                 HStack(spacing: 7) {
-                    if showsTitle && !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                    Text(current).lineLimit(typeSize.isAccessibilitySize ? nil : 2).truncationMode(.middle)
-                        .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
-                    if !showsTitle || typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    if showsTitle && !stacked { Spacer(minLength: 0) }
+                    Text(current).fixedSize(horizontal: false, vertical: true).lineLimit(stacked ? nil : 2).truncationMode(.middle)
+                        .multilineTextAlignment(stacked ? .leading : .trailing)
+                    if !showsTitle || stacked { Spacer(minLength: 0) }
                     Image(systemName: "chevron.down").font(.footnote.weight(.medium))
                 }.foregroundStyle(.secondary)
             }
@@ -150,9 +154,7 @@ struct CloudMenu<Value: Hashable>: View {
                 }
                 .presentationDetents([.large])
             } else {
-                list.frame(idealWidth: 280, idealHeight: options.reduce(CGFloat(16)) { height, item in
-                    height + (detail(item.id)?.isEmpty == false ? 60 : 48)
-                })
+                list.frame(idealWidth: 300, idealHeight: menuHeight ?? CGFloat(options.count * 48 + 16))
                     .presentationBackground(Color(uiColor: .secondarySystemGroupedBackground))
                     .presentationCompactAdaptation(.popover)
             }
@@ -191,7 +193,11 @@ struct CloudMenu<Value: Hashable>: View {
                     if matches.isEmpty { Text("无匹配项").foregroundStyle(.secondary).padding() }
                 }
                 .padding(8)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    if !searchable { menuHeight = height.rounded(.up) }
+                }
             }
+            .scrollIndicatorsFlash(onAppear: true)
             .scrollBounceBehavior(.basedOnSize)
             .onAppear { proxy.scrollTo(selection, anchor: .center) }
         }

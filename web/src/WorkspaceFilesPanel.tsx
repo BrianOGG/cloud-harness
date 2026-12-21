@@ -14,6 +14,7 @@ import {
   FileText,
   Folder,
   FolderPlus,
+  MoreHorizontal,
   Pencil,
   RefreshCw,
   Search,
@@ -28,6 +29,8 @@ import {
   type WorkspaceFileEntry,
   type WorkspaceFileKind,
 } from './workspaceFileApi';
+import { Popover, PopoverTrigger, PopoverContent } from './components/ui/popover';
+import { Close as PopoverClose } from '@radix-ui/react-popover';
 import { Markdown } from './Markdown';
 import { SegmentedControl } from './components/ui/segmented-control';
 import { Skeleton } from './components/ui/skeleton';
@@ -79,6 +82,14 @@ function parentDirOf(path: string): string {
 function baseNameOf(path: string): string {
   const parts = path.split('/').filter(Boolean);
   return parts.at(-1) || path;
+}
+
+function FileName({ name }: { name: string }) {
+  const dot = name.lastIndexOf('.');
+  const split = dot > 0 && name.length - dot <= 12 ? dot : name.length;
+  return <span className="ws-name" title={name}>
+    <span>{name.slice(0, split)}</span>{name.slice(split)}
+  </span>;
 }
 
 function previewAspectRatio(content: string): number {
@@ -136,6 +147,8 @@ export function WorkspaceFilesPanel({
   const [selectedPath, setSelectedPath] = useState(initialPath);
   const [fileNonce, setFileNonce] = useState(0);
   const [previewMode, setPreviewMode] = useState<'preview' | 'source'>('preview')
+  const svgImage = useRef<HTMLImageElement>(null);
+  const [fitSVG, setFitSVG] = useState(true);
   const [previewZoom, setPreviewZoom] = useState(1);
   const [media, setMedia] = useState<{ file: WorkspaceFileContentResponse; url?: string; error?: string }>();
 
@@ -158,6 +171,7 @@ export function WorkspaceFilesPanel({
     setSearchText('');
     setDebouncedQuery('');
     setPreviewMode('preview');
+    setFitSVG(true);
     setPreviewZoom(1);
     setFileNonce(n => n + 1);
   }
@@ -329,9 +343,24 @@ export function WorkspaceFilesPanel({
   if (selectedPath) {
     const canToggleView = fileData && (fileData.kind === 'html' || fileData.kind === 'svg' || fileData.kind === 'markdown');
     const effectiveView = canToggleView ? previewMode : 'source';
+    const svg = fileData?.kind === 'svg' && effectiveView === 'preview';
+    const fitted = svg && fitSVG && previewZoom === 1;
+    const zoomBy = (direction: 1 | -1) => {
+      // Fit can be above or below 100%. Start the first step at the visible size.
+      const image = svgImage.current;
+      if (fitted && image) {
+        const scale = image.getBoundingClientRect().width / (image.naturalWidth || 300);
+        setFitSVG(false);
+        setPreviewZoom(scale * (1 + direction * 0.25));
+        return;
+      }
+      const step = svg ? Math.min(previewZoom, 1) * 0.25 : 0.25;
+      setPreviewZoom(previewZoom + direction * step);
+    };
     const currentMedia = media?.file === fileData ? media : undefined;
     const mediaSrc = fileData?.preview_url || currentMedia?.url;
     const fileError = readError || currentMedia?.error;
+    const directory = parentDirOf(selectedPath);
     const previewRatio = fileData ? previewAspectRatio(fileData.content || '') : 16 / 9;
 
     return <div className="ws-files-shell">
@@ -346,10 +375,10 @@ export function WorkspaceFilesPanel({
           <ArrowLeft size={14} strokeWidth={1.75} aria-hidden="true" />
         </button>
         <div className="ws-preview-title" title={selectedPath}>
-          <span className="ws-preview-name">{fileData?.name || baseNameOf(selectedPath)}</span>
+          <span className="ws-preview-name"><FileName name={fileData?.name || baseNameOf(selectedPath)} /></span>
           <span className="ws-preview-meta">
-            {selectedPath}
-            {fileData ? ` · ${formatFileSize(fileData.size)}` : ''}
+            {directory && <span>{directory}</span>}
+            {fileData && formatFileSize(fileData.size)}
           </span>
         </div>
         <div className="ws-preview-actions">
@@ -357,12 +386,24 @@ export function WorkspaceFilesPanel({
             label="文件视图"
             value={previewMode}
             options={PREVIEW_VIEW_OPTIONS}
-            onChange={setPreviewMode}
+            onChange={mode => {
+              if (fileData.kind === 'svg') {
+                setFitSVG(true);
+                setPreviewZoom(1);
+              }
+              setPreviewMode(mode);
+            }}
           />}
           {fileData && (fileData.kind === 'image' || (!fileData.binary && fileData.kind !== 'pdf')) && <>
-            <button type="button" className="icon-button" aria-label="缩小文件预览" title="缩小文件预览" disabled={previewZoom <= 0.5} onClick={() => setPreviewZoom(value => Math.max(0.5, value - 0.25))}>−</button>
-            <button type="button" className="button small" aria-label="重置文件缩放" title="重置为 100%" onClick={() => setPreviewZoom(1)}>{Math.round(previewZoom * 100)}%</button>
-            <button type="button" className="icon-button" aria-label="放大文件预览" title="放大文件预览" disabled={previewZoom >= 3} onClick={() => setPreviewZoom(value => Math.min(3, value + 0.25))}>+</button>
+            <button type="button" className="icon-button" aria-label="缩小文件预览" title="缩小文件预览" disabled={previewZoom <= (svg ? 0.05 : 0.5)}
+              onClick={() => zoomBy(-1)}>−</button>
+            <button type="button" className="button small" aria-label="重置文件缩放" title={svg && !fitted ? '适应窗口' : '重置为 100%'}
+              onClick={() => {
+                if (svg) setFitSVG(!fitted);
+                setPreviewZoom(1);
+              }}>{fitted ? '适应' : Math.round(previewZoom * 100) + '%'}</button>
+            <button type="button" className="icon-button" aria-label="放大文件预览" title="放大文件预览" disabled={previewZoom >= (svg ? 10 : 3)}
+              onClick={() => zoomBy(1)}>+</button>
           </>}
           <button
             type="button"
@@ -385,11 +426,12 @@ export function WorkspaceFilesPanel({
           </a>}
           <button
             type="button"
-            className="button small"
+            className="button small ws-download"
+            aria-label="下载当前文件"
             onClick={() => void handleDownload(selectedPath)}
             title="下载当前文件"
           >
-            <Download size={13} strokeWidth={1.75} aria-hidden="true" /> 下载
+            <Download size={13} strokeWidth={1.75} aria-hidden="true" /><span>下载</span>
           </button>
         </div>
       </div>
@@ -408,8 +450,16 @@ export function WorkspaceFilesPanel({
         </div> : fileData ? <>
           {(fileData.kind === 'html' || fileData.kind === 'svg') && effectiveView === 'preview' ? (
             <div className="ws-html-preview-stage">
-              <div className="ws-html-preview-frame" style={{ '--preview-ratio': previewRatio, '--preview-zoom': previewZoom } as CSSProperties}>
-                {fileData.preview_url ? (
+              <div className="ws-html-preview-frame" data-actual-size={svg && !fitted || undefined} style={{ '--preview-ratio': previewRatio, '--preview-zoom': previewZoom } as CSSProperties}>
+                {fileData.kind === 'svg' ? (
+                  <img ref={svgImage} className="ws-svg-preview" alt={fileData.name}
+                    onLoad={({ currentTarget }) => {
+                      // A viewBox alone has no intrinsic CSS width. Avoid cyclic max-content sizing.
+                      const width = currentTarget.naturalWidth || 300;
+                      currentTarget.parentElement?.style.setProperty('--svg-width', width + 'px');
+                    }}
+                    src={fileData.preview_url || `data:image/svg+xml;charset=utf-8,${encodeURIComponent(fileData.content || '')}`} />
+                ) : fileData.preview_url ? (
                   <iframe
                     key={`${fileData.preview_url}#${fileNonce}`}
                     src={fileData.preview_url}
@@ -629,6 +679,7 @@ export function WorkspaceFilesPanel({
                   setSearchText('');
                 } else {
                   setPreviewMode('preview');
+                  setFitSVG(true);
                   setPreviewZoom(1);
                   setSelectedPath(entry.path);
                 }
@@ -636,40 +687,29 @@ export function WorkspaceFilesPanel({
             >
               <FileKindIcon kind={entry.kind} />
               <span className="ws-file-name-wrap">
-                <span className="ws-file-name">{entry.name}</span>
+                <span className="ws-file-name"><FileName name={entry.name} /></span>
                 {entryParent && <span className="ws-file-subpath">{entryParent}</span>}
               </span>
               {!entry.is_dir && <span className="ws-file-size">{formatFileSize(entry.size)}</span>}
             </button>
-            <div className="ws-file-row-actions">
-              {!entry.is_dir && <button
-                type="button"
-                className="ws-row-act"
-                aria-label={`下载 ${entry.name}`}
-                title="下载文件"
-                onClick={() => void handleDownload(entry.path)}
-              >
-                <Download size={13} strokeWidth={1.75} aria-hidden="true" />
-              </button>}
-              <button
-                type="button"
-                className="ws-row-act"
-                aria-label={`重命名 ${entry.name}`}
-                title="重命名"
-                onClick={() => { setRenamingEntry(entry); setRenameValue(entry.name); }}
-              >
-                <Pencil size={13} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="ws-row-act danger"
-                aria-label={`删除 ${entry.name}`}
-                title="删除"
-                onClick={() => setPendingDelete(entry)}
-              >
-                <Trash2 size={13} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            </div>
+            <Popover>
+              <PopoverTrigger asChild>
+                <button type="button" className="icon-button ws-row-act" aria-label={`更多操作 ${entry.name}`}>
+                  <MoreHorizontal size={16} aria-hidden="true" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="session-menu">
+                {!entry.is_dir && <PopoverClose onClick={() => void handleDownload(entry.path)}>
+                  <Download size={15} />下载
+                </PopoverClose>}
+                <PopoverClose onClick={() => { setRenamingEntry(entry); setRenameValue(entry.name); }}>
+                  <Pencil size={15} />重命名
+                </PopoverClose>
+                <PopoverClose className="danger" onClick={() => setPendingDelete(entry)}>
+                  <Trash2 size={15} />删除
+                </PopoverClose>
+              </PopoverContent>
+            </Popover>
           </div>;
         })}
         {tree?.truncated && <p className="ws-truncated-note">结果过多，仅展示部分条目，可使用上方搜索缩小范围。</p>}

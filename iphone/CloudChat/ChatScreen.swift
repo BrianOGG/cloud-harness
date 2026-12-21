@@ -42,6 +42,7 @@ struct ChatScreen: View {
                 HStack(spacing: 0) {
                 NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
                     conversations(sidebar: true)
+                        .toolbar(removing: .sidebarToggle)
                         .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 400)
                 } detail: {
                     conversation
@@ -188,6 +189,11 @@ struct ChatScreen: View {
             if pad {
                 headerButton("设置", icon: "gearshape") { settings = true }
                     .keyboardShortcut(",")
+            }
+            // Balance the two leading buttons even when the phone has no trailing action.
+            if !pad {
+                Color.clear.frame(width: showNewChat ? 44 : 92, height: 44)
+                    .allowsHitTesting(false)
             }
             if showNewChat {
                 headerButton("新对话", icon: "square.and.pencil") { open(nil) }
@@ -486,6 +492,10 @@ struct Timeline: View {
                         if let run = chat.pending {
                             if run.waiting && (!chat.bot || run.waitReason != "CHILD") {
                                 WaitingView(run: run, chat: chat)
+                            } else if chat.bot && chat.live.isEmpty {
+                                if !chat.feed.contains(where: { $0.runId == run.id }) {
+                                    ThinkingStatus().id(run.id)
+                                }
                             } else if chat.live.isEmpty {
                                 HStack(spacing: 10) {
                                     CloudWave(active: true).frame(width: 36, height: 30)
@@ -724,7 +734,7 @@ struct Composer: View {
             let compact = verticalSize == .compact || locked ||
                 (empty && !focused && !typeSize.isAccessibilitySize && chat.attachments.isEmpty && chat.skill == nil)
             let inline = chat.bot || compact || (phone && chat.root == nil && !typeSize.isAccessibilitySize)
-            let layout = inline ? AnyLayout(HStackLayout(spacing: 2)) : AnyLayout(VStackLayout(spacing: 4))
+            let layout = inline ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 2)) : AnyLayout(VStackLayout(spacing: 4))
             HStack(alignment: .bottom, spacing: 2) {
                 if chat.root == nil {
                     AttachmentMenu(chat: chat, supportsImages: supportsImages, openWorkspace: phone && !chat.bot ? {
@@ -749,8 +759,9 @@ struct Composer: View {
                             .padding(.leading, 12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        TextField(chat.answering ? "输入回答" : chat.root == nil ? "发送消息" : "补充说明",
-                                  text: chat.answering ? $chat.answer : $chat.draft, axis: .vertical)
+                        let hint = chat.answering ? "输入回答" : chat.root == nil ? "发送消息" : "补充说明"
+                        TextField(hint, text: chat.answering ? $chat.answer : $chat.draft,
+                                  prompt: Text(hint).foregroundColor(.cloudHint), axis: .vertical)
                             .focused($focused)
                             .font(.body)
                             .tint(.cloudBlue)
@@ -1071,6 +1082,7 @@ private struct Drawer<Content: View, Panel: View>: View {
     @ViewBuilder let panel: Panel
     @GestureState private var drag: CGFloat = 0
     @State private var settling = false
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var motion: Animation { reduceMotion ? .easeOut(duration: 0.16) : .interpolatingSpring(duration: 0.34, bounce: 0) }
@@ -1111,10 +1123,16 @@ private struct Drawer<Content: View, Panel: View>: View {
                         .accessibilityHidden(true)
                 }
                 if progress > 0 || settling {
+                    let shape = UnevenRoundedRectangle(bottomTrailingRadius: 28, topTrailingRadius: 28)
                     panel
                         .frame(width: width)
                         .background(Color.cloudPaper)
-                        .clipShape(.rect(bottomTrailingRadius: 28, topTrailingRadius: 28))
+                        .clipShape(shape)
+                        .overlay {
+                            if scheme == .dark {
+                                shape.strokeBorder(Color.white.opacity(0.28)).allowsHitTesting(false)
+                            }
+                        }
                         .shadow(color: .black.opacity(0.12 * progress), radius: 24, x: 8)
                         .ignoresSafeArea(edges: .vertical)
                         .offset(x: offset)

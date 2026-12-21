@@ -3,6 +3,7 @@ import { Close as PopoverClose } from '@radix-ui/react-popover';
 import type { SessionView } from './api';
 import { Icon } from './Icon';
 import { SecretText } from './SecretText';
+import { MiddleEllipsis } from './MiddleEllipsis';
 import { maskUserText } from './secretFormats';
 
 export interface SessionMeta { title?: string; pinned?: boolean; readAt?: string }
@@ -60,7 +61,9 @@ export function SessionRow({ session, title, meta, isCurrent, sidebarOpen, busy:
         {session.latest_run_status === 'FAILED' && <span className="dot tone-fail" aria-label="失败" />}
         {unread && <span className="dot tone-run session-unread" aria-label="未读" />}
         {session.isolated && <Icon name="branch" size={14} label="隔离工作树" />}
-        <span className="label session-title"><SecretText text={title} /></span>
+        <span className="label session-title">
+          {label === title ? <MiddleEllipsis text={title} /> : <SecretText text={title} />}
+        </span>
         <time dateTime={session.updated_at}>{sessionTime(session.latest_run_at || session.updated_at)}</time>
       </button>}
       {sidebarOpen && renameDraft === undefined && <Popover>

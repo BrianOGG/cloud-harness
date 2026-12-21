@@ -7,6 +7,7 @@ struct ComposerView: View {
     @State private var showActions = false
     @State private var dismissedSlash: String?
     @State private var selectedAction: ComposerAction?
+    @State private var clippedActionEdges: Edge.Set = []
     @State private var skills: [SettingsSkillSummary] = []
     @State private var skillRevision = 0
     @State private var pickingFile = false
@@ -123,7 +124,7 @@ struct ComposerView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(run.parentId == nil ? "需要你的批准" : "子任务需要你的批准").font(.callout.weight(.medium))
                     Text(run.pendingInvocation?.operation ?? "工具调用").font(.system(.callout, design: .monospaced))
-                        .foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
+                        .foregroundStyle(.secondary).lineLimit(3).truncationMode(.middle).textSelection(.enabled)
                 }
                 Spacer()
                 Button("拒绝") { Task { await store.decide(run, approve: false) } }.keyboardShortcut(.cancelAction)
@@ -199,7 +200,8 @@ struct ComposerView: View {
                     .buttonStyle(NativeQuietButtonStyle()).fixedSize()
                     .popover(isPresented: $showingApproval) {
                         NativeChoiceList(options: ApprovalMode.all.map { ($0.id, $0.label) }, selection: approvalMode.id,
-                                         detail: { id in ApprovalMode.all.first { $0.id == id }?.detail }) { id in
+                                         detail: { id in ApprovalMode.all.first { $0.id == id }?.detail },
+                                         detailLineLimit: nil) { id in
                             showingApproval = false
                             requestApprovalMode(id)
                         }
@@ -254,8 +256,11 @@ struct ComposerView: View {
             if menuVisible {
                 GeometryReader { geometry in
                     let available = geometry.frame(in: .named("chat")).minY - 18
-                    let height = min(max(48, available), CGFloat(actions.count * 34) + (showActions ? 34 : 14))
-                    actionMenu(height: height)
+                    let items = actions
+                    let dividers = showActions ? items.filter { $0 == .goal || $0 == .structure }.count : 0
+                    let fullHeight = CGFloat(items.count * 34 + dividers * 9 + 12)
+                    let height = min(max(48, available), fullHeight)
+                    actionMenu(items, height: height, scrollable: height < fullHeight)
                         .frame(width: min(showActions ? 248 : 320, geometry.size.width))
                         .offset(y: -height - 6)
                 }
@@ -316,9 +321,11 @@ struct ComposerView: View {
         return .handled
     }
 
-    private func actionMenu(height: CGFloat) -> some View {
-        let items = actions
+    private func actionMenu(_ items: [ComposerAction], height: CGFloat, scrollable: Bool) -> some View {
         let highlighted = selectedAction ?? items.first(where: enabled)
+        // Keep the scroll hints outside the clickable rows, even in a short window.
+        let inset: CGFloat = scrollable ? min(12, (height - 32) / 2) : 7
+        let viewport = height - 2 * inset
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 2) {
@@ -345,12 +352,35 @@ struct ComposerView: View {
                         .onHover { if $0 && enabled(item) { selectedAction = item } }
                     }
                 }
+                .onGeometryChange(for: Edge.Set.self) { geometry in
+                    let bounds = geometry.frame(in: .scrollView)
+                    var edges: Edge.Set = []
+                    if bounds.minY < -0.5 { edges.insert(.top) }
+                    if bounds.maxY > viewport + 0.5 { edges.insert(.bottom) }
+                    return edges
+                } action: { clippedActionEdges = $0 }
             }
-            .frame(height: height - 14)
+            .frame(height: viewport)
+            .padding(.vertical, inset)
+            .overlay(alignment: .top) {
+                if scrollable && clippedActionEdges.contains(.top) { scrollHint("chevron.up") }
+            }
+            .overlay(alignment: .bottom) {
+                if scrollable && clippedActionEdges.contains(.bottom) { scrollHint("chevron.down") }
+            }
             .onChange(of: selectedAction) { if let selectedAction { proxy.scrollTo(selectedAction) } }
         }
-        .padding(7)
+        .padding(.horizontal, 7)
         .nativeFloatingCard(radius: 17)
+    }
+
+    private func scrollHint(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 10, weight: .semibold))
+            .frame(height: 10)
+            .foregroundStyle(.secondary)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private func perform(_ action: ComposerAction) {

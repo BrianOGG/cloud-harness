@@ -253,6 +253,7 @@ func highlightedCode(_ source: String) -> AttributedString {
         switch source[match.range.lowerBound] {
         case "/": token.foregroundColor = .secondary
         case "\"": token.foregroundColor = .orange
+        case "0"..."9": token.foregroundColor = .primary
         default: token.foregroundColor = .purple
         }
         result += token

@@ -94,15 +94,15 @@ struct ModelChooser: View {
                                         Image(systemName: "photo").font(.subheadline).foregroundStyle(.secondary)
                                             .accessibilityLabel("支持图片")
                                     }
-                                    if model.id == selected?.id {
-                                        Image(systemName: "checkmark").font(.subheadline.weight(.semibold))
-                                    }
+                                    Image(systemName: "checkmark").font(.subheadline.weight(.semibold))
+                                        .opacity(model.id == selected?.id ? 1 : 0)
+                                        .accessibilityHidden(true)
                                 }
                                 .frame(minHeight: 44).contentShape(Rectangle())
                                 .multilineTextAlignment(.leading)
                             }
                             .buttonStyle(.plain)
-                            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+                            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                             .accessibilityAddTraits(model.id == selected?.id ? .isSelected : [])
                             .disabled(chat.busy || chat.root != nil || !chat.ready)
                         }
@@ -120,6 +120,7 @@ struct ModelChooser: View {
             }
         }
         .presentationDetents(typeSize >= .xxLarge || models.count > 3 ? [.large] : [.medium, .large])
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
         .presentationDragIndicator(.visible)
     }
 }

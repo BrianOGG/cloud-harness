@@ -28,7 +28,7 @@ export function welcomeContent(workspace: string | undefined, sessions: SessionV
     .filter(session => (session.project_workspace || session.workspace) === workspace && !session.archived_at && session.run_count > 0)
     .sort((a, b) => (b.latest_run_at || b.updated_at).localeCompare(a.latest_run_at || a.updated_at))
     .slice(0, 2)
-    .map((session): WelcomeSuggestion => ({ label: `继续：${short(label(session), 18)}`, icon: 'arrow-right', prompt: '', sessionId: session.id }));
+    .map((session): WelcomeSuggestion => ({ label: `继续：${label(session)}`, icon: 'arrow-right', prompt: '', sessionId: session.id }));
   const tasks: WelcomeSuggestion[] = [
     { label: '查看最近改动', icon: 'branch', prompt: '查看这个工作区的 git 状态和最近 5 次提交，总结最近在改什么、有哪些未提交的改动' },
     { label: '梳理项目结构', icon: 'folder', prompt: `梳理 ${name} 的目录结构、技术栈和入口，说明如何运行与测试` },

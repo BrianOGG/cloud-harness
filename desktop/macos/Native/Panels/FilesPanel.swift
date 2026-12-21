@@ -489,8 +489,9 @@ struct FilesPanel: View {
                 Text(displayPath)
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
                     .help(fullPath)
                 Spacer(minLength: 4)
             }
@@ -643,6 +644,8 @@ struct FilesPanel: View {
                                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                 }
                                 .font(.system(size: 12))
+                                .padding(.vertical, 5)
+                                .padding(.trailing, 5)
                                 .padding(.leading, CGFloat(min(5, row.depth)) * 10 + 7)
                                 .frame(maxWidth: .infinity, minHeight: 25, alignment: .leading)
                                 .background(Color.primary.opacity(openedFile == entry.path ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
@@ -936,6 +939,7 @@ private struct FileRow: View {
                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 .truncationMode(.middle)
         }
+        .padding(.vertical, 4)
         .padding(.leading, CGFloat(min(5, row.depth)) * 12)
         .frame(minHeight: 28)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -70,11 +70,9 @@ struct BotChatView: View {
                             }
                         }
                     }
-                    if store.activeRun?.status == "RUNNING" {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("正在思考…").font(.callout).foregroundStyle(.secondary)
-                        }
+                    if let run = store.activeRun, run.status == "RUNNING",
+                       !rows.contains(where: { $0.feed?.runId == run.id }) {
+                        ThinkingStatus().id(run.id)
                     }
                     Color.clear.frame(height: 4).id("bot-end")
                 }

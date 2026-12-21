@@ -268,6 +268,27 @@ try {
     }
   });
 
+  await test('a phone-sized touch screen with a desktop user agent only exposes files', async () => {
+    localStorage.clear();
+    window.history.replaceState(null, '', '/ui/?session=ses_demo');
+    const original = window.matchMedia;
+    window.matchMedia = query => ({ ...original(query), matches: query === '(pointer: coarse)' });
+    Object.defineProperties(window.screen, {
+      width: { configurable: true, value: 740 },
+      height: { configurable: true, value: 320 },
+    });
+    try {
+      await mount(<ToastProvider><App /></ToastProvider>);
+      await flush(60);
+      assert.ok(container.querySelector('.topbar [aria-label="工作区文件"]'));
+      assert.equal(container.querySelector('.topbar [aria-label="内置浏览器"]'), null);
+    } finally {
+      window.matchMedia = original;
+      Reflect.deleteProperty(window.screen, 'width');
+      Reflect.deleteProperty(window.screen, 'height');
+    }
+  });
+
   await test('phone workspaces expose files without browser or terminal controls', async () => {
     localStorage.clear();
     window.history.replaceState(null, '', '/ui/?session=ses_demo');

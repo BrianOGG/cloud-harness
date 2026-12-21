@@ -302,6 +302,7 @@ struct Reply: View {
                         }
                 case .table(let rows):
                     let widths = tableWidths(rows)
+                    let minimum = widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * 16 + 28
                     ScrollView(.horizontal) {
                         VStack(alignment: .leading, spacing: 10) {
                             ForEach(rows.indices, id: \.self) { row in
@@ -313,7 +314,7 @@ struct Reply: View {
                                             .multilineTextAlignment(.leading)
                                             .lineLimit(nil)
                                             .fixedSize(horizontal: false, vertical: true)
-                                            .frame(width: widths[column], alignment: .leading)
+                                            .frame(minWidth: widths[column], maxWidth: column == widths.count - 1 ? .infinity : widths[column], alignment: .leading)
                                     }
                                 }
                                 .fixedSize(horizontal: false, vertical: true)
@@ -322,10 +323,11 @@ struct Reply: View {
                         .font(.subheadline)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
+                        .containerRelativeFrame(.horizontal) { width, _ in max(width, minimum) }
                     }
                     .scrollIndicatorsFlash(onAppear: true)
                     .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 16))
-                    .modifier(TableScrollHint(contentWidth: widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * 16 + 28))
+                    .modifier(TableScrollHint(contentWidth: minimum))
                 case .code(let language, let code):
                     CodeBlock(language: language, code: code)
                 }
@@ -365,25 +367,7 @@ struct WaitingView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Label("请求批准", systemImage: "hand.raised.fill").font(.headline)
                         .foregroundStyle(Color.cloudBlue)
-                    Text(verbatim: action.tool).font(.body.monospaced().weight(.medium))
-                    if let workspace = run.workspace {
-                        Label(workspace, systemImage: "folder").font(.footnote).foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                    if let resources = action.resources, !resources.isEmpty {
-                        Text("涉及的资源").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-                        ForEach(resources.indices, id: \.self) { index in
-                            Text(verbatim: resources[index]).font(.footnote.monospaced()).textSelection(.enabled)
-                        }
-                    }
-                    ApprovalDetailsView(action: action)
-                    if let warnings = action.warnings {
-                        ForEach(warnings.indices, id: \.self) { index in
-                            Label(warnings[index], systemImage: "exclamationmark.triangle.fill")
-                                .foregroundStyle(Color.primary, Color.orange)
-                                .font(.callout.weight(.medium))
-                        }
-                    }
+                    ApprovalSummary(action: action, workspace: run.workspace)
                     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12))
                                                             : AnyLayout(HStackLayout(spacing: 12))
                     layout {
@@ -451,6 +435,33 @@ struct WaitingView: View {
 
     private func decide(_ decision: String) {
         Task { await chat.respond(run, fields: ["decision": decision]) }
+    }
+}
+
+struct ApprovalSummary: View {
+    let action: Invocation
+    let workspace: String?
+
+    var body: some View {
+        Text(verbatim: action.tool).font(.body.monospaced().weight(.medium))
+        if let workspace {
+            Label(workspace, systemImage: "folder").font(.footnote).foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
+        if let resources = action.resources, !resources.isEmpty {
+            Text("涉及的资源").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+            ForEach(resources.indices, id: \.self) { index in
+                Text(verbatim: resources[index]).font(.footnote.monospaced()).textSelection(.enabled)
+            }
+        }
+        ApprovalDetailsView(action: action)
+        if let warnings = action.warnings {
+            ForEach(warnings.indices, id: \.self) { index in
+                Label(warnings[index], systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color.primary, Color.orange)
+                    .font(.callout.weight(.medium))
+            }
+        }
     }
 }
 

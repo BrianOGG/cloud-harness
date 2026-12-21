@@ -61,6 +61,7 @@ struct NativeChoiceList<Value: Hashable>: View {
     let options: [(id: Value, label: String)]
     let selection: Value
     var detail: (Value) -> String? = { _ in nil }
+    var detailLineLimit: Int? = 1
     var keywords: (Value) -> String? = { _ in nil }
     let choose: (Value) -> Void
     @State private var query = ""
@@ -165,6 +166,7 @@ struct NativeChoiceList<Value: Hashable>: View {
                             .lineLimit(2).truncationMode(.middle)
                         if !subtitle.isEmpty {
                             Text(subtitle).font(.callout).foregroundStyle(.secondary)
+                                .lineLimit(detailLineLimit).truncationMode(.middle).help(subtitle)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)

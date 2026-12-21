@@ -21,6 +21,11 @@ enum NativeDesign {
     static let space5: CGFloat = 20
     static let space6: CGFloat = 24
 
+    static let pendingLabel = Color(nsColor: NSColor(name: nil) { appearance in
+        if appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua { return .systemOrange }
+        return NSColor(srgbRed: 0.58, green: 0.25, blue: 0, alpha: 1)
+    })
+
     static var canvas: Color { Color(nsColor: .textBackgroundColor) }
     static let sidebarColor = NSColor(name: nil) { appearance in
         let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -30,6 +35,15 @@ enum NativeDesign {
     static var elevated: Color { Color(nsColor: .controlBackgroundColor) }
     static var hairline: Color { Color(nsColor: .separatorColor) }
     static var tertiaryLabel: Color { Color(nsColor: .tertiaryLabelColor) }
+
+    /// Preserve the size and release suffix across compact model displays.
+    static func modelLabel(_ name: String) -> String {
+        guard name.count > 22 else { return name }
+        let separators = CharacterSet(charactersIn: "-_./ ")
+        let prefix = String(name.prefix(6)).trimmingCharacters(in: separators)
+        let suffix = String(name.suffix(15)).trimmingCharacters(in: separators)
+        return prefix + "…" + suffix
+    }
 
     static func subtleFill(colorScheme: ColorScheme) -> Color {
         colorScheme == .dark ? .white.opacity(0.07) : .black.opacity(0.045)

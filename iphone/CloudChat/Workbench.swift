@@ -157,6 +157,7 @@ struct RunInspector: View {
     let run: Run
     @State private var steps: [Step]?
     @State private var meters: [Meter] = []
+    @State private var meterColumns = 1
     @State private var speed: String?
     @State private var failure: String?
     @State private var open: Set<String> = []
@@ -170,9 +171,17 @@ struct RunInspector: View {
             LazyVStack(alignment: .leading, spacing: 18) {
                 status
                 if !meters.isEmpty {
-                    LazyVGrid(columns: [GridItem(typeSize.isAccessibilitySize ? .flexible() : .adaptive(minimum: 132), spacing: 10)], spacing: 10) {
-                        ForEach(meters) { meter in gauge(meter) }
+                    let columns = typeSize.isAccessibilitySize ? 1 : meterColumns
+                    VStack(spacing: 10) {
+                        ForEach(Array(stride(from: 0, to: meters.count, by: columns)), id: \.self) { start in
+                            HStack(spacing: 10) {
+                                ForEach(meters[start...].prefix(columns)) { meter in gauge(meter) }
+                            }
+                        }
                     }
+                    .onGeometryChange(for: Int.self) { geometry in
+                        max(1, Int((geometry.size.width + 10) / 142))
+                    } action: { meterColumns = $0 }
                 }
                 if !children.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
@@ -237,7 +246,7 @@ struct RunInspector: View {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule().fill(tint.opacity(0.12))
-                    if let share {
+                    if let share, share > 0 {
                         Capsule().fill(tint).frame(width: max(4, geometry.size.width * share))
                     }
                 }

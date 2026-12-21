@@ -117,7 +117,7 @@ struct ConnectView: View {
 
                     VStack(spacing: 12) {
                         field("globe", .address) {
-                            TextField("服务地址", text: $address, prompt: Text("HTTPS 服务地址"))
+                            TextField("服务地址", text: $address, prompt: Text("https://…").foregroundColor(.cloudHint))
                                 .accessibilityLabel("服务地址")
                                 .keyboardType(.URL)
                                 .textContentType(.URL)
@@ -125,7 +125,7 @@ struct ConnectView: View {
                                 .onSubmit { focus = .token }
                         }
                         field("key", .token) {
-                            SecureField("HTTP 令牌", text: $token)
+                            SecureField("HTTP 令牌", text: $token, prompt: Text("粘贴令牌").foregroundColor(.cloudHint))
                                 .textContentType(.oneTimeCode)
                                 .submitLabel(.go)
                                 .onSubmit { startConnecting() }
@@ -161,7 +161,7 @@ struct ConnectView: View {
                     .animation(.easeOut(duration: 0.18), value: valid)
                     .disabled(busy || !valid)
                     Label("令牌保存在本机钥匙串中", systemImage: "lock")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(Color.cloudHint)
                 }
                 .padding(typeSize.isAccessibilitySize ? 16 : 28)
                 .frame(maxWidth: 480)
@@ -201,7 +201,11 @@ struct ConnectView: View {
             Image(systemName: icon).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: 22).foregroundStyle(focused ? Color.cloudBlue : .secondary)
                 .accessibilityHidden(true)
-            input().focused($focus, equals: id).tint(.cloudBlue)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(id == .address ? "HTTPS 服务地址" : "HTTP 令牌")
+                    .font(.footnote.weight(.medium)).accessibilityHidden(true)
+                input().focused($focus, equals: id).tint(.cloudBlue)
+            }
             if focused && !(id == .address ? address : token).isEmpty {
                 Button {
                     if id == .address { address = "" } else { token = "" }

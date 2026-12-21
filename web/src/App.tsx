@@ -33,7 +33,7 @@ import { SubagentBoard } from './SubagentBoard';
 import { BotHistory } from './BotHistory';
 import { botApi, botError } from './botApi';
 import { useHosts, navigateHost } from './useHosts';
-import { HostPicker, TopicMenu } from './BotNavigation';
+import { HostPicker, TopicMenu, TopicSidebar } from './BotNavigation';
 import { oldestTopic } from './botTimeline';
 import { SessionHistory } from './SessionHistory';
 import type { SettingsSection } from './Settings';
@@ -108,7 +108,11 @@ import { getStored, persist } from './storage';
 import { useStoredTable, createSessionError, sendRunError, sessionTitle, sleep, useSessionMessages, useStored } from './sessionState';
 
 export default function App() {
-  const phone = /iPhone|iPod|Android.*Mobile/i.test(window.navigator.userAgent);
+  // Some touch browsers send a desktop user agent. Use the device's short edge
+  // so rotating a phone or resizing a tablet window doesn't change the tools.
+  const shortEdge = Math.min(window.screen.width, window.screen.height);
+  const phone = /iPhone|iPod|Android.*Mobile/i.test(window.navigator.userAgent)
+    || (shortEdge > 0 && shortEdge <= 540 && window.matchMedia('(pointer: coarse)').matches);
   const appearanceControl = useWorkspaceAppearance();
   const toast = useToast();
   const [commandOpen, setCommandOpen] = useState(false)
@@ -1773,6 +1777,15 @@ export default function App() {
       }
     },
   }), [fileExists, loadedSession, openDockIntent, sessionSummary?.workspace, toast, draftWorkspace, phone]);
+  const showTopics = botTopic && loadedSession !== null;
+  const topicNavigation = {
+    sessions, activeId: loadedSession ?? '', label: sessionLabel, open: openSession,
+    create: () => void enterBot(true), busy: creatingTopic,
+  };
+  const returnToDevelopment = () => {
+    const last = getStored(SESSION_KEY);
+    openSession(devSessions.find(session => session.id === last)?.id ?? null);
+  };
   const Sidebar = narrow ? 'dialog' : 'aside';
   return (
     <EventReads.Provider value={eventReads}><WorkspaceLinkContext.Provider value={workspaceLinks}><div className={`app ${view === 'settings' ? 'show-settings' : ''} ${sidebarOpen ? 'with-sidebar' : 'collapsed'} ${inspectedRun && view === 'chat' ? 'with-inspector' : ''} ${showBrowserDock ? 'with-browser' : ''} ${browserResizing ? 'resizing-browser' : ''}`}>
@@ -1792,8 +1805,11 @@ export default function App() {
         </div>
         <div className="side-ctl">
           <HostPicker state={hosts} settings={connectionSettings} />
+        </div>
+        {showTopics ? <TopicSidebar {...topicNavigation} back={returnToDevelopment} /> : <>
+        <div className="side-ctl">
           <nav className="sidebar-nav" aria-label="新建">
-            <button type="button" className="row nav-item" aria-current={assistant ? 'page' : undefined}
+            <button type="button" className="row nav-item"
               disabled={creatingTopic || hosts.loading} onClick={() => void enterBot()} title={hosts.main?.name || '配置日常助手'}>
               <Icon name={creatingTopic ? 'loading' : 'spark'} size={16} /><span className="label">日常助手</span>
             </button>
@@ -1841,7 +1857,7 @@ export default function App() {
           {groups.map((group) => (
             <details key={group.label} className="workspace-group" open>
               <summary title={group.label}>
-                <Icon name="folder" size={15} />
+                <Icon name="right" size={13} />
                 <span>{group.label ? workspaceDisplay(group.label, workspaceOptions).name : '默认工作区'}</span>
               </summary>
               {group.items.map(renderSessionRow)}
@@ -1866,6 +1882,7 @@ export default function App() {
           )}
         </div>
         </div>
+        </>}
         <div className="side-foot">
           <button type="button" className={`conn-btn nav-item ${view === 'settings' ? 'current' : ''}`}
             aria-label="设置" aria-current={view === 'settings' ? 'page' : undefined} title="设置"
@@ -1896,13 +1913,13 @@ export default function App() {
         <header className="topbar">
           {!sidebarOpen && <>
             <button type="button" ref={openSidebarButton} className="icon-btn" aria-controls="workspace-sidebar" aria-expanded={false} aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar-open" size={16} /></button>
-            <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" size={16} /></button>
+            {!narrow && !showTopics && <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" size={16} /></button>}
           </>}
           <h1>{view === 'settings' ? '设置' : activeSession && missingSession === activeSession ? '对话不存在' : activeSession ? <SecretText text={sessionSummary ? sessionLabel(sessionSummary) : sessionMeta[activeSession]?.title || titles[activeSession] || "正在打开对话…"} /> : '新对话'}</h1>
-          {botTopic && view === 'chat' && loadedSession && <>
-            <TopicMenu sessions={sessions} label={sessionLabel} open={openSession} create={() => void enterBot(true)} busy={creatingTopic} />
+          {showTopics && view === 'chat' && <>
+            {!narrow && !sidebarOpen && <TopicMenu {...topicNavigation} />}
             <button className="icon-button" type="button" title={assistant ? '查看工作台' : '返回助手'} aria-label={assistant ? '查看工作台' : '返回助手'}
-              onClick={() => { setDetailTopic(assistant ? loadedSession : ''); setInspected(null); setBrowserOpen(false); }}>
+              onClick={() => { setDetailTopic(assistant ? topicNavigation.activeId : ''); setInspected(null); setBrowserOpen(false); }}>
               <Icon name={assistant ? 'panel' : 'spark'} />
             </button>
           </>}

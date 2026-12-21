@@ -122,13 +122,15 @@ struct UsageCell: Identifiable {
     let point: UsageDailyPoint?
     var id: String { date }
 
-    var summary: String {
+    var summary: String { summary(modelLabel: { $0 }) }
+
+    func summary(modelLabel: (String) -> String) -> String {
         guard let point, point.totalTokens > 0 || point.modelCalls > 0 else { return date + " · 当日无模型调用" }
         var parts = [date, SettingsFormat.compact(point.totalTokens) + " Token",
                      "输入 " + SettingsFormat.compact(point.inputTokens) + " · 输出 " + SettingsFormat.compact(point.outputTokens),
                      SettingsFormat.integer(point.modelCalls) + " 次调用"]
         if let cost = point.estimatedCostUsd { parts.append(SettingsFormat.usd(cost)) }
-        if let top = point.topModel, !top.isEmpty { parts.append(top) }
+        if let top = point.topModel, !top.isEmpty { parts.append(modelLabel(top)) }
         return parts.joined(separator: " · ")
     }
 }
@@ -163,7 +165,7 @@ struct UsageGrid {
         let points = Dictionary((data.daily ?? []).map { ($0.date, $0) }, uniquingKeysWith: { first, _ in first })
         let maxValue = points.values.map(metric.value).max() ?? 0
         var cursor = calendar.date(byAdding: .day, value: 1 - calendar.component(.weekday, from: start), to: start)!
-        var previousMonth = -1, lastLabel = -4
+        var previousMonth = -1
         while cursor <= end {
             var monthForWeek = -1
             for weekday in 0..<7 {
@@ -180,7 +182,11 @@ struct UsageGrid {
                 if value > 0 && value == maxValue { peak = cell }
             }
             if monthForWeek >= 0, monthForWeek != previousMonth {
-                if weeks - lastLabel >= 3 { months.append((weeks, "\(monthForWeek)月")); lastLabel = weeks }
+                // A short leading month can leave just one column for two labels.
+                let labelWeek = weeks == 1 ? 2 : weeks
+                if labelWeek == weeks || calendar.date(byAdding: .day, value: 7, to: cursor)! <= end {
+                    months.append((labelWeek, "\(monthForWeek)月"))
+                }
                 previousMonth = monthForWeek
             }
             weeks += 1
@@ -318,6 +324,7 @@ struct UsageHeatmap: View {
     private let cellSize: CGFloat = 22
     #else
     private let cellSize: CGFloat = 14
+    @State private var weekWidth: CGFloat = 14
     #endif
 
     var body: some View {
@@ -331,51 +338,73 @@ struct UsageHeatmap: View {
                 }
             }
             .accessibilityHidden(true)
-            calendar
+            #if os(iOS)
+            ScrollView(.horizontal) {
+                calendar.frame(width: CGFloat(model.activityGrid.weeks) * cellSize)
+            }
+            .defaultScrollAnchor(.trailing)
+            .scrollIndicators(.hidden)
+            #else
+            // Fit the entire year even when the settings pane is resized in place.
+            calendar.frame(maxWidth: .infinity)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    weekWidth = width / CGFloat(max(model.activityGrid.weeks, 1))
+                }
+            #endif
         }
+    }
+
+    private var axisMonths: [(week: Int, label: String)] {
+        #if os(macOS)
+        // In a compressed chart, center the second label over its month
+        // when the partial first month only has two columns.
+        return model.activityGrid.months.map { month in
+            let week = month.week == 2 && weekWidth < 13 ? 3 : month.week
+            let label = weekWidth < 9 ? String(month.label.dropLast()) : month.label
+            return (week, label)
+        }
+        #else
+        return model.activityGrid.months
+        #endif
     }
 
     private var calendar: some View {
         let grid = model.activityGrid
-        return ScrollView(.horizontal) {
-            Chart(grid.cells) { cell in
-                RectangleMark(xStart: .value("周", Double(cell.week) + 0.08), xEnd: .value("周", Double(cell.week) + 0.92),
-                              yStart: .value("星期", Double(6 - cell.weekday) + 0.08), yEnd: .value("星期", Double(6 - cell.weekday) + 0.92))
-                    .foregroundStyle(UsageGrid.color(cell.level))
-                    .cornerRadius(2)
-                    .opacity(model.pinned == nil || model.pinned == cell.date || model.hovered == cell.date ? 1 : 0.55)
-                    .accessibilityLabel(cell.summary)
-            }
-            .chartXScale(domain: 0...Double(max(grid.weeks, 1)))
-            .chartYScale(domain: 0...7.0)
-            .chartXAxis {
-                AxisMarks(position: .top, values: grid.months.map { Double($0.week) }) { value in
-                    AxisValueLabel(anchor: .bottomLeading) {
-                        if let week = value.as(Double.self), let month = grid.months.first(where: { Double($0.week) == week }) { Text(month.label) }
-                    }
-                }
-            }
-            .chartYAxis(.hidden)
-            .chartPlotStyle { plot in plot.frame(height: cellSize * 7) }
-            .chartOverlay { proxy in
-                GeometryReader { geometry in
-                    Rectangle().fill(.clear).contentShape(Rectangle())
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case .active(let point): model.hovered = cell(at: point, proxy, geometry)?.date
-                            case .ended: model.hovered = nil
-                            }
-                        }
-                        .onTapGesture { point in
-                            guard let date = cell(at: point, proxy, geometry)?.date else { return }
-                            model.pinned = model.pinned == date ? nil : date
-                        }
-                }
-            }
-            .frame(width: CGFloat(grid.weeks) * cellSize)
+        let labels = axisMonths
+        return Chart(grid.cells) { cell in
+            RectangleMark(xStart: .value("周", Double(cell.week) + 0.08), xEnd: .value("周", Double(cell.week) + 0.92),
+                          yStart: .value("星期", Double(6 - cell.weekday) + 0.08), yEnd: .value("星期", Double(6 - cell.weekday) + 0.92))
+                .foregroundStyle(UsageGrid.color(cell.level))
+                .cornerRadius(2)
+                .opacity(model.pinned == nil || model.pinned == cell.date || model.hovered == cell.date ? 1 : 0.55)
+                .accessibilityLabel(cell.summary)
         }
-        .defaultScrollAnchor(.trailing)
-        .scrollIndicators(.hidden)
+        .chartXScale(domain: 0...Double(max(grid.weeks, 1)))
+        .chartYScale(domain: 0...7.0)
+        .chartXAxis {
+            AxisMarks(position: .top, values: labels.map { Double($0.week) }) { value in
+                AxisValueLabel(anchor: .bottomLeading) {
+                    if let week = value.as(Double.self), let month = labels.first(where: { Double($0.week) == week }) { Text(month.label) }
+                }
+            }
+        }
+        .chartYAxis(.hidden)
+        .chartPlotStyle { plot in plot.frame(height: cellSize * 7) }
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let point): model.hovered = cell(at: point, proxy, geometry)?.date
+                        case .ended: model.hovered = nil
+                        }
+                    }
+                    .onTapGesture { point in
+                        guard let date = cell(at: point, proxy, geometry)?.date else { return }
+                        model.pinned = model.pinned == date ? nil : date
+                    }
+            }
+        }
     }
 
     private func cell(at point: CGPoint, _ proxy: ChartProxy, _ geometry: GeometryProxy) -> UsageCell? {

@@ -253,7 +253,8 @@ private struct CenterColumnView: View {
                     .truncationMode(.tail)
                     .help(title)
                 if store.isBot {
-                    Text(store.host.label).foregroundStyle(.secondary).font(.callout).lineLimit(1)
+                    Text(store.host.sidebarLabel(in: store.workspaceLabels))
+                        .foregroundStyle(.secondary).font(.callout).lineLimit(1).truncationMode(.middle)
                 } else if let project = store.selectedSession?.projectWorkspace {
                     Text("隔离工作树 · " + URL(fileURLWithPath: project).lastPathComponent)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)

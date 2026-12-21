@@ -161,8 +161,14 @@ struct SkillEditor: View {
                     CloudChoices(title: "适用范围", options: ["project", "global"], selection: $scope) {
                         $0 == "project" ? "当前项目" : "全局"
                     }
-                    LabeledContent("名称") { TextField("例如 review", text: $name).multilineTextAlignment(.trailing) }
-                    TextField("一句话描述用途", text: $summary).accessibilityLabel("技能描述")
+                    LabeledContent("名称") {
+                        TextField("名称", text: $name, prompt: Text("例如 review").foregroundColor(.cloudHint))
+                            .multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("描述") {
+                        TextField("技能描述", text: $summary, prompt: Text("一句话描述用途").foregroundColor(.cloudHint))
+                            .multilineTextAlignment(.trailing)
+                    }
                 }
             }
             if editable, let validationError {
@@ -181,7 +187,7 @@ struct SkillEditor: View {
                         .frame(height: min(360, editorHeight))
                         .overlay(alignment: .topLeading) {
                             if content.isEmpty {
-                                Text("写下技能的执行步骤…").font(.subheadline).foregroundStyle(.tertiary)
+                                Text("写下技能的执行步骤…").font(.subheadline).foregroundStyle(Color.cloudHint)
                                     .padding(.top, 8).padding(.leading, 5).allowsHitTesting(false)
                             }
                         }

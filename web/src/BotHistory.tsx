@@ -147,6 +147,8 @@ export function BotHistory({ session, messages, runs, actions, acting, loading, 
     return () => { controller.abort(); stop(); };
   }, [session, revision]);
   const items = useMemo(() => botTimeline(messages, runs, feed), [messages, runs, feed]);
+  const thinking = runs.find(run => !run.parent_id && run.status === 'RUNNING'
+    && !feed.some(row => row.run_id === run.id));
   const sources = new Map<string, string>();
   for (const item of feed) {
     sources.set(item.id, item.text || item.file?.name || '');
@@ -178,6 +180,8 @@ export function BotHistory({ session, messages, runs, actions, acting, loading, 
         <WaitCard run={run} acting={Boolean(acting[run.id])} actions={actions}
           questionVisible={messages.some(m => m.run_id === run.id && m.kind === 'question' && m.content === run.question)} />
       </section>)}
-    {runs.some(run => !run.parent_id && run.status === 'RUNNING') && <p className="muted text-sm" role="status">正在回复…</p>}
+    {thinking && <div key={thinking.id} className="muted flex items-center gap-2 text-sm" role="status">
+      <span className="thinking-ring" aria-hidden="true" />正在思考…
+    </div>}
   </section>;
 }

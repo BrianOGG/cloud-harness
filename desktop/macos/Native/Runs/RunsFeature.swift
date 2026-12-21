@@ -123,7 +123,7 @@ struct RunsCard<Content: View>: View {
             .background(NativeDesign.elevated, in: RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous)
-                    .strokeBorder(tint.map { AnyShapeStyle($0.opacity(0.22)) } ?? AnyShapeStyle(NativeDesign.hairline.opacity(0.55)), lineWidth: 0.5)
+                    .strokeBorder(tint?.opacity(0.4) ?? NativeDesign.hairline, lineWidth: 1)
             }
     }
 }

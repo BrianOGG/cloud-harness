@@ -6,6 +6,13 @@ import React, { act, StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import type { CustomProvider, ModelDetection, ModelOption, SessionPreferences } from '../src/api';
 import type { MCPForm } from '../src/mcpApi';
+import { buildHeatmapGrid } from '../src/usageHeatmap';
+
+test('a partial first month does not hide January in the annual heatmap', () => {
+  const grid = buildHeatmapGrid('2025-12-22', '2026-12-21', [], 'tokens');
+  assert.deepEqual(grid.monthLabels.slice(0, 3).map(month => month.label), ['12月', '1月', '2月']);
+  assert.equal(grid.monthLabels.length, 13);
+});
 
 const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://fixture.invalid/ui/' });
 installRadixTestGlobals(dom);

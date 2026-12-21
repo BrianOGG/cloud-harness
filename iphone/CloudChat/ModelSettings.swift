@@ -253,18 +253,19 @@ private struct ProviderEditor: View {
             Form {
                 Section("服务") {
                     LabeledContent("名称") {
-                        TextField("服务名称", text: $service.name).multilineTextAlignment(.trailing)
+                        TextField("服务名称", text: $service.name, prompt: Text("服务名称").foregroundColor(.secondary)).multilineTextAlignment(.trailing)
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         Text("API 地址").font(.footnote).foregroundStyle(.secondary)
-                        TextField("https://…", text: $service.baseUrl, axis: .vertical)
+                        TextField("API 地址", text: $service.baseUrl, prompt: Text("https://…").foregroundColor(.secondary), axis: .vertical)
                             .keyboardType(.URL).lineLimit(1...4)
                             .onChange(of: service.baseUrl) { _, _ in resetCatalog() }
                             .onChange(of: service.origin) { _, _ in key = "" }
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         Text("API Key").font(.footnote).foregroundStyle(.secondary)
-                        SecureField(hasKey && !newKeyRequired ? "留空沿用原密钥" : "输入密钥", text: $key)
+                        let hint = hasKey && !newKeyRequired ? "留空沿用原密钥" : "输入密钥"
+                        SecureField("API Key", text: $key, prompt: Text(hint).foregroundColor(.secondary))
                         if newKeyRequired {
                             Text("服务来源已更改，请填写新密钥。").font(.footnote).foregroundStyle(.secondary)
                         }
@@ -292,7 +293,7 @@ private struct ProviderEditor: View {
                 Section {
                     if !service.model.isEmpty {
                         CloudMenu(title: "默认模型", options: (service.models ?? [service.model]).map { ($0, $0) },
-                                  selection: $service.model)
+                                  selection: $service.model, stacksValue: true)
                     }
                     ForEach(service.models ?? [], id: \.self) { id in
                         HStack {
@@ -311,7 +312,8 @@ private struct ProviderEditor: View {
                         }
                     }
                     HStack {
-                        TextField("手动输入模型 ID", text: $manual).submitLabel(.done).onSubmit(addModel)
+                        TextField("手动输入模型 ID", text: $manual, prompt: Text("手动输入模型 ID").foregroundColor(.secondary))
+                            .submitLabel(.done).onSubmit(addModel)
                         Button("添加", action: addModel)
                             .tint(.cloudBlue)
                             .disabled(modelInput.isEmpty)
@@ -326,7 +328,7 @@ private struct ProviderEditor: View {
                 }
                 if service.catalog?.isEmpty == false {
                     Section("模型目录") {
-                        TextField("搜索模型", text: $search)
+                        TextField("搜索模型", text: $search, prompt: Text("搜索模型").foregroundColor(.secondary))
                         if catalog.isEmpty {
                             Text("没有匹配的对话模型").foregroundStyle(.secondary)
                         }

@@ -132,10 +132,11 @@ struct History: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .multilineTextAlignment(.leading)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 9)
                     .contentShape(Rectangle())
                 }
                 .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
                 .listRowBackground(
                     RoundedRectangle(cornerRadius: 16)
                         .fill(row.id == current ? Color.cloudBlue.opacity(0.10) : Color.clear)
@@ -214,6 +215,7 @@ struct History: View {
         let restoring = row.archivedAt != nil
         if multipleWindows {
             Button("在新窗口打开", systemImage: "macwindow.badge.plus") { openWindow(id: "chat", value: WindowTarget(host: window.host, conversation: row)) }
+                .tint(.gray)
         }
         Button(restoring ? "取消归档" : "归档", systemImage: restoring ? "tray.and.arrow.up" : "archivebox") {
             if !restoring && (row.latestRunStatus == "WAITING" || row.latestRunStatus == "RUNNING") {
@@ -224,6 +226,7 @@ struct History: View {
         }
         .tint(.indigo)
         Button("删除", systemImage: "trash", role: .destructive) { removal = row }
+            .tint(.red)
             .disabled(row.latestRunStatus == "WAITING" || row.latestRunStatus == "RUNNING")
     }
 

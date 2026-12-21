@@ -47,7 +47,7 @@ struct ApprovalRequestView: View {
         RunsCard(tint: warnings.isEmpty ? .orange : .red) {
             HStack(spacing: 8) {
                 Label(run.parentId == nil ? "需要你的批准" : "子任务需要你的批准", systemImage: "shield.lefthalf.filled")
-                    .font(.callout.weight(.semibold)).foregroundStyle(.orange)
+                    .font(.callout.weight(.semibold)).foregroundStyle(NativeDesign.pendingLabel)
                 if let tool = pending?.tool ?? pending?.name {
                     Text(tool).font(.system(.caption, design: .monospaced))
                         .padding(.horizontal, 6).padding(.vertical, 1).background(.quaternary, in: Capsule())
@@ -63,6 +63,9 @@ struct ApprovalRequestView: View {
             }
             Text(operation)
                 .font(.system(.callout, design: .monospaced)).textSelection(.enabled).lineLimit(6)
+                .truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(operation)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                 .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: 8))
             if let workingDirectory {
@@ -88,20 +91,36 @@ struct ApprovalRequestView: View {
                 }
                 .font(.callout)
             }
-            HStack(spacing: 10) {
-                Text(warnings.isEmpty ? "此调用需要你确认。Return 批准，Esc 拒绝。" : "此调用有持续影响，请点按按钮确认。")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("拒绝") { decide(false) }.keyboardShortcut(.cancelAction)
-                // A call with lasting effects must be approved deliberately, not with Return.
-                if warnings.isEmpty {
-                    Button(busy ? "提交中…" : "批准并继续") { decide(true) }
-                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                } else {
-                    Button(busy ? "提交中…" : "批准并继续") { decide(true) }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    confirmationHint.fixedSize()
+                    Spacer()
+                    decisionButtons
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    confirmationHint
+                    decisionButtons.frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
             .disabled(busy)
+        }
+    }
+
+    private var confirmationHint: some View {
+        Text(warnings.isEmpty ? "此调用需要你确认。Return 批准，Esc 拒绝。" : "此调用有持续影响，请点按按钮确认。")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private var decisionButtons: some View {
+        HStack(spacing: 10) {
+            Button("拒绝") { decide(false) }.keyboardShortcut(.cancelAction)
+            // A call with lasting effects must be approved deliberately, not with Return.
+            if warnings.isEmpty {
+                Button(busy ? "提交中…" : "批准并继续") { decide(true) }
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            } else {
+                Button(busy ? "提交中…" : "批准并继续") { decide(true) }
+            }
         }
     }
 

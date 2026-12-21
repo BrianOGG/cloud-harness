@@ -113,8 +113,10 @@ struct UsagePane: View {
             }
             UsageHeatmap(model: model)
             HStack {
-                Text(model.activeCell.map { (model.hovered != nil || model.pinned != nil ? "" : "峰值 ") + $0.summary } ?? "悬停或点击任意日期格查看当日明细")
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                Text(model.activeCell.map { (model.hovered != nil || model.pinned != nil ? "" : "峰值 ") + $0.summary(modelLabel: NativeDesign.modelLabel) } ?? "悬停或点击任意日期格查看当日明细")
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(model.activeCell?.summary ?? "")
                 Spacer()
                 HStack(spacing: 3) {
                     Text("少")
@@ -146,9 +148,10 @@ struct UsagePane: View {
                     .foregroundStyle(Color.accentColor.opacity(highlighted == nil || highlighted == bar.id ? 0.88 : 0.36))
                     .cornerRadius(4)
             }
+            .chartXScale(range: .plotDimension(startPadding: 20, endPadding: 20))
             .chartXAxis {
                 AxisMarks(values: ticks) { tick in
-                    AxisValueLabel(anchor: UsageModel.trendAnchor(tick.as(String.self), in: points), collisionResolution: .greedy) {
+                    AxisValueLabel(anchor: .top, collisionResolution: .greedy) {
                         if let bar = points.first(where: { $0.id == tick.as(String.self) }) {
                             Text(bar.label).fixedSize()
                         }
@@ -173,6 +176,14 @@ struct UsagePane: View {
                         }
                 }
             }
+            .overlay {
+                if !points.isEmpty && points.allSatisfy({ $0.value == 0 }) {
+                    Text("此期间\(model.metric.label)为 0")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .allowsHitTesting(false)
+                }
+            }
             .frame(height: 168)
         }
         .padding(.vertical, 12)
@@ -182,9 +193,9 @@ struct UsagePane: View {
     @ViewBuilder private var filterChip: some View {
         if !model.selectedModel.isEmpty {
             Button { model.selectedModel = "" } label: {
-                Label(model.selectedModel, systemImage: "xmark.circle.fill").font(.caption.monospaced())
+                Label(NativeDesign.modelLabel(model.selectedModel), systemImage: "xmark.circle.fill").font(.caption.monospaced())
             }
-            .buttonStyle(.bordered).controlSize(.small).help("清除模型筛选")
+            .buttonStyle(.bordered).controlSize(.small).help(model.selectedModel + " · 清除模型筛选")
         }
     }
 
@@ -211,7 +222,7 @@ private struct UsageModelRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(row.model).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle).help(row.model)
+                Text(NativeDesign.modelLabel(row.model)).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle).help(row.model)
                 if !row.providerLabel.isEmpty { SettingsChip(row.providerLabel) }
                 Spacer()
                 Text(SettingsFormat.compact(row.totalTokens)).fontWeight(.semibold).monospacedDigit()

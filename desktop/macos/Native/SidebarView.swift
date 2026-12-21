@@ -1,9 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Sidebar geometry and interaction copied from DeepSeek Harness's bundled source:
-/// 8pt outer padding, 12pt row leading padding inside a 3pt paint inset,
-/// 32pt rows, 14pt labels, 12pt radii, and a persistent settings shortcut.
 struct SidebarView: View {
     @Bindable var store: WorkspaceStore
     var shortWindow = false
@@ -15,19 +12,23 @@ struct SidebarView: View {
     @State private var newChatHovered = false
     @State private var searchExpanded = false
     @State private var collapsedWorkspaces: Set<String> = []
+    @State private var listHeight: CGFloat = 0
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let root = store.groupPath(store.workspace.path)
+        let selectedGroup = store.groupPath(store.selectedSession?.groupPath ?? root)
+        let labels = store.workspaceLabels
         VStack(spacing: 0) {
             topStrip
             if !shortWindow {
                 brandRow
                     .padding(.top, -12)
             }
-            HostNavigation(store: store)
-                .padding(.horizontal, 12)
+            HostNavigation(store: store, workspaceLabels: labels, selectedGroup: selectedGroup)
+                .padding(.horizontal, 10)
                 .padding(.bottom, 6)
             newChatButton
                 .padding(.horizontal, 10)
@@ -36,7 +37,7 @@ struct SidebarView: View {
                 .padding(.leading, 12)
                 .padding(.trailing, 8)
                 .padding(.top, 8)
-            sessionRegion
+            sessionRegion(root: root, selectedGroup: selectedGroup, labels: labels)
             footer
         }
         .background {
@@ -160,19 +161,20 @@ struct SidebarView: View {
                 }
                 .buttonStyle(NativeQuietButtonStyle())
                 .help("搜索对话")
-                Button {
-                    (NSApp.delegate as? DesktopApp)?.chooseWorkspace()
-                } label: {
-                    Image(systemName: "folder")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
+                if !store.isBot && store.api.local {
+                    Button {
+                        (NSApp.delegate as? DesktopApp)?.chooseWorkspace()
+                    } label: {
+                        Image(systemName: "folder")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(NativeQuietButtonStyle())
+                    .accessibilityLabel("打开本地工作区")
+                    .help("打开本地工作区")
                 }
-                .buttonStyle(NativeQuietButtonStyle())
-                .accessibilityLabel("打开本地工作区")
-                .help("打开本地工作区")
-                .disabled(store.isBot || !store.api.local)
             }
             viewOptions
         }
@@ -234,9 +236,14 @@ struct SidebarView: View {
         )
     }
 
-    private var sessionRegion: some View {
-        let grouped = Dictionary(grouping: store.visibleSessions) { store.groupPath($0.groupPath ?? store.workspace.path) }
-        let paths = [store.groupPath(store.workspace.path)] + grouped.keys.filter { $0 != store.groupPath(store.workspace.path) }.sorted()
+    private func sessionRegion(root: String, selectedGroup: String, labels: [String: String]) -> some View {
+        let grouped = Dictionary(grouping: store.visibleSessions) { store.groupPath($0.groupPath ?? root) }
+        let paths = [root] + grouped.keys.filter { $0 != root }.sorted()
+        let rowCount = paths.reduce(0) { count, path in
+            count + (collapsedWorkspaces.contains(path) ? 0 : grouped[path]?.count ?? 0)
+        } + (store.isBot ? 0 : paths.count)
+        // Use the system tooltip if there is no unused space below the rows.
+        let previewSpace = listHeight - CGFloat(rowCount) * 42 - 32
         return List(selection: selectionBinding) {
             ForEach(paths, id: \.self) { path in
                 let expanded = Binding(
@@ -247,16 +254,22 @@ struct SidebarView: View {
                     }
                 )
                 if !store.isBot {
-                    SidebarWorkspaceRow(store: store, workspace: URL(fileURLWithPath: path), expanded: expanded)
+                    SidebarWorkspaceRow(store: store, workspace: URL(fileURLWithPath: path),
+                                        title: labels[path] ?? path, selected: path == selectedGroup, expanded: expanded)
+                        .padding(.top, path == paths.first ? 0 : 6)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
                         .listRowBackground(Color.clear)
                 }
                 if expanded.wrappedValue {
-                    ForEach(grouped[path] ?? []) { session in
+                    let sessions = grouped[path] ?? []
+                    let labels = Self.sessionLabels(for: sessions, title: store.title(for:))
+                    ForEach(sessions) { session in
                         SidebarSessionRow(
                             store: store,
                             session: session,
+                            label: labels[session.id],
+                            useTooltip: previewSpace < 60,
                             selected: store.selection == session.id,
                             renaming: renaming == session.id,
                             draft: $draft,
@@ -270,9 +283,7 @@ struct SidebarView: View {
                             requestDelete: { deleting = session }
                         )
                         .tag(session.id)
-                        .background {
-                            if store.selection == session.id { ListSelectionHider() }
-                        }
+                        .background(ListSelectionHider())
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
                         .listRowBackground(Color.clear)
@@ -292,10 +303,10 @@ struct SidebarView: View {
                 VStack(spacing: 8) {
                     Image(systemName: store.search.isEmpty ? "bubble.left" : "magnifyingglass")
                         .font(.system(size: 18))
-                        .foregroundStyle(.quaternary)
+                        .foregroundStyle(.secondary)
                     Text(store.search.isEmpty ? "暂无对话" : "没有找到匹配的对话")
                         .font(.system(size: 13))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, 80)
@@ -306,9 +317,23 @@ struct SidebarView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .padding(.leading, 0)
-        .padding(.trailing, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+        .overlayPreferenceValue(SessionPreview.self) { title in
+            if let title, previewSpace >= 60, !store.settingsVisible, !store.loadingSessions {
+                Text(title)
+                    .font(.callout)
+                    .lineLimit(min(7, Int((previewSpace - 20) / 20)))
+                    .padding(10)
+                    .frame(maxHeight: previewSpace, alignment: .bottomLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .nativeFloatingCard(radius: 10)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .onDeleteCommand { deleting = store.selectedSession }
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let session = store.visibleSessions.first(where: { $0.id == id }) {
@@ -352,6 +377,28 @@ struct SidebarView: View {
         return plain.date(from: value)
     }
 
+    // Only shorten the shared part when a full title won't fit. In sorted order
+    // the longest shared prefix must be with one of the two neighbours.
+    static func sessionLabels(for sessions: [SessionView], title: (SessionView) -> String) -> [String: (full: String, compact: String)] {
+        let groups = Dictionary(grouping: sessions, by: title)
+        let names = groups.keys.sorted()
+        var result: [String: (full: String, compact: String)] = [:]
+        for (index, name) in names.enumerated() {
+            let shared = [index - 1, index + 1].filter { names.indices.contains($0) }
+                .map { name.commonPrefix(with: names[$0]).count }.max() ?? 0
+            let matches = groups[name] ?? []
+            guard shared > 4 || matches.count > 1 else { continue }
+            let compact = shared > 4 && shared < name.count
+                ? String(name.prefix(2)) + "…" + name.dropFirst(shared)
+                : name
+            for (offset, session) in matches.sorted(by: { $0.id < $1.id }).enumerated() {
+                let prefix = matches.count > 1 ? "（\(offset + 1)）" : ""
+                result[session.id] = (prefix + name, prefix + compact)
+            }
+        }
+        return result
+    }
+
     private static func relativeTime(_ value: String) -> String {
         guard let date = parseDate(value) else { return "" }
         let interval = max(0, Date().timeIntervalSince(date))
@@ -385,6 +432,10 @@ final class SelectionHiderView: NSView {
     func apply() {
         var view = superview
         while let current = view {
+            // SwiftUI can restore a recycled row's highlight independently of the table.
+            if let row = current as? NSTableRowView, row.selectionHighlightStyle != .none {
+                row.selectionHighlightStyle = .none
+            }
             if let table = current as? NSTableView {
                 if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
                 return
@@ -421,7 +472,7 @@ private struct SidebarNavigationRow: View {
         }
         .buttonStyle(.plain)
         .background(hovered ? NativeDesign.hoverFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, 3)
+        .padding(.horizontal, 2)
         .onHover { hovered = $0 }
     }
 }
@@ -430,8 +481,51 @@ private struct SidebarNavigationRow: View {
 @MainActor private var canonicalWorkspaces: [String: String] = [:]
 extension WorkspaceStore {
     func groupPath(_ path: String) -> String {
-        if isBot { return workspace.path }
-        return api.local ? canonicalWorkspace(path) : path
+        let group = isBot ? workspace.path : path
+        return api.local ? canonicalWorkspace(group) : group
+    }
+
+    // Only show parent components when sibling groups share a name.
+    var workspaceLabels: [String: String] {
+        let root = groupPath(workspace.path)
+        // Keep names stable when a search or archive filter hides a sibling.
+        var paths = Set(sessions.map { groupPath($0.groupPath ?? root) })
+        paths.insert(root)
+        if api.local {
+            // A bot page can have just one session group even with several local projects.
+            for path in UserDefaults.standard.stringArray(forKey: "recentWorkspaces") ?? [] where path.hasPrefix("/") {
+                paths.insert(canonicalWorkspace(path))
+            }
+            for host in hosts.known where host.remote == nil {
+                paths.insert(canonicalWorkspace(host.workspace.path))
+            }
+        }
+        let groups = Dictionary(grouping: paths) { ($0 as NSString).lastPathComponent }
+        var labels: [String: String] = [:]
+        for (name, paths) in groups {
+            if paths.count == 1 {
+                labels[paths[0]] = name
+                continue
+            }
+            let parts = paths.map { ($0 as NSString).pathComponents }
+            for (path, components) in zip(paths, parts) {
+                for length in 2...max(2, components.count) {
+                    let suffix = components.suffix(length)
+                    if !parts.contains(where: { $0 != components && $0.suffix(length) == suffix }) {
+                        labels[path] = NSString.path(withComponents: Array(suffix))
+                        break
+                    }
+                }
+            }
+        }
+        return labels
+    }
+}
+
+extension ServiceHost {
+    @MainActor func sidebarLabel(in labels: [String: String], group: String? = nil) -> String {
+        guard remote == nil, let title = labels[group ?? canonicalWorkspace(workspace.path)] else { return label }
+        return "本机 · " + title
     }
 }
 
@@ -448,6 +542,9 @@ extension WorkspaceStore {
 private struct SidebarWorkspaceRow: View {
     let store: WorkspaceStore
     let workspace: URL
+    let title: String
+    let selected: Bool
+    private var mounted: Bool { workspace.path == store.groupPath(store.workspace.path) }
     @Binding var expanded: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
@@ -460,13 +557,13 @@ private struct SidebarWorkspaceRow: View {
             } label: {
                 HStack(spacing: 6) {
                     leadingSlot
-                    Text(workspace.lastPathComponent)
-                        .font(.system(size: 14))
-                        .lineLimit(1)
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
                 }
                 .padding(.leading, 9)
-                .padding(.trailing, hovered && expanded ? 52 : 8)
+                .padding(.trailing, store.api.local && expanded ? 52 : 8)
                 .frame(height: 32)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -478,7 +575,7 @@ private struct SidebarWorkspaceRow: View {
             }
         }
         .background(hovered ? NativeDesign.hoverFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, 3)
+        .padding(.horizontal, 2)
         .onHover { hovered = $0 }
         .help(workspace.path)
         .contextMenu {
@@ -495,19 +592,17 @@ private struct SidebarWorkspaceRow: View {
     }
 
     private var leadingSlot: some View {
-        ZStack {
-            if hovered {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-                    .foregroundStyle(.tertiary)
-            } else {
-                Image(systemName: "folder")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-            }
+        HStack(spacing: 5) {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+                .rotationEffect(.degrees(expanded ? 90 : 0))
+                .foregroundStyle(.secondary)
+                .frame(width: 10)
+            Image(systemName: selected ? "folder.fill" : "folder")
+                .font(.system(size: 12))
+                .foregroundStyle(selected ? Color.accentColor : .secondary)
+                .frame(width: 16)
         }
-        .frame(width: 16, height: 20)
     }
 
     private var workspaceActions: some View {
@@ -531,27 +626,37 @@ private struct SidebarWorkspaceRow: View {
             .menuIndicator(.hidden)
             .fixedSize()
             Button {
-                if workspace.path == store.groupPath(store.workspace.path) {
+                if mounted {
                     store.newChat()
                 } else {
                     (NSApp.delegate as? DesktopApp)?.open(workspace)
                 }
             } label: {
-                Image(systemName: workspace.path == store.groupPath(store.workspace.path) ? "plus" : "arrow.up.forward")
+                Image(systemName: mounted ? "plus" : "arrow.up.forward")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 20, height: 20)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(workspace.path == store.groupPath(store.workspace.path) ? "新建对话" : "打开此工作区")
+            .help(mounted ? "新建对话" : "打开此工作区")
         }
+    }
+}
+
+// Keep previews inside the sidebar's view lifetime, including during settings transitions.
+private struct SessionPreview: PreferenceKey {
+    static let defaultValue: String? = nil
+    static func reduce(value: inout String?, nextValue: () -> String?) {
+        value = nextValue() ?? value
     }
 }
 
 private struct SidebarSessionRow: View {
     let store: WorkspaceStore
     let session: SessionView
+    let label: (full: String, compact: String)?
+    let useTooltip: Bool
     let selected: Bool
     let renaming: Bool
     @Binding var draft: String
@@ -562,6 +667,7 @@ private struct SidebarSessionRow: View {
     let requestDelete: () -> Void
 
     @State private var hovered = false
+    @State private var preview = false
     @FocusState private var renameFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.workspaceWindowSize) private var window
@@ -583,23 +689,30 @@ private struct SidebarSessionRow: View {
                         Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary)
                             .accessibilityLabel("隔离工作树").help("隔离工作树")
                     }
-                    Text(store.title(for: session))
-                        .font(.system(size: 14))
-                        .foregroundStyle(session.archivedAt == nil ? .primary : .secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    let title = store.title(for: session)
+                    ViewThatFits(in: .horizontal) {
+                        Text(label?.full ?? title).fixedSize()
+                        Text(label?.compact ?? title)
+                            .accessibilityLabel(label?.full ?? title)
+                            .help(useTooltip ? title : "")
+                            .preference(key: SessionPreview.self, value: hovered && preview ? title : nil)
+                    }
+                    .font(.system(size: 14))
+                    .foregroundStyle(session.archivedAt == nil ? .primary : .secondary)
+                    .lineLimit(1)
                 }
                 Spacer(minLength: 5)
-                if !hovered, !renaming {
-                    trailingResting
+                if !renaming {
+                    trailingResting.fixedSize()
                 }
             }
-            .padding(.leading, 9)
-            .padding(.trailing, hovered ? 2 : 8)
+            .padding(.leading, store.isBot ? 10 : 42)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            if hovered, !renaming {
+            if !renaming {
                 Menu {
+                    Text(store.title(for: session))
+                    Divider()
                     Button("重命名…", action: startRename)
                     Button(session.archivedAt == nil ? "归档" : "取消归档") {
                         Task { await store.setArchived(session.id, session.archivedAt == nil) }
@@ -621,20 +734,35 @@ private struct SidebarSessionRow: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .padding(.trailing, 4)
+                .opacity(hovered ? 1 : 0)
                 .accessibilityLabel("对话操作")
             }
         }
         .frame(height: 32)
         .background(fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, 3)
+        .overlay(alignment: .leading) {
+            if selected {
+                Capsule().fill(Color.accentColor).frame(width: 3, height: 16).padding(.leading, 5)
+            }
+        }
+        .padding(.horizontal, 2)
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
-        .help([store.title(for: session), time].filter { !$0.isEmpty }.joined(separator: " · "))
+        .onChange(of: window.width) { hovered = false }
+        .onChange(of: window.height) { hovered = false }
+        .onChange(of: store.settingsVisible) { hovered = false }
+        .task(id: hovered) {
+            preview = false
+            guard hovered else { return }
+            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+            preview = true
+        }
         .accessibilityHint(accessibilityHint)
     }
 
     private var fill: Color {
-        if selected || hovered { return NativeDesign.hoverFill(colorScheme: colorScheme) }
+        if selected { return Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.12) }
+        if hovered { return NativeDesign.subtleFill(colorScheme: colorScheme) }
         return .clear
     }
 
@@ -660,8 +788,8 @@ private struct SidebarSessionRow: View {
     @ViewBuilder private var trailingResting: some View {
         if session.latestRunStatus == "WAITING" {
             Text("待处理")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.orange)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(NativeDesign.pendingLabel)
         } else if !time.isEmpty && window.width >= 1200 {
             Text(time)
                 .font(.caption)

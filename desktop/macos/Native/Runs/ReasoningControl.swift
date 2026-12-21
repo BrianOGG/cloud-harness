@@ -45,7 +45,7 @@ struct ModelControl: View {
             else { choosingModel = unsupported || options.count < 2; showing.toggle() }
         } label: {
             HStack(spacing: 5) {
-                Text(model?.label ?? "添加模型服务").lineLimit(1).truncationMode(.middle)
+                Text(model.map { NativeDesign.modelLabel($0.label) } ?? "添加模型服务").lineLimit(1).truncationMode(.middle)
                 if !unsupported, (current != "default" || model?.reasoningType == "toggle"), let effort = options.first(where: { $0.id == current }) {
                     Text(effort.label).foregroundStyle(.secondary).fixedSize()
                 }
@@ -56,8 +56,7 @@ struct ModelControl: View {
             .frame(minHeight: 28).contentShape(Rectangle())
         }
         .buttonStyle(NativeQuietButtonStyle())
-        .frame(maxWidth: 190, alignment: .trailing).layoutPriority(-1)
-        .help("选择模型和思考强度")
+        .help(model.map { $0.label + " · 选择模型和思考强度" } ?? "添加模型服务")
         .popover(isPresented: $showing) {
             VStack(spacing: 6) {
                 if choosingModel || unsupported || options.count < 2 {
@@ -69,20 +68,31 @@ struct ModelControl: View {
                         .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.accentColor)
                     Button { choosingModel = true } label: {
                         HStack(spacing: 4) {
-                            Text(model?.label ?? "选择模型").lineLimit(1).truncationMode(.middle)
+                            Text(model?.label ?? "选择模型").lineLimit(3).truncationMode(.middle)
+                                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                             Image(systemName: "chevron.right").font(.caption2)
                         }
                         .foregroundStyle(.secondary)
                     }
                     .buttonStyle(NativeQuietButtonStyle())
-                    .help("切换模型")
+                    .help(model?.label ?? "切换模型")
                     effortSlider(index: index)
                         .padding(.top, 5)
+                    HStack {
+                        Text(options[0].label)
+                        Spacer()
+                        Text("思考强度")
+                        Spacer()
+                        Text(options[options.count - 1].label)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 }
             }
             .padding(choosingModel ? 0 : 12).frame(width: choosingModel ? nil : 270)
             .onDisappear { preview = nil }
         }
+        .frame(maxWidth: 190, alignment: .trailing).layoutPriority(-1)
     }
 
     private var modelList: some View {
@@ -90,8 +100,14 @@ struct ModelControl: View {
         let duplicates = Dictionary(grouping: store.models, by: \.label)
         return NativeChoiceList(options: store.models.map { ($0.id, $0.label) }, selection: model?.id ?? "",
                          detail: { id in
-            guard let item = byID[id], (duplicates[item.label]?.count ?? 0) > 1 else { return nil }
-            return item.name == item.label ? item.id : item.name
+            guard let item = byID[id] else { return nil }
+            let peers = duplicates[item.label] ?? []
+            if let source = item.providerName, !source.isEmpty,
+               !peers.contains(where: { $0.id != id && $0.providerName == source }) {
+                return source
+            }
+            if peers.count > 1 { return item.name == item.label ? item.id : item.name }
+            return item.provider
         }, keywords: { byID[$0]?.name }) { id in
             guard let item = store.models.first(where: { $0.id == id }) else { return }
             if var next = store.preferences, next.modelId != id {

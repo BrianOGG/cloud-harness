@@ -24,7 +24,9 @@ struct BotSettings: View {
                                 if let failure = library.failures[item.id] {
                                     Text(failure).font(.footnote).foregroundStyle(.secondary)
                                 } else if library.configs[item.id]?.enabled == false {
-                                    Text("未启用").font(.footnote).foregroundStyle(.secondary)
+                                    Text("未启用").font(.caption.weight(.medium))
+                                        .padding(.horizontal, 8).padding(.vertical, 3)
+                                        .background(Color.cloudSurface, in: Capsule())
                                 }
                             }
                             Spacer()
@@ -35,6 +37,7 @@ struct BotSettings: View {
                         }
                         .multilineTextAlignment(.leading)
                     }
+                    .buttonStyle(CloudPress())
                     .disabled(library.configs[item.id]?.enabled != true || library.failures[item.id] != nil || library.syncing)
                 }
                 if let id = library.list.mainID, library.list.paired(id) == nil {
@@ -56,7 +59,15 @@ struct BotSettings: View {
                         Toggle("启用助手", isOn: Binding(get: { config.enabled }, set: { enabled in
                             action.run { try await library.update(host, BotPatch(enabled: enabled)) }
                         })).tint(.cloudBlue)
-                        LabeledContent("服务 ID", value: config.id).textSelection(.enabled)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("服务 ID")
+                                Spacer()
+                                CopyControl(label: "复制服务 ID", value: config.id)
+                            }
+                            Text(config.id).font(.footnote.monospaced())
+                                .foregroundStyle(.secondary).textSelection(.enabled)
+                        }
                         HStack {
                             Text("自动取件上限")
                             Spacer()

@@ -139,7 +139,10 @@ try {
     await click('[aria-label="查看工作台"]');
     assert.ok(container.querySelector('.work-toggle'));
     await click('[aria-label="返回助手"]');
-    await click('[data-session-id="dev"]');
+    assert.equal(container.querySelector('.topic-row[aria-current="page"]')?.textContent, first.title);
+    assert.equal(container.querySelector('.workspace-group'), null);
+    await act(async () => [...container.querySelectorAll('button')].find(el => el.textContent === '返回开发工作台')!.click());
+    assert.ok(container.querySelector('[data-session-id="dev"][aria-current="page"]'));
     assert.equal(container.querySelector('textarea')?.value, '开发草稿');
     await unmount();
   });

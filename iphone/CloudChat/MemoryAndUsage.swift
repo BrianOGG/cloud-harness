@@ -103,6 +103,7 @@ extension CloudAPI: UsageClient {
 struct UsagePage: View {
     @State private var model: UsageModel
     @State private var revision = 0
+    @State private var heatmapWidth: CGFloat?
     @State private var highlighted: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -216,14 +217,27 @@ struct UsagePage: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("近一年 · 活跃 \(summary.activeDays) 天 · 连续 \(summary.currentStreak) 天 · 最长 \(summary.longestStreak) 天")
                     UsageHeatmap(model: model)
+                        .foregroundStyle(Color.primary, Color.primary.opacity(0.8))
+                        .fontWeight(.medium)
+                        .frame(width: heatmapWidth)
+                        .id(heatmapWidth) // Start at the latest full week after resizing.
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                            // The shared iOS chart has a weekday gutter and 22-point week columns.
+                            let gutter = UIFont.preferredFont(forTextStyle: .caption2).pointSize + 6
+                            heatmapWidth = gutter + 22 * max(1, floor((width - gutter) / 22))
+                        }
                     HStack(spacing: 4) {
                         Text("少")
                         ForEach(0..<5, id: \.self) { level in
                             RoundedRectangle(cornerRadius: 2).fill(UsageGrid.color(level)).frame(width: 11, height: 11)
                         }
                         Text("多")
+                        Spacer()
+                        Image(systemName: "arrow.left.and.right").accessibilityHidden(true)
+                        Text("左右滑动查看")
                     }
-                    .accessibilityHidden(true)
+                    .foregroundStyle(.primary)
                     if let active = model.activeCell {
                         Text((model.pinned == nil && model.hovered == nil ? "峰值 " : "") + active.summary)
                     } else {
@@ -231,7 +245,7 @@ struct UsagePage: View {
                     }
                 }
                 .padding(.vertical, 4)
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.primary)
             } else if let error = model.activityError {
                 RetryNotice(message: error) { revision += 1 }
             } else {

@@ -153,7 +153,10 @@ struct BotScreen: View {
                     Button {
                         switchBot(to: item.id)
                     } label: {
-                        Label(item.label, systemImage: item.id == selected ? "checkmark" : "server.rack")
+                        let label = item.label
+                        let shortName = label.count > 30 ? "\(label.prefix(14))…\(label.suffix(16))" : label
+                        Label(shortName, systemImage: item.id == selected ? "checkmark" : "server.rack")
+                            .accessibilityLabel(label)
                         Text(item.connection.endpoint.absoluteString)
                     }
                 }

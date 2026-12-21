@@ -1172,14 +1172,14 @@ export function BrowserPanel({
       </div>
     </div>}
     {openTabs.includes('agent') && <div className="browser-dock-pane" hidden={activeMode !== 'agent'}>
-      <form className="browser-preview-toolbar" onSubmit={submit}>
+      <form className="browser-preview-toolbar browser-address-bar" onSubmit={submit}>
         <button type="button" className="icon-button" disabled={!sessionId || controlledElsewhere || navigating || index <= 0} aria-label="上一个预览地址" title="上一个预览地址"
           onClick={() => void navigate(history[index - 1], index - 1)}><Icon name="left" /></button>
         <button type="button" className="icon-button" disabled={!sessionId || controlledElsewhere || navigating || index + 1 >= history.length} aria-label="下一个预览地址" title="下一个预览地址"
           onClick={() => void navigate(history[index + 1], index + 1)}><Icon name="right" /></button>
         <button type="button" className="icon-button" disabled={!sessionId || controlledElsewhere || navigating || !livePage || !reloadURL} aria-label="重新加载预览" title="重新加载预览"
           onClick={() => void navigate(reloadURL, index)}><Icon name="refresh" /></button>
-        <input ref={field} aria-label="网址" placeholder="输入网址，例如 https://example.com" inputMode="url" autoComplete="off"
+        <input ref={field} aria-label="网址" placeholder={compactFrame ? '输入网址' : '输入网址，例如 https://example.com'} inputMode="url" autoComplete="off"
           autoCapitalize="none" spellCheck={false} readOnly={controlledElsewhere || navigating} value={address}
           onBlur={() => { editingAddress.current = false; }}
           onChange={event => { editingAddress.current = true; setAddress(event.target.value); setError(''); }} />

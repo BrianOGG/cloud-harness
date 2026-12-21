@@ -266,7 +266,8 @@ private struct ScheduleEditor: View {
                         let options = names.contains(skill) || skill.isEmpty ? names : names + [skill]
                         CloudMenu(title: "技能", options: options.map { ($0, $0) }, selection: $skill)
                     }
-                    TextField("补充要求", text: $prompt, axis: .vertical).lineLimit(2...6)
+                    TextField("补充要求", text: $prompt, prompt: Text("补充要求").foregroundColor(.cloudHint),
+                              axis: .vertical).lineLimit(2...6)
                 }
                 Section {
                     CloudChoices(title: "触发方式", options: [false, true], selection: $timed) { $0 ? "定点" : "间隔" }
@@ -301,21 +302,24 @@ private struct ScheduleEditor: View {
     }
 
     private func chips(_ items: [(String, Bool)], pick: @escaping (Int) -> Void) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    Button { pick(index) } label: {
-                        Text(item.0).font(.subheadline.weight(.medium))
-                            .foregroundStyle(item.1 ? Color.cloudPaper : .primary)
-                            .padding(.horizontal, 14).frame(minHeight: 36)
-                            .background(item.1 ? Color.primary : Color.primary.opacity(0.06), in: Capsule())
-                    }
-                    .buttonStyle(CloudPress())
-                    .accessibilityAddTraits(item.1 ? .isSelected : [])
+        func options(padding: CGFloat) -> some View {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                Button { pick(index) } label: {
+                    Text(item.0).font(.subheadline.weight(.medium))
+                        .foregroundStyle(item.1 ? Color.cloudPaper : .primary)
+                        .padding(.horizontal, padding).frame(minWidth: 44, minHeight: 36)
+                        .background(item.1 ? Color.primary : Color.primary.opacity(0.06), in: Capsule())
                 }
+                .buttonStyle(CloudPress())
+                .accessibilityAddTraits(item.1 ? .isSelected : [])
             }
         }
-        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 0))
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { options(padding: 14) }
+            HStack(spacing: 6) { options(padding: 8) }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))]) { options(padding: 8) }
+        }
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
 
     private func save() {

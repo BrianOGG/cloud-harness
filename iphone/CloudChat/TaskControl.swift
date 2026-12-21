@@ -252,19 +252,16 @@ struct GoalSheet: View {
     @State private var action = SettingsAction()
     @State private var clearing = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var fieldLabelWidth = 64
     private var goal: Goal? { chat.goal.flatMap { $0.open ? $0 : nil } }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
                     if let goal { status(goal) }
-                    TextField("要完成什么", text: $objective, axis: .vertical)
-                        .lineLimit(2...6).padding(14)
-                        .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 18))
-                    TextField("怎样算完成（可选）", text: $criteria, axis: .vertical)
-                        .lineLimit(1...4).padding(14)
-                        .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 18))
+                    goalField("目标", hint: "要完成什么", text: $objective, lines: 6)
+                    goalField("完成条件", hint: "怎样算完成（可选）", text: $criteria, lines: 4)
                     VStack(spacing: 0) {
                         dial("轮次", symbol: "repeat", value: $turns, range: 1...200, step: 5, unit: "轮")
                         Divider().padding(.leading, 14)
@@ -274,7 +271,8 @@ struct GoalSheet: View {
                     }
                     .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 18))
                 }
-                .padding(20)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Color.cloudPaper)
@@ -304,6 +302,22 @@ struct GoalSheet: View {
             }
         }
         .presentationDetents([.large])
+    }
+
+    private func goalField(_ title: String, hint: String, text: Binding<String>, lines: Int) -> some View {
+        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
+                                               : AnyLayout(HStackLayout(spacing: 12))
+        return row {
+            Text(title).font(.subheadline.weight(.medium)).fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: fieldLabelWidth, alignment: .leading)
+                .accessibilityHidden(true)
+            TextField(title, text: text, prompt: Text(hint).foregroundColor(.cloudHint), axis: .vertical)
+                .lineLimit(1...lines)
+                .accessibilityHint(hint)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private func status(_ goal: Goal) -> some View {
@@ -351,13 +365,13 @@ struct GoalSheet: View {
             let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
                                                    : AnyLayout(HStackLayout())
             row {
-                Label(title, systemImage: symbol).foregroundStyle(Color.primary, Color.cloudBlue)
+                Label(title, systemImage: symbol).symbolRenderingMode(.monochrome).foregroundStyle(.primary)
                 if !typeSize.isAccessibilitySize { Spacer() }
                 Text("\(value.wrappedValue) \(unit)").monospacedDigit().foregroundStyle(.secondary)
                     .contentTransition(.numericText())
             }
         }
-        .padding(.horizontal, 14).frame(minHeight: 52)
+        .padding(.horizontal, 14).frame(minHeight: 44)
     }
 
     private func save() {
@@ -498,7 +512,7 @@ struct Inbox: View {
                     CloudLoading(title: "正在加载…").frame(maxWidth: .infinity, minHeight: 240)
                 } else {
                     EmptySettings(symbol: "checkmark.seal", title: "全部处理完了")
-                        .frame(maxWidth: .infinity, minHeight: 320)
+                        .containerRelativeFrame(.vertical)
                 }
             }
             .background(Color.cloudPaper)
@@ -538,7 +552,7 @@ struct Inbox: View {
             .buttonStyle(.plain)
             .accessibilityHint("打开对话")
             if question {
-                Text(verbatim: entry.summary).font(.callout).lineLimit(8)
+                Reply(text: entry.summary).font(.callout)
                 let choices = run?.answerChoices ?? []
                 ForEach(choices.indices, id: \.self) { index in
                     Button { respond(entry, ["answer": choices[index].value]) } label: {
@@ -548,29 +562,23 @@ struct Inbox: View {
                     }
                     .buttonStyle(CloudPress())
                 }
+                let canSend = !action.busy && !(answers[entry.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 HStack(spacing: 6) {
                     TextField("输入回答", text: Binding(get: { answers[entry.id] ?? "" }, set: { answers[entry.id] = $0 }))
                         .padding(.horizontal, 14).frame(minHeight: 44)
                         .background(Color.cloudPaper, in: Capsule())
                         .onSubmit { send(entry) }
                     Button("发送回答", systemImage: "arrow.up.circle.fill") { send(entry) }
-                        .labelStyle(.iconOnly).font(.title).foregroundStyle(Color.cloudBlue)
+                        .labelStyle(.iconOnly).font(.title)
+                        .foregroundStyle(canSend ? Color.cloudBlue : .secondary)
                         .frame(width: 44, height: 44)
-                        .disabled((answers[entry.id] ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(!canSend)
                 }
             } else {
-                if let tool = run?.pendingInvocation?.tool {
-                    Text(verbatim: tool).font(.body.monospaced().weight(.medium))
-                }
-                Text(verbatim: run?.pendingInvocation?.argsSummary ?? entry.summary)
-                    .font(.system(.footnote, design: .monospaced)).lineLimit(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .background(Color.cloudPaper, in: RoundedRectangle(cornerRadius: 12))
-                    .textSelection(.enabled)
-                ForEach(run?.pendingInvocation?.warnings ?? [], id: \.self) { warning in
-                    Label(warning, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Color.primary, Color.orange).font(.footnote.weight(.medium))
+                if let invocation = run?.pendingInvocation {
+                    ApprovalSummary(action: invocation, workspace: run?.workspace)
+                } else {
+                    Text(verbatim: entry.summary).font(.footnote.monospaced()).textSelection(.enabled)
                 }
                 HStack(spacing: 10) {
                     Button(role: .destructive) { respond(entry, ["decision": "deny"]) } label: {

@@ -151,7 +151,7 @@ export function ReasoningEffortSlider({ value, onChange, disabled, model }: { mo
     <div className="reasoning-title" data-unsupported={unsupported} aria-live="polite">{displayLabel}</div>
     <div ref={attachTrack} className="reasoning-track" role="slider" aria-label="思考强度" aria-orientation="horizontal" aria-valuemin={0} aria-valuemax={options.length - 1} aria-valuenow={index} aria-valuetext={displayLabel} aria-disabled={unavailable} title="下一轮生效" tabIndex={unavailable ? -1 : 0} data-dragging={draft?.dragging === true} onKeyDown={onKeyDown} onPointerDown={begin} onPointerMove={move} onPointerUp={end} onPointerCancel={cancel} onLostPointerCapture={cancel}>
       <span className="reasoning-fill" aria-hidden="true" style={{ width: fillWidth, transition: draft?.dragging ? 'none' : undefined }} />
-      {options.map((option, i) => <span key={option.id} className="reasoning-notch" data-effort={option.id} data-available={available(option.id)} data-current={shown.id === option.id} style={{ left: stopCenter(i, options.length, width) }}><span className="reasoning-dot" /></span>)}
+      {options.map((option, i) => <span key={option.id} className="reasoning-notch" data-effort={option.id} data-available={available(option.id)} data-current={shown.id === option.id} data-filled={stopCenter(i, options.length, width) < center} style={{ left: stopCenter(i, options.length, width) }}><span className="reasoning-dot" /></span>)}
       <span className="reasoning-thumb" aria-hidden="true" style={{ left: center, transition: draft?.dragging ? 'none' : undefined }} />
     </div>
     {!unsupported && options.length > 1 && <div className="reasoning-stops" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
@@ -192,7 +192,7 @@ export function ReasoningEffortPicker({ ref, models, selectedModel, modelsLoadin
   }), [triggerDisabled, models.length]);
   const modelName = selectedModel?.name || (modelsLoading ? '加载中…' : models.length === 0 ? '未配置模型' : '模型不可用');
   const label = selectedModel && !unsupported ? modelName + ' · ' + current.label : modelName;
-  const provider = selectedModel?.provider_name || selectedModel?.provider;
+  const provider = selectedModel?.id === 'default' ? '默认' : selectedModel?.provider_name || selectedModel?.provider;
   const shortName = selectedModel?.display_name || (provider && modelName.startsWith(`${provider} · `)
     ? modelName.slice(provider.length + 3) : modelName);
   const visibleLabel = selectedModel && !unsupported && (current.id !== 'default' || selectedModel.reasoning_type === 'toggle')

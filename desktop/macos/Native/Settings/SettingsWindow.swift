@@ -313,7 +313,8 @@ private struct ThemeCard: View {
             .background(NativeDesign.elevated, in: RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous)
-                    .strokeBorder(selection == id ? Color.accentColor : NativeDesign.hairline, lineWidth: selection == id || hovered ? 1.5 : 0.5)
+                    .strokeBorder(selection == id ? Color.accentColor : Color.primary.opacity(hovered ? 0.32 : 0.16),
+                                  lineWidth: selection == id ? 2 : 1)
             }
             .contentShape(RoundedRectangle(cornerRadius: NativeDesign.radiusMedium, style: .continuous))
         }

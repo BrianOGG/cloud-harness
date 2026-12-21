@@ -188,6 +188,10 @@ struct FilePreview: View {
                     let rendered = details.kind == "markdown" && !source
                     HStack(spacing: 0) {
                         VStack(alignment: .leading, spacing: 3) {
+                            if let separator = path.lastIndex(of: "/") {
+                                Text(verbatim: String(path[..<separator]))
+                                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            }
                             Text(details.size.formatted(.byteCount(style: .file)))
                             if details.truncated == true {
                                 Label("仅显示部分内容", systemImage: "info.circle")
@@ -298,6 +302,12 @@ struct FilePreview: View {
         }
         .id(revision)
         .navigationTitle(name)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(name).font(.headline).lineLimit(1).truncationMode(.middle)
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(draft != nil)
         .confirmationDialog("放弃未保存的修改？", isPresented: $discarding, titleVisibility: .visible) {

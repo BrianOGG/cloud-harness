@@ -36,7 +36,7 @@ export function formatUsageRate(rate: number | null | undefined): string {
 
 export function formatUsageSpeed(tokPerSec: number | null | undefined): string {
   if (typeof tokPerSec !== 'number' || !Number.isFinite(tokPerSec) || tokPerSec <= 0) return '—';
-  const formatted = tokPerSec >= 100 ? integers.format(Math.round(tokPerSec)) : tokPerSec.toFixed(1);
+  const formatted = tokPerSec >= 100 ? formatCompactNumber(tokPerSec) : tokPerSec.toFixed(1);
   return `${formatted} tok/s`;
 }
 
@@ -122,7 +122,6 @@ export function buildHeatmapGrid(
   const weeks: HeatmapCell[][] = [];
   const monthLabels: { weekIndex: number; label: string }[] = [];
   let prevMonth = -1;
-  let lastLabelWeek = -4;
 
   for (let cursor = gridStart, weekIndex = 0; cursor <= gridEnd; cursor = addDaysUTC(cursor, 7), weekIndex++) {
     const col: HeatmapCell[] = [];
@@ -144,9 +143,11 @@ export function buildHeatmapGrid(
       });
     }
     if (monthForWeek >= 0 && monthForWeek !== prevMonth) {
-      if (weekIndex - lastLabelWeek >= 3) {
-        monthLabels.push({ weekIndex, label: `${monthForWeek + 1}月` });
-        lastLabelWeek = weekIndex;
+      // A partial first month can leave only one column before the next label.
+      // Use the next full week of that month instead of skipping its label.
+      const labelWeek = weekIndex === 1 ? 2 : weekIndex;
+      if (labelWeek === weekIndex || addDaysUTC(cursor, 7) <= end) {
+        monthLabels.push({ weekIndex: labelWeek, label: `${monthForWeek + 1}月` });
       }
       prevMonth = monthForWeek;
     }

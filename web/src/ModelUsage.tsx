@@ -48,6 +48,11 @@ function useUsage(period: UsagePeriod | undefined, model: string, revision: numb
   return result?.key === key ? result : { key };
 }
 
+function OutputSpeed({ value }: { value: number | null | undefined }) {
+  const [number, unit] = formatUsageSpeed(value).split(' ');
+  return <strong className="tabular-nums">{number}{unit && <span className="unit"> {unit}</span>}</strong>;
+}
+
 export function ModelUsage() {
   const [period, setPeriod] = useState<UsagePeriod>('month');
   const [metric, setMetric] = useState<HeatmapMetric>('tokens');
@@ -151,7 +156,7 @@ export function ModelUsage() {
           </article>
           <article className="stat-tile">
             <span>平均输出速度</span>
-            <strong className="tabular-nums">{formatUsageSpeed(summary.avg_output_tok_per_sec)}</strong>
+            <OutputSpeed value={summary.avg_output_tok_per_sec} />
             <small>输出 {integers.format(summary.output_tokens)} Token</small>
           </article>
         </section>
@@ -266,6 +271,7 @@ function ActivityHeatmap({ data, metric }: { data: UsageAnalyticsResponse; metri
   const [focusDate, setFocusDate] = useState(data.end_date);
   const [pinnedDate, setPinnedDate] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [canScroll, setCanScroll] = useState({ earlier: false, later: false });
   const grid = useMemo(() => {
     return buildHeatmapGrid(data.start_date, data.end_date, data.daily, metric);
   }, [data, metric]);
@@ -273,7 +279,21 @@ function ActivityHeatmap({ data, metric }: { data: UsageAnalyticsResponse; metri
   // Keep the most recent weeks (today) visible immediately when scrolled on narrow screens.
   useEffect(() => {
     const node = scrollRef.current;
-    if (node) node.scrollLeft = node.scrollWidth;
+    if (!node) return;
+    const updateEdges = () => {
+      const earlier = node.scrollLeft > 1;
+      const later = node.scrollWidth - node.clientWidth - node.scrollLeft > 1;
+      setCanScroll(current => current.earlier === earlier && current.later === later ? current : { earlier, later });
+    };
+    node.scrollLeft = node.scrollWidth;
+    updateEdges();
+    node.addEventListener('scroll', updateEdges);
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(updateEdges);
+    observer?.observe(node);
+    return () => {
+      node.removeEventListener('scroll', updateEdges);
+      observer?.disconnect();
+    };
   }, [grid.weeks.length]);
 
   const monthByWeek = useMemo(() => {
@@ -314,6 +334,12 @@ function ActivityHeatmap({ data, metric }: { data: UsageAnalyticsResponse; metri
           <span className="usage-range-label tabular-nums">近一年 · 活跃 {data.summary.active_days} 天</span>
           <span className="usage-range-label">连续 {data.summary.current_streak} 天 · 最长 {data.summary.longest_streak} 天</span>
         </div>
+        {(canScroll.earlier || canScroll.later) && <div className="settings-actions">
+          <button type="button" className="icon-button" aria-label="查看更早月份" disabled={!canScroll.earlier}
+            onClick={() => scrollRef.current?.scrollBy({ left: -scrollRef.current.clientWidth * 0.85 })}><Icon name="left" /></button>
+          <button type="button" className="icon-button" aria-label="查看更晚月份" disabled={!canScroll.later}
+            onClick={() => scrollRef.current?.scrollBy({ left: scrollRef.current.clientWidth * 0.85 })}><Icon name="right" /></button>
+        </div>}
       </div>
       <div className="usage-heatmap-scroll" ref={scrollRef}>
         <div className="usage-heatmap-matrix" role="grid" aria-label="每日消耗热力图矩阵">

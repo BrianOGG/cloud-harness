@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ClipboardEvent, type Component
 import { mcpTrigger } from './mcpDraft';
 import { Icon } from './Icon';
 import { SkillInput } from './SkillInput';
+import { MiddleEllipsis } from './MiddleEllipsis';
 import { checkImages, findProjectFiles, imageAccept, type DraftContext } from './composerAttachments';
 import { errorText } from './format';
 import type { WelcomeSuggestion } from './welcome';
@@ -100,9 +101,9 @@ export function ContextInput({ session, context, onContext, imagesAllowed, disab
 export function ReferenceChips({ context, onContext, disabled }: Pick<Props, 'context' | 'onContext' | 'disabled'>) {
   return <div className="reference-chips">
     {context.files.map(path => <button type="button" disabled={disabled} key={path} aria-label={`移除文件 ${path}`} title={path}
-      onClick={() => onContext({ ...context, files: context.files.filter(file => file !== path) })}><Icon name="skill" /><span>{path}</span><Icon name="close" /></button>)}
+      onClick={() => onContext({ ...context, files: context.files.filter(file => file !== path) })}><Icon name="skill" /><MiddleEllipsis text={path} keep={9} /><Icon name="close" /></button>)}
     {context.images.map((image,index) => <button type="button" disabled={disabled} key={`${index}-${image.name}`} aria-label={`移除图片 ${image.name}`}
-      onClick={() => onContext({ ...context, images: context.images.filter((_,i) => i !== index) })}><Icon name="image" /><span>{image.name || '粘贴的图片'}</span><Icon name="close" /></button>)}
+      onClick={() => onContext({ ...context, images: context.images.filter((_,i) => i !== index) })}><Icon name="image" /><MiddleEllipsis text={image.name || '粘贴的图片'} keep={9} /><Icon name="close" /></button>)}
   </div>;
 }
 
@@ -143,7 +144,7 @@ export function ContextMenu({ context, onContext, imagesAllowed, disabled, menti
       {suggestions && <div className="suggs" role="group" aria-label="示例任务">
         {suggestions.map(item => <button type="button" className="sugg" key={item.sessionId || item.label}
           title={item.prompt || item.label} onClick={() => choose(() => onSuggest(item))}>
-          <Icon name={item.icon} size={16} /><span>{item.label}</span>
+          <Icon name={item.icon} size={16} /><MiddleEllipsis text={item.label} keep={6} />
         </button>)}
       </div>}
     </div>}

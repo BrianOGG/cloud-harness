@@ -262,6 +262,11 @@ final class CloudChatTests: XCTestCase {
         XCTAssertEqual(UsageGrid(activity, metric: .calls).peak?.date, "2024-02-28")
         activity.daily = []
         XCTAssertNil(UsageGrid(activity, metric: .calls).peak)
+        activity.startDate = "2025-12-22"
+        activity.endDate = "2026-12-21"
+        let months = UsageGrid(activity, metric: .tokens).months
+        XCTAssertEqual(months.count, 13)
+        XCTAssertEqual(months.prefix(3).map(\.label), ["12月", "1月", "2月"])
     }
 
     func testReasoningControlsMatchAdvertisedCapabilities() throws {
