@@ -143,6 +143,10 @@ func (db *DB) BotFeed(ctx context.Context, session string) ([]storage.BotEntry, 
  WHERE r.session_id=? ORDER BY f.created_at,f.id`, session)
 }
 
+func (db *DB) BotRunEntries(ctx context.Context, runID string) ([]storage.BotEntry, error) {
+	return db.readBotFeed(ctx, "SELECT body FROM bot_feed WHERE run_id=? ORDER BY created_at,id", runID)
+}
+
 func (db *DB) PendingBotEntries(ctx context.Context) ([]storage.BotEntry, error) {
 	return db.readBotFeed(ctx, "SELECT body FROM bot_feed WHERE pending=1 ORDER BY created_at,id")
 }

@@ -249,6 +249,31 @@ try {
     assert.equal(container.querySelector('.topbar [aria-label="内置浏览器"]'), null, 'browser entry hidden outside chat view');
   });
 
+  await test('phone workspaces expose files without browser or terminal controls', async () => {
+    localStorage.clear();
+    window.history.replaceState(null, '', '/ui/?session=ses_demo');
+    const original = window.navigator.userAgent;
+    Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (iPhone)' });
+    try {
+      await mount(<ToastProvider><App /></ToastProvider>);
+      await flush(60);
+      assert.equal(container.querySelector('.topbar [aria-label="内置浏览器"]'), null);
+      const files = container.querySelector<HTMLButtonElement>('.topbar [aria-label="工作区文件"]');
+      assert.ok(files);
+      await act(async () => { files.click(); });
+      assert.ok(container.querySelector('aside[aria-label="工作区文件"]'));
+      assert.equal(container.querySelector('[aria-label="预览模式"]'), null);
+      await act(async () => {
+        window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
+      });
+      const commands = document.querySelector('[role="listbox"]')?.textContent;
+      assert.ok(commands?.includes('工作区文件'));
+      assert.doesNotMatch(commands, /工作区终端|右侧边栏/);
+    } finally {
+      Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: original });
+    }
+  });
+
   await test('sidebar supports archiving, unarchiving, and confirmed permanent deletion of sessions', async () => {
     mockSessions = [
       { id: 'ses_demo', title: 'SSE 重连与校验', created_at: now, updated_at: now, run_count: 1, latest_run_status: 'COMPLETED' },

@@ -285,6 +285,23 @@ async function streamFrames(id: string, signal: AbortSignal, show: (frame: LiveF
   }
 }
 
+export function PhoneFiles({ sessionId, draftWorkspace, intent, onClose }: BrowserPanelProps) {
+  return <aside className="browser-dock" aria-label="工作区文件">
+    <div className="browser-preview-body">
+      <div className="browser-preview-heading">
+        <h2>工作区文件</h2>
+        <button type="button" className="icon-button" aria-label="关闭文件" onClick={onClose}><Icon name="close" /></button>
+      </div>
+      <div className="browser-dock-pane">
+        <Suspense fallback={<div role="status">正在加载工作区文件…</div>}>
+          <WorkspaceFilesPanel key={draftWorkspace} sessionId={sessionId} draftWorkspace={draftWorkspace}
+            requestedPath={intent?.filePath} requestNonce={intent?.id} />
+        </Suspense>
+      </div>
+    </div>
+  </aside>;
+}
+
 export function BrowserPanel({
   sessionId,
   draftWorkspace,

@@ -416,6 +416,22 @@ func TestBotDispatchAndFileDelivery(t *testing.T) {
 	file := entries[1]
 	bot.srv.syncBotEntry(ctx, file.ID)
 	server.Close()
+	args, _ := json.Marshal(map[string]string{"task_id": start.ID, "action": "status"})
+	raw, err := bot.srv.manageBotTask(ctx, topic, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status struct {
+		Result string
+		Files  []struct {
+			FileID string `json:"file_id"`
+			State  string
+		}
+	}
+	if json.Unmarshal(raw, &status) != nil || status.Result != "Ready" || len(status.Files) != 1 ||
+		status.Files[0].FileID != file.ID || status.Files[0].State != "ready" || strings.Contains(string(raw), file.Digest) {
+		t.Fatal("status must expose only the published result and public file metadata")
+	}
 	rec := httptest.NewRecorder()
 	bot.srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/v1/bot/files/"+file.ID, nil))
 	if rec.Code != 200 || rec.Body.String() != "done" {

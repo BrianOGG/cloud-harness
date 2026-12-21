@@ -379,6 +379,7 @@ try {
     await reset();
     const baseFetch = globalThis.fetch;
     const requestedModels: string[] = [];
+    const ranges: string[] = [];
     const summary = {
       total_tokens: 10, input_tokens: 6, output_tokens: 4, cached_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0,
       cache_reported_input_tokens: 0, cache_hit_rate: null, model_calls: 1, active_days: 1, current_streak: 1, longest_streak: 1,
@@ -401,12 +402,26 @@ try {
       const url = new URL(String(input), 'https://fixture.invalid');
       if (url.pathname === '/v1/usage') {
         requestedModels.push(url.searchParams.get('model') || '');
+        ranges.push(url.searchParams.get('period') || url.searchParams.get('days') || '');
+        if (url.searchParams.get('period') === 'day' && !url.searchParams.has('model')) {
+          return Response.json({ ...populated, hourly: [{ hour: 9, total_tokens: 10, output_tokens: 4, model_calls: 1 }] });
+        }
         return Response.json(url.searchParams.has('model') ? filtered : populated);
       }
       return baseFetch(input, init);
     };
     try {
       await mount(<ModelUsage />);
+      assert.deepEqual(ranges.slice(-2), ['month', '365']);
+      ranges.length = 0;
+      await click('日');
+      assert.deepEqual(ranges, ['day']);
+      assert.equal(container.querySelector('.usage-trend-bar')?.getAttribute('aria-label'), '09:00 · 10');
+      await click('输出');
+      assert.equal(container.querySelector('.usage-trend-bar')?.getAttribute('aria-label'), '09:00 · 4');
+      await click('周');
+      await click('累计');
+      assert.deepEqual(ranges, ['day', 'week', 'all']);
       await act(async () => { container.querySelector<HTMLButtonElement>('.usage-model-row')!.click(); });
       assert.equal(requestedModels.at(-1), 'empty-model');
       assert.match(container.querySelector('.page-empty h3')!.textContent!, /empty-model.*暂无用量记录/);

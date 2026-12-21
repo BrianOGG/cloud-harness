@@ -534,6 +534,8 @@ export interface UsageModelBreakdown {
   share: number;
 }
 
+export type UsagePeriod = 'day' | 'week' | 'month' | 'all';
+
 export interface UsageAnalyticsResponse {
   days: number;
   start_date: string;
@@ -543,6 +545,7 @@ export interface UsageAnalyticsResponse {
   available_models: string[];
   summary: UsageAnalyticsSummary;
   daily: UsageDailyPoint[];
+  hourly?: (Pick<UsageDailyPoint, 'total_tokens' | 'output_tokens' | 'model_calls'> & { hour: number })[];
   by_model: UsageModelBreakdown[];
 }
 
@@ -808,9 +811,12 @@ export const api = {
     }),
   listApprovals: () => req<ApprovalView[]>('/v1/approvals'),
   getStats: (signal?: AbortSignal) => req<StatsView>('/v1/stats', { signal }),
-  getUsageAnalytics: (options?: { days?: number; tzOffsetMinutes?: number; model?: string; signal?: AbortSignal }) => {
+  getUsageAnalytics: (options?: { period?: UsagePeriod; days?: number; tzOffsetMinutes?: number; model?: string; signal?: AbortSignal }) => {
     const params = new URLSearchParams();
-    if (options?.days) params.set('days', String(options.days));
+    if (options?.period) params.set('period', options.period);
+    else if (options?.days) params.set('days', String(options.days));
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (zone) params.set('timezone', zone);
     if (typeof options?.tzOffsetMinutes === 'number') params.set('tz_offset', String(options.tzOffsetMinutes));
     if (options?.model) params.set('model', options.model);
     const query = params.toString();

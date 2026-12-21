@@ -11,7 +11,7 @@ import type { TurnActions } from './Chat';
 import { errorText, isActive, shortId, statusName, statusTone, waitLabels } from './format';
 import { Icon, type IconName } from './Icon';
 import { Select } from './components/ui/select';
-import { BrowserEntry, BrowserPanel, type DockIntent } from './BrowserEntry';
+import { BrowserEntry, BrowserPanel, PhoneFiles, type DockIntent } from './BrowserEntry';
 import { extractLocalPortTarget } from './browserInput';
 import { workspaceFileApi, workspaceFileLookup } from './workspaceFileApi';
 import { WorkspaceLinkContext, type WorkspaceLinkActions } from './workspaceLinkContext';
@@ -108,6 +108,7 @@ import { getStored, persist } from './storage';
 import { useStoredTable, createSessionError, sendRunError, sessionTitle, sleep, useSessionMessages, useStored } from './sessionState';
 
 export default function App() {
+  const phone = /iPhone|iPod|Android.*Mobile/i.test(window.navigator.userAgent);
   const appearanceControl = useWorkspaceAppearance();
   const toast = useToast();
   const [commandOpen, setCommandOpen] = useState(false)
@@ -1647,36 +1648,36 @@ export default function App() {
     { id: 'new-chat', group: '快速操作', label: '新建对话', hint: 'New', icon: 'compose', keywords: 'new chat session', onSelect: () => openSession(null) },
     { id: 'start-goal', group: '快速操作', label: '启动持久目标模式 (Goal)', hint: 'Goal', icon: 'goal', keywords: 'goal target objective', onSelect: () => { showPage('chat'); changeWorkMode('goal'); } },
     { id: 'toggle-sidebar', group: '快速操作', label: sidebarOpen ? '收起侧栏' : '展开侧栏', hint: 'Layout', icon: 'sidebar', keywords: 'sidebar zen focus', onSelect: () => toggleSidebar(!sidebarOpen) },
-    {
+    ...(!phone ? [{
       id: 'toggle-browser-sidebar',
       group: '快速操作',
       label: browserOpen ? '收起右侧边栏' : '展开右侧边栏',
       hint: 'Preview',
-      icon: 'globe',
+      icon: 'globe' as const,
       keywords: 'browser preview port localhost 浏览器 预览 端口 侧边栏',
       onSelect: () => {
         if (view !== 'chat') showPage('chat');
         toggleBrowser(!browserOpen, !browserOpen ? { tab: 'port' } : undefined);
       },
-    },
+    }] : []),
     {
       id: 'open-workspace-files',
       group: '快速操作',
-      label: '打开右侧工作区文件（浏览 / 预览 / 下载）',
+      label: phone ? '打开工作区文件' : '打开右侧工作区文件（浏览 / 预览 / 下载）',
       hint: 'Files',
       icon: 'folder',
       keywords: 'files workspace folder html download upload 文件 预览 下载 管理',
       onSelect: () => openDockIntent({ tab: 'files' }),
     },
-    {
+    ...(!phone ? [{
       id: 'open-workspace-terminal',
       group: '快速操作',
       label: '打开右侧工作区终端（Shell）',
       hint: 'Terminal',
-      icon: 'terminal',
+      icon: 'terminal' as const,
       keywords: 'terminal shell bash pty console 终端 命令行',
       onSelect: () => openDockIntent({ tab: 'terminal' }),
-    },
+    }] : []),
     ...(loadedSession && view === 'chat' ? [{
       id: 'refresh-session-history',
       group: '快速操作',
@@ -1729,7 +1730,7 @@ export default function App() {
       group: '最近会话',
       label: maskUserText(sessionLabel(session)),
       hint: session.latest_run_status ? statusName(session.latest_run_status) : undefined,
-      icon: 'terminal' as IconName,
+      icon: 'chat' as IconName,
       keywords: session.id,
       onSelect: () => openSession(session.id),
     })),
@@ -1751,7 +1752,7 @@ export default function App() {
         .then(() => toast.show(`开始下载 ${name}`))
         .catch(reason => toast.show(reason instanceof Error ? reason.message : '文件下载失败'));
     },
-    openUrl: (rawUrl: string) => {
+    openUrl: phone ? undefined : (rawUrl: string) => {
       const localTarget = extractLocalPortTarget(rawUrl);
       if (localTarget) {
         openDockIntent({ tab: 'port', portTarget: localTarget, browserUrl: rawUrl });
@@ -1759,7 +1760,7 @@ export default function App() {
         openDockIntent({ tab: 'agent', browserUrl: rawUrl });
       }
     },
-  }), [fileExists, loadedSession, openDockIntent, sessionSummary?.workspace, toast, draftWorkspace]);
+  }), [fileExists, loadedSession, openDockIntent, sessionSummary?.workspace, toast, draftWorkspace, phone]);
   const Sidebar = narrow ? 'dialog' : 'aside';
   return (
     <EventReads.Provider value={eventReads}><WorkspaceLinkContext.Provider value={workspaceLinks}><div className={`app ${view === 'settings' ? 'show-settings' : ''} ${sidebarOpen ? 'with-sidebar' : 'collapsed'} ${inspectedRun && view === 'chat' ? 'with-inspector' : ''} ${showBrowserDock ? 'with-browser' : ''} ${browserResizing ? 'resizing-browser' : ''}`}>
@@ -1890,18 +1891,23 @@ export default function App() {
             <TopicMenu sessions={sessions} label={sessionLabel} open={openSession} create={() => void enterBot(true)} busy={creatingTopic} />
             <button className="icon-button" type="button" title={assistant ? '查看工作台' : '返回助手'} aria-label={assistant ? '查看工作台' : '返回助手'}
               onClick={() => { setDetailTopic(assistant ? loadedSession : ''); setInspected(null); setBrowserOpen(false); }}>
-              <Icon name={assistant ? 'terminal' : 'spark'} />
+              <Icon name={assistant ? 'panel' : 'spark'} />
             </button>
           </>}
           {view === 'chat' && !assistant && loadedSession && <CompactionControl key={loadedSession} sessionId={loadedSession} onCompleted={refreshHistory} />}
-          {view === 'chat' && !assistant && (!activeSession || loadedSession) && <BrowserEntry
+          {view === 'chat' && !assistant && (!activeSession || loadedSession) && (phone ?
+            <button type="button" ref={browserTrigger} className="icon-button" aria-label="工作区文件"
+              aria-pressed={showBrowserDock} disabled={!loadedSession && !draftWorkspace && !showBrowserDock}
+              onClick={() => toggleBrowser(!showBrowserDock, { tab: 'files' })}>
+              <Icon name="folder" />
+            </button> : <BrowserEntry
             disabled={!loadedSession && !draftWorkspace && !showBrowserDock}
             sessionId={loadedSession || undefined}
             open={showBrowserDock}
             onOpenChange={(next) => toggleBrowser(next)}
             active={sessionHasBrowserActivity}
             buttonRef={browserTrigger}
-          />}
+          />)}
         </header>
 
         {online === false && <div className="flash" role="status">与服务的连接已断开，正在尝试重新连接…</div>}
@@ -2027,7 +2033,13 @@ export default function App() {
 
       {showBrowserDock && <>
         <div className="browser-dock-backdrop" aria-hidden="true" onClick={() => toggleBrowser(false)} />
-        <BrowserPanel
+        {phone ? <PhoneFiles
+          key={loadedSession || 'new-session'}
+          sessionId={loadedSession || undefined}
+          draftWorkspace={draftWorkspace}
+          intent={dockIntent}
+          onClose={() => toggleBrowser(false)}
+        /> : <BrowserPanel
           key={loadedSession || 'new-session'}
           docked
           sessionId={loadedSession || undefined}
@@ -2040,7 +2052,7 @@ export default function App() {
           onClose={() => toggleBrowser(false)}
           onActivityChange={setBrowserActive}
           intent={dockIntent}
-        />
+        />}
       </>}
 
       {inspectedRun && view === 'chat' && (

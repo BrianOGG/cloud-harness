@@ -128,7 +128,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
-struct CloudAPI {
+struct CloudAPI: Sendable {
     let connection: Connection
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral

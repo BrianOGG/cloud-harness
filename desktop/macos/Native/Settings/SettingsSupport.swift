@@ -68,33 +68,7 @@ func isCancellation(_ error: Error) -> Bool {
 
 // MARK: Formatting
 
-enum SettingsFormat {
-    static func integer(_ value: Int) -> String { value.formatted(.number.grouping(.automatic)) }
-
-    static func compact(_ value: Int) -> String {
-        let number = Double(value)
-        if value <= 0 { return "0" }
-        if number >= 1_000_000_000 { return String(format: "%.2fB", number / 1_000_000_000) }
-        if number >= 1_000_000 { return String(format: number >= 10_000_000 ? "%.1fM" : "%.2fM", number / 1_000_000) }
-        if number >= 10_000 { return String(format: "%.1fK", number / 1_000) }
-        if number >= 1_000 { return String(format: "%.2fK", number / 1_000) }
-        return integer(value)
-    }
-
-    static func rate(_ value: Double?) -> String {
-        guard let value, value.isFinite else { return "未上报" }
-        let percent = min(100, max(0, value * 100))
-        return percent == 0 || percent == 100 ? "\(Int(percent))%" : String(format: "%.1f%%", percent)
-    }
-
-    static func speed(_ value: Double?) -> String {
-        guard let value, value.isFinite, value > 0 else { return "—" }
-        return (value >= 100 ? integer(Int(value.rounded())) : String(format: "%.1f", value)) + " tok/s"
-    }
-
-    static func usd(_ value: Double) -> String {
-        value.formatted(.currency(code: "USD").precision(.fractionLength(0...4)))
-    }
+extension SettingsFormat {
 
     static func tokenLimit(_ tokens: Int?) -> String {
         guard let tokens, tokens > 0 else { return "" }

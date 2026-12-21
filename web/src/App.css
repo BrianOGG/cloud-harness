@@ -1982,13 +1982,68 @@
   gap: 6px;
   min-width: max-content;
 }
-.usage-heatmap-matrix[data-window='90'] {
-  --cell-size: 14px;
-  --cell-gap: 3px;
+.usage-trend {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  padding: 0 16px 30px 0;
 }
-.usage-heatmap-matrix[data-window='30'] {
-  --cell-size: 16px;
-  --cell-gap: 4px;
+.usage-trend-detail {
+  min-height: 24px;
+  text-align: right;
+  color: var(--ink);
+}
+.usage-trend-plot {
+  display: flex;
+  height: 144px;
+  background: linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat;
+  border-block: 1px dashed var(--line);
+}
+.usage-trend-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+  background: var(--surface);
+  margin-block: -7px;
+  padding-right: 12px;
+}
+.usage-trend-bar {
+  position: relative;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.usage-trend-bar span {
+  width: 64%;
+  max-width: 70px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: var(--ok);
+}
+.usage-trend-plot:has(button:is(:hover, :focus-visible)) button:not(:hover, :focus-visible) span {
+  opacity: 0.4;
+}
+.usage-trend-bar small {
+  position: absolute;
+  top: calc(100% + 6px);
+  white-space: nowrap;
+  font-size: inherit;
+}
+@media (max-width: 560px) {
+  .usage-trend-bar small { font-size: var(--fs-2xs); }
+  .usage-trend-plot { height: 126px; }
+}
+@media (pointer: coarse) {
+  .usage-heatmap-matrix {
+    --cell-size: 19px;
+    --cell-gap: 3px;
+  }
 }
 .usage-month-row {
   display: flex;

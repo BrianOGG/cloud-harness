@@ -33,6 +33,12 @@ final class CloudChatTests: XCTestCase {
     }
 
     @MainActor
+    func testPhoneWorkbenchKeepsOnlyFilesChangesAndRun() {
+        XCTAssertEqual(Workbench.Tab.available(on: .phone), [.files, .changes, .run])
+        XCTAssertEqual(Workbench.Tab.available(on: .pad), [.files, .changes, .run, .terminal, .browser])
+    }
+
+    @MainActor
     func testBrowserDestination() {
         XCTAssertEqual(BrowserLink.destination(" 127.0.0.1:8080/a?b=1 "), "http://127.0.0.1:8080/a?b=1")
         XCTAssertEqual(BrowserLink.destination("example.org"), "https://example.org")
@@ -234,14 +240,20 @@ final class CloudChatTests: XCTestCase {
         let data = Data(#"""
         {"start_date":"2024-02-28","end_date":"2024-03-01",
          "summary":{"total_tokens":23,"input_tokens":20,"output_tokens":3,"cached_tokens":0,
-                    "reasoning_tokens":0,"model_calls":1,"active_days":1,"estimated_cost_usd":null},
-         "daily":[{"date":"2024-03-01","total_tokens":23}],"by_model":[]}
+                    "cache_reported_input_tokens":0,"current_streak":1,"longest_streak":1,
+                    "total_latency_ms":42,"peak_day_tokens":23,"model_calls":1,"active_days":1},
+         "daily":[{"date":"2024-03-01","total_tokens":23,"input_tokens":20,
+                   "output_tokens":3,"cached_tokens":0,"model_calls":1}],"by_model":[]}
         """#.utf8)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        let report = try decoder.decode(UsageReport.self, from: data)
-        XCTAssertEqual(report.calendarDays.map(\.date), ["2024-02-28", "2024-02-29", "2024-03-01"])
-        XCTAssertEqual(report.calendarDays.map(\.totalTokens), [0, 0, 23])
+        let report = try decoder.decode(UsageResponse.self, from: data)
+        let grid = UsageGrid(report, metric: .tokens)
+        XCTAssertEqual(grid.cells.map(\.date), ["2024-02-28", "2024-02-29", "2024-03-01"])
+        XCTAssertEqual(grid.cells.map(\.value), [0, 0, 23])
+        XCTAssertEqual(grid.cells.map(\.level), [0, 0, 4])
+        XCTAssertEqual(UsageGrid(report, metric: .output).cells.last?.value, 3)
+        XCTAssertEqual(UsageGrid(report, metric: .calls).cells.last?.value, 1)
     }
 
     func testReasoningControlsMatchAdvertisedCapabilities() throws {

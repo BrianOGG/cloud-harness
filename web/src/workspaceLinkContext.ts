@@ -5,7 +5,7 @@ export interface WorkspaceLinkActions {
   fileExists?: (path: string) => Promise<boolean>;
   openFile: (relPath: string) => void;
   downloadFile: (relPath: string) => void;
-  openUrl: (url: string) => void;
+  openUrl?: (url: string) => void;
 }
 
 export const WorkspaceLinkContext = createContext<WorkspaceLinkActions | null>(null);

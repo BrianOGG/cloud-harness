@@ -26,7 +26,7 @@
 		};
 		000000000000000000000002 = {
 			isa = PBXGroup;
-			children = (000000000000000000000006, 000000000000000000000007, 000000000000000000000050, 000000000000000000000005);
+			children = (000000000000000000000006, 000000000000000000000007, 000000000000000000000050, 000000000000000000000052, 000000000000000000000005);
 			sourceTree = "<group>";
 		};
 		000000000000000000000005 = {
@@ -70,10 +70,21 @@
 			isa = PBXBuildFile;
 			fileRef = 000000000000000000000050;
 		};
+		000000000000000000000052 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			name = UsageAnalytics.swift;
+			path = ../desktop/macos/Native/Settings/UsageAnalytics.swift;
+			sourceTree = "<group>";
+		};
+		000000000000000000000053 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000052;
+		};
 		000000000000000000000020 = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (000000000000000000000051);
+			files = (000000000000000000000051, 000000000000000000000053);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		000000000000000000000021 = {

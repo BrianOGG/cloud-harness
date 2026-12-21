@@ -1,6 +1,5 @@
-import type { UsageDailyPoint } from './api';
+import type { UsageAnalyticsResponse, UsageDailyPoint, UsagePeriod } from './api';
 
-export type UsageWindow = '30' | '90' | '365';
 export type HeatmapMetric = 'tokens' | 'output' | 'calls';
 
 export interface HeatmapCell {
@@ -59,11 +58,33 @@ function addDaysUTC(date: Date, delta: number): Date {
   return next;
 }
 
-function metricValue(point: UsageDailyPoint | undefined, metric: HeatmapMetric): number {
+function metricValue(point: Pick<UsageDailyPoint, 'total_tokens' | 'output_tokens' | 'model_calls'> | undefined, metric: HeatmapMetric): number {
   if (!point) return 0;
   if (metric === 'output') return point.output_tokens;
   if (metric === 'calls') return point.model_calls;
   return point.total_tokens;
+}
+
+export function usageTrend(data: UsageAnalyticsResponse, period: UsagePeriod, metric: HeatmapMetric) {
+  if (period === 'day') {
+    return (data.hourly ?? []).map((hour) => ({
+      date: String(hour.hour).padStart(2, '0') + ':00',
+      value: metricValue(hour, metric),
+    }));
+  }
+  const start = parseISODate(data.start_date);
+  const end = parseISODate(data.end_date);
+  const monthly = period === 'all' && data.days > 60;
+  const values = new Map<string, number>();
+  for (let d = start; d <= end; d = addDaysUTC(d, 1)) {
+    const date = formatISODate(d);
+    values.set(monthly ? date.slice(0, 7) : date, 0);
+  }
+  for (const point of data.daily) {
+    const date = monthly ? point.date.slice(0, 7) : point.date;
+    if (values.has(date)) values.set(date, values.get(date)! + metricValue(point, metric));
+  }
+  return Array.from(values, ([date, value]) => ({ date, value }));
 }
 
 function intensityLevel(value: number, maxValue: number): 0 | 1 | 2 | 3 | 4 {

@@ -1,9 +1,13 @@
 import SwiftUI
 
-/// The iPad side panel: files, the last run's changes and its execution trace next to the conversation.
+/// The assistant sheet and iPad side panel share the same workbench.
 struct Workbench: View {
     enum Tab: String, CaseIterable {
         case files = "文件", changes = "变更", run = "运行", terminal = "终端", browser = "浏览器"
+
+        static func available(on device: UIUserInterfaceIdiom) -> [Tab] {
+            device == .pad ? allCases : [.files, .changes, .run]
+        }
 
         var symbol: String {
             switch self {
@@ -23,11 +27,12 @@ struct Workbench: View {
     private var latest: Run? { chat.runs.last { $0.parentId == nil } }
 
     var body: some View {
+        let tabs = Tab.available(on: UIDevice.current.userInterfaceIdiom)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 if typeSize.isAccessibilitySize {
                     HStack(spacing: 0) {
-                        ForEach(Tab.allCases, id: \.self) { item in
+                        ForEach(tabs, id: \.self) { item in
                             Button { tab = item } label: {
                                 Label(item.rawValue, systemImage: item.symbol)
                                     .labelStyle(.iconOnly).font(.system(size: 20, weight: .medium))
@@ -41,7 +46,7 @@ struct Workbench: View {
                         }
                     }
                 } else {
-                    CloudChoices(title: "工作台", options: Tab.allCases, selection: $tab) { $0.rawValue }
+                    CloudChoices(title: "工作台", options: tabs, selection: $tab) { $0.rawValue }
                 }
                 Button("收起工作台", systemImage: "sidebar.trailing", action: close)
                     .labelStyle(.iconOnly).font(.body.weight(.medium)).foregroundStyle(.secondary)
@@ -49,7 +54,7 @@ struct Workbench: View {
                     .hoverEffect(.highlight)
             }
             .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6)
-            switch tab {
+            switch tabs.contains(tab) ? tab : .files {
             case .files:
                 if chat.id == nil {
                     WorkspaceSheet(chat: chat, embedded: true, close: close)

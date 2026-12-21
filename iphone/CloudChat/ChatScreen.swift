@@ -7,7 +7,6 @@ struct ChatScreen: View {
     @Environment(HostLibrary.self) private var library
     @Environment(ChatWindow.self) private var window
     private var chat: Chat { desk.chat }
-    @State private var assistant = false
     @State private var history = false
     @State private var searching = false
     @State private var columns = NavigationSplitViewVisibility.all
@@ -29,13 +28,10 @@ struct ChatScreen: View {
     @State private var options = false
     @State private var settings = false
     @State private var choosingModel = false
-    @State private var models: [Model] = []
-    @State private var catalogFailure: String?
-    @State private var catalogRequest = UUID()
+    @State private var catalog = ModelCatalog()
     @State private var confirmSwitch = false
     @State private var destination: Conversation?
     @FocusState private var focused: Bool
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -108,16 +104,12 @@ struct ChatScreen: View {
             }
         }
         .sheet(isPresented: $settings, onDismiss: {
-            Task { await loadModels() }
+            Task { await catalog.load(from: api) }
         }) {
             CloudSettings(api: api)
         }
-        .fullScreenCover(isPresented: $assistant) { BotScreen() }
         .sheet(isPresented: $choosingModel) {
-            ModelChooser(chat: chat, models: models, selected: selected, failure: catalogFailure,
-                         refresh: loadModels)
-                .presentationDetents(typeSize >= .xxLarge || models.count > 3 ? [.large] : [.medium, .large])
-                .presentationDragIndicator(.visible)
+            ModelChooser(chat: chat, catalog: catalog)
         }
         .sheet(isPresented: $inbox) {
             Inbox(api: api) { openSession($0) }
@@ -135,8 +127,7 @@ struct ChatScreen: View {
             Button("放弃并切换", role: .destructive) { switchTo(destination, preserveDraft: false) }
             Button("保留草稿", role: .cancel) {}
         }
-        .task { await loadModels() }
-        .environment(\.locale, Locale(identifier: "zh-Hans"))
+        .task { await catalog.load(from: api) }
         .onChange(of: phase) { _, next in
             if next == .active { chat.refresh() }
         }
@@ -195,7 +186,7 @@ struct ChatScreen: View {
                     }
                 }
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("日常助手", systemImage: "sparkles") { assistant = true }
+                    Button("日常助手", systemImage: "sparkles") { window.showingAssistant = true }
                         .disabled(chat.busy || chat.importing)
                 }
                 ToolbarItem(placement: .principal) { modelMenu }
@@ -408,24 +399,7 @@ struct ChatScreen: View {
         .disabled(!chat.ready || chat.busy)
     }
 
-    private var selected: Model? {
-        models.first { $0.id == chat.modelId || $0.legacyId == chat.modelId }
-            ?? (chat.modelId == "default" || chat.modelId.isEmpty ? models.first : nil)
-    }
-
-    private func loadModels() async {
-        let request = UUID()
-        catalogRequest = request
-        do {
-            let catalog: [Model] = try await api.get("models")
-            guard request == catalogRequest, !Task.isCancelled else { return }
-            models = catalog.filter { $0.category != "other" }
-            catalogFailure = nil
-        } catch {
-            guard request == catalogRequest, !Task.isCancelled else { return }
-            catalogFailure = error.localizedDescription
-        }
-    }
+    private var selected: Model? { catalog.selected(for: chat) }
 }
 
 struct Timeline: View {

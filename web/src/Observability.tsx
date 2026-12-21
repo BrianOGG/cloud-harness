@@ -37,7 +37,9 @@ function StatTile({ label, value, note, tone }: { label: string; value: string |
   );
 }
 
-function Summary({ stats }: { stats: StatsView }) {
+type OverviewStats = StatsView & { monthlyUsage?: boolean };
+
+function Summary({ stats }: { stats: OverviewStats }) {
   const { budget, hooks, policy, usage } = stats;
   const estimate = usage.cost;
   const estimated = typeof estimate === 'number' && Number.isFinite(estimate);
@@ -57,8 +59,8 @@ function Summary({ stats }: { stats: StatsView }) {
       <section className="stat-grid" aria-label="运行统计">
         <StatTile label="会话" value={stats.sessions} note={`${numbers.format(stats.runs)} 次运行 · ${numbers.format(stats.events)} 个持久事件`} />
         <StatTile label="活跃运行" value={stats.active_runs} note={`${numbers.format(stats.failed_runs)} 次失败运行`} tone={stats.active_runs ? 'tile-live' : undefined} />
-        <StatTile label="模型调用 · 近 30 天" value={stats.model_calls} note={`${numbers.format(usage.input_tokens)} 输入 · ${numbers.format(usage.output_tokens)} 输出 Token`} />
-        <StatTile label="估算费用 · 近 30 天" value={cost} note={cache} tone={estimated && stats.model_calls ? undefined : 'tile-unavailable'} />
+        <StatTile label={stats.monthlyUsage ? '模型调用 · 本月' : '模型调用'} value={stats.model_calls} note={`${numbers.format(usage.input_tokens)} 输入 · ${numbers.format(usage.output_tokens)} 输出 Token`} />
+        <StatTile label={stats.monthlyUsage ? '估算费用 · 本月' : '估算费用'} value={cost} note={cache} tone={estimated && stats.model_calls ? undefined : 'tile-unavailable'} />
       </section>
 
       <section className="observability-strip" aria-label="预算、策略和 Hook">
@@ -108,7 +110,7 @@ function DoctorRow({ check, onOpenRun }: { check: DoctorCheck; onOpenRun: (runId
 }
 
 export function Observability({ onOpenRun }: { onOpenRun: (runId: string) => void }) {
-  const [stats, setStats] = useState<Result<StatsView>>();
+  const [stats, setStats] = useState<Result<OverviewStats>>();
   const [doctor, setDoctor] = useState<Result<DoctorCheck[]>>();
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -131,14 +133,14 @@ export function Observability({ onOpenRun }: { onOpenRun: (runId: string) => voi
       }
     }
 
-    async function statsWithUsage(): Promise<StatsView> {
+    async function statsWithUsage(): Promise<OverviewStats> {
       const [stats, report] = await Promise.all([
         api.getStats(signal),
-        api.getUsageAnalytics({ days: 30, tzOffsetMinutes: -new Date().getTimezoneOffset(), signal }).catch(() => null),
+        api.getUsageAnalytics({ period: 'month', tzOffsetMinutes: -new Date().getTimezoneOffset(), signal }).catch(() => null),
       ]);
       if (!report?.summary) return stats;
       const { model_calls, estimated_cost_usd, input_tokens, output_tokens, cached_tokens, cache_reported_input_tokens } = report.summary;
-      return { ...stats, model_calls, usage: {
+      return { ...stats, monthlyUsage: true, model_calls, usage: {
         ...stats.usage, input_tokens, output_tokens, cached_tokens, cache_reported_input_tokens,
         cache_reported: cache_reported_input_tokens > 0, cost: estimated_cost_usd,
       } };

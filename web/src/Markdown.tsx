@@ -106,7 +106,8 @@ function ReplyLink({ href, children }: { href?: string; children?: ReactNode }) 
     return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
   }
   if (['https:', 'http:'].includes(url.protocol) && url.origin !== window.location.origin) {
-    if (!links) {
+    const openUrl = links?.openUrl;
+    if (!openUrl) {
       return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
     }
     const localTarget = extractLocalPortTarget(url.href);
@@ -118,7 +119,7 @@ function ReplyLink({ href, children }: { href?: string; children?: ReactNode }) 
           title={`在右侧实时预览中打开 :${localTarget.port}${localTarget.path}`}
           onClick={event => {
             event.preventDefault();
-            links.openUrl(url.href);
+            openUrl(url.href);
           }}
         >
           <Monitor size={12} strokeWidth={1.75} aria-hidden="true" />
@@ -133,7 +134,7 @@ function ReplyLink({ href, children }: { href?: string; children?: ReactNode }) 
         className="reply-inline-act"
         aria-label="在内置浏览器中打开"
         title="在右侧内置浏览器中打开"
-        onClick={() => links.openUrl(url.href)}
+        onClick={() => openUrl(url.href)}
       >
         <Globe size={12} strokeWidth={1.75} aria-hidden="true" />
       </button>

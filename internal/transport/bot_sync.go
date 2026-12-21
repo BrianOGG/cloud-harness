@@ -283,13 +283,12 @@ func (s *Server) manageBotTask(ctx context.Context, session string, args json.Ra
 	}
 	switch in.Action {
 	case "status":
-		item.Task.Approval = nil
-		return json.Marshal(item.BotMessage)
+		return s.botTaskStatus(ctx, item)
 	case "append", "cancel":
 		err = s.actOnTask(ctx, item, in.jobAction, "")
 	case "fetch":
 		file, e := s.Manager.Store.BotEntry(ctx, in.FileID)
-		if e != nil || file.ReplyTo != item.ID {
+		if e != nil || file.RunID != item.RunID || file.ReplyTo != item.ID || file.File == nil {
 			return nil, domain.E(domain.CodeNotFound, "找不到任务文件")
 		}
 		err = s.requestFile(ctx, file)
@@ -300,4 +299,34 @@ func (s *Server) manageBotTask(ctx context.Context, session string, args json.Ra
 		return nil, err
 	}
 	return json.Marshal(map[string]string{"accepted": in.Action})
+}
+
+// The task card holds the original request. Its published result and file
+// cards are separate entries, even when the same turn dispatched several jobs.
+func (s *Server) botTaskStatus(ctx context.Context, item storage.BotEntry) (json.RawMessage, error) {
+	entries, err := s.Manager.Store.BotRunEntries(ctx, item.RunID)
+	if err != nil {
+		return nil, err
+	}
+	type delivery struct {
+		FileID string `json:"file_id"`
+		*storage.BotFile
+	}
+	status := struct {
+		storage.BotMessage
+		Result string     `json:"result,omitempty"`
+		Files  []delivery `json:"files"`
+	}{BotMessage: item.BotMessage, Files: []delivery{}}
+	status.Task.Approval = nil
+	for _, entry := range entries {
+		if entry.ReplyTo != item.ID {
+			continue
+		}
+		if entry.ID == "reply_"+item.ID {
+			status.Result = entry.Text
+		} else if entry.File != nil {
+			status.Files = append(status.Files, delivery{entry.ID, entry.File})
+		}
+	}
+	return json.Marshal(status)
 }

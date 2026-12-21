@@ -1,1 +1,0 @@
-import{a as e}from"./api-wOHhxXEt.js";var t=e=>`/v1/runs/${encodeURIComponent(e)}/changes`,n={list:(n,r)=>e(t(n),{signal:r}),diff:(n,r,i)=>e(`${t(n)}/diff?${new URLSearchParams({...r})}`,{signal:i}),restore:(n,r)=>e(`${t(n)}/restore`,{method:`POST`,body:JSON.stringify({...r,confirm:!0})})};export{n as t};

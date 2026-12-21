@@ -91,178 +91,207 @@ struct MemoriesPage: View {
     }
 }
 
-struct UsageReport: Decodable {
-    struct Summary: Decodable {
-        let totalTokens, inputTokens, outputTokens, cachedTokens, reasoningTokens: Int
-        let modelCalls, activeDays: Int
-        let cacheHitRate, estimatedCostUsd: Double?
-        let cacheReportedInputTokens: Int?
-    }
-    struct Daily: Decodable {
-        let date: String
-        let totalTokens: Int
-    }
-    struct Breakdown: Decodable {
-        let model: String
-        let providerName: String?
-        let totalTokens: Int
-        let share: Double
-    }
-    let startDate, endDate: String
-    let summary: Summary
-    let daily: [Daily]
-    let byModel: [Breakdown]?
-
-    // The server omits inactive days. Preserve their positions on the time axis.
-    var calendarDays: [Daily] {
-        let style = Date.ISO8601FormatStyle().year().month().day()
-        guard let first = try? style.parse(startDate), let last = try? style.parse(endDate) else { return daily }
-        let count = Int(last.timeIntervalSince(first) / 86400) + 1
-        guard (1...366).contains(count) else { return daily }
-        var tokens: [String: Int] = [:]
-        for point in daily { tokens[point.date] = point.totalTokens }
-        return (0..<count).map { offset in
-            let date = style.format(first.addingTimeInterval(Double(offset) * 86400))
-            return Daily(date: date, totalTokens: tokens[date] ?? 0)
+extension CloudAPI: UsageClient {
+    func usage(period: UsagePeriod?, model: String?) async throws -> UsageResponse {
+        let query = UsagePeriod.query(period, model: model).compactMap { name, value in
+            value.map { URLQueryItem(name: name, value: $0) }
         }
+        return try await get("usage", query: query)
     }
 }
 
 struct UsagePage: View {
-    let api: CloudAPI
-    @State private var days = 30
-    @State private var reloadID = UUID()
+    @State private var model: UsageModel
+    @State private var revision = 0
+    @State private var highlighted: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(api: CloudAPI) {
+        _model = State(initialValue: UsageModel(api: api))
+    }
+
+    private struct Query: Hashable {
+        let period: UsagePeriod?
+        let model: String
+        let revision: Int
+    }
 
     var body: some View {
+        @Bindable var model = model
         VStack(spacing: 0) {
-            CloudChoices(title: "时间范围", options: [30, 90, 365], selection: $days) {
-                $0 == 365 ? "一年" : "\($0) 天"
+            CloudChoices(title: "统计时间范围", options: UsagePeriod.allCases, selection: $model.period) { $0.label }
+                .sensoryFeedback(.selection, trigger: model.period)
+                .padding(.horizontal)
+                .padding(.top, 8)
+            List {
+                if !model.selectedModel.isEmpty {
+                    Button { model.selectedModel = "" } label: {
+                        Label(model.selectedModel, systemImage: "xmark.circle.fill")
+                            .font(.subheadline.monospaced())
+                    }
+                    .accessibilityLabel("清除模型筛选 \(model.selectedModel)")
+                }
+                if let error = model.error {
+                    RetryNotice(message: error) { revision += 1 }
+                } else if let data = model.data, !model.loading {
+                    overview(data)
+                    activity
+                    if model.hasData {
+                        trend(model.bars(data))
+                        distribution(data.byModel ?? [])
+                    } else {
+                        Section("暂无用量记录") {
+                            if !model.selectedModel.isEmpty {
+                                Button("查看全部模型") { model.selectedModel = "" }
+                            } else if model.period != .all {
+                                Button("查看累计用量") { model.period = .all }
+                            }
+                        }
+                    }
+                } else {
+                    CloudLoading(title: "正在读取模型用量统计…")
+                }
             }
-            .sensoryFeedback(.selection, trigger: days)
-            .padding(.horizontal)
-            .padding(.top, 8)
-            CloudPage {
-                let report: UsageReport = try await api.get("usage", query: [
-                    URLQueryItem(name: "days", value: String(days)),
-                    URLQueryItem(name: "tz_offset", value: String(TimeZone.current.secondsFromGMT() / 60))
-                ])
-                return report
-            } content: { report in
-                UsageDetails(report: report, points: report.calendarDays)
-                    .refreshable { reloadID = UUID() }
-            }
-            .id(days)
-            .id(reloadID)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .monospacedDigit()
+            .refreshable { revision += 1 }
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("模型用量")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button("刷新", systemImage: "arrow.clockwise") { revision += 1 }.disabled(model.loading)
+        }
+        .task(id: Query(period: model.period, model: model.selectedModel, revision: revision)) {
+            highlighted = nil
+            await model.load()
+        }
+        .task(id: Query(period: nil, model: model.selectedModel, revision: revision)) { await model.loadActivity() }
+        .onChange(of: model.metric) { model.rebuild() }
     }
-}
 
-private struct UsageDetails: View {
-    let report: UsageReport
-    let points: [UsageReport.Daily]
-    @State private var index: Int?
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private func overview(_ data: UsageResponse) -> some View {
+        let summary = data.summary
+        return Section {
+            if model.hasData {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: typeSize.isAccessibilitySize ? 1 : 2),
+                          alignment: .leading, spacing: 18) {
+                    stat("总 Token", SettingsFormat.compact(summary.totalTokens),
+                         "输入 \(SettingsFormat.compact(summary.inputTokens)) · 输出 \(SettingsFormat.compact(summary.outputTokens))")
+                    stat("模型调用", SettingsFormat.integer(summary.modelCalls),
+                         String(format: "累计耗时 %.1f 秒", Double(summary.totalLatencyMs) / 1000))
+                    stat("缓存命中率", SettingsFormat.rate(summary.cacheHitRate), summary.cacheNote)
+                    stat("平均输出速度", SettingsFormat.speed(summary.avgOutputTokPerSec),
+                         "输出 \(SettingsFormat.integer(summary.outputTokens)) Token")
+                }
+                .padding(.vertical, 6)
+            }
+        } header: {
+            Text(data.startDate == data.endDate ? data.endDate : data.startDate + " – " + data.endDate)
+        } footer: {
+            if let cost = summary.estimatedCostUsd { Text("预估费用 " + SettingsFormat.usd(cost)) }
+        }
+    }
 
-    var body: some View {
-        let summary = report.summary
-        List {
-            Section {
+    private func stat(_ title: String, _ value: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            Text(value).font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.65)
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var activity: some View {
+        Section("活动热力图") {
+            if let data = model.activity {
+                let summary = data.summary
                 VStack(alignment: .leading, spacing: 10) {
-                    let selected = index.flatMap { points.indices.contains($0) ? points[$0] : nil }
-                    let total = selected?.totalTokens ?? summary.totalTokens
-                    HStack {
-                        Text(selected == nil ? "Token 总量" : "当日 Token").font(.subheadline).foregroundStyle(.secondary)
-                        Spacer()
-                        if selected != nil {
-                            Button("查看区间总量", systemImage: "arrow.uturn.backward") { index = nil }
-                                .labelStyle(.iconOnly).buttonStyle(.borderless).tint(.cloudBlue)
-                                .frame(width: 44, height: 44)
+                    Text("近一年 · 活跃 \(summary.activeDays) 天 · 连续 \(summary.currentStreak) 天 · 最长 \(summary.longestStreak) 天")
+                    UsageHeatmap(model: model)
+                    HStack(spacing: 4) {
+                        Text("少")
+                        ForEach(0..<5, id: \.self) { level in
+                            RoundedRectangle(cornerRadius: 2).fill(UsageGrid.color(level)).frame(width: 11, height: 11)
                         }
+                        Text("多")
                     }
-                    .frame(minHeight: 44)
-                    Text(total.formatted())
-                        .font(typeSize.isAccessibilitySize ? .title3.bold() : .largeTitle.bold())
-                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
-                        .contentTransition(reduceMotion ? .identity : .numericText(value: Double(total)))
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: total)
-                    Text(selected?.date ?? "\(report.startDate) 至 \(report.endDate)")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    if summary.totalTokens == 0 {
-                        Label("这段时间暂无用量", systemImage: "chart.bar")
-                            .foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 100)
+                    .accessibilityHidden(true)
+                    if let active = model.activeCell {
+                        Text((model.pinned == nil && model.hovered == nil ? "峰值 " : "") + active.summary)
                     } else {
-                        Chart(points.indices, id: \.self) { day in
-                            BarMark(x: .value("天", day), y: .value("Token", points[day].totalTokens))
-                                .cornerRadius(points.count <= 30 ? 2 : 0)
-                                .foregroundStyle(Color.cloudBlue.opacity(index == nil || index == day ? 1 : 0.3))
-                                .accessibilityLabel(points[day].date)
-                                .accessibilityValue("\(points[day].totalTokens.formatted()) Token")
-                            if index == day {
-                                RuleMark(x: .value("选中日期", day)).foregroundStyle(.secondary)
-                            }
-                        }
-                        .chartXScale(range: .plotDimension(startPadding: 22, endPadding: 22))
-                        .chartXAxis {
-                            AxisMarks(values: [0, points.count / 2, points.count - 1]) { value in
-                                if let day = value.as(Int.self), points.indices.contains(day) {
-                                    AxisValueLabel(anchor: .top) {
-                                        Text(String(points[day].date.suffix(5)))
-                                    }
-                                }
-                            }
-                        }
-                        .chartXSelection(value: $index)
-                        .sensoryFeedback(.selection, trigger: index)
-                        .frame(height: typeSize.isAccessibilitySize ? 180 : 144)
-                        .accessibilityHint("轻点或拖动查看当日用量")
+                        Text("轻点日期查看当日明细")
                     }
                 }
-                .padding(.vertical, 8)
-            }
-            Section("区间统计") {
-                LabeledContent("模型调用", value: summary.modelCalls.formatted())
-                LabeledContent("活跃天数", value: "\(summary.activeDays) 天")
-                let cost = summary.estimatedCostUsd?.formatted(.currency(code: "USD").precision(.fractionLength(2...5)))
-                LabeledContent("预估费用", value: cost ?? "暂无估价")
-            }
-            Section("Token 明细") {
-                LabeledContent("输入", value: summary.inputTokens.formatted())
-                LabeledContent("输出", value: summary.outputTokens.formatted())
-                LabeledContent("推理", value: summary.reasoningTokens.formatted())
-                LabeledContent("缓存", value: summary.cachedTokens.formatted())
-                if let rate = summary.cacheHitRate {
-                    LabeledContent("缓存命中率", value: rate.formatted(.percent.precision(.fractionLength(1))))
-                    if let reported = summary.cacheReportedInputTokens, reported > 0 {
-                        Text("仅统计上报缓存数据的调用，输入共 \(reported.formatted()) Token。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            if let rows = report.byModel, !rows.isEmpty {
-                Section("按模型") {
-                    ForEach(rows.indices, id: \.self) { i in
-                        let row = rows[i]
-                        VStack(alignment: .leading, spacing: 7) {
-                            LabeledContent(row.model, value: row.totalTokens.formatted())
-                            if let provider = row.providerName {
-                                Text(provider).font(.caption).foregroundStyle(.secondary)
-                            }
-                            HStack {
-                                ProgressView(value: row.share).tint(.cloudBlue)
-                                Text(row.share.formatted(.percent.precision(.fractionLength(1))))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
+                .padding(.vertical, 4)
+                .font(.caption).foregroundStyle(.secondary)
+            } else if let error = model.activityError {
+                RetryNotice(message: error) { revision += 1 }
+            } else {
+                ProgressView()
             }
         }
-        .monospacedDigit()
+    }
+
+    private func trend(_ bars: [UsageModel.Bar]) -> some View {
+        @Bindable var model = model
+        let step = max(1, (bars.count + 4) / 5)
+        let ticks = bars.indices.filter { $0.isMultiple(of: step) }.map { bars[$0].id }
+        return Section("用量趋势") {
+            VStack(spacing: 12) {
+                CloudChoices(title: "用量指标", options: UsageMetric.allCases, selection: $model.metric) { $0.label }
+                    .buttonStyle(.borderless)
+                Chart(bars) { bar in
+                    BarMark(x: .value("时间", bar.id), y: .value(model.metric.label, bar.value), width: .ratio(0.64))
+                        .foregroundStyle(Color.cloudBlue.opacity(highlighted == nil || highlighted == bar.id ? 0.88 : 0.36))
+                        .cornerRadius(3)
+                }
+                .chartXSelection(value: $highlighted)
+                .chartXAxis {
+                    AxisMarks(values: ticks) { tick in
+                        AxisValueLabel {
+                            if let bar = bars.first(where: { $0.id == tick.as(String.self) }) { Text(bar.label) }
+                        }
+                    }
+                }
+                .chartYAxis {
+                    AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+                        AxisGridLine(stroke: StrokeStyle(dash: [3, 4]))
+                        AxisValueLabel { if let n = value.as(Int.self) { Text(SettingsFormat.compact(n)) } }
+                    }
+                }
+                .frame(height: 170)
+                if let bar = bars.first(where: { $0.id == highlighted }) {
+                    Text("\(bar.id) · \(bar.value.formatted())").font(.caption)
+                }
+            }
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func distribution(_ rows: [UsageModelRow]) -> some View {
+        Section("模型分布") {
+            ForEach(rows) { row in
+                Button {
+                    model.selectedModel = model.selectedModel == row.model ? "" : row.model
+                } label: {
+                    VStack(alignment: .leading, spacing: 7) {
+                        LabeledContent(row.model, value: SettingsFormat.compact(row.totalTokens))
+                        LabeledContent(row.providerLabel, value: row.share.formatted(.percent.precision(.fractionLength(1))))
+                            .font(.caption).foregroundStyle(.secondary)
+                        ProgressView(value: row.share).tint(.cloudBlue)
+                        Text("输入 \(SettingsFormat.compact(row.inputTokens)) · 输出 \(SettingsFormat.compact(row.outputTokens)) · 含推理 \(SettingsFormat.compact(row.reasoningTokens))")
+                        Text("缓存 \(SettingsFormat.rate(row.cacheHitRate)) · \(SettingsFormat.speed(row.avgOutputTokPerSec)) · \(row.modelCalls) 次调用")
+                        if let cost = row.estimatedCostUsd { Text(SettingsFormat.usd(cost)) }
+                    }
+                    .font(.footnote)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(model.selectedModel == row.model ? .isSelected : [])
+            }
+            if !model.selectedModel.isEmpty { Button("查看全部模型") { model.selectedModel = "" } }
+        }
     }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
-import type { UsageAnalyticsResponse } from './api';
+import type { UsageAnalyticsResponse, UsagePeriod } from './api';
 import { Button } from './components/ui/button';
 import { SegmentedControl } from './components/ui/segmented-control';
 import { Skeleton } from './components/ui/skeleton';
@@ -14,7 +14,7 @@ import {
   formatUsageSpeed,
   type HeatmapCell,
   type HeatmapMetric,
-  type UsageWindow,
+  usageTrend,
 } from './usageHeatmap';
 
 const integers = new Intl.NumberFormat('en-US');
@@ -26,97 +26,40 @@ function usageProviderLabel(row: UsageAnalyticsResponse['by_model'][number]): st
   return providerName || row.provider || '';
 }
 
-export function ModelUsage() {
-  const [windowDays, setWindowDays] = useState<UsageWindow>('365');
-  const [metric, setMetric] = useState<HeatmapMetric>('tokens');
-  const [selectedModel, setSelectedModel] = useState<string>('');
-  const [revision, setRevision] = useState(0);
-  const [data, setData] = useState<UsageAnalyticsResponse | null>(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [hoveredCell, setHoveredCell] = useState<HeatmapCell | null>(null);
-  const [pinnedDate, setPinnedDate] = useState<string | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-
-  const changeWindow = (value: UsageWindow) => {
-    setLoading(true);
-    setWindowDays(value);
-    setPinnedDate(null);
-  };
-
-  const toggleModel = (model: string) => {
-    setLoading(true);
-    setSelectedModel((prev) => (prev === model ? '' : model));
-  };
-
-  const clearModel = () => {
-    setLoading(true);
-    setSelectedModel('');
-  };
-
-  const refresh = () => {
-    setLoading(true);
-    setRevision((value) => value + 1);
-  };
-
+function useUsage(period: UsagePeriod | undefined, model: string, revision: number) {
+  const key = JSON.stringify([period, model, revision]);
+  const [result, setResult] = useState<{ key: string; data?: UsageAnalyticsResponse; error?: string }>();
   useEffect(() => {
     const controller = new AbortController();
-    const tzOffsetMinutes = -new Date().getTimezoneOffset();
     api.getUsageAnalytics({
-      days: Number(windowDays),
-      tzOffsetMinutes,
-      model: selectedModel || undefined,
+      period,
+      days: period ? undefined : 365,
+      tzOffsetMinutes: -new Date().getTimezoneOffset(),
+      model: model || undefined,
       signal: controller.signal,
-    }).then((response) => {
-      if (controller.signal.aborted) return;
-      setData(response);
-      setError('');
-      setHoveredCell(null);
-      setPinnedDate((prev) => (prev && response.daily.some((item) => item.date === prev) ? prev : null));
+    }).then((data) => {
+      if (!controller.signal.aborted) setResult({ key, data });
     }).catch((reason: unknown) => {
       if (controller.signal.aborted) return;
-      setError(reason instanceof Error && reason.message ? reason.message : '读取模型用量失败，请重试。');
-    }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
+      const error = reason instanceof Error && reason.message ? reason.message : '读取模型用量失败，请重试。';
+      setResult({ key, error });
     });
     return () => controller.abort();
-  }, [windowDays, selectedModel, revision]);
+  }, [period, model, key]);
+  return result?.key === key ? result : { key };
+}
 
-  const grid = useMemo(() => {
-    if (!data) return { weeks: [], monthLabels: [], maxValue: 0 };
-    return buildHeatmapGrid(data.start_date, data.end_date, data.daily, metric);
-  }, [data, metric]);
-
-  // Keep the most recent weeks (today) visible immediately when scrolled on narrow screens.
-  useEffect(() => {
-    const node = scrollRef.current;
-    if (node) node.scrollLeft = node.scrollWidth;
-  }, [grid.weeks.length, windowDays]);
-
-  const monthByWeek = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const item of grid.monthLabels) map.set(item.weekIndex, item.label);
-    return map;
-  }, [grid.monthLabels]);
-
-  const peakDay = data?.summary.peak_day;
-  const activeCell = useMemo(() => {
-    if (hoveredCell) return hoveredCell;
-    if (pinnedDate) {
-      for (const col of grid.weeks) {
-        const hit = col.find((c) => c.inRange && c.date === pinnedDate);
-        if (hit) return hit;
-      }
-    }
-    if (peakDay) {
-      for (const col of grid.weeks) {
-        const hit = col.find((c) => c.inRange && c.date === peakDay);
-        if (hit) return hit;
-      }
-    }
-    return null;
-  }, [hoveredCell, pinnedDate, grid.weeks, peakDay]);
-
+export function ModelUsage() {
+  const [period, setPeriod] = useState<UsagePeriod>('month');
+  const [metric, setMetric] = useState<HeatmapMetric>('tokens');
+  const [selectedModel, setSelectedModel] = useState('');
+  const [revision, setRevision] = useState(0);
+  const { data, error } = useUsage(period, selectedModel, revision);
+  const activity = useUsage(undefined, selectedModel, revision);
+  const loading = !data && !error;
+  const clearModel = () => setSelectedModel('');
+  const toggleModel = (model: string) => setSelectedModel(model === selectedModel ? '' : model);
+  const refresh = () => setRevision((value) => value + 1);
   const summary = data?.summary;
   const hasAnyData = Boolean(data && (data.summary.model_calls > 0 || data.by_model.length > 0));
   const modelFilterChip = selectedModel ? (
@@ -140,14 +83,15 @@ export function ModelUsage() {
           <p className="usage-subtitle">按本地日历统计模型 Token 消耗、缓存命中率与输出速度</p>
         </div>
         <div className="settings-actions">
-          <SegmentedControl<UsageWindow>
+          <SegmentedControl<UsagePeriod>
             label="统计时间范围"
-            value={windowDays}
-            onChange={changeWindow}
+            value={period}
+            onChange={setPeriod}
             options={[
-              { value: '30', label: '30 天' },
-              { value: '90', label: '90 天' },
-              { value: '365', label: '近 1 年' },
+              { value: 'day', label: '日' },
+              { value: 'week', label: '周' },
+              { value: 'month', label: '月' },
+              { value: 'all', label: '累计' },
             ]}
           />
           <Button type="button" variant="ghost" disabled={loading} onClick={refresh}>
@@ -178,64 +122,71 @@ export function ModelUsage() {
         </div>
       )}
 
-      {data && !error && !hasAnyData && (
+      {data && summary && (
+        <div className="usage-heatmap-title">
+          <span className="usage-range-label tabular-nums">{data.start_date === data.end_date ? data.end_date : data.start_date + ' – ' + data.end_date}</span>
+          {modelFilterChip}
+          {typeof summary.estimated_cost_usd === 'number' && <span className="usage-range-label">预估费用 {currency.format(summary.estimated_cost_usd)}</span>}
+        </div>
+      )}
+      {summary && hasAnyData && (
+        <section className="stat-grid" aria-label="模型用量总览">
+          <article className="stat-tile" title={`总计 ${integers.format(summary.total_tokens)} Token（输入 ${integers.format(summary.input_tokens)} · 输出 ${integers.format(summary.output_tokens)}）`}>
+            <span>总 Token{selectedModel ? ` · ${selectedModel}` : ''}</span>
+            <strong className="tabular-nums">{formatCompactNumber(summary.total_tokens)}</strong>
+            <small className="tabular-nums">输入 {formatCompactNumber(summary.input_tokens)} · 输出 {formatCompactNumber(summary.output_tokens)}</small>
+          </article>
+          <article className="stat-tile">
+            <span>模型调用</span>
+            <strong className="tabular-nums">{integers.format(summary.model_calls)}</strong>
+            <small>累计耗时 {(summary.total_latency_ms / 1000).toFixed(1)} 秒</small>
+          </article>
+          <article className="stat-tile" title={summary.cache_reported_input_tokens > 0 ? `缓存命中 ${integers.format(summary.cached_tokens)} / 已上报输入 ${integers.format(summary.cache_reported_input_tokens)}` : '模型未上报缓存指标'}>
+            <span>缓存命中率</span>
+            <strong className="tabular-nums">{formatUsageRate(summary.cache_hit_rate)}</strong>
+            <small className="tabular-nums">
+              {summary.cache_reported_input_tokens > 0
+                ? `命中 ${formatCompactNumber(summary.cached_tokens)} / 已上报输入 ${formatCompactNumber(summary.cache_reported_input_tokens)} Token`
+                : '当前范围未上报缓存'}
+            </small>
+          </article>
+          <article className="stat-tile">
+            <span>平均输出速度</span>
+            <strong className="tabular-nums">{formatUsageSpeed(summary.avg_output_tok_per_sec)}</strong>
+            <small>输出 {integers.format(summary.output_tokens)} Token</small>
+          </article>
+        </section>
+      )}
+      {activity.data && <ActivityHeatmap data={activity.data} metric={metric} />}
+      {activity.error && (
+        <div className="observability-error" role="alert">
+          <strong>热力图加载失败</strong>
+          <span>{activity.error}</span>
+          <Button type="button" variant="secondary" onClick={refresh}>重试</Button>
+        </div>
+      )}
+      {data && !hasAnyData && (
         <SettingsEmpty
           icon="chart"
-          title={selectedModel ? `模型 ${selectedModel} 在近 ${data.days} 天内暂无用量记录` : `近 ${data.days} 天暂无模型用量记录`}
+          title={selectedModel ? `模型 ${selectedModel} 在此期间暂无用量记录` : '暂无用量记录'}
           description={selectedModel ? '当前模型筛选没有匹配记录。清除筛选可查看全部模型的用量。' : '发起对话并完成模型调用后，这里会自动生成活动热力图与各模型消耗分布。'}
         >
-          {modelFilterChip}
           {selectedModel ? (
             <Button type="button" variant="primary" onClick={clearModel}>查看全部模型</Button>
-          ) : windowDays !== '365' && (
-            <Button type="button" variant="primary" onClick={() => changeWindow('365')}>查看近 1 年</Button>
+          ) : period !== 'all' && (
+            <Button type="button" variant="primary" onClick={() => setPeriod('all')}>查看累计用量</Button>
           )}
           <Button type="button" variant="ghost" onClick={refresh}>刷新数据</Button>
         </SettingsEmpty>
       )}
 
-      {data && summary && !error && hasAnyData && (
+      {data && hasAnyData && (
         <div className="usage-sections">
-          <section className="stat-grid" aria-label="模型用量总览">
-            <article className="stat-tile" title={`总计 ${integers.format(summary.total_tokens)} Token（输入 ${integers.format(summary.input_tokens)} · 输出 ${integers.format(summary.output_tokens)}）`}>
-              <span>总 Token{selectedModel ? ` · ${selectedModel}` : ''}</span>
-              <strong className="tabular-nums">{formatCompactNumber(summary.total_tokens)}</strong>
-              <small className="tabular-nums">输入 {formatCompactNumber(summary.input_tokens)} · 输出 {formatCompactNumber(summary.output_tokens)}</small>
-            </article>
-            <article className="stat-tile" title={summary.cache_reported_input_tokens > 0 ? `缓存命中 ${integers.format(summary.cached_tokens)} / 已上报输入 ${integers.format(summary.cache_reported_input_tokens)}` : '模型未上报缓存指标'}>
-              <span>缓存命中率</span>
-              <strong className="tabular-nums">{formatUsageRate(summary.cache_hit_rate)}</strong>
-              <small className="tabular-nums">
-                {summary.cache_reported_input_tokens > 0
-                  ? `命中 ${formatCompactNumber(summary.cached_tokens)} / 已上报输入 ${formatCompactNumber(summary.cache_reported_input_tokens)} Token`
-                  : '当前范围未上报缓存'}
-              </small>
-            </article>
-            <article className="stat-tile" title={summary.total_latency_ms > 0 ? `累计模型耗时 ${(summary.total_latency_ms / 1000).toFixed(1)}s` : '暂无耗时记录'}>
-              <span>平均输出速度</span>
-              <strong className="tabular-nums">{formatUsageSpeed(summary.avg_output_tok_per_sec)}</strong>
-              <small className="tabular-nums">
-                {integers.format(summary.model_calls)} 次调用
-                {typeof summary.estimated_cost_usd === 'number' ? ` · ${currency.format(summary.estimated_cost_usd)}` : ''}
-              </small>
-            </article>
-            <article className="stat-tile" title={summary.peak_day ? `单日峰值：${summary.peak_day}（${integers.format(summary.peak_day_tokens)} Token）` : undefined}>
-              <span>活跃天数</span>
-              <strong className="tabular-nums">{summary.active_days} 天</strong>
-              <small className="tabular-nums">连续 {summary.current_streak} 天 · 最长 {summary.longest_streak} 天</small>
-            </article>
-          </section>
-
-          <section className="usage-heatmap-card" aria-label="每日模型用量热力图">
+          <section aria-label="用量趋势">
             <div className="usage-heatmap-head">
-              <div className="usage-heatmap-title">
-                <Icon name="flame" size={15} />
-                <h3>活动热力图</h3>
-                <span className="usage-range-label tabular-nums">{data.start_date} ~ {data.end_date}</span>
-                {modelFilterChip}
-              </div>
+              <h3>用量趋势</h3>
               <SegmentedControl<HeatmapMetric>
-                label="热力图指标"
+                label="用量指标"
                 value={metric}
                 onChange={setMetric}
                 options={[
@@ -245,79 +196,13 @@ export function ModelUsage() {
                 ]}
               />
             </div>
-
-            <div className="usage-heatmap-scroll" ref={scrollRef}>
-              <div className="usage-heatmap-matrix" data-window={windowDays} role="grid" aria-label="每日消耗热力图矩阵">
-                <div className="usage-month-row" aria-hidden="true">
-                  <span className="usage-axis-spacer" />
-                  <div className="usage-month-track">
-                    {grid.weeks.map((_, weekIndex) => (
-                      <span key={weekIndex} className="usage-month-cell">{monthByWeek.get(weekIndex) ?? ''}</span>
-                    ))}
-                  </div>
-                </div>
-                <div className="usage-grid-body">
-                  <div className="usage-weekday-col" aria-hidden="true">
-                    {weekdayLabels.map((label, dow) => (
-                      <span key={label} className="usage-weekday-label">{dow === 1 || dow === 3 || dow === 5 ? label : ''}</span>
-                    ))}
-                  </div>
-                  <div className="usage-weeks-track">
-                    {grid.weeks.map((week, weekIndex) => (
-                      <div key={weekIndex} className="usage-week-col" role="row">
-                        {week.map((cell) => {
-                          if (!cell.inRange) {
-                            return <span key={cell.date} className="usage-cell outside" aria-hidden="true" />;
-                          }
-                          const isPinned = pinnedDate === cell.date;
-                          const label = dayDetailSummary(cell);
-                          return (
-                            <button
-                              key={cell.date}
-                              type="button"
-                              role="gridcell"
-                              aria-label={label}
-                              aria-pressed={isPinned}
-                              title={label}
-                              className={`usage-cell level-${cell.level}${isPinned ? ' pinned' : ''}`}
-                              onMouseEnter={() => setHoveredCell(cell)}
-                              onMouseLeave={() => setHoveredCell(null)}
-                              onFocus={() => setHoveredCell(cell)}
-                              onBlur={() => setHoveredCell(null)}
-                              onClick={() => setPinnedDate((prev) => (prev === cell.date ? null : cell.date))}
-                            />
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="usage-heatmap-foot">
-              <span className="usage-day-detail tabular-nums" role="status">
-                {activeCell
-                  ? (hoveredCell || pinnedDate ? dayDetailSummary(activeCell) : `峰值 ${dayDetailSummary(activeCell)}`)
-                  : '悬停或点击任意日期格查看当日明细'}
-              </span>
-              <div className="usage-legend" aria-label="热力图图例">
-                <span>少</span>
-                <span className="usage-legend-swatch level-0" />
-                <span className="usage-legend-swatch level-1" />
-                <span className="usage-legend-swatch level-2" />
-                <span className="usage-legend-swatch level-3" />
-                <span className="usage-legend-swatch level-4" />
-                <span>多</span>
-              </div>
-            </div>
+            <UsageTrend data={data} period={period} metric={metric} />
           </section>
-
           <section className="usage-models-section" aria-label="按模型用量分布">
             <div className="usage-models-head">
               <div>
                 <h3>模型分布</h3>
-                <span className="usage-models-hint">点击任意模型可筛选热力图</span>
+                <span className="usage-models-hint">点击模型筛选用量和热力图</span>
               </div>
               {selectedModel && (
                 <button type="button" className="ghost-button" onClick={clearModel}>查看全部模型</button>
@@ -370,5 +255,153 @@ export function ModelUsage() {
         </div>
       )}
     </section>
+  );
+}
+
+function ActivityHeatmap({ data, metric }: { data: UsageAnalyticsResponse; metric: HeatmapMetric }) {
+  const [hoveredCell, setHoveredCell] = useState<HeatmapCell | null>(null);
+  const [pinnedDate, setPinnedDate] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const grid = useMemo(() => {
+    return buildHeatmapGrid(data.start_date, data.end_date, data.daily, metric);
+  }, [data, metric]);
+
+  // Keep the most recent weeks (today) visible immediately when scrolled on narrow screens.
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (node) node.scrollLeft = node.scrollWidth;
+  }, [grid.weeks.length]);
+
+  const monthByWeek = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const item of grid.monthLabels) map.set(item.weekIndex, item.label);
+    return map;
+  }, [grid.monthLabels]);
+
+  const peakDay = data?.summary.peak_day;
+  const activeCell = useMemo(() => {
+    if (hoveredCell) return hoveredCell;
+    if (pinnedDate) {
+      for (const col of grid.weeks) {
+        const hit = col.find((c) => c.inRange && c.date === pinnedDate);
+        if (hit) return hit;
+      }
+    }
+    if (peakDay) {
+      for (const col of grid.weeks) {
+        const hit = col.find((c) => c.inRange && c.date === peakDay);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }, [hoveredCell, pinnedDate, grid.weeks, peakDay]);
+
+  return (
+    <section className="usage-heatmap-card" aria-label="每日模型用量热力图">
+      <div className="usage-heatmap-head">
+        <div className="usage-heatmap-title">
+          <Icon name="flame" size={15} />
+          <h3>活动热力图</h3>
+          <span className="usage-range-label tabular-nums">近一年 · 活跃 {data.summary.active_days} 天</span>
+          <span className="usage-range-label">连续 {data.summary.current_streak} 天 · 最长 {data.summary.longest_streak} 天</span>
+        </div>
+      </div>
+      <div className="usage-heatmap-scroll" ref={scrollRef}>
+        <div className="usage-heatmap-matrix" role="grid" aria-label="每日消耗热力图矩阵">
+          <div className="usage-month-row" aria-hidden="true">
+            <span className="usage-axis-spacer" />
+            <div className="usage-month-track">
+              {grid.weeks.map((_, weekIndex) => (
+                <span key={weekIndex} className="usage-month-cell">{monthByWeek.get(weekIndex) ?? ''}</span>
+              ))}
+            </div>
+          </div>
+          <div className="usage-grid-body">
+            <div className="usage-weekday-col" aria-hidden="true">
+              {weekdayLabels.map((label, dow) => (
+                <span key={label} className="usage-weekday-label">{dow === 1 || dow === 3 || dow === 5 ? label : ''}</span>
+              ))}
+            </div>
+            <div className="usage-weeks-track">
+              {grid.weeks.map((week, weekIndex) => (
+                <div key={weekIndex} className="usage-week-col" role="row">
+                  {week.map((cell) => {
+                    if (!cell.inRange) {
+                      return <span key={cell.date} className="usage-cell outside" aria-hidden="true" />;
+                    }
+                    const isPinned = pinnedDate === cell.date;
+                    const label = dayDetailSummary(cell);
+                    return (
+                      <button
+                        key={cell.date}
+                        type="button"
+                        role="gridcell"
+                        aria-label={label}
+                        aria-pressed={isPinned}
+                        title={label}
+                        className={`usage-cell level-${cell.level}${isPinned ? ' pinned' : ''}`}
+                        onMouseEnter={() => setHoveredCell(cell)}
+                        onMouseLeave={() => setHoveredCell(null)}
+                        onFocus={() => setHoveredCell(cell)}
+                        onBlur={() => setHoveredCell(null)}
+                        onClick={() => setPinnedDate((prev) => (prev === cell.date ? null : cell.date))}
+                      />
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="usage-heatmap-foot">
+        <span className="usage-day-detail tabular-nums" role="status">
+          {activeCell
+            ? (hoveredCell || pinnedDate ? dayDetailSummary(activeCell) : `峰值 ${dayDetailSummary(activeCell)}`)
+            : '悬停或点击任意日期格查看当日明细'}
+        </span>
+        <div className="usage-legend" aria-label="热力图图例">
+          <span>少</span>
+          <span className="usage-legend-swatch level-0" />
+          <span className="usage-legend-swatch level-1" />
+          <span className="usage-legend-swatch level-2" />
+          <span className="usage-legend-swatch level-3" />
+          <span className="usage-legend-swatch level-4" />
+          <span>多</span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function UsageTrend({ data, period, metric }: { data: UsageAnalyticsResponse; period: UsagePeriod; metric: HeatmapMetric }) {
+  const bars = useMemo(() => usageTrend(data, period, metric), [data, period, metric]);
+  const [selected, setSelected] = useState('');
+  const peak = Math.max(1, ...bars.map((bar) => bar.value));
+  const step = Math.max(1, Math.ceil(bars.length / 6));
+  const active = bars.find((bar) => bar.date === selected);
+  return (
+    <div className="usage-trend tabular-nums">
+      <div className="usage-trend-detail" role="status">
+        {active ? active.date + ' · ' + integers.format(active.value) : ''}
+      </div>
+      <div className="usage-trend-plot">
+        <div className="usage-trend-scale" aria-hidden="true">
+          <span>{formatCompactNumber(peak)}</span>
+          <span>{peak > 1 ? formatCompactNumber(Math.round(peak / 2)) : ''}</span>
+          <span>0</span>
+        </div>
+        {bars.map(({ date, value }, index) => (
+          <button key={date} type="button" className="usage-trend-bar"
+            aria-label={date + ' · ' + integers.format(value)}
+            onMouseEnter={() => setSelected(date)} onMouseLeave={() => setSelected('')}
+            onFocus={() => setSelected(date)} onBlur={() => setSelected('')} onClick={() => setSelected(date)}>
+            <span style={{ height: (value / peak) * 100 + '%' }} />
+            {index % step === 0 && <small>{date.length === 10 ? date.slice(5) : date}</small>}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }

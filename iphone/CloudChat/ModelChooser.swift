@@ -1,11 +1,37 @@
 import SwiftUI
 
+@MainActor @Observable
+final class ModelCatalog {
+    private(set) var models: [Model] = []
+    private(set) var failure: String?
+    private var request = UUID()
+
+    func selected(for chat: Chat) -> Model? {
+        models.first { $0.id == chat.modelId || $0.legacyId == chat.modelId }
+            ?? (chat.modelId == "default" || chat.modelId.isEmpty ? models.first : nil)
+    }
+
+    func load(from api: CloudAPI) async {
+        let revision = UUID()
+        request = revision
+        do {
+            let catalog: [Model] = try await api.get("models")
+            guard request == revision, !Task.isCancelled else { return }
+            models = catalog.filter { $0.category != "other" }
+            failure = nil
+        } catch {
+            guard request == revision, !Task.isCancelled else { return }
+            failure = error.localizedDescription
+        }
+    }
+}
+
 struct ModelChooser: View {
     let chat: Chat
-    let models: [Model]
-    let selected: Model?
-    let failure: String?
-    let refresh: () async -> Void
+    let catalog: ModelCatalog
+    private var models: [Model] { catalog.models }
+    private var selected: Model? { catalog.selected(for: chat) }
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
@@ -21,21 +47,15 @@ struct ModelChooser: View {
                     Label("本轮结束后可切换", systemImage: "lock")
                         .font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
                 }
-                if let failure {
-                    RetryNotice(message: failure) { Task { await refresh() } }
+                if let failure = catalog.failure {
+                    RetryNotice(message: failure) { Task { await catalog.load(from: chat.api) } }
                 }
                 if let selected, selected.efforts.count > 1 {
-                    let title = selected.toggleOnly ? "思考" : "思考强度"
-                    Section(title) {
-                        CloudChoices(title: title, options: selected.efforts, selection: Binding(
-                            get: {
-                                let label = selected.effortLabel(chat.effort)
-                                return selected.efforts.first { selected.effortLabel($0) == label } ?? .standard
-                            },
-                            set: { chat.effortOverride = $0 }
-                        ), label: selected.effortLabel)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
+                    Section {
+                        EffortSlider(model: selected, chat: chat)
+                            .id(selected.id)
+                            .listRowInsets(EdgeInsets(top: 12, leading: 8, bottom: 8, trailing: 8))
+                            .listRowBackground(Color.clear)
                     }
                     .disabled(chat.busy || chat.root != nil || !chat.ready)
                 }
@@ -45,9 +65,9 @@ struct ModelChooser: View {
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                     }
-                    if matches.isEmpty && failure == nil {
+                    if matches.isEmpty && catalog.failure == nil {
                         if query.isEmpty {
-                            RetryNotice(message: "暂无可选模型，请在设置中检查模型服务。") { Task { await refresh() } }
+                            RetryNotice(message: "暂无可选模型，请在设置中检查模型服务。") { Task { await catalog.load(from: chat.api) } }
                         } else {
                             ContentUnavailableView.search(text: query)
                         }
@@ -92,13 +112,82 @@ struct ModelChooser: View {
             .listSectionSpacing(12)
             .sensoryFeedback(.selection, trigger: chat.modelId)
             .scrollDismissesKeyboard(.interactively)
-            .sensoryFeedback(.selection, trigger: chat.effort)
-            .refreshable { await refresh() }
+            .refreshable { await catalog.load(from: chat.api) }
             .navigationTitle("模型与思考")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
+        }
+        .presentationDetents(typeSize >= .xxLarge || models.count > 3 ? [.large] : [.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+private struct EffortSlider: View {
+    let model: Model
+    let chat: Chat
+    @GestureState private var preview: Int?
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.layoutDirection) private var direction
+
+    var body: some View {
+        let options = model.efforts
+        let last = options.count - 1
+        let label = model.effortLabel(chat.effort)
+        let selected = options.firstIndex { model.effortLabel($0) == label } ?? 0
+        let index = min(preview ?? selected, last)
+        let title = model.toggleOnly ? "思考" : "思考强度"
+        let value = model.effortLabel(options[index])
+        VStack(spacing: 8) {
+            HStack {
+                Text(title).foregroundStyle(.secondary)
+                Spacer()
+                Text(value).fontWeight(.semibold)
+            }
+            .font(.body)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            GeometryReader { bounds in
+                let trackHeight: CGFloat = 40
+                let inset: CGFloat = 3
+                let diameter = trackHeight - 2 * inset
+                let step = max(1, bounds.size.width - trackHeight) / CGFloat(last)
+                let offset = CGFloat(index) * step
+                let position: (CGFloat) -> Int = { x in
+                    let leading = direction == .rightToLeft ? bounds.size.width - x : x
+                    return min(last, max(0, Int(((leading - trackHeight / 2) / step).rounded())))
+                }
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.1))
+                    Capsule().fill(Color.cloudBlue).frame(width: offset + trackHeight)
+                    ForEach(options.indices, id: \.self) { tick in
+                        Circle().fill(tick <= index ? Color.white.opacity(0.65) : Color.secondary.opacity(0.6))
+                            .frame(width: 6, height: 6)
+                            .offset(x: CGFloat(tick) * step + (trackHeight - 6) / 2)
+                    }
+                    Circle().fill(.white).frame(width: diameter, height: diameter)
+                        .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                        .offset(x: offset + inset)
+                }
+                .frame(height: trackHeight)
+                .frame(height: 48)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .updating($preview) { drag, state, _ in state = position(drag.location.x) }
+                    .onEnded { drag in chat.effortOverride = options[position(drag.location.x)] })
+            }
+            .frame(height: 48)
+        }
+        .opacity(enabled ? 1 : 0.5)
+        .sensoryFeedback(.selection, trigger: index)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .accessibilityAdjustableAction { adjustment in
+            let next = selected + (adjustment == .increment ? 1 : -1)
+            if options.indices.contains(next) { chat.effortOverride = options[next] }
         }
     }
 }

@@ -37,6 +37,8 @@ final class BotTests: XCTestCase {
                                  updatedAt: "", latestRunStatus: nil)
         let target = WindowTarget(host: first.id, conversation: topic)
         let window = ChatWindow(first: first, target: target)
+        XCTAssertTrue(ChatWindow(first: first, target: nil).showingAssistant)
+        XCTAssertFalse(window.showingAssistant)
         window.desk.chat.draft = "first"
         window.desk.drafts["other"] = "saved"
         window.desk.chat.attachments = [Attachment(reference: "secret.md")]

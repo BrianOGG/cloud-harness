@@ -216,12 +216,15 @@ final class DevDesk {
 // Window restoration must never resolve a session ID against a different server.
 @MainActor @Observable
 final class ChatWindow {
+    var showingAssistant: Bool
     private(set) var host: UUID
     private(set) var desk: DevDesk
     private var desks: [UUID: DevDesk] = [:]
     var botChats: [UUID: [String: Chat]] = [:]
+    var selectedTopics: [UUID: String] = [:]
 
     init(first: Host, target: WindowTarget?) {
+        showingAssistant = target == nil
         host = first.id
         desk = DevDesk(first, conversation: target?.host == first.id ? target?.conversation : nil)
         desks[first.id] = desk
@@ -238,6 +241,7 @@ final class ChatWindow {
     func reconcile(_ library: HostLibrary) {
         desks = desks.filter { library.host($0.key) != nil }
         botChats = botChats.filter { library.host($0.key) != nil }
+        selectedTopics = selectedTopics.filter { library.host($0.key) != nil }
         if library.host(host) == nil, let first = library.preferred { show(first) }
     }
 }
@@ -251,13 +255,20 @@ struct HostRoot: View {
     }
 
     var body: some View {
-        ChatScreen(api: window.desk.chat.api, desk: window.desk)
-            .environment(window)
-            .id(window.host)
-            .onChange(of: library.list.hosts.map(\.id)) { window.reconcile(library) }
-            .task(id: window.host) {
-                await library.refresh(window.host, syncMain: true)
+        Group {
+            if window.showingAssistant {
+                BotScreen()
+            } else {
+                ChatScreen(api: window.desk.chat.api, desk: window.desk)
+                    .id(window.host)
+                    .task(id: window.host) {
+                        await library.refresh(window.host, syncMain: true)
+                    }
             }
+        }
+        .environment(window)
+        .environment(\.locale, Locale(identifier: "zh-Hans"))
+        .onChange(of: library.list.hosts.map(\.id)) { window.reconcile(library) }
     }
 }
 

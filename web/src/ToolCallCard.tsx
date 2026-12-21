@@ -82,7 +82,7 @@ export function ToolCallCard({ call, onInspect }: { call: ToolCardCall; onInspec
       {output && <pre className="tool-card-output">{output}</pre>}
       <div className="tool-card-actions">
         {path && links?.openFile && <button type="button" className="ghost-button" onClick={() => links.openFile(path)}>在右侧打开</button>}
-        {url && links?.openUrl && <button type="button" className="ghost-button" onClick={() => links.openUrl(url)}>在浏览器打开</button>}
+        {url && links?.openUrl && <button type="button" className="ghost-button" onClick={() => links.openUrl?.(url)}>在浏览器打开</button>}
         {onInspect && <button type="button" className="ghost-button" onClick={onInspect}>查看调用详情</button>}
       </div>
     </div>

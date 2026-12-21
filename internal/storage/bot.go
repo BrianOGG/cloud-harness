@@ -64,5 +64,6 @@ type BotStore interface {
 	SaveBotEntry(context.Context, BotEntry) error
 	CompleteBotTask(ctx context.Context, item BotEntry, answer string) error
 	BotFeed(context.Context, string) ([]BotEntry, error)
+	BotRunEntries(context.Context, string) ([]BotEntry, error)
 	PendingBotEntries(context.Context) ([]BotEntry, error)
 }
