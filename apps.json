@@ -11,6 +11,14 @@
       "iconURL": "https://raw.githubusercontent.com/BrianOGG/cloud-harness/dev/iphone/CloudChat/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "versions": [
         {
+          "version": "1.0.531",
+          "buildVersion": "531",
+          "date": "2026-12-21T15:54:37Z",
+          "size": 3550179,
+          "downloadURL": "https://github.com/BrianOGG/cloud-harness/releases/download/v1.0.531/CloudChat.ipa",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.0.530",
           "buildVersion": "530",
           "date": "2026-12-21T14:17:16Z",
@@ -51,10 +59,10 @@
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.0.530",
-      "versionDate": "2026-12-21T14:17:16Z",
-      "size": 3519215,
-      "downloadURL": "https://github.com/BrianOGG/cloud-harness/releases/download/v1.0.530/CloudChat.ipa",
+      "version": "1.0.531",
+      "versionDate": "2026-12-21T15:54:37Z",
+      "size": 3550179,
+      "downloadURL": "https://github.com/BrianOGG/cloud-harness/releases/download/v1.0.531/CloudChat.ipa",
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
