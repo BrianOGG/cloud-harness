@@ -22,6 +22,7 @@ type GoalTurnStart struct {
 	Trigger   string
 	Seq       int64
 	Prompt    string
+	Input     string
 }
 
 // GoalTurnStarter starts one reserved goal turn. The transport layer supplies
@@ -420,11 +421,16 @@ func (m *Manager) startReservedGoalTurnWithNotice(ctx context.Context, goal stor
 		starter = m.startGoalTurnDirect
 	}
 	prompt := goalContinuationPrompt(goal, link.Trigger, objectiveUpdated)
+	input := "继续推进持久目标"
+	if link.Trigger == storage.GoalTriggerStart || objectiveUpdated {
+		input = goal.Objective
+	}
 	if link.Trigger == storage.GoalTriggerWrapUp {
 		prompt = goalWrapUpPrompt(goal)
+		input = "总结持久目标进度"
 	}
 	_, err := starter(ctx, GoalTurnStart{
-		SessionID: goal.SessionID, GoalID: goal.ID, RunID: link.RunID, Trigger: link.Trigger, Seq: link.Seq, Prompt: prompt,
+		SessionID: goal.SessionID, GoalID: goal.ID, RunID: link.RunID, Trigger: link.Trigger, Seq: link.Seq, Prompt: prompt, Input: input,
 	})
 	if err == nil {
 		return nil
@@ -443,7 +449,7 @@ func (m *Manager) startReservedGoalTurnWithNotice(ctx context.Context, goal stor
 // startGoalTurnDirect is a small embedder fallback. The server uses its HTTP
 // request preparation path instead so session preferences are honored.
 func (m *Manager) startGoalTurnDirect(ctx context.Context, start GoalTurnStart) (*Execution, error) {
-	return m.StartMessage(ctx, start.SessionID, start.Prompt, RunOptions{ReservedRunID: start.RunID, ApprovalMode: "ask"})
+	return m.StartMessage(ctx, start.SessionID, start.Input, RunOptions{ReservedRunID: start.RunID, ApprovalMode: "ask", GoalPrompt: start.Prompt})
 }
 
 func (m *Manager) blockGoalStart(ctx context.Context, goal storage.Goal, reason string) error {
@@ -493,6 +499,7 @@ func goalContinuationPrompt(goal storage.Goal, trigger string, objectiveUpdated 
 	}
 	b.WriteString(`Rules for this goal turn:
 - The goal survives after this turn. Do not narrow it into a smaller task merely so this turn can end.
+- Keep internal run IDs and scheduler bookkeeping out of the user-facing reply. Report the outcome and useful evidence in the user's language.
 - Inspect the current workspace and other authoritative state before relying on memory or earlier conversation.
 - Make concrete progress. Restating status or writing an unexecuted plan is not progress.
 - Before reporting completion, derive the concrete requirements from the objective and success criteria, look for authoritative current evidence for each one, and treat missing or weak evidence as incomplete.

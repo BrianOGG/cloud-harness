@@ -141,7 +141,7 @@ export function parseBrowserAddress(value: string): URL | undefined {
   if (!/^https?:\/\/[^/]/i.test(address)) return;
   try {
     const url = new URL(address);
-    if (url.hostname && !url.username && !url.password) return url;
+    if (url.hostname && !url.username && !url.password && url.port !== '0') return url;
   } catch { /* Report invalid input in the form. */ }
 }
 

@@ -179,7 +179,17 @@ struct RootView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .navigationTitle(store.selectedSession.map(store.title(for:)) ?? "新对话")
-        .task { await store.start() }
+        .task {
+            await store.start()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                if NSApp.isActive { await store.reloadSessions(silent: true) }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { notification in
+            guard let window = notification.object as? NSWindow, window.isMainWindow, !store.loadingSessions else { return }
+            Task { await store.reloadSessions(silent: true) }
+        }
         .task(id: store.selection) { await store.open(store.selection) }
         .alert("操作失败", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("好") { store.errorMessage = nil }
@@ -232,10 +242,6 @@ private struct CenterColumnView: View {
                     .buttonStyle(NativeQuietButtonStyle())
                     .accessibilityLabel("展开侧栏")
                     .help("展开侧栏")
-                    Button("新对话", systemImage: "square.and.pencil") { store.newChat() }
-                        .help("新对话（⌘N）")
-                    Button("设置", systemImage: "gearshape") { NativeSettings.show(store) }
-                        .help("设置（⌘,）")
                 }
                 let title = store.selectedSession.map(store.title(for:)) ?? "新对话"
                 Text(title)
@@ -243,7 +249,11 @@ private struct CenterColumnView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(title)
-                if store.currentDirectory.path != store.workspace.path {
+                if let project = store.selectedSession?.projectWorkspace {
+                    Text("隔离工作树 · " + URL(fileURLWithPath: project).lastPathComponent)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        .help(store.currentDirectory.path)
+                } else if store.currentDirectory.path != store.workspace.path {
                     Text(store.currentDirectory.path)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -273,6 +283,7 @@ private struct CenterColumnView: View {
                 Rectangle().fill(NativeDesign.hairline.opacity(0.55)).frame(height: 0.5)
             }
             ChatView(store: store)
+                .environment(\.messageRoot, store.currentDirectory)
         }
     }
 }

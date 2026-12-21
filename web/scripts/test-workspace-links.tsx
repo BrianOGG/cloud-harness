@@ -15,12 +15,19 @@ const { WorkspaceLinkContext } = await import('../src/workspaceLinkContext')
 const container = document.getElementById('root')!
 const tick = String.fromCharCode(96)
 let root: Root | undefined
-async function mount(text: string, opened: string[] = []) {
+async function mount(text: string, opened: string[] = [], fileExists?: (path: string) => Promise<boolean>) {
   if (root) await act(async () => root!.unmount())
   root = createRoot(container)
-  await act(async () => root!.render(<WorkspaceLinkContext.Provider value={{ workspace: '/workspace', openFile: path => opened.push(path), downloadFile() {}, openUrl() {} }}><Markdown text={text} /></WorkspaceLinkContext.Provider>))
+  await act(async () => root!.render(<WorkspaceLinkContext.Provider value={{ workspace: '/workspace', fileExists, openFile: path => opened.push(path), downloadFile() {}, openUrl() {} }}><Markdown text={text} /></WorkspaceLinkContext.Provider>))
 }
 try {
+  await test('missing paths remain text and only table breaks are interpreted', async () => {
+    await mount('denied.txt and created.txt\n\n| A | B |\n|---|---|\n| first<br />second | <i>literal</i> |', [], async path => path === 'created.txt')
+    assert.deepEqual([...container.querySelectorAll('.reply-file-open')].map(node => node.textContent), ['created.txt'])
+    assert.match(container.textContent!, /denied.txt/)
+    assert.ok(container.querySelector('td br'))
+    assert.equal(container.querySelector('td i'), null)
+  })
   await test('bare prose and inline-code paths become clickable workspace chips', async () => {
     const opened: string[] = []
     await mount('Created panda-bike-svg/index.html and ' + tick + 'go.mod' + tick + '.', opened)

@@ -50,7 +50,9 @@ final class SkillsModel {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
-            let data = try Data(contentsOf: url)
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            let data = try file.read(upToCount: 65537) ?? Data()
             guard data.count <= 65536 else { throw APIError(status: 0, message: "SKILL.md 不能超过 64 KiB") }
             guard let content = String(data: data, encoding: .utf8) else { throw APIError(status: 0, message: "SKILL.md 不是有效的 UTF-8 文本") }
             return content
@@ -111,6 +113,7 @@ struct SkillsPane: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(model.busy)
+                .accessibilityLabel("新建或导入技能")
                 .help("新建或导入技能")
             }
         }) {
@@ -134,7 +137,6 @@ struct SkillsPane: View {
                 }
                 .disabled(model.busy)
             } else {
-                Text("在对话中输入 / 选择技能。项目技能优先于同名全局技能。").font(.subheadline).foregroundStyle(.secondary)
                 ForEach(["project", "global"], id: \.self) { scope in
                     let rows = filtered.filter { $0.scope == scope }
                     if !rows.isEmpty {
@@ -144,6 +146,7 @@ struct SkillsPane: View {
                                 Button { open(row) } label: { SkillRow(row: row) }
                                     .buttonStyle(.plain).disabled(model.busy)
                                     .accessibilityLabel("打开\(SkillScope.label(row.scope))技能 \(row.name)")
+                                    .help("在对话中输入 / 选择技能。项目技能优先于同名全局技能。")
                                 if row.id != rows.last?.id { Divider() }
                             }
                         }
@@ -289,9 +292,7 @@ private struct SkillEditor: View {
                 if imported == nil && doc?.truncated != true {
                     TextField("名称", text: $name, prompt: Text("review-code")).disabled(doc != nil).autocorrectionDisabled().formField("名称")
                 }
-                Picker("作用域", selection: $scope) {
-                    ForEach(SkillScope.options, id: \.id) { Text($0.label).tag($0.id) }
-                }
+                NativeChoice(title: "作用域", options: SkillScope.options, selection: $scope)
                 .disabled(doc != nil)
             }
             if let doc, doc.truncated {

@@ -97,7 +97,7 @@ struct RemoteAccessPane: View {
                 TextField("端口", text: $port).monospacedDigit().frame(width: 88)
             }
             if proxy {
-                Text("将已有 HTTPS 反向代理指向 http://127.0.0.1:\(port)，保留 Authorization 请求头。")
+                Text(verbatim: "将已有 HTTPS 反向代理指向 http://127.0.0.1:\(port)，保留 Authorization 请求头。")
                     .foregroundStyle(.secondary).textSelection(.enabled)
             }
             HStack {
@@ -119,7 +119,7 @@ struct RemoteAccessPane: View {
                 Button("关闭连接") { Task { await perform("stop") } }
             }
             Divider()
-            Text(proxy ? "在 CloudChat 中填写以下两项。" : "手机加入同一 Tailscale 网络后，在 CloudChat 中填写以下两项。")
+            Text(proxy ? "在 Cloud Harness 手机端填写以下两项。" : "手机加入同一 Tailscale 网络后，在 Cloud Harness 手机端填写以下两项。")
                 .foregroundStyle(.secondary)
             if let url = status.address {
                 HStack {

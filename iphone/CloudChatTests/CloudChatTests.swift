@@ -1,7 +1,82 @@
 import XCTest
+import SwiftUI
 @testable import CloudChat
 
 final class CloudChatTests: XCTestCase {
+    @MainActor
+    func testWorkspaceSwitchPreservesTextAndProtectsReferencesAndPlan() throws {
+        let api = CloudAPI(connection: try Connection(address: "https://example.org", token: "test"))
+        let row = Conversation(id: "a", title: "A", workspace: "/a", archivedAt: nil,
+                               updatedAt: "2026-12-13T05:37:10.456Z", latestRunStatus: "COMPLETED")
+        var drafts = [String: String]()
+        let chat = Chat(api: api, conversation: row)
+        chat.draft = "未发送\n第二行"
+        XCTAssertFalse(chat.needsSwitchConfirmation)
+        chat.plan = true
+        XCTAssertTrue(chat.needsSwitchConfirmation)
+        chat.plan = false
+        try chat.add([Attachment(reference: "a.md")])
+        XCTAssertTrue(chat.needsSwitchConfirmation)
+        let next = chat.switching(to: nil, workspace: "/b", drafts: &drafts)
+        XCTAssertEqual(next.workspace, "/b")
+        XCTAssertNil(next.id)
+        XCTAssertTrue(next.attachments.isEmpty && next.draft.isEmpty)
+        let restored = next.switching(to: row, workspace: nil, drafts: &drafts)
+        XCTAssertEqual(restored.draft, chat.draft)
+        XCTAssertTrue(drafts.isEmpty)
+        restored.plan = true
+        let discarded = restored.switching(to: nil, workspace: "/b", drafts: &drafts, preserveDraft: false)
+        XCTAssertFalse(discarded.plan)
+        XCTAssertTrue(discarded.switching(to: row, workspace: nil, drafts: &drafts).draft.isEmpty)
+        next.draft = "新对话"
+        XCTAssertTrue(next.needsSwitchConfirmation)
+    }
+
+    @MainActor
+    func testBrowserDestination() {
+        XCTAssertEqual(BrowserLink.destination(" 127.0.0.1:8080/a?b=1 "), "http://127.0.0.1:8080/a?b=1")
+        XCTAssertEqual(BrowserLink.destination("example.org"), "https://example.org")
+        XCTAssertEqual(BrowserLink.destination("localhost.example.org"), "https://localhost.example.org")
+        for input in ["file:///tmp/test", "https://", "http://name@example.org", "bad address",
+                      "127.0.0.1:99999", "http://localhost:0"] {
+            XCTAssertNil(BrowserLink.destination(input))
+        }
+    }
+
+    func testSessionReadRetryOnlyForTemporaryFailures() {
+        XCTAssertTrue(CloudError.canRetryRead(after: URLError(.timedOut)))
+        XCTAssertTrue(CloudError.canRetryRead(after: URLError(.networkConnectionLost)))
+        XCTAssertTrue(CloudError.canRetryRead(after: CloudError("暂时不可用", status: 503)))
+        XCTAssertFalse(CloudError.canRetryRead(after: URLError(.cancelled)))
+        XCTAssertFalse(CloudError.canRetryRead(after: URLError(.serverCertificateUntrusted)))
+        XCTAssertFalse(CloudError.canRetryRead(after: CloudError("拒绝访问", status: 403)))
+        XCTAssertFalse(CloudError.canRetryRead(after: CloudError("会话不存在", status: 404)))
+    }
+
+    @MainActor
+    func testWrappedTableRowsGrowIndependently() {
+        let short = "| A | B | C |\n|---|---|---|\n| 1 | 2 | 简短 |\n"
+        let longRow = "| 1 | 2 | \(String(repeating: "窄屏表格内容自动换行", count: 10)) |\n"
+        for scheme in [ColorScheme.light, .dark] {
+            func height(_ text: String) -> CGFloat {
+                let host = UIHostingController(rootView: Reply(text: text).environment(\.colorScheme, scheme))
+                return host.sizeThatFits(in: CGSize(width: 310, height: 4000)).height
+            }
+            let first = height(short + longRow) - height(short)
+            XCTAssertGreaterThan(first, 80)
+            XCTAssertEqual(height(short + longRow + longRow) - height(short + longRow), first, accuracy: 2)
+        }
+    }
+
+    func testIsolatedConversationKeepsProjectAndCheckoutSeparate() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let json = #"{"id":"a","workspace":"/repo/.cloud-harness/worktrees/a","project_workspace":"/repo","updated_at":"now"}"#
+        let row = try decoder.decode(Conversation.self, from: Data(json.utf8))
+        XCTAssertEqual(row.workspace, "/repo/.cloud-harness/worktrees/a")
+        XCTAssertEqual(row.projectWorkspace, "/repo")
+    }
+
     func testApprovalGroupingKeepsDifferentRunsSeparate() {
         func row(_ id: String, _ run: String, _ kind: String, _ value: String) -> Message {
             Message(id: id, sessionId: "s", createdAt: "1", runId: run, role: "system",
@@ -124,9 +199,18 @@ final class CloudChatTests: XCTestCase {
     }
 
     func testFollowUpChoicesAndMarkdownHeading() throws {
+        let inline = Run.parseQuestion("Which fruit? Options: (1) Apple (2) Pear. Please reply with your selection.")
+        XCTAssertEqual(inline.choices.map(\.value), ["Apple", "Pear"])
+        XCTAssertEqual(ReplyBlock.parse("| A | B |\n|---|---|\n| first<br/>second | last |"),
+                       [.table([["A", "B"], ["first\nsecond", "last"]])])
         let data = Data(#"{"id":"r","status":"WAITING","version":1,"question":"地区？\n1. cn-shanghai（推荐）\n2) us-west"}"#.utf8)
         let run = try JSONDecoder().decode(Run.self, from: data)
         XCTAssertEqual(run.answerChoices.map(\.value), ["cn-shanghai", "us-west"])
+
+        let letteredData = Data(#"{"id":"r2","status":"WAITING","version":1,"question":"要执行哪一档清理？\n\nA. 只清第 0 档垃圾\nB、第 0 + 1 档（推荐）\n（C）第 0 + 1 + 2 档"}"#.utf8)
+        let lettered = try JSONDecoder().decode(Run.self, from: letteredData)
+        XCTAssertEqual(lettered.answerChoices.map(\.value), ["只清第 0 档垃圾", "第 0 + 1 档", "第 0 + 1 + 2 档"])
+
         XCTAssertEqual(ReplyBlock.parse("## 标题\n#123\n~~~\n# 原文\n~~~"), [
             .heading(level: 2, title: "标题"), .text("#123"), .code(language: "", body: "# 原文")
         ])
@@ -220,6 +304,24 @@ final class CloudChatTests: XCTestCase {
         XCTAssertEqual(ReplyBlock.parse(source), [
             .text("进度"), .table([["状态", "备注"], ["完成", "正常"]]), .quote("第一行\n第二行")
         ])
+    }
+
+    func testOnlyEarlierCompletedResponsesCollapse() throws {
+        let completed = try JSONDecoder().decode(Run.self, from: Data(#"{"id":"r","status":"COMPLETED","version":1}"#.utf8))
+        let rows = ["first", "final"].map {
+            Message(id: $0, sessionId: "s", createdAt: "1", runId: "r", role: "assistant",
+                    kind: "response", content: $0, status: "recorded")
+        }
+        let transcript = Transcript(messages: rows)
+        XCTAssertEqual(transcript.intermediateReplyIDs(runs: [completed]), ["first"])
+        XCTAssertTrue(transcript.intermediateReplyIDs(runs: []).isEmpty)
+        let copies = ["msg_response_rsp", "msg_answer_r"].map {
+            Message(id: $0, sessionId: "s", createdAt: "2", runId: "r", role: "assistant",
+                    kind: "response", content: "same", status: "recorded")
+        }
+        let history = Transcript(messages: [rows[0]] + copies)
+        XCTAssertEqual(history.displayMessages(runs: [completed]).map(\.id), ["first", "msg_answer_r"])
+        XCTAssertEqual(history.messages.count, 3)
     }
 
     func testCancelledStatusFollowsItsTurnAndDoesNotDuplicateServerMessage() throws {

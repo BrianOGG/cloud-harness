@@ -46,7 +46,8 @@ struct GoalCard: View {
             DisclosureGroup(isExpanded: $expanded) { detail.padding(.top, 6) } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "target").foregroundStyle(tint)
-                    Text(goal.objective).font(.callout.weight(.medium)).lineLimit(1)
+                    Text(goal.objective).font(.callout.weight(.medium)).lineLimit(expanded ? nil : 1)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     Spacer()
                     if !expanded {
                         ProgressView(value: Double(min(goal.turnsUsed, goal.maxTurns)), total: Double(max(goal.maxTurns, 1)))
@@ -73,12 +74,11 @@ struct GoalCard: View {
     @ViewBuilder private var detail: some View {
         VStack(alignment: .leading, spacing: 8) {
             if goal.status == "budget_limited", goal.pauseReason == "goal_tokens" {
-                Text("剩余 token 不足，请提高上限后继续。").font(.callout).foregroundStyle(.secondary)
+                Text("剩余 Token 不足，请提高上限后继续。").font(.callout).foregroundStyle(.secondary)
             }
             if let reason = goal.pauseReason, !reason.isEmpty, goal.status == "paused" || goal.status == "waiting" {
                 Text(goalWaitLabels[reason] ?? reason).font(.caption).foregroundStyle(.secondary)
             }
-            Text(goal.objective).font(.callout).textSelection(.enabled)
             if let criteria = goal.successCriteria, !criteria.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("完成标准").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -88,7 +88,7 @@ struct GoalCard: View {
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
                 meter("轮次", goal.turnsUsed, goal.maxTurns) { String($0) }
                 meter("时间", goal.secondsUsed, goal.maxSeconds, RunsFormat.seconds)
-                meter("tokens", goal.tokensUsed, goal.maxTokens, RunsFormat.tokens)
+                meter("Token", goal.tokensUsed, goal.maxTokens, RunsFormat.tokens)
             }
             let info = verdict
             if !info.verdict.isEmpty || goal.status == "blocked" {
@@ -199,12 +199,12 @@ struct GoalEditorSheet: View {
             } else { result.errors["minutes"] = "时间上限为 1–1440 分钟" }
         }
         if kept("max_tokens", tokens), let goal {
-            if above, goal.maxTokens <= goal.tokensUsed { result.errors["tokens"] = "tokens 上限必须高于已用 \(RunsFormat.tokens(goal.tokensUsed))" }
+            if above, goal.maxTokens <= goal.tokensUsed { result.errors["tokens"] = "Token 上限必须高于已用 \(RunsFormat.tokens(goal.tokensUsed))" }
         } else if !tokens.trimmingCharacters(in: .whitespaces).isEmpty {
             if let value = RunsFormat.parseTokens(tokens), (10_000...50_000_000).contains(value) {
-                if above, let goal, value <= goal.tokensUsed { result.errors["tokens"] = "tokens 上限必须高于已用 \(RunsFormat.tokens(goal.tokensUsed))" }
+                if above, let goal, value <= goal.tokensUsed { result.errors["tokens"] = "Token 上限必须高于已用 \(RunsFormat.tokens(goal.tokensUsed))" }
                 else { result.values["max_tokens"] = value }
-            } else { result.errors["tokens"] = "tokens 上限为 1 万–5000 万" }
+            } else { result.errors["tokens"] = "Token 上限为 1 万–5000 万" }
         }
         return result
     }
@@ -248,8 +248,8 @@ struct GoalEditorSheet: View {
                         note("1–1440 分钟" + (mode == .limits && goal != nil ? "；已用 \(RunsFormat.seconds(goal!.secondsUsed))" : ""), errors["minutes"])
                     }
                     VStack(alignment: .leading, spacing: 5) {
-                        TextField("tokens 上限", text: $tokens, prompt: Text("200 万"))
-                            .formField("tokens 上限")
+                        TextField("Token 上限", text: $tokens, prompt: Text("200 万"))
+                            .formField("Token 上限")
                         note("1 万–5000 万，可写“200 万”" + (mode == .limits && goal != nil ? "；已用 \(RunsFormat.tokens(goal!.tokensUsed))" : ""), errors["tokens"])
                     }
                 }

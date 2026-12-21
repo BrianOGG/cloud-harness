@@ -7,6 +7,8 @@ struct ComposerView: View {
     @State private var showActions = false
     @State private var dismissedSlash: String?
     @State private var selectedAction: ComposerAction?
+    @State private var skills: [SettingsSkillSummary] = []
+    @State private var skillRevision = 0
     @State private var pickingFile = false
     @Environment(\.workspaceWindowSize) private var window
     @State private var showingApproval = false
@@ -38,22 +40,6 @@ struct ComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: NativeDesign.space2) {
-            if store.selection == nil {
-                Toggle("新建隔离工作树", isOn: Binding(
-                    get: { store.isolateNewSession },
-                    set: { enabled in
-                        if enabled && !FileManager.default.fileExists(atPath: store.workspace.appendingPathComponent(".git").path) {
-                            store.errorMessage = "隔离工作树需要有提交记录的 Git 仓库。请打开仓库根目录，或直接在当前文件夹中开始对话。"
-                            return
-                        }
-                        store.isolateNewSession = enabled
-                    }
-                ))
-                    .toggleStyle(.checkbox)
-                    .font(.callout)
-                    .disabled(store.sending)
-                    .help("从当前 Git 仓库的最新提交创建独立分支。发送后可在工作台审阅、合并或丢弃更改。")
-            }
             ForEach(Array(NativeRegistry.composerAccessories.enumerated()), id: \.offset) { _, item in item(store) }
             if let run = waitingApproval {
                 if let custom = NativeRegistry.approvalView { custom(store, run) } else { approval(run) }
@@ -91,6 +77,21 @@ struct ComposerView: View {
         .frame(maxWidth: centered ? NativeDesign.emptyComposerWidth : NativeDesign.composerWidth)
         .frame(maxWidth: .infinity)
         .onAppear { focused = true }
+        .onReceive(NotificationCenter.default.publisher(for: .skillCatalogChanged)) { _ in skillRevision += 1 }
+        .task(id: "\(key):\(skillRevision):\(store.settingsVisible)") {
+            skills = []
+            guard !store.settingsVisible else { return }
+            let path = "/v1/skills" + APIClient.query([("session_id", store.selection)])
+            do {
+                let rows: [SettingsSkillSummary] = try await store.api.fetch(path)
+                if !Task.isCancelled { skills = rows }
+            } catch {
+                if !Task.isCancelled { skills = [] }
+            }
+        }
+        .onChange(of: store.drafts[""]) { _, text in
+            if centered, text?.isEmpty == false { focused = true }
+        }
         .onChange(of: store.settingsVisible) { if store.settingsVisible { hideActions() } }
         .onChange(of: store.selection) {
             hideActions()
@@ -176,41 +177,31 @@ struct ComposerView: View {
                     Button {
                         store.planMode = false
                     } label: {
-                        Text("计划")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(Color.accentColor.opacity(0.13), in: Capsule())
-                            .contentShape(Capsule())
+                        Image(systemName: "list.bullet.clipboard.fill")
+                            .font(.system(size: 15)).frame(width: 30, height: 30)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NativeQuietButtonStyle())
+                    .accessibilityLabel("关闭计划模式")
                     .fixedSize()
                     .help("计划模式已开启；点击关闭")
                 }
                 Button {
                     showingApproval.toggle()
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "shield")
-                        if approvalMode.id != "ask" {
-                            Text(approvalMode.label).font(.callout)
-                        }
-                    }
-                    .foregroundStyle(approvalMode.id == "ask" ? Color.secondary : Color.orange)
-                    .frame(minWidth: 26, minHeight: 28)
-                    .contentShape(Rectangle())
+                    Image(systemName: approvalMode.symbol)
+                        .font(.system(size: 15))
+                        .foregroundStyle(approvalMode.id == "full-auto" ? Color.orange : .secondary)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(NativeQuietButtonStyle()).fixedSize()
                 .popover(isPresented: $showingApproval) {
-                    VStack(spacing: 2) {
-                        ForEach(ApprovalMode.all) { mode in
-                            ChoiceRow(title: mode.label, detail: mode.detail, selected: mode.id == approvalMode.id) {
-                                showingApproval = false
-                                requestApprovalMode(mode.id)
-                            }
-                        }
+                    NativeChoiceList(options: ApprovalMode.all.map { ($0.id, $0.label) }, selection: approvalMode.id,
+                                     detail: { id in ApprovalMode.all.first { $0.id == id }?.detail }) { id in
+                        showingApproval = false
+                        requestApprovalMode(id)
                     }
-                    .padding(8).frame(width: 280)
                 }
                 .accessibilityLabel("审批方式")
                 .accessibilityValue(approvalMode.label)
@@ -229,6 +220,12 @@ struct ComposerView: View {
                     }
                     .keyboardShortcut(".", modifiers: .command)
                 } else {
+                    if store.blockedRun?.waitReason == "USER" {
+                        ComposerRoundButton(systemImage: "stop.fill", help: "停止当前运行（⌘.）") {
+                            Task { await store.cancelActiveRun() }
+                        }
+                        .keyboardShortcut(".", modifiers: .command)
+                    }
                     ComposerRoundButton(systemImage: "arrow.up", help: "发送（⌘↩）", enabled: canSend) { submit() }
                         .keyboardShortcut(.return, modifiers: .command)
                 }
@@ -243,7 +240,7 @@ struct ComposerView: View {
                 .allowsHitTesting(false)
         }
         .contentShape(RoundedRectangle(cornerRadius: NativeDesign.radiusComposer, style: .continuous))
-        .overlay {
+        .background {
             if menuVisible {
                 Color.clear.contentShape(Rectangle())
                     .frame(width: window.width * 2, height: window.height * 2)
@@ -255,9 +252,9 @@ struct ComposerView: View {
             if menuVisible {
                 GeometryReader { geometry in
                     let available = geometry.frame(in: .named("chat")).minY - 18
-                    let height = min(max(48, available), CGFloat(actions.count * 34) + 14)
+                    let height = min(max(48, available), CGFloat(actions.count * 34) + (showActions ? 34 : 14))
                     actionMenu(height: height)
-                        .frame(width: min(340, geometry.size.width))
+                        .frame(width: min(showActions ? 248 : 320, geometry.size.width))
                         .offset(y: -height - 6)
                 }
             }
@@ -273,10 +270,22 @@ struct ComposerView: View {
 
     private var slashActions: [ComposerAction] {
         guard dismissedSlash != draft.wrappedValue else { return [] }
-        return ComposerAction.matches(draft.wrappedValue)
+        let text = draft.wrappedValue
+        let commands = ComposerAction.matches(text)
+        guard store.activeRun == nil, text.hasPrefix("/") else { return commands }
+        let query = String(text.dropFirst(text.hasPrefix("/skill ") ? 7 : 1))
+        guard !query.contains(where: \.isWhitespace) else { return commands }
+        return commands + skills.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }.map(ComposerAction.skill)
     }
 
-    private var actions: [ComposerAction] { showActions ? ComposerAction.allCases : slashActions }
+    private var actions: [ComposerAction] {
+        guard showActions else { return slashActions }
+        let commands = ComposerAction.builtins.filter { item in
+            if item.prompt != nil { return store.selection == nil && draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            return store.selection != nil || (item != .compact && item != .rewind)
+        }
+        return store.activeRun == nil && draft.wrappedValue.isEmpty ? commands + skills.map(ComposerAction.skill) : commands
+    }
     private var menuVisible: Bool { showActions || (focused && !slashActions.isEmpty) }
 
     private func hideActions() {
@@ -311,12 +320,15 @@ struct ComposerView: View {
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(items, id: \.self) { item in
+                        if showActions && (item == .goal || item == .structure) {
+                            Divider().padding(.vertical, 3)
+                        }
                         Button { perform(item) } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: item.icon).frame(width: 18).foregroundStyle(.secondary)
                                 Text(item == .plan && store.planMode ? "关闭计划模式" : item.title)
                                 Spacer(minLength: 4)
-                                Text("/" + item.rawValue).font(.callout).foregroundStyle(.secondary)
+                                if !showActions { Text(item.shortcut).font(.callout).foregroundStyle(.secondary) }
                             }
                             .lineLimit(1)
                             .padding(.horizontal, 10).frame(height: 32)
@@ -325,6 +337,7 @@ struct ComposerView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .help(item.hint)
                         .disabled(!enabled(item))
                         .onHover { if $0 && enabled(item) { selectedAction = item } }
                     }
@@ -339,9 +352,12 @@ struct ComposerView: View {
 
     private func perform(_ action: ComposerAction) {
         guard enabled(action), let model = WorkspacePanels.state(for: store)?.attachments else { return }
-        if !showActions && slashActions.contains(action) { draft.wrappedValue = "" }
+        if exactCommand == action || (!showActions && slashActions.contains(action)) { draft.wrappedValue = "" }
         hideActions()
         switch action {
+        case .skill(let skill):
+            draft.wrappedValue = "/skill \(skill.name) "
+            focused = true
         case .file: pickingFile = true
         case .upload: model.chooseUploads()
         case .image: model.chooseImages()
@@ -351,6 +367,8 @@ struct ComposerView: View {
         case .compact: Task { await runs.compact() }
         case .rewind:
             if let run = runs.latestRoot { runs.rewind = RewindRequest(run: run, retry: false) }
+        case .structure, .review, .outline:
+            if let prompt = action.prompt { draft.wrappedValue = prompt; focused = true }
         }
     }
 
@@ -382,11 +400,25 @@ struct ComposerView: View {
     }
 
     private var placeholder: String {
-        if let run = store.blockedRun, run.waitReason == "USER" { return run.question ?? "回答问题…" }
-        return store.planMode ? "描述要规划的任务…" : "输入任务或问题，按 / 查看命令"
+        if let run = store.blockedRun, run.waitReason == "USER" { return "输入自定义回答…" }
+        return store.planMode ? "描述要规划的任务…" : "输入任务或问题"
+    }
+
+    private var exactCommand: ComposerAction? {
+        let text = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasPrefix("/") else { return nil }
+        return ComposerAction.builtins.first { $0.prompt == nil && $0.shortcut == text.lowercased() }
     }
 
     private func submit() {
+        if let command = exactCommand, !showActions {
+            if enabled(command) {
+                perform(command)
+            } else {
+                runs.show("当前无法使用「\(command.title)」，请检查会话和运行状态。")
+            }
+            return
+        }
         if menuVisible || !slashActions.isEmpty {
             if let item = selectedAction ?? actions.first(where: enabled) { perform(item) }
             return
@@ -399,21 +431,50 @@ struct ComposerView: View {
             if store.drafts[origin] == text { store.drafts[origin] = nil }
         }
     }
+
+
 }
 
-enum ComposerAction: String, CaseIterable {
+enum ComposerAction: Hashable {
     case file, upload, image, paste, goal, plan, compact, rewind
+    case structure, review, outline
+    case skill(SettingsSkillSummary)
+
+    static let builtins: [Self] = [.file, .upload, .image, .paste, .goal, .plan, .compact, .rewind, .structure, .review, .outline]
+
+    var shortcut: String {
+        if case .skill = self { return "/skill" }
+        return "/" + String(describing: self)
+    }
+
+    var hint: String {
+        if case .skill(let skill) = self { return skill.description ?? skill.name }
+        return prompt ?? title + " · " + shortcut
+    }
+
+    var prompt: String? {
+        switch self {
+        case .structure: "梳理当前项目的目录结构，说明核心模块和入口。"
+        case .review: "审查最近的代码改动，列出潜在问题和对应的测试建议。"
+        case .outline: "先帮我制定一份分步实现计划，需求是："
+        default: nil
+        }
+    }
 
     private var display: (title: String, icon: String) {
         switch self {
         case .file: ("引用工作区文件", "paperclip")
-        case .upload: ("上传文件和文件夹到工作区", "folder.badge.plus")
+        case .skill(let skill): (skill.name, "wand.and.stars")
+        case .upload: ("上传文件或文件夹", "square.and.arrow.up")
         case .image: ("添加图片", "photo")
         case .paste: ("粘贴图片", "doc.on.clipboard")
         case .goal: ("设定持久目标", "target")
         case .plan: ("计划模式", "list.bullet.clipboard")
         case .compact: ("压缩上下文", "arrow.down.right.and.arrow.up.left")
         case .rewind: ("回滚上一轮对话", "arrow.uturn.backward")
+        case .structure: ("项目结构", "folder")
+        case .review: ("审查改动", "arrow.triangle.branch")
+        case .outline: ("制定计划", "checklist")
         }
     }
 
@@ -423,6 +484,6 @@ enum ComposerAction: String, CaseIterable {
     static func matches(_ text: String) -> [Self] {
         guard text.first == "/", !text.contains(where: \.isWhitespace) else { return [] }
         let query = String(text.dropFirst()).lowercased()
-        return allCases.filter { $0.rawValue.hasPrefix(query) || $0.title.contains(query) }
+        return builtins.filter { $0.prompt == nil && ($0.shortcut.dropFirst().hasPrefix(query) || $0.title.contains(query)) }
     }
 }

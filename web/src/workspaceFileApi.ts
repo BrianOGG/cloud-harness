@@ -55,6 +55,26 @@ export function workspaceRawFileUrl(options: WorkspaceScope & { path: string; do
   return workspaceUrl('/v1/workspace-files/raw', options, params);
 }
 
+// Share directory metadata across transcript links for one session revision.
+export function workspaceFileLookup({ sessionId, draftWorkspace }: WorkspaceScope & {
+  sessionRevision: string;
+  connectionRevision: number;
+}) {
+  const directories = new Map<string, Promise<Set<string>>>();
+  return async (path: string) => {
+    const parent = path.slice(0, Math.max(0, path.lastIndexOf('/')));
+    let files = directories.get(parent);
+    if (!files) {
+      if (directories.size >= 64) return false;
+      files = workspaceFileApi.listTree({ sessionId, draftWorkspace, path: parent, showHidden: true })
+        .then(tree => new Set(tree.entries.filter(entry => !entry.is_dir).map(entry => entry.path)))
+        .catch(() => new Set<string>());
+      directories.set(parent, files);
+    }
+    return (await files).has(path);
+  };
+}
+
 export const workspaceFileApi = {
   listTree: (options: WorkspaceScope & { path?: string; q?: string; showHidden?: boolean; signal?: AbortSignal } = {}) => {
     const params = new URLSearchParams();

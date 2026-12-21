@@ -239,7 +239,7 @@ export function TaskCenter({ onOpenRun, onOpenSkills }: { onOpenRun?: (runId: st
                     <div><dt className="text-2xs text-muted-foreground">上次触发</dt><dd className="m-0 mt-0.5 break-words text-xs text-secondary-foreground">{schedule.last_at ? formatTaskTime(schedule.last_at) : '从未运行'}</dd></div>
                   </dl>
                   <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-3">
-                    <Button type="button" size="small" disabled={mutating} aria-label={`编辑任务 ${schedule.skill}`} onClick={() => openEditor({ mode: 'edit', schedule })}><Icon name="compose" />编辑任务</Button>
+                    <Button type="button" size="small" disabled={mutating} aria-label={`编辑任务 ${schedule.skill}`} onClick={() => openEditor({ mode: 'edit', schedule })}><Icon name="edit" />编辑任务</Button>
                     <Button type="button" size="small" variant="ghost" disabled={mutating} aria-label={`立即运行 ${schedule.skill}`} onClick={() => void runNow(schedule)}><Icon name="bolt" />立即运行</Button>
                     <Button type="button" size="small" variant="ghost" disabled={mutating} aria-label={`${schedule.paused ? '启用任务' : '停用任务'} ${schedule.skill}`} onClick={() => void toggleSchedule(schedule)}>
                       <Icon name={busyId === schedule.id ? 'loading' : schedule.paused ? 'check' : 'stop'} />{busyId === schedule.id ? (schedule.paused ? '启用中…' : '停用中…') : schedule.paused ? '启用任务' : '停用任务'}

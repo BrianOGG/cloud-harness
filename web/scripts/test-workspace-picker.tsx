@@ -131,7 +131,7 @@ const dialog = () => document.querySelector<HTMLDialogElement>('dialog.workspace
 const rows = () => [...document.querySelectorAll<HTMLButtonElement>('.workspace-row')];
 const row = (name: string) => rows().find((item) => item.querySelector('.workspace-row-name')?.textContent === name);
 const pathInput = () => document.querySelector<HTMLInputElement>('.workspace-path-form input')!;
-const footerSelect = () => [...document.querySelectorAll<HTMLButtonElement>('.workspace-browser-actions button')].find((item) => item.textContent === '选择此文件夹')!;
+const footerSelect = () => document.querySelector<HTMLButtonElement>('.workspace-browser-actions button:last-child')!;
 const buttonWithText = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === text);
 
 try {
@@ -247,6 +247,35 @@ try {
     assert.equal(dialog(), null);
     assert.equal(document.activeElement, chip());
     assert.ok(dirRequests.includes(alpha));
+  });
+
+  await test('filtered and hidden selections never revive; only validated paths allow creation', async () => {
+    await mountPicker({ initial: projects });
+    await click(chip());
+    await click(buttonWithText('选择文件夹…')!);
+    await click(row('alpha')!);
+    assert.match(footerSelect().textContent!, /alpha/);
+    const filter = document.querySelector<HTMLInputElement>('.workspace-filter input')!;
+    await setInput(filter, 'b');
+    assert.equal(footerSelect().title, projects);
+    await setInput(filter, '');
+    assert.equal(row('alpha')!.getAttribute('aria-selected'), 'false');
+    const hidden = document.querySelector<HTMLButtonElement>('.workspace-switch')!;
+    await click(hidden);
+    await click(row('.secret')!);
+    await click(hidden);
+    assert.equal(footerSelect().title, projects);
+    const create = document.querySelector<HTMLButtonElement>('[aria-label="新建文件夹"]')!;
+    await click(create);
+    assert.ok(document.querySelector('.workspace-create'));
+    await setInput(pathInput(), missing);
+    assert.equal(document.querySelector('.workspace-create'), null);
+    assert.ok(create.disabled);
+    await click(footerSelect());
+    assert.ok(create.disabled);
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="进入 beta"]')!);
+    assert.equal(pathInput().value, beta);
+    assert.equal(create.disabled, false);
   });
 
   await test('confirm validates the typed path instead of accepting a previous folder or row', async () => {
@@ -388,7 +417,10 @@ await test('isolation starts from the default Git root without sending a conflic
   const { requests } = await mountApp();
   await click(chip());
   await click(menuItemFor(workspace)!);
-  await click(document.querySelector<HTMLInputElement>('.isolation-option input')!);
+  const isolation = document.querySelector<HTMLButtonElement>('button[aria-label="新建隔离工作树"]')!;
+  assert.equal(isolation.getAttribute('aria-pressed'), 'false');
+  await click(isolation);
+  assert.equal(isolation.getAttribute('aria-pressed'), 'true');
   assert.match(chip().textContent!, /隔离工作树/);
   assert.equal(chip().title, workspace);
   await typeDraft('隔离任务');

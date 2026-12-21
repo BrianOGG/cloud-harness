@@ -2,6 +2,19 @@ package security
 
 import "testing"
 
+func TestBrowserPortRange(t *testing.T) {
+	for _, port := range []string{"0", "65536", "99999"} {
+		if _, _, err := NormalizeHTTPURL("http://localhost:" + port); err == nil {
+			t.Errorf("accepted invalid port %s", port)
+		}
+	}
+	for _, port := range []string{"1", "65535"} {
+		if _, _, err := NormalizeHTTPURL("http://[::1]:" + port); err != nil {
+			t.Errorf("port %s: %v", port, err)
+		}
+	}
+}
+
 func TestNormalizeHTTPURLAndLoopback(t *testing.T) {
 	for _, bad := range []string{"", "example.com", "javascript:alert(1)", "file:///etc/passwd", "about:blank", "http://user@example.com", "http://user:pass@example.com", "http://exa mple.com", "http://"} {
 		if _, _, err := NormalizeHTTPURL(bad); err == nil {

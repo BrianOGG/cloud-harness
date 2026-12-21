@@ -330,7 +330,8 @@
 .conn-btn:hover { background: var(--hover); color: var(--ink); }
 .conn-btn.current, .conn-btn[aria-current="page"] { background: var(--active); color: var(--ink); }
 .conn-state { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 6px; border-radius: var(--radius-pill); color: var(--ink-3); font-size: var(--fs-2xs); }
-.conn-state-alert { padding: 0 8px; background: var(--surface-2); color: var(--ink-2); }
+.conn-state { background: var(--surface-2); color: var(--ink-2); }
+.conn-state-alert { padding: 0 8px; }
 
 /* Center Main Floating Sheet */
 .main {
@@ -408,9 +409,6 @@
   color: var(--ink);
 }
 .hero .brand-logo { width: 38px; height: 38px; margin-bottom: 5px; }
-.starter-tasks { margin-top: 10px; color: var(--ink-3); font-size: var(--fs-xs); }
-.starter-tasks summary { cursor: pointer; width: fit-content; margin-inline: auto; }
-.starter-tasks summary:hover { color: var(--ink); }
 
 /* Composer & Welcome Pills */
 .composer-wrap {
@@ -428,8 +426,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-direction: column;
-  gap: 12px;
+  gap: 4px;
   min-height: 32px;
   padding: 0;
   color: var(--ink-2);
@@ -437,29 +434,15 @@
 }
 
 .suggs {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 7px;
-  margin-top: 16px;
-  padding: 0;
+  display: grid;
+  min-width: 0;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
 }
-.sugg {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-2);
-  background: transparent;
-  font-size: var(--fs-sm);
-  color: var(--ink-2);
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
-}
-.sugg:hover { background: var(--surface); color: var(--ink); }
-.sugg .app-ic { display: inline-flex; align-items: center; justify-content: center; color: var(--ink-3); }
-.sugg:hover .app-ic { color: var(--ink); }
+.sugg { min-width: 0; }
+.sugg > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@media (pointer: coarse) { .context-options button { min-height: 44px; } }
 
 .composer {
   position: relative;
@@ -624,7 +607,7 @@
   position: relative;
   flex: none;
   flex-direction: column;
-  width: clamp(340px, var(--inspector-width, 44vw), min(68vw, calc(100vw - 472px)));
+  width: clamp(340px, var(--inspector-width, min(34vw, 480px)), min(68vw, calc(100vw - 472px)));
   height: 100%;
   max-width: none;
   max-height: none;
@@ -637,7 +620,7 @@
   overflow: hidden;
 }
 .inspector[open] { display: flex; }
-.inspector::backdrop { background: color-mix(in srgb, var(--ink) 36%, transparent); backdrop-filter: blur(4px); }
+.inspector::backdrop { background: color-mix(in srgb, var(--ink) 14%, transparent); }
 
 .app.resizing-browser { user-select: none; cursor: col-resize; }
 .browser-dock-backdrop { display: none; }
@@ -685,10 +668,11 @@
   background: var(--blue);
 }
 
-@media (min-width: 1100px) {
+@media (min-width: 1280px) {
   .with-sidebar .inspector { max-width: calc(100vw - var(--side-w) - 476px); }
 }
-@media (max-width: 1099px) {
+@media (max-width: 1279px) {
+  .inspector .browser-resize-handle { display: none; }
   .inspector {
     position: fixed;
     inset: 10px 10px 10px auto;

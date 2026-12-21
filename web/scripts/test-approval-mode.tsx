@@ -44,7 +44,7 @@ function assertTrigger(mode: string) {
   const expected = expectedModes.find((item) => item.id === mode)!;
   assert.equal(trigger().textContent, '');
   assert.equal(trigger().dataset.mode, mode);
-  assert.equal(trigger().title, expected.label + ' · 下一轮生效');
+  assert.equal(trigger().getAttribute('aria-description'), expected.label + ' · 下一轮生效');
   assertIcon(trigger().querySelector('svg'), expected.icon, '16');
 }
 function assertIcon(icon: Element | null, className: string, size = '14') {
@@ -72,7 +72,7 @@ try {
     assert.equal(approvalWaitReason(), '此调用需要你确认。');
     assert.doesNotMatch(approvalWaitReason(), /应自动放行|已自动执行|模式未记录/);
   });
-  await test('四种模式显示对应的图标和短名称，title 提示下一轮生效', async () => {
+  await test('四种模式只显示对应图标，悬停提示名称和生效时间', async () => {
     for (const mode of expectedModes) {
       await mount(mode.id);
       assertTrigger(mode.id);

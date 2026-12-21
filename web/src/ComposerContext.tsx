@@ -4,6 +4,8 @@ import { Icon } from './Icon';
 import { SkillInput } from './SkillInput';
 import { checkImages, findProjectFiles, imageAccept, type DraftContext } from './composerAttachments';
 import { errorText } from './format';
+import type { WelcomeSuggestion } from './welcome';
+import { ActionHint } from './components/ui/tooltip';
 
 type Props = {
   context: DraftContext;
@@ -104,7 +106,14 @@ export function ReferenceChips({ context, onContext, disabled }: Pick<Props, 'co
   </div>;
 }
 
-export function ContextMenu({ context, onContext, imagesAllowed, disabled, mention }: Props & { mention: () => void }) {
+export type ModeActions = { select: (mode: 'plan' | 'goal') => void; planDisabledReason?: string };
+
+export function ContextMenu({ context, onContext, imagesAllowed, disabled, mention, modeActions, suggestions, onSuggest }: Props & {
+  modeActions?: ModeActions;
+  mention: () => void;
+  suggestions?: WelcomeSuggestion[];
+  onSuggest: (item: WelcomeSuggestion) => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -112,11 +121,31 @@ export function ContextMenu({ context, onContext, imagesAllowed, disabled, menti
   const choose = (action: () => void) => { setOpen(false); toggle.current?.focus(); action(); };
   return <div className="context-menu" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
     onKeyDown={event => { if (event.key === 'Escape' && open) { event.preventDefault(); choose(() => {}); } }}>
-    <button type="button" className="composer-icon-btn attach-trigger" ref={toggle} disabled={disabled} aria-expanded={open} aria-label="添加上下文" title="上传附件或引用项目文件"
-      onClick={() => setOpen(!open)}><Icon name="plus" size={18} /></button>
-    {open && <div className="context-options">
-      <button type="button" disabled={!imagesAllowed} title={imagesAllowed ? '上传图片附件' : '当前模型不支持图片'} onClick={() => choose(() => input.current?.click())}><Icon name="image" size={15} />上传图片附件</button>
-      <button type="button" onClick={() => choose(mention)}><Icon name="skill" size={15} />引用工作区文件</button>
+    <ActionHint label={modeActions ? '附件与工作模式' : '上传附件或引用项目文件'}>
+      <button type="button" className="composer-icon-btn attach-trigger" ref={toggle} disabled={disabled} aria-expanded={open} aria-label="添加上下文"
+        onClick={() => setOpen(!open)}><Icon name="plus" size={16} /></button>
+    </ActionHint>
+    {open && <div className="context-options" onKeyDown={event => {
+      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+      const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')];
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+        : (at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      event.preventDefault();
+      items[next]?.focus();
+    }}>
+      <button type="button" disabled={!imagesAllowed} title={imagesAllowed ? '上传图片附件' : '当前模型不支持图片'} onClick={() => choose(() => input.current?.click())}><Icon name="image" size={16} />上传图片附件</button>
+      <button type="button" onClick={() => choose(mention)}><Icon name="skill" size={16} />引用工作区文件</button>
+      {modeActions && <>
+        <button type="button" disabled={!!modeActions.planDisabledReason} title={modeActions.planDisabledReason || '先形成只读计划'} onClick={() => choose(() => modeActions.select('plan'))}><Icon name="plan" size={16} />计划模式</button>
+        <button type="button" title="持续工作直到完成" onClick={() => choose(() => modeActions.select('goal'))}><Icon name="goal" size={16} />持久目标</button>
+      </>}
+      {suggestions && <div className="suggs" role="group" aria-label="示例任务">
+        {suggestions.map(item => <button type="button" className="sugg" key={item.sessionId || item.label}
+          title={item.prompt || item.label} onClick={() => choose(() => onSuggest(item))}>
+          <Icon name={item.icon} size={16} /><span>{item.label}</span>
+        </button>)}
+      </div>}
     </div>}
     <input type="file" ref={input} multiple accept={imageAccept} hidden aria-label="上传截图或照片" data-testid="image-upload-input" onChange={event => {
       const images = [...context.images, ...Array.from(event.target.files ?? [])];

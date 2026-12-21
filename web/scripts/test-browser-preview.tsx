@@ -112,6 +112,25 @@ try {
     await click('关闭预览');
   });
 
+  await test('another window holds browser control: preview only, no release or navigation', async () => {
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/browser')) return json({ enabled: true, available: true, active: true, ready: true, url: 'https://fixture.test/live', control: { owner: 'user' } });
+        if (url.endsWith('/browser/frames')) return frames();
+        return json({ error: 'unexpected' }, 404);
+      },
+    });
+    await click('内置浏览器');
+    await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+    assert.match(document.querySelector('.browser-control')?.textContent || '', /其他窗口正在控制/);
+    assert.equal(document.querySelector('.browser-control button'), null);
+    assert.equal(document.querySelector<HTMLInputElement>('[aria-label="网址"]')!.readOnly, true);
+    assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="重新加载预览"]')!.disabled, true);
+    await click('关闭预览');
+  });
+
   await test('server frames render in an image and user navigation posts to the session runtime', async () => {
     const posts: string[] = [];
     Object.defineProperty(globalThis, 'fetch', {
@@ -211,6 +230,44 @@ try {
     assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="上一个预览地址"]')!.disabled, false, 'history survives a full UI remount');
     assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="下一个预览地址"]')!.disabled, false);
     assert.equal(document.querySelector<HTMLButtonElement>('[aria-label="重新加载预览"]')!.disabled, false);
+    await click('关闭预览');
+  });
+
+  await test('in-page links join history once and failed navigation preserves forward history', async () => {
+    let currentURL = 'http://127.0.0.1:4310/a';
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/browser')) return json({ enabled: true, available: true, active: true, ready: true, url: currentURL, control: { owner: 'agent' } });
+        if (url.endsWith('/browser/frames')) return frames();
+        if (url.endsWith('/browser/navigate')) {
+          const target = JSON.parse(String(init?.body)).url;
+          if (target.endsWith('/offline')) return json({ error: { message: '无法连接' } }, 502);
+          currentURL = target;
+          return json({ ok: true, url: currentURL });
+        }
+        return json({}, 404);
+      },
+    });
+    await act(async () => root.render(<BrowserEntry sessionId="ses_link_history" />));
+    await click('内置浏览器');
+    currentURL = 'http://127.0.0.1:4310/b';
+    for (let i = 0; i < 2; i++) {
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    }
+    assert.equal(document.querySelector('input')!.value, currentURL);
+    for (const port of [0, 99999]) {
+      await enter(`http://127.0.0.1:${port}/`);
+      assert.match(document.querySelector('.browser-preview-error')?.textContent || '', /1–65535/);
+      assert.equal(currentURL, 'http://127.0.0.1:4310/b');
+    }
+    await click('上一个预览地址');
+    assert.equal(currentURL, 'http://127.0.0.1:4310/a');
+    await enter('http://127.0.0.1:4310/offline');
+    assert.ok(document.querySelector<HTMLButtonElement>('[aria-label="上一个预览地址"]')!.disabled);
+    await click('下一个预览地址');
+    assert.equal(currentURL, 'http://127.0.0.1:4310/b');
     await click('关闭预览');
   });
 
@@ -650,6 +707,43 @@ try {
     assert.equal(document.querySelector('[aria-label="重置文件缩放"]')?.textContent, '125%')
     await click('重置文件缩放')
     assert.equal(document.querySelector('[aria-label="重置文件缩放"]')?.textContent, '100%');
+  });
+
+  await test('dock handles each link once and ignores stale file responses', async () => {
+    const calls: string[] = [];
+    let finishFirst!: (response: Response) => void;
+    const first = new Promise<Response>(resolve => { finishFirst = resolve; });
+    globalThis.fetch = async input => {
+      const url = new URL(String(input), document.baseURI);
+      if (url.pathname === '/v1/preview/ports') return json({ enabled: true, active_port: 0, listening_ports: [] });
+      if (url.pathname === '/v1/workspace-files/tree') return json({ entries: [] });
+      if (url.pathname === '/v1/workspace-files/content') {
+        const path = url.searchParams.get('path');
+        if (path === 'first.txt') return first;
+        return json({ path, name: path, content: 'second file', kind: 'text', size: 11 });
+      }
+      if (url.pathname.endsWith('/browser/navigate')) {
+        calls.push('navigate');
+        return json({ url: 'https://example.org/' });
+      }
+      if (url.pathname === '/v1/preview/target') {
+        calls.push('port');
+        return json({ enabled: true, active_port: 3000, active_path: '/', listening_ports: [] });
+      }
+      return json({ active: false, available: true });
+    };
+    const render = (intent: import('../src/BrowserEntry').DockIntent) => act(async () => {
+      root.render(<StrictMode>
+        <BrowserPanel key="links" docked sessionId="links" intent={intent} onClose={() => undefined} />
+      </StrictMode>);
+    });
+    await render({ id: 1, tab: 'files', filePath: 'first.txt' });
+    await render({ id: 2, tab: 'files', filePath: 'second.txt' });
+    await act(async () => finishFirst(json({ path: 'first.txt', name: 'first.txt', content: 'stale', kind: 'text' })));
+    assert.match(document.querySelector('.ws-code-pre')?.textContent || '', /second file/);
+    for (let i = 0; i < 2; i++) await render({ id: 3, tab: 'agent', browserUrl: 'https://example.org/' });
+    for (let i = 0; i < 2; i++) await render({ id: 4, tab: 'port', portTarget: { port: 3000, path: '/' } });
+    assert.deepEqual(calls, ['navigate', 'port']);
   });
 
   await test('TerminalEmulator parses ANSI colors, cursor ops, alt screen, and encodes control keys', () => {

@@ -35,7 +35,7 @@ struct SkillsPage: View {
             }
             List {
                 if skills.isEmpty && query.isEmpty {
-                    EmptySettings(symbol: "square.stack.3d.up", title: "暂无技能",
+                    EmptySettings(symbol: "wand.and.stars", title: "暂无技能",
                                   button: "新建技能") { creating = true }
                 } else if filtered.isEmpty {
                     ContentUnavailableView.search(text: query)
@@ -128,9 +128,10 @@ struct SkillEditor: View {
         return "---\nname: \(name)\ndescription: \(description)\n---\n\(content)\n"
     }
     private var previewBody: String {
-        guard skill != nil, content.hasPrefix("---\n"),
-              let end = content.range(of: "\n---\n") else { return content }
-        return String(content[end.upperBound...])
+        let text = content.replacingOccurrences(of: "\r\n", with: "\n")
+        guard skill != nil, text.hasPrefix("---\n"),
+              let end = text.range(of: "\n---\n") else { return content }
+        return String(text[end.upperBound...])
     }
     private var validationError: String? {
         if skill == nil, !name.isEmpty, name.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) == nil {

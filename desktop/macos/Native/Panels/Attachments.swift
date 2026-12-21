@@ -160,16 +160,15 @@ struct AttachmentControl: View {
     var body: some View {
         if let model = WorkspacePanels.state(for: store)?.attachments {
             Button(action: toggle) {
-                Image(systemName: "plus")
+                Image(systemName: expanded ? "xmark" : "plus")
                     .font(.system(size: 16))
-                    .foregroundStyle(targeted ? Color.accentColor : .primary)
-                    .frame(width: 28, height: 28)
-                    .background(Color.primary.opacity(expanded ? 0.08 : 0), in: Circle())
-                    .contentShape(Circle())
+                    .frame(width: 30, height: 30)
+                    .background(Color.primary.opacity(targeted || expanded ? 0.08 : 0), in: Circle())
+                    .contentShape(Rectangle())
             }
             .buttonStyle(NativeQuietButtonStyle())
-            .accessibilityLabel("附件与命令")
-            .help("添加附件、设定目标或使用命令（/）")
+            .accessibilityLabel(expanded ? "收起菜单" : "附件与命令")
+            .help(expanded ? "收起菜单（Esc）" : "附件与命令（/）")
             .popover(isPresented: $picking, arrowEdge: .top) { ProjectFilePicker(store: store, model: model) }
             .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
                 for provider in providers {

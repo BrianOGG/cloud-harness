@@ -234,7 +234,7 @@ func TestClawHubUpstreamErrors(t *testing.T) {
 
 func TestClawHubVettedBundle(t *testing.T) {
 	doc := clawHubExample
-	asset := "asset\x00bytes"
+	asset := strings.Repeat("\x00\xff", 107230) + "x"
 	entry := clawHubEntry(asset)
 	entry["path"] = "refs/a.bin"
 	entry["contentType"] = "application/octet-stream"
@@ -266,13 +266,16 @@ func TestClawHubRefusesUnsafeManifest(t *testing.T) {
 		key   string
 		value any
 	}{
-		{"type", "symlink"}, {"mode", "120777"}, {"mode", 41471}, {"path", "../external"}, {"path", "SKILL.md"}, {"path", "docs\\ref"}, {"size", 65537}, {"target", "external"},
+		{"type", "symlink"}, {"mode", "120777"}, {"mode", 41471}, {"path", "../external"}, {"path", "SKILL.md"}, {"path", "docs\\ref"}, {"size", skills.MaxBundleBytes}, {"target", "external"},
 	} {
 		f := clawHubEntry("extra")
 		f["path"] = "extra.md"
 		f[cases.key] = cases.value
 		c := clawHubFixture(t, clawHubManifestReply([]map[string]any{clawHubEntry(clawHubExample), f}))
 		p, _, err := c.fetchBundle(t.Context(), skills.SkillOrigin{Owner: "steipete", Slug: "weather", Version: "1.0.0"})
+		if cases.key == "size" && (!strings.Contains(p.Reason, "extra.md") || !strings.Contains(p.Reason, "512 KiB")) {
+			t.Errorf("missing size diagnostic: %s", p.Reason)
+		}
 		if err != nil || p.Reason == "" || p.Content != "" {
 			t.Errorf("accepted invalid file %v, %+v", f, p)
 		}

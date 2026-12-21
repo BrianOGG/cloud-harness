@@ -30,11 +30,11 @@ enum SkillScope {
     static let options: [(id: String, label: String)] = [("project", "项目 · 当前工作区"), ("global", "全局 · 所有项目")]
 }
 
-/// The CLI supports a small single-line frontmatter format. Edits keep the original
+/// Edits keep the original
 /// header intact, including unknown keys and whitespace.
 enum SkillText {
     static func split(_ content: String) throws -> (header: String, body: String) {
-        guard let regex = try? NSRegularExpression(pattern: "\n---\r?(?:\n|$)"),
+        guard let regex = try? NSRegularExpression(pattern: "\r?\n---\r?(?:\n|$)"),
               let match = regex.firstMatch(in: content, range: NSRange(content.startIndex..., in: content)),
               let range = Range(match.range, in: content) else {
             throw APIError(status: 0, message: "找不到 SKILL.md 元数据结束行")
@@ -56,7 +56,7 @@ enum SkillText {
         let original = try split(content)
         var header = original.header
         if description != oldDescription,
-           let regex = try? NSRegularExpression(pattern: "^([^\\S\\r\\n]*description[^\\S\\r\\n]*:[^\\S\\r\\n]*)[^\\r\\n]*", options: [.anchorsMatchLines]),
+           let regex = try? NSRegularExpression(pattern: #"^([^\S\r\n]*description[^\S\r\n]*:[^\S\r\n]*)[^\r\n]*(?:\r?\n(?!---\r?$)[^:\r\n]*(?=\r?$))*"#, options: [.anchorsMatchLines]),
            let match = regex.firstMatch(in: header, range: NSRange(header.startIndex..., in: header)),
            let whole = Range(match.range, in: header), let prefix = Range(match.range(at: 1), in: header) {
             header.replaceSubrange(whole, with: String(header[prefix]) + scalar(description))

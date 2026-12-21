@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -223,5 +224,59 @@ func TestWorkspaceEndpointsRequireBearerToken(t *testing.T) {
 		if status != http.StatusOK {
 			t.Fatalf("%s with token: %d %s", path, status, body)
 		}
+	}
+}
+
+func TestWorkspaceDirCreateEndpoint(t *testing.T) {
+	f := newWorkspaceEndpointFixture(t)
+	_, base := startGuarded(t, &Server{WorkspaceRoots: f.roots})
+
+	status, body := guardedRequest{
+		method:      http.MethodPost,
+		path:        "/v1/workspace-dirs",
+		contentType: "application/json",
+		body:        `{"parent":` + strconv.Quote(f.workspace) + `,"name":"fresh-project"}`,
+	}.do(t, base)
+	if status != http.StatusCreated {
+		t.Fatalf("create status %d body %s", status, body)
+	}
+	decoded := decodeBody(t, body)
+	want := filepath.Join(f.workspace, "fresh-project")
+	if decoded["path"] != want || decoded["label"] != "fresh-project" {
+		t.Fatalf("decoded = %#v, want path=%s", decoded, want)
+	}
+	info, err := os.Stat(want)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("created dir missing: err=%v", err)
+	}
+
+	// Duplicate creation returns conflict.
+	status, body = guardedRequest{
+		method:      http.MethodPost,
+		path:        "/v1/workspace-dirs",
+		contentType: "application/json",
+		body:        `{"parent":` + strconv.Quote(f.workspace) + `,"name":"fresh-project"}`,
+	}.do(t, base)
+	if status != http.StatusConflict {
+		t.Fatalf("duplicate status %d body %s", status, body)
+	}
+
+	// Invalid names and denied segments are rejected.
+	for _, tc := range []struct {
+		name   string
+		body   string
+		status int
+	}{
+		{name: "empty", body: `{"name":"   "}`, status: http.StatusBadRequest},
+		{name: "slash", body: `{"name":"a/b"}`, status: http.StatusBadRequest},
+		{name: "dotdot", body: `{"name":".."}`, status: http.StatusBadRequest},
+		{name: "denied segment", body: `{"name":".git"}`, status: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, b := guardedRequest{method: http.MethodPost, path: "/v1/workspace-dirs", contentType: "application/json", body: tc.body}.do(t, base)
+			if st != tc.status {
+				t.Fatalf("status %d body %s, want %d", st, b, tc.status)
+			}
+		})
 	}
 }

@@ -1,4 +1,4 @@
-// The CLI supports a small single-line frontmatter format. Keep the original
+// Keep the original
 // header intact when editing the body, including unknown keys and whitespace.
 export function splitDocument(content: string) {
   const match = /\n---\r?(?:\n|$)/.exec(content);
@@ -22,7 +22,7 @@ export function editDocument(content: string, oldDescription: string, descriptio
   const original = splitDocument(content);
   let header = original.header;
   if (description !== oldDescription) {
-    header = header.replace(/^([^\S\r\n]*description[^\S\r\n]*:[^\S\r\n]*)[^\r\n]*/m, (_, prefix: string) => prefix + scalar(description));
+    header = header.replace(/^([^\S\r\n]*description[^\S\r\n]*:[^\S\r\n]*)[^\r\n]*(?:\r?\n(?!---\r?$)[^:\r\n]*(?=\r?$))*/m, (_, prefix: string) => prefix + scalar(description));
   }
   if (body === original.body) return header + body;
   if (!header.endsWith('\n')) header += header.includes('\r\n') ? '\r\n' : '\n';

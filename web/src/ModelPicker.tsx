@@ -38,7 +38,8 @@ export function ModelPicker({ models, selectedModel, loading, disabled, onChange
   </div>;
 }
 
-export function ModelPickerList({ models, selectedModel, onChange, listId, disabled, ariaLabel = '选择会话模型' }: {
+export function ModelPickerList({ models, selectedModel, onChange, listId, disabled, allowEmpty, ariaLabel = '选择会话模型' }: {
+  allowEmpty?: boolean;
   models: ModelOption[];
   selectedModel?: ModelOption;
   onChange: (id: string) => void;
@@ -61,6 +62,11 @@ export function ModelPickerList({ models, selectedModel, onChange, listId, disab
     else (list.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]') || list.current?.querySelector<HTMLButtonElement>('[role="option"]'))?.focus();
   }, [disabled, searchable]);
   const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Enter' && event.target === search.current && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      if (filtered.length && !disabled) onChange(filtered[0].id);
+      return;
+    }
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     if (event.target === search.current && ['Home', 'End'].includes(event.key)) return;
     event.preventDefault();
@@ -71,11 +77,16 @@ export function ModelPickerList({ models, selectedModel, onChange, listId, disab
     options[next]?.focus();
   };
   return <div className="composer-model-list-view" onKeyDown={navigate}>
-    {searchable && <input ref={search} type="search" aria-label="搜索会话模型" placeholder="搜索模型或服务" value={query} onChange={(event) => setQuery(event.target.value)} disabled={disabled} />}
+    {searchable && <input ref={search} type="search" aria-label={allowEmpty ? '搜索模型或服务' : '搜索会话模型'} placeholder="搜索模型或服务" value={query} onChange={(event) => setQuery(event.target.value)} disabled={disabled} />}
     <div id={id} ref={list} className="composer-model-list" role="listbox" aria-label={ariaLabel} aria-busy={disabled}>
+      {allowEmpty && !query && <button type="button" role="option" className="composer-model-option" aria-selected={!selectedModel} onClick={() => onChange('')}>未配置{!selectedModel && <Icon name="check" />}</button>}
       {groups.map((group, index) => <div key={group} role="group" aria-labelledby={id + '-' + index}>
         <div className="model-group-label" id={id + '-' + index}>{models.find((model) => (model.provider_id || '') === group)?.provider_name || (group === '' ? '默认服务' : group)}</div>
-        {filtered.filter((model) => (model.provider_id || '') === group).map((model) => <button key={model.id} type="button" role="option" tabIndex={-1} className="composer-model-option" data-model-id={model.id} aria-selected={model.id === selectedModel?.id} title={model.name} disabled={disabled} onClick={() => onChange(model.id)}><span>{model.name}</span>{model.id === selectedModel?.id && <Icon name="check" />}</button>)}
+        {filtered.filter((model) => (model.provider_id || '') === group).map((model) => {
+          const prefix = `${model.provider_name} · `;
+          const name = model.name.startsWith(prefix) ? model.name.slice(prefix.length) : model.name;
+          return <button key={model.id} type="button" role="option" tabIndex={-1} className="composer-model-option" data-model-id={model.id} aria-selected={model.id === selectedModel?.id} title={`${model.name} · ${model.model}`} disabled={disabled} onClick={() => onChange(model.id)}><span>{name || model.display_name || model.model}</span>{model.id === selectedModel?.id && <Icon name="check" />}</button>;
+        })}
       </div>)}
       {filtered.length === 0 && <p className="model-search-empty" role="status">没有匹配的模型</p>}
     </div>

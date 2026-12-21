@@ -70,16 +70,19 @@ struct MCPPage: View {
                         .font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
                 }
                 if result.1.isEmpty {
-                    EmptySettings(symbol: "cable.connector", title: "暂无 MCP 服务",
+                    EmptySettings(symbol: "powerplug", title: "暂无 MCP 服务",
                                   button: result.0.canEdit ? "添加服务" : nil) { creating = true }
-                } else if result.0.canEdit {
-                    Button("添加服务", systemImage: "plus.circle") { creating = true }.tint(.cloudBlue)
                 }
                 ForEach(result.1) { server in
                     section(server, access: result.0)
                 }
             }
             .refreshable { reloadID = UUID() }
+            .toolbar {
+                if result.0.canEdit && !result.1.isEmpty {
+                    Button("添加服务", systemImage: "plus") { creating = true }
+                }
+            }
         }
         .id(reloadID)
         .navigationTitle("MCP 服务")
@@ -140,9 +143,9 @@ struct MCPPage: View {
                 if !large { Spacer(minLength: 0) }
                 let connected = server.state == "running"
                 let failed = server.state == "failed"
-                Label(server.status, systemImage: connected ? "checkmark.circle.fill" : failed ? "exclamationmark.circle" : "circle.dashed")
+                Label(server.status, systemImage: connected ? "checkmark.circle" : failed ? "exclamationmark.circle" : "circle.dashed")
                     .font(.footnote.weight(.medium))
-                    .foregroundStyle(connected ? Color.cloudBlue : failed ? .red : .secondary)
+                    .foregroundStyle(failed ? Color.red : .secondary)
             }
             .padding(.vertical, 4)
             if let error = server.error, !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
@@ -209,6 +212,7 @@ private struct MCPEditor: View {
                     ), address: true)
                 }
                 Toggle("只读", isOn: $config.readonly).tint(.cloudBlue)
+                if config.readonly { Text("只读工具仍按审批策略执行").font(.footnote).foregroundStyle(.secondary) }
             } footer: {
                 if managed {
                     Text("云端配置管理的服务可在这里调整只读权限。")

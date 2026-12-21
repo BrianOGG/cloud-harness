@@ -10,6 +10,7 @@ struct TranscriptRow: View {
     @FocusState private var actionFocused: Bool
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.messageRoot) private var messageRoot
 
     private var run: RunDetail? { runs.detail(message.runId) }
 
@@ -23,7 +24,15 @@ struct TranscriptRow: View {
                 if message.id == first?.id {
                     TurnWork(runs: runs, run: run, approvals: run?.waitReason == "APPROVAL" ? [] : ApprovalRecord.history(sameRun))
                 }
-                content
+                if message.kind == "response", run?.status == "COMPLETED",
+                   let last, last.kind == "response", message.id != last.id {
+                    if last.id != "msg_answer_" + (message.runId ?? "") || last.content != message.content {
+                        DisclosureGroup("查看过程回复") { content }
+                            .font(.callout)
+                    }
+                } else {
+                    content
+                }
                 if message.id == last?.id, let run, run.parentId == nil, !run.active {
                     actions(run)
                         .focused($actionFocused)
@@ -57,7 +66,7 @@ struct TranscriptRow: View {
                         }
                     }
                     let prompt = attached ? parts.dropLast().joined(separator: "\n\n") : message.content
-                    Text(MessageLinks.detect(in: AttributedString(prompt))).textSelection(.enabled)
+                    Text(MessageLinks.detect(in: AttributedString(prompt), root: messageRoot)).textSelection(.enabled)
                         .font(.system(size: 13.5))
                         .padding(.horizontal, 13).padding(.vertical, 8)
                         .background(NativeDesign.subtleFill(colorScheme: colorScheme), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -66,10 +75,11 @@ struct TranscriptRow: View {
                             Text(date.formatted(date: .abbreviated, time: .shortened))
                         }
                         if let run, run.parentId == nil, sameRun.first(where: { $0.role == "user" })?.id == message.id {
-                            Button("回滚到此轮", systemImage: "arrow.uturn.backward") {
+                            Button("回滚", systemImage: "arrow.uturn.backward") {
                                 runs.rewind = RewindRequest(run: run, retry: false)
                             }
                             .labelStyle(.iconOnly)
+                            .accessibilityLabel("回滚到此轮")
                             .buttonStyle(NativeQuietButtonStyle())
                             .disabled(runs.activeRoot != nil)
                             .focused($actionFocused)
@@ -78,7 +88,6 @@ struct TranscriptRow: View {
                     }
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .padding(.trailing, 5)
-                    .opacity(hovering || actionFocused || voiceOver ? 1 : 0)
                 }
             }
             .contextMenu {
@@ -240,6 +249,7 @@ private struct TurnWork: View {
                 }
                 .buttonStyle(NativeQuietButtonStyle())
                 .padding(.leading, -6)
+                .help(expanded ? "收起运行过程" : "展开运行过程")
                 .accessibilityValue(expanded ? "已展开" : "已折叠")
                 if expanded {
                     history(calls)
@@ -264,7 +274,7 @@ private struct TurnWork: View {
         return VStack(alignment: .leading, spacing: 8) {
             ForEach(calls) { call in
                 let command = call.name == "run_command" ? call.arguments?["command"] : nil
-                ToolCallRow(call: call, approval: command.flatMap { matched[$0]?.first?.label })
+                ToolCallRow(call: call, runStatus: run?.status, approval: command.flatMap { matched[$0]?.first?.label })
                 if let data = call.result?.data, let output = data["stdout"] ?? data["content"] ?? data["output"], !output.isEmpty {
                     CodeBlock(language: "", text: String(output.suffix(800)))
                 }

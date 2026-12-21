@@ -16,7 +16,7 @@ struct MCPServerStatus: Decodable, Identifiable, Hashable {
     /// Local commands and environment tokens belong to operator configuration.
     var isOperator: Bool { transport == "stdio" || auth == "token_env" }
     var stateLabel: String { ["running": "已连接", "failed": "连接失败", "auth_required": "需要授权", "disconnected": "已断开"][state] ?? state }
-    var stateTint: Color { state == "running" ? .green : state == "failed" ? .red : state == "auth_required" ? .orange : .secondary }
+    var stateTint: Color { state == "failed" ? .red : state == "auth_required" ? .orange : .secondary }
     var summary: String {
         (transport == "stdio" ? "本地 stdio" : "Streamable HTTP") + " · " + (readonly ? "只读" : "可写")
             + (auth == "oauth" ? " · OAuth" : auth == "token_env" ? " · 环境令牌" : "")
@@ -239,7 +239,7 @@ private struct MCPServerCard: View {
         SettingsCard {
             HStack {
                 Text(server.name).font(.headline)
-                SettingsChip(server.stateLabel, tint: server.stateTint)
+                Text(server.stateLabel).font(.callout).foregroundStyle(server.stateTint)
                 Spacer()
             }
             Text(server.summary).font(.callout).foregroundStyle(.secondary)
@@ -254,7 +254,7 @@ private struct MCPServerCard: View {
                         Text("没有匹配的工具。").foregroundStyle(.secondary)
                     } else {
                         SettingsFlowLayout(spacing: 6) {
-                            ForEach(matches.prefix(shown), id: \.self) { Text($0).font(.caption.monospaced()).padding(.horizontal, 6).padding(.vertical, 2).background(.quaternary, in: RoundedRectangle(cornerRadius: 4)) }
+                            ForEach(matches.prefix(shown), id: \.self) { Text($0).font(.callout.monospaced()).textSelection(.enabled) }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
                         if shown < matches.count { Button("显示更多") { shown += 50 }.controlSize(.small) }
@@ -271,10 +271,10 @@ private struct MCPServerCard: View {
                     Button(server.state == "running" ? "重新授权" : "授权") { Task { await model.authorize(server) } }
                         .help("在系统浏览器中完成授权")
                 }
-                if relocate { Button("重新选择可执行文件", action: edit).buttonStyle(.borderedProminent) }
-                else { Button("编辑配置", action: edit).disabled(!editable) }
                 Spacer()
-                Button("删除", role: .destructive, action: delete).disabled(!editable)
+                if relocate { Button("重新选择可执行文件", action: edit).buttonStyle(.borderedProminent) }
+                else { SettingsHeaderButton("编辑配置", systemImage: "slider.horizontal.3", action: edit).disabled(!editable) }
+                SettingsHeaderButton("删除", systemImage: "trash", action: delete).disabled(!editable)
             }
             .controlSize(.small)
             .disabled(model.busy)
@@ -351,10 +351,7 @@ private struct MCPEditor: View {
             Form {
                 Section(target.editing ? "编辑 MCP 服务" : "添加 MCP 服务") {
                     if !target.editing {
-                        Picker("连接方式", selection: $local) {
-                            Text("远程 URL").tag(false)
-                            Text("本地命令（stdio）").tag(true)
-                        }
+                        NativeChoice(title: "连接方式", options: [(false, "远程 URL"), (true, "本地命令（stdio）")], selection: $local)
                     }
                     if !(local && !localForm) {
                         TextField("服务名称", text: $name, prompt: Text(local ? "例如 local_docs" : "例如 docs")).disabled(target.editing).formField("服务名称")
@@ -368,7 +365,8 @@ private struct MCPEditor: View {
                         if target.isOperator && !local { Text("命令、参数和环境令牌绑定仅可在本地配置中修改。").foregroundStyle(.secondary) }
                         Toggle("此服务的所有工具均为只读", isOn: $readonly)
                     } footer: {
-                        Text(target.editing ? "保存后断开当前连接；重新连接后使用新配置。" : "保存后可连接并读取工具列表。").foregroundStyle(.secondary)
+                        if readonly { Text("只读工具仍按审批策略执行。") }
+                        if target.editing { Text("保存后断开当前连接；重新连接后使用新配置。") }
                     }
                 }
             }
@@ -406,11 +404,8 @@ private struct MCPEditor: View {
 
     @ViewBuilder private var remoteFields: some View {
         TextField("远程 MCP URL", text: $url, prompt: Text("https://example.com/mcp")).autocorrectionDisabled().formField("远程 MCP URL")
-        Picker("认证方式", selection: $auth) {
-            Text("无需认证").tag("none")
-            Text("OAuth（公开客户端）").tag("oauth")
-            if !target.editing { Text("环境令牌（运维配置）").tag("token_env") }
-        }
+        NativeChoice(title: "认证方式", options: [("none", "无需认证"), ("oauth", "OAuth（公开客户端）")]
+                     + (target.editing ? [] : [("token_env", "环境令牌（运维配置）")]), selection: $auth)
         if auth == "oauth" {
             TextField("授权服务器 URL", text: $issuer).autocorrectionDisabled().formField("授权服务器 URL")
             TextField("公开客户端 ID", text: $client).autocorrectionDisabled().formField("公开客户端 ID")

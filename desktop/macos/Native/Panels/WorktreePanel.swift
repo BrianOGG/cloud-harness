@@ -62,6 +62,7 @@ struct WorktreePanel: View {
 private struct WorktreeSessionView: View {
     @State var model: WorktreeModel
     @State private var confirming: String?
+    @State private var showingFiles = false
 
     private static let states = ["ready": "可继续使用", "retained": "已保留", "merged": "已合并", "discarded": "已丢弃"]
 
@@ -69,6 +70,7 @@ private struct WorktreeSessionView: View {
         VStack(spacing: 0) {
             if model.isolated {
                 HStack(spacing: 8) {
+                    Text("隔离工作树").font(.callout.weight(.medium)).lineLimit(1)
                     if model.busy { ProgressView().controlSize(.small) }
                     Spacer()
                     Button("刷新", systemImage: "arrow.clockwise") { Task { await model.reload() } }
@@ -78,19 +80,26 @@ private struct WorktreeSessionView: View {
                         .controlSize(.small).disabled(model.disabled || model.status?.state == "retained").help("保留工作树，稍后再决定")
                     Button("合并") { confirming = "merge" }
                         .controlSize(.small).disabled(model.disabled).help("合并到当前分支")
-                    Button("丢弃") { confirming = "discard" }
+                    Button("丢弃", role: .destructive) { confirming = "discard" }
                         .controlSize(.small).disabled(model.busy || model.status?.active == true || (model.status?.closed == true && model.status?.cleanupPending != true))
                         .help(model.status?.cleanupPending == true ? "清理剩余工作树" : "丢弃工作树")
                 }
+                .buttonStyle(.bordered).labelStyle(.titleOnly)
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(.bar)
                 Divider()
             }
             if let error = model.error { PanelError(message: error) { Task { await model.reload() } } }
             if let status = model.status, model.isolated {
-                summary(status)
-                Divider()
-                changes
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        summary(status)
+                        Divider()
+                        changes
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .defaultScrollAnchor(.topLeading)
             } else if model.status != nil {
                 ContentUnavailableView("直接使用工作区", systemImage: "folder", description: Text("此对话直接写入当前工作区。如需隔离，请新建对话并勾选“新建隔离工作树”。"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -124,7 +133,8 @@ private struct WorktreeSessionView: View {
             }
             GridRow {
                 Text("分支").foregroundStyle(.secondary)
-                Text(status.branch ?? "—").font(.body.monospaced()).textSelection(.enabled)
+                Text(status.branch ?? "—").font(.body.monospaced()).lineLimit(1).truncationMode(.middle)
+                    .textSelection(.enabled).help(status.branch ?? "")
             }
             GridRow {
                 Text("基线提交").foregroundStyle(.secondary)
@@ -158,28 +168,28 @@ private struct WorktreeSessionView: View {
     @ViewBuilder
     private var changes: some View {
         if let diff = model.diff {
-            HSplitView {
-                List {
-                    Section("更改的文件（\(diff.files?.count ?? 0)）") {
-                        ForEach(diff.files ?? [], id: \.self) { path in
-                            Label(path, systemImage: "doc.text").lineLimit(1).truncationMode(.head).help(path)
-                        }
+            let files = diff.files ?? []
+            if !files.isEmpty {
+                DisclosureGroup("更改的文件（\(files.count)）", isExpanded: $showingFiles) {
+                    ForEach(files, id: \.self) { path in
+                        Label(path, systemImage: "doc.text").lineLimit(1).truncationMode(.head).help(path)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .listStyle(.sidebar)
-                .frame(minWidth: 130, idealWidth: 170, maxWidth: 280)
-                VStack(spacing: 0) {
-                    ScrollView([.vertical, .horizontal]) {
-                        DiffText(diff: diff.diff ?? "")
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                    }
-                    .background(Color(nsColor: .textBackgroundColor))
-                    if diff.truncated == true {
-                        Text("仅显示前 64 KiB。").font(.caption).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 5).background(.bar)
-                    }
+                .font(.callout).padding(12)
+                Divider()
+            }
+            if let error = diff.error, !error.isEmpty {
+                Text(error).foregroundStyle(.red).textSelection(.enabled).padding(12)
+            } else {
+                ScrollView(.horizontal) {
+                    DiffText(diff: diff.diff ?? "").padding(12)
                 }
-                .frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity)
+                .scrollIndicators(.visible).defaultScrollAnchor(.topLeading)
+                .background(Color(nsColor: .textBackgroundColor))
+            }
+            if diff.truncated == true {
+                Text("仅显示前 64 KiB。").font(.caption).foregroundStyle(.secondary).padding(12)
             }
         } else if model.status?.closed == true {
             ContentUnavailableView("工作树已结束", systemImage: "checkmark.circle", description: Text("没有可审阅的差异。"))

@@ -14,7 +14,10 @@ final class BrowserLink {
     private(set) var status: Status?
     private(set) var frame: UIImage?
     private(set) var viewport = CGSize.zero
-    private(set) var token: String?
+    private(set) var token: String? {
+        didSet { if token != oldValue { queue.removeAll() } }
+    }
+    var controlledElsewhere: Bool { token == nil && status?.control.owner == "user" }
     private(set) var loading = false
     var failure: String?
     private let api: CloudAPI
@@ -28,7 +31,8 @@ final class BrowserLink {
     }
 
     func refresh() async {
-        if let next: Status = try? await api.get(base) {
+        let previous = token
+        if let next: Status = try? await api.get(base), previous == token, !Task.isCancelled {
             status = next
             if next.control.owner != "user" { token = nil }
         }
@@ -54,10 +58,27 @@ final class BrowserLink {
         }
     }
 
-    func navigate(_ text: String) async {
+    static func destination(_ text: String) -> String? {
         var address = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !address.isEmpty else { return }
-        if !address.contains("://") { address = (address.hasPrefix("localhost") || address.hasPrefix("127.") ? "http://" : "https://") + address }
+        guard !address.isEmpty, !address.contains(where: \.isWhitespace), !address.contains("\\") else { return nil }
+        if !address.contains("://") {
+            guard let host = URL(string: "https://" + address)?.host?.lowercased() else { return nil }
+            let local = ["localhost", "127.0.0.1", "[::1]"].contains(host)
+            address = (local ? "http://" : "https://") + address
+        }
+        guard let url = URL(string: address), let host = url.host, !host.isEmpty,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.user == nil, url.password == nil else { return nil }
+        if let port = url.port, !(1...65535).contains(port) { return nil }
+        return address
+    }
+
+    func navigate(_ text: String) async {
+        guard !controlledElsewhere, !loading else { return }
+        guard let address = Self.destination(text) else {
+            failure = "请输入不含用户名或密码的 HTTP 或 HTTPS 网址，端口范围为 1–65535。"
+            return
+        }
         loading = true
         defer { loading = false }
         do {
@@ -94,7 +115,7 @@ final class BrowserLink {
             do {
                 _ = try await api.write("POST", base + "/control/heartbeat", body: ["control_token": token])
             } catch {
-                if (error as? CloudError) != nil { self.token = nil }
+                if error is CloudError, self.token == token { self.token = nil }
             }
         }
     }
@@ -123,6 +144,7 @@ final class BrowserLink {
                     request.httpBody = try JSONSerialization.data(withJSONObject: ["control_token": token, "events": batch])
                     try await api.send(request)
                 } catch {
+                    guard self.token == token else { continue }
                     queue = []
                     failure = error.localizedDescription
                 }
@@ -162,10 +184,12 @@ final class BrowserLink {
 struct BrowserPane: View {
     @State private var link: BrowserLink
     @State private var address = ""
+    @State private var showingURL = false
     @State private var typing = false
     @State private var last = CGSize.zero
     @State private var pane = CGSize.zero
     @FocusState private var editing: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(api: CloudAPI, session: String) {
@@ -205,7 +229,7 @@ struct BrowserPane: View {
         .task {
             repeat {
                 await link.refresh()
-                if !editing, let url = link.status?.url, url != "about:blank" { address = url }
+                if !editing, !link.loading, let url = link.status?.url, url != "about:blank" { address = url }
                 try? await Task.sleep(for: .seconds(2))
             } while !Task.isCancelled
         }
@@ -218,28 +242,58 @@ struct BrowserPane: View {
     }
 
     private var bar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: link.status?.url?.hasPrefix("https") == true ? "lock.fill" : "globe")
-                .font(.footnote).foregroundStyle(.secondary)
-            TextField("网址", text: $address)
+        HStack(spacing: 0) {
+            Button {
+                showingURL = true
+            } label: {
+                Image(systemName: link.status?.url?.hasPrefix("https://") == true ? "lock.fill" : "globe")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("查看完整网址")
+            .disabled(link.status?.url == nil || link.status?.url == "about:blank")
+            .popover(isPresented: $showingURL) {
+                ScrollView {
+                    Text(verbatim: link.status?.url ?? "")
+                        .font(.callout).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true).padding()
+                }
+                .frame(idealWidth: 320, idealHeight: 180)
+                .presentationCompactAdaptation(.popover)
+            }
+            TextField("网址", text: $address, axis: typeSize.isAccessibilitySize && !editing ? .vertical : .horizontal)
+                .lineLimit(typeSize.isAccessibilitySize && !editing ? 3 : 1)
+                .font(typeSize.isAccessibilitySize ? .caption : .body)
+                .accessibilityValue(address)
                 .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                 .submitLabel(.go).focused($editing)
+                .disabled(link.controlledElsewhere || link.loading)
                 .onSubmit {
+                    let target = address
+                    editing = false
                     Task {
                         let first = link.frame == nil
-                        await link.navigate(address)
-                        if first, pane.width >= 320, pane.height >= 320 { await link.resize(pane) }
+                        await link.navigate(target)
+                        if first, link.status?.active == true, pane.width >= 320, pane.height >= 320 { await link.resize(pane) }
                     }
                 }
             if link.loading {
-                ProgressView()
+                ProgressView().frame(width: 44, height: 44)
             } else if link.status?.active == true {
-                Button("刷新", systemImage: "arrow.clockwise") { Task { await link.navigate(address) } }
-                    .labelStyle(.iconOnly).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                Button {
+                    if let url = link.status?.url { Task { await link.navigate(url) } }
+                } label: {
+                    Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .disabled(link.controlledElsewhere)
+            } else {
+                Spacer().frame(width: 14)
             }
         }
-        .padding(.horizontal, 14).frame(minHeight: 44)
-        .background(Color.cloudSurface, in: Capsule())
+        .frame(minHeight: 44)
+        .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 22))
     }
 
     private var controls: some View {
@@ -249,14 +303,14 @@ struct BrowserPane: View {
                     if driving { typing = false; await link.release() } else { await link.take() }
                 }
             } label: {
-                Label(driving ? "交还给 Agent" : "接管", systemImage: driving ? "hand.raised.slash" : "hand.point.up.left")
+                Label(link.controlledElsewhere ? "其他窗口正在控制" : driving ? "交还给 Agent" : "接管", systemImage: driving ? "hand.raised.slash" : "hand.point.up.left")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(driving ? Color.cloudPaper : Color.cloudBlue)
                     .padding(.horizontal, 16).frame(minHeight: 44)
                     .background(driving ? Color.cloudBlue : Color.cloudBlue.opacity(0.1), in: Capsule())
             }
             .buttonStyle(CloudPress())
-            .disabled(link.frame == nil)
+            .disabled(link.frame == nil || link.controlledElsewhere)
             .opacity(link.frame == nil ? 0.4 : 1)
             if driving {
                 Button(typing ? "收起键盘" : "键盘", systemImage: typing ? "keyboard.chevron.compact.down" : "keyboard") {

@@ -1,5 +1,17 @@
 import type { ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
+import { Button } from './components/ui/button';
+import { ActionHint } from './components/ui/tooltip';
+
+export function SettingsAction({ label, icon, disabled, onClick }: {
+  label: string; icon: IconName; disabled: boolean; onClick: () => void;
+}) {
+  return <ActionHint label={label}>
+    <Button type="button" variant="ghost" size="icon" disabled={disabled} onClick={onClick}>
+      <Icon name={icon} size={16} /><span className="sr-only">{label}</span>
+    </Button>
+  </ActionHint>;
+}
 
 // compact is a one-line notice for pages whose empty state sits above more content.
 export function SettingsEmpty({ icon, title, description, children, compact }: {

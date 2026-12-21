@@ -10,20 +10,19 @@ struct PlanReviewCard: View {
     private var busy: Bool { runs.busy.contains("plan:" + plan.id) }
 
     var body: some View {
-        RunsCard(tint: .accentColor) {
-            HStack(spacing: 10) {
-                Image(systemName: "list.bullet.clipboard").foregroundStyle(.tint)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("计划待评审").font(.callout.weight(.medium))
-                    Text(text.isEmpty ? "计划尚未生成" : "批准后按上方计划实施").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("查看完整计划") { reviewing = true }
-                    .disabled(text.isEmpty).keyboardShortcut("p", modifiers: [.command, .shift]).help("评审实施计划（⇧⌘P）")
-                Button("批准并实施") { Task { await runs.implement(plan) } }
-                    .buttonStyle(.borderedProminent).disabled(busy || text.isEmpty)
+        HStack(spacing: 10) {
+            Button { reviewing = true } label: {
+                Label(text.isEmpty ? "计划尚未生成" : "计划待评审", systemImage: "list.bullet.clipboard")
+                if !text.isEmpty { Image(systemName: "chevron.right").font(.caption) }
             }
+            .buttonStyle(.plain).disabled(text.isEmpty)
+            .keyboardShortcut("p", modifiers: [.command, .shift])
+            .accessibilityHint("查看完整计划").help("查看完整计划（⇧⌘P）")
+            Spacer()
+            Button("批准并实施") { Task { await runs.implement(plan) } }
+                .disabled(busy || text.isEmpty).help("批准后按上方计划实施")
         }
+        .padding(.horizontal, 8)
         .sheet(isPresented: $reviewing) { PlanReviewSheet(runs: runs, plan: plan) }
     }
 }

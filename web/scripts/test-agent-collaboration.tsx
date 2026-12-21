@@ -25,6 +25,7 @@ async function mount(node: React.ReactNode) { if (root) await act(async () => ro
 const run = (id: string, status: string, wait_reason?: string): RunView => ({ id, session_id: 'ses_root', turn_id: 'turn_root', status, wait_reason, budget: { used_model_calls: 1, max_model_calls: 4, used_tool_calls: 0, max_tool_calls: 4, used_child_runs: 0, max_child_runs: 2, used_script_calls: 0, max_script_calls: 2 }, version: 1, created_at: '2026-12-05T00:00:00Z', updated_at: '2026-12-05T00:00:00Z' })
 try {
   await test('question options parse recommendations and return clean answers', async () => {
+    assert.deepEqual(parseQuestionOptions('Which fruit? Options: (1) Apple (2) Pear. Please reply with your selection.').map(item => item.value), ['Apple', 'Pear'])
     const question = 'Choose a path:\n1. Fast (推荐)\n2. Safe\n- Custom'
     assert.deepEqual(parseQuestionOptions(question), [{ value: 'Fast', label: 'Fast', recommended: true }, { value: 'Safe', label: 'Safe', recommended: false }, { value: 'Custom', label: 'Custom', recommended: false }])
     const answers: string[] = []

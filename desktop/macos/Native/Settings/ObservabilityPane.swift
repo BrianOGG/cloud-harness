@@ -44,7 +44,7 @@ struct DoctorCheck: Decodable, Identifiable {
     static let labels = [
         "config": "配置", "mcp": "MCP 服务", "database": "数据库", "workspace": "工作区", "project_rules": "项目规则",
         "policy": "策略", "git": "Git", "shadow_repository": "快照仓库", "worktrees": "隔离工作区", "provider": "模型服务",
-        "workspace_trust": "工作区信任", "failed_runs": "失败运行", "oracle": "Oracle 咨询", "overall": "总览",
+        "workspace_trust": "工作区信任", "failed_runs": "失败运行", "oracle": "模型咨询", "overall": "总览",
     ]
 
     var title: String {
@@ -132,6 +132,7 @@ extension APIClient {
 final class ObservabilityModel {
     let api: APIClient
     var stats: Result<StatsView, Error>?
+    var monthly: UsageSummary?
     var doctor: Result<[DoctorCheck], Error>?
     var loading = true
 
@@ -141,8 +142,10 @@ final class ObservabilityModel {
         loading = true
         async let nextStats = Self.capture { try await self.api.stats() }
         async let nextDoctor = Self.capture { try await self.api.doctor() }
-        let (loadedStats, loadedDoctor) = await (nextStats, nextDoctor)
+        async let nextUsage = try? api.usage(period: .month, model: nil)
+        let (loadedStats, loadedDoctor, usage) = await (nextStats, nextDoctor, nextUsage)
         if !Task.isCancelled {
+            monthly = usage?.summary
             stats = loadedStats
             doctor = loadedDoctor
         }
@@ -181,20 +184,19 @@ struct ObservabilityPane: View {
     }
 
     @ViewBuilder private func summary(_ stats: StatsView) -> some View {
-        let usage = stats.usage
-        let estimated = usage.cost.map(\.isFinite) ?? false
-        let cost = stats.modelCalls == 0 ? "暂无用量" : estimated ? SettingsFormat.usd(usage.cost ?? 0) : "费用未知"
-        let measured = usage.cacheReportedInputTokens ?? 0
-        let cache = measured > 0
-            ? String(format: "%.1f%% 缓存命中", Double(usage.cachedTokens) / Double(measured) * 100) + (measured < usage.inputTokens ? "（已报告用量）" : "")
-            : usage.cacheReported == true || usage.cachedTokens > 0 ? "已报告缓存命中 \(SettingsFormat.integer(usage.cachedTokens)) tokens" : "未报告缓存命中率"
         SettingsStatGrid {
             SettingsStatTile(label: "会话", value: SettingsFormat.integer(stats.sessions),
                              note: "\(SettingsFormat.integer(stats.runs)) 次运行 · \(SettingsFormat.integer(stats.events)) 个持久事件")
             SettingsStatTile(label: "活跃运行", value: SettingsFormat.integer(stats.activeRuns), note: "\(SettingsFormat.integer(stats.failedRuns)) 次失败运行")
-            SettingsStatTile(label: "模型调用 · 近 30 天", value: SettingsFormat.integer(stats.modelCalls),
-                             note: "\(SettingsFormat.integer(usage.inputTokens)) 输入 · \(SettingsFormat.integer(usage.outputTokens)) 输出 tokens")
-            SettingsStatTile(label: "估算费用 · 近 30 天", value: cost, note: cache)
+            if let usage = model.monthly {
+                let cost = usage.estimatedCostUsd.map { SettingsFormat.usd($0) } ?? (usage.modelCalls == 0 ? "暂无用量" : "定价不完整")
+                SettingsStatTile(label: "模型调用 · 本月", value: SettingsFormat.integer(usage.modelCalls),
+                                 note: "输入 \(SettingsFormat.compact(usage.inputTokens)) · 输出 \(SettingsFormat.compact(usage.outputTokens)) Token")
+                SettingsStatTile(label: "预估费用 · 本月", value: cost,
+                                 note: "缓存命中率 \(SettingsFormat.rate(usage.cacheHitRate)) · " + usage.cacheNote)
+            } else {
+                SettingsBanner(kind: .error, text: "本月模型用量加载失败") { Task { await model.load() } }
+            }
         }
         let policy = stats.policy
         let decisions: [(label: String, count: Int, tint: Color)] = [("允许", policy.allow, .green), ("询问", policy.ask, .orange), ("拒绝", policy.deny, .red)]
@@ -302,8 +304,11 @@ private struct DoctorRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: check.symbol).foregroundStyle(check.tint).accessibilityLabel(check.stateLabel)
             Text(check.title).frame(width: 96, alignment: .leading)
-            if text.text == check.detail || check.detail.contains("/") {
-                DisclosureGroup(text.text == check.detail ? "检查结果：" + check.stateLabel : text.text) {
+            if text.text == check.detail && check.status == "ok" {
+                Text(check.stateLabel).foregroundStyle(.secondary).help(check.detail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if text.text == check.detail || check.detail.contains("/") {
+                DisclosureGroup(text.text == check.detail ? check.stateLabel : text.text) {
                     Text(check.detail).textSelection(.enabled).font(.caption.monospaced())
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)

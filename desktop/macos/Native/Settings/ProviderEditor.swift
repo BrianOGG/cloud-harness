@@ -89,7 +89,7 @@ struct ProviderEditor: View {
                         .onChange(of: key) { _, _ in invalidate() }
                         .onSubmit { Task { await detect() } }
                     HStack {
-                        ProviderChoice(title: "协议", options: ModelSpec.protocols, selection: Binding(get: { proto }, set: { value in
+                        NativeChoice(title: "协议", options: ModelSpec.protocols, selection: Binding(get: { proto }, set: { value in
                             invalidate()
                             proto = value
                             source = "manual"

@@ -41,7 +41,8 @@ export function WorkspaceTerminalPanel({ sessionId, draftWorkspace, onRunningCha
   const viewportRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLSpanElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const emulatorRef = useRef<TerminalEmulator>(new TerminalEmulator(80, 24));
+  const [initialEmulator] = useState(() => new TerminalEmulator(80, 24));
+  const emulatorRef = useRef(initialEmulator);
   const stickBottomRef = useRef(true);
   const pendingInputRef = useRef('');
   const inputChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -51,7 +52,7 @@ export function WorkspaceTerminalPanel({ sessionId, draftWorkspace, onRunningCha
   const rafRenderRef = useRef<number | undefined>(undefined);
 
   const [term, setTerm] = useState<TerminalSessionView>();
-  const [snapshot, setSnapshot] = useState<TerminalSnapshot>(() => emulatorRef.current.snapshot());
+  const [snapshot, setSnapshot] = useState<TerminalSnapshot>(() => initialEmulator.snapshot());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [focused, setFocused] = useState(false);

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { RunView } from './api'
 import { Markdown } from './Markdown'
 import { Button } from './components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './components/ui/dialog'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './components/ui/dialog'
 import { Icon } from './Icon'
 
 export function PlanReviewCard({ run, canReview, canRevise, onApprove, onRevise }: {
@@ -48,7 +48,14 @@ export function PlanReviewCard({ run, canReview, canRevise, onApprove, onRevise 
     <Dialog open={open} onOpenChange={next => { if (!busy) setOpen(next) }}>
       <DialogContent className="plan-review-dialog">
         <DialogHeader>
-          <DialogTitle>评审实施计划</DialogTitle>
+          <div className="flex items-center justify-between gap-2">
+            <DialogTitle>评审实施计划</DialogTitle>
+            <DialogClose asChild>
+              <Button type="button" variant="ghost" size="icon" aria-label="关闭计划评审" title="关闭计划评审" disabled={busy}>
+                <Icon name="close" size={16} />
+              </Button>
+            </DialogClose>
+          </div>
           <DialogDescription>批准后将按当前计划实施；提出修改会生成一份新的只读计划，当前草稿不会被消耗。</DialogDescription>
         </DialogHeader>
         <div className="plan-review-document"><Markdown text={plan || '计划尚未生成。'} copyReply /></div>

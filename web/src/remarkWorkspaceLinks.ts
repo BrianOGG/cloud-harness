@@ -17,6 +17,10 @@ function linkifyChildren(node: MdNode): void {
   if (node.type === 'link' || node.type === 'definition' || !node.children) return
   const next: MdNode[] = []
   for (const child of node.children) {
+    if (node.type === 'tableCell' && child.type === 'html' && /^<br\s*\/?>$/i.test(child.value || '')) {
+      next.push({ type: 'break' })
+      continue
+    }
     if ((child.type === 'text' || child.type === 'inlineCode') && child.value) {
       const matches = [...child.value.matchAll(WORKSPACE_PATH)].filter(match => validPath(child.value!, match.index || 0))
       if (matches.length) {

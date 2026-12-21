@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -112,7 +113,7 @@ func (s *Server) listSessionMessages(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, domain.E("internal", "request failed"))
 			return
 		}
-		rows, err := messageViews(page.Messages)
+		rows, err := s.transcriptViews(ctx, page.Messages)
 		if err != nil {
 			writeErr(w, domain.E("internal", "request failed"))
 			return
@@ -127,7 +128,7 @@ func (s *Server) listSessionMessages(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.E("internal", "request failed"))
 		return
 	}
-	rows, err := messageViews(page.Messages)
+	rows, err := s.transcriptViews(ctx, page.Messages)
 	if err != nil {
 		writeErr(w, domain.E("internal", "request failed"))
 		return
@@ -141,6 +142,55 @@ func (s *Server) listSessionMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) visibleAnswer(ctx context.Context, runID, text string) string {
+	if runID == "" || !strings.Contains(text, "Goal completion recorded for ") {
+		return text
+	}
+	trimmed := strings.TrimSpace(text)
+	before, found := strings.CutSuffix(trimmed, "\nGoal completion recorded for "+runID+".")
+	if !found || strings.TrimSpace(before) == "" || s.Manager == nil || s.Manager.Store == nil {
+		return text
+	}
+	if _, linked, err := s.Manager.Store.GoalRunForRun(ctx, runID); err == nil && linked {
+		return strings.TrimRight(before, " \t\r\n")
+	}
+	return text
+}
+
+func (s *Server) transcriptViews(ctx context.Context, messages []storage.Message) ([]messageView, error) {
+	// Older schedulers persisted model instructions. Only project linked automatic
+	// turns; a user may legitimately quote these instructions in a reply.
+	for i, msg := range messages {
+		if msg.Role == "assistant" && msg.Kind == "response" {
+			messages[i].Content = s.visibleAnswer(ctx, msg.RunID, msg.Content)
+			continue
+		}
+		if msg.Kind != "input" || msg.RunID == "" || !strings.Contains(msg.Content, "The goal text is user-provided task data.") {
+			continue
+		}
+		_, block, found := strings.Cut(msg.Content, "<goal_objective>\n")
+		objective, _, closed := strings.Cut(block, "\n</goal_objective>")
+		if !found || !closed {
+			continue
+		}
+		link, ok, err := s.Manager.Store.GoalRunForRun(ctx, msg.RunID)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			switch link.Trigger {
+			case storage.GoalTriggerStart:
+				messages[i].Content = objective
+			case storage.GoalTriggerContinue:
+				messages[i].Content = "继续推进持久目标"
+			case storage.GoalTriggerWrapUp:
+				messages[i].Content = "总结持久目标进度"
+			}
+		}
+	}
+	return messageViews(messages)
 }
 
 func messageViews(messages []storage.Message) ([]messageView, error) {

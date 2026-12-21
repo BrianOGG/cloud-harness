@@ -27,7 +27,6 @@ import {
   type WorkspaceFileContentResponse,
   type WorkspaceFileEntry,
   type WorkspaceFileKind,
-  type WorkspaceTreeResponse,
 } from './workspaceFileApi';
 import { Markdown } from './Markdown';
 import { SegmentedControl } from './components/ui/segmented-control';
@@ -99,6 +98,24 @@ function previewAspectRatio(content: string): number {
   return 16 / 9
 }
 
+function useWorkspaceRead<T>(read: ((signal: AbortSignal) => Promise<T>) | undefined, version: number, fallback: string) {
+  const [result, setResult] = useState<{ read: typeof read; version: number; data?: T; error?: string }>();
+  useEffect(() => {
+    if (!read) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    read(signal).then(data => {
+      if (!signal.aborted) setResult({ read, version, data });
+    }).catch(reason => {
+      if (!signal.aborted) setResult({ read, version, error: reason instanceof Error ? reason.message : fallback });
+    });
+    return () => controller.abort();
+  }, [read, version, fallback]);
+  const current = read && result?.read === read ? result : undefined;
+  const loading = Boolean(read && current?.version !== version);
+  return { loading, data: current?.data, error: loading ? undefined : current?.error };
+}
+
 export function WorkspaceFilesPanel({
   sessionId,
   draftWorkspace,
@@ -109,24 +126,18 @@ export function WorkspaceFilesPanel({
   const toast = useToast();
   const uploadInputRef = useRef<HTMLInputElement>(null);
 
-  const [currentDir, setCurrentDir] = useState('');
+  const initialPath = requestNonce && requestedPath ? requestedPath : '';
+  const [currentDir, setCurrentDir] = useState(() => parentDirOf(initialPath));
   const [searchText, setSearchText] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [showHidden, setShowHidden] = useState(false);
-  const [tree, setTree] = useState<WorkspaceTreeResponse>();
-  const [treeLoading, setTreeLoading] = useState(true);
-  const [treeError, setTreeError] = useState('');
   const [treeNonce, setTreeNonce] = useState(0);
 
-  const [selectedPath, setSelectedPath] = useState('');
-  const [fileData, setFileData] = useState<WorkspaceFileContentResponse>();
-  const [fileLoading, setFileLoading] = useState(false);
-  const [fileError, setFileError] = useState('');
+  const [selectedPath, setSelectedPath] = useState(initialPath);
   const [fileNonce, setFileNonce] = useState(0);
   const [previewMode, setPreviewMode] = useState<'preview' | 'source'>('preview')
   const [previewZoom, setPreviewZoom] = useState(1);
-  const [blobUrl, setBlobUrl] = useState('');
-  const [iframeReload, setIframeReload] = useState(0);
+  const [media, setMedia] = useState<{ file: WorkspaceFileContentResponse; url?: string; error?: string }>();
 
   // Management states
   const [creatingDir, setCreatingDir] = useState(false);
@@ -138,111 +149,48 @@ export function WorkspaceFilesPanel({
   const [uploadingLabel, setUploadingLabel] = useState('');
   const [dragOver, setDragOver] = useState(false);
 
-  // Reset navigation when switching sessions unless a specific file was requested.
-  const lastSessionRef = useRef(sessionId);
-  useEffect(() => {
-    if (lastSessionRef.current !== sessionId) {
-      lastSessionRef.current = sessionId;
-      setCurrentDir('');
-      setSelectedPath('');
-      setFileData(undefined);
-      setSearchText('');
-      setDebouncedQuery('');
-      setTreeNonce(n => n + 1);
-    }
-  }, [sessionId]);
-
   // Honor external file open requests (e.g., clicking a file link in an Agent reply).
-  const lastHandledNonce = useRef(0);
-  useEffect(() => {
-    if (!requestedPath || requestNonce === 0 || requestNonce === lastHandledNonce.current) return;
-    lastHandledNonce.current = requestNonce;
+  const [lastHandledNonce, setLastHandledNonce] = useState(initialPath ? requestNonce : 0);
+  if (requestedPath && requestNonce && requestNonce !== lastHandledNonce) {
+    setLastHandledNonce(requestNonce);
     setSelectedPath(requestedPath);
     setCurrentDir(parentDirOf(requestedPath));
+    setSearchText('');
+    setDebouncedQuery('');
     setPreviewMode('preview');
     setPreviewZoom(1);
     setFileNonce(n => n + 1);
-  }, [requestedPath, requestNonce]);
+  }
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(searchText.trim()), 180);
     return () => window.clearTimeout(timer);
   }, [searchText]);
 
-  // Load directory listing or search results.
-  useEffect(() => {
-    const controller = new AbortController();
-    setTreeLoading(true);
-    setTreeError('');
-    workspaceFileApi.listTree({
-      sessionId,
-      draftWorkspace,
-      path: currentDir,
-      q: debouncedQuery || undefined,
-      showHidden,
-      signal: controller.signal,
-    }).then(next => {
-      if (!controller.signal.aborted) {
-        setTree(next);
-        setTreeLoading(false);
-      }
-    }).catch(reason => {
-      if (!controller.signal.aborted) {
-        setTreeError(reason instanceof Error ? reason.message : '无法加载工作区文件列表。');
-        setTreeLoading(false);
-      }
-    });
-    return () => controller.abort();
-  }, [sessionId, draftWorkspace, currentDir, debouncedQuery, showHidden, treeNonce]);
-
-  // Load selected file content/metadata.
-  useEffect(() => {
-    if (!selectedPath) {
-      setFileData(undefined);
-      setFileError('');
-      setFileLoading(false);
-      return;
-    }
-    const controller = new AbortController();
-    setFileLoading(true);
-    setFileError('');
-    workspaceFileApi.readContent({
-      sessionId,
-      draftWorkspace,
-      path: selectedPath,
-      signal: controller.signal,
-    }).then(next => {
-      if (!controller.signal.aborted) {
-        setFileData(next);
-        setFileLoading(false);
-        setIframeReload(n => n + 1);
-      }
-    }).catch(reason => {
-      if (!controller.signal.aborted) {
-        setFileData(undefined);
-        setFileError(reason instanceof Error ? reason.message : '无法读取文件内容。');
-        setFileLoading(false);
-      }
-    });
-    return () => controller.abort();
-  }, [sessionId, draftWorkspace, selectedPath, fileNonce]);
+  const readTree = useCallback((signal: AbortSignal) => workspaceFileApi.listTree({
+    sessionId, draftWorkspace, path: currentDir, q: debouncedQuery || undefined, showHidden, signal,
+  }), [sessionId, draftWorkspace, currentDir, debouncedQuery, showHidden]);
+  const readFile = useCallback((signal: AbortSignal) => workspaceFileApi.readContent({
+    sessionId, draftWorkspace, path: selectedPath, signal,
+  }), [sessionId, draftWorkspace, selectedPath]);
+  const { data: tree, loading: treeLoading, error: treeError } = useWorkspaceRead(readTree, treeNonce, '无法加载工作区文件列表。');
+  const { data: fileData, loading: fileLoading, error: readError } = useWorkspaceRead(
+    selectedPath ? readFile : undefined, fileNonce, '无法读取文件内容。',
+  );
 
   // Load authenticated blob URL fallback for image/pdf when PreviewProxy isn't enabled.
   useEffect(() => {
-    if (!fileData || fileData.preview_url || (fileData.kind !== 'image' && fileData.kind !== 'pdf')) {
-      setBlobUrl('');
-      return;
-    }
+    if (!fileData || fileData.preview_url || (fileData.kind !== 'image' && fileData.kind !== 'pdf')) return;
     const controller = new AbortController();
     let created = '';
     workspaceFileApi.fetchBlob({ sessionId, draftWorkspace, path: fileData.path, signal: controller.signal })
       .then(blob => {
         if (controller.signal.aborted) return;
         created = URL.createObjectURL(blob);
-        setBlobUrl(created);
+        setMedia({ file: fileData, url: created });
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setBlobUrl('');
+      .catch(reason => {
+        if (!controller.signal.aborted) setMedia({ file: fileData, error: reason instanceof Error ? reason.message : '无法加载文件预览。' });
       });
     return () => {
       controller.abort();
@@ -381,7 +329,9 @@ export function WorkspaceFilesPanel({
   if (selectedPath) {
     const canToggleView = fileData && (fileData.kind === 'html' || fileData.kind === 'svg' || fileData.kind === 'markdown');
     const effectiveView = canToggleView ? previewMode : 'source';
-    const mediaSrc = fileData?.preview_url || blobUrl;
+    const currentMedia = media?.file === fileData ? media : undefined;
+    const mediaSrc = fileData?.preview_url || currentMedia?.url;
+    const fileError = readError || currentMedia?.error;
     const previewRatio = fileData ? previewAspectRatio(fileData.content || '') : 16 / 9;
 
     return <div className="ws-files-shell">
@@ -461,14 +411,14 @@ export function WorkspaceFilesPanel({
               <div className="ws-html-preview-frame" style={{ '--preview-ratio': previewRatio } as CSSProperties}>
                 {fileData.preview_url ? (
                   <iframe
-                    key={`${fileData.preview_url}#${iframeReload}`}
+                    key={`${fileData.preview_url}#${fileNonce}`}
                     src={fileData.preview_url}
                     title={`预览 ${fileData.name}`}
                     className="browser-native-iframe"
                   />
                 ) : (
                   <iframe
-                    key={`${fileData.path}#${iframeReload}`}
+                    key={`${fileData.path}#${fileNonce}`}
                     sandbox="allow-scripts allow-forms allow-popups"
                     srcDoc={fileData.content || ''}
                     title={`预览 ${fileData.name}`}

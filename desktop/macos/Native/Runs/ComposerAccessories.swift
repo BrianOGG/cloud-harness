@@ -11,7 +11,7 @@ struct RunsAccessories: View {
                 Label(notice, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
                     .transition(.opacity)
             }
-            if let job = runs.compaction, job.status == "pending" || job.status == "running" || job.status == "failed" {
+            if let job = runs.compaction {
                 CompactionStatusCard(runs: runs, job: job)
             }
             if let goal = runs.goal, goal.status != "cleared" { GoalCard(runs: runs, goal: goal) }
@@ -32,6 +32,7 @@ struct RunsAccessories: View {
 /// The question a run is waiting on; the composer below is where a custom answer is typed.
 private struct QuestionCard: View {
     struct Option: Hashable {
+        let marker: String?
         let value: String
         let recommended: Bool
     }
@@ -41,51 +42,137 @@ private struct QuestionCard: View {
     let child: Bool
     @State private var answering = false
 
-    /// Matches the Web quick-answer convention: bullet or numbered lines, with “（推荐）” marking the primary choice.
-    private var options: [Option] {
-        question.components(separatedBy: .newlines).compactMap { line in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            var rest: Substring?
-            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-                rest = trimmed.dropFirst(2)
-            } else if let dot = trimmed.firstIndex(where: { $0 == "." || $0 == ")" }),
-                      trimmed[..<dot].allSatisfy(\.isNumber), !trimmed[..<dot].isEmpty {
-                rest = trimmed[trimmed.index(after: dot)...].drop(while: \.isWhitespace)
-            }
-            guard var value = rest.map(String.init)?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
-            var recommended = false
-            for suffix in ["（推荐）", "(推荐)"] {
-                if value.hasSuffix(suffix) {
-                    recommended = true
-                    value = String(value.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
+    private static let optionPattern = #"^(?:[-*•]\s+)?(?:\*\*)?(?:(?:（([A-Za-z]|\d+)）|\(([A-Za-z]|\d+)\))(?:\*\*)?\s*|([A-Za-z]|\d+)(?:([、：])(?:\*\*)?\s*|([.):])(?:\*\*)?\s+))(.+?)\s*$"#
+    private static let bulletPattern = #"^[-*•]\s+(.+?)\s*$"#
+
+    private static func parseOption(_ rawLine: String) -> Option? {
+        let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        var marker: String?
+        var body: String?
+        if let regex = try? NSRegularExpression(pattern: optionPattern),
+           let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+           let bodyRange = Range(match.range(at: 6), in: trimmed) {
+            for group in [1, 2, 3] {
+                if let range = Range(match.range(at: group), in: trimmed) {
+                    marker = String(trimmed[range]).uppercased()
+                    break
                 }
             }
-            return value.isEmpty ? nil : Option(value: value, recommended: recommended)
+            body = String(trimmed[bodyRange])
+        } else if let regex = try? NSRegularExpression(pattern: bulletPattern),
+                  let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+                  let bodyRange = Range(match.range(at: 1), in: trimmed) {
+            body = String(trimmed[bodyRange])
+        }
+        guard var value = body?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
+        var recommended = false
+        for suffix in ["（推荐）", "(推荐)"] {
+            if value.hasSuffix(suffix) {
+                recommended = true
+                value = String(value.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return value.isEmpty ? nil : Option(marker: marker, value: value, recommended: recommended)
+    }
+
+    private static func optionLines(_ raw: String) -> [String] {
+        let pattern = #"(?:^|[\s,，;；]+|(?<=[:：?？]))(?=(?:[（(][A-Za-z0-9][）)]|[A-Za-z0-9](?:[.)]\s+|、))\s*\S)"#
+        let parts = raw.replacingOccurrences(of: pattern, with: "\n", options: .regularExpression)
+            .components(separatedBy: "\n")
+        guard parts.count >= 3 else { return [raw] }
+        return parts.map {
+            $0.replacingOccurrences(of: #"[.。]\s*(?:Please (?:reply|choose|select)|请(?:选择|回答|回复)).*$"#,
+                                    with: "", options: [.regularExpression, .caseInsensitive])
+                .trimmingCharacters(in: CharacterSet(charactersIn: ",，;；。"))
         }
     }
 
+    /// Parses bullet, numbered, or lettered option lines, with “（推荐）” marking the primary choice.
+    private var parsed: (prompt: String, options: [Option]) {
+        var promptLines: [String] = []
+        var found: [Option] = []
+        for line in question.components(separatedBy: .newlines).flatMap(Self.optionLines) {
+            if let option = Self.parseOption(line) {
+                found.append(option)
+            } else {
+                promptLines.append(line)
+            }
+        }
+        let prompt = promptLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (prompt, found)
+    }
+
     var body: some View {
+        let result = parsed
+        let hasChoices = result.options.count >= 2
         RunsCard(tint: .orange) {
-            Label(child ? "子任务在等待你的回答" : "等待你的回答", systemImage: "questionmark.bubble.fill")
-                .font(.callout.weight(.medium)).foregroundStyle(.orange)
-            ScrollView { MarkdownText(question) }.frame(maxHeight: 104)
-            if options.count >= 2 {
-                HStack(spacing: 8) {
-                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                        if option.recommended {
-                            Button(option.value + " · 推荐") { answer(option.value) }
-                                .buttonStyle(.borderedProminent).lineLimit(1)
-                        } else {
-                            Button(option.value) { answer(option.value) }
-                                .buttonStyle(.bordered).lineLimit(1)
+            HStack(spacing: 8) {
+                Label(child ? "子任务在等待你的回答" : "等待你的回答", systemImage: "questionmark.bubble.fill")
+                    .font(.callout.weight(.medium)).foregroundStyle(.orange)
+                Spacer()
+                if hasChoices {
+                    Button("跳过") { answer("跳过") }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .foregroundStyle(.secondary)
+                        .disabled(answering)
+                }
+            }
+            if hasChoices {
+                if !result.prompt.isEmpty {
+                    MarkdownText(result.prompt)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(result.options.enumerated()), id: \.offset) { _, option in
+                            Button { answer(option.value) } label: {
+                                HStack(alignment: .top, spacing: 8) {
+                                    if let marker = option.marker {
+                                        Text(marker)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(option.recommended ? Color.white : Color.accentColor)
+                                            .frame(minWidth: 20, minHeight: 20)
+                                            .background(
+                                                option.recommended ? Color.accentColor : Color.accentColor.opacity(0.12),
+                                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            )
+                                    }
+                                    Text(option.value)
+                                        .font(.callout)
+                                        .foregroundStyle(.primary)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    if option.recommended {
+                                        Text("推荐")
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(Color.accentColor)
+                                            .padding(.horizontal, 6).padding(.vertical, 2)
+                                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                    }
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(option.recommended ? Color.accentColor.opacity(0.08) : Color(nsColor: .controlBackgroundColor).opacity(0.75))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(option.recommended ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.12))
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    Button("跳过") { answer("跳过") }.buttonStyle(.borderless)
                 }
-                .controlSize(.small)
+                .frame(maxHeight: 180)
                 .disabled(answering)
+            } else {
+                ScrollView { MarkdownText(question) }.frame(maxHeight: 104)
             }
-            Text(options.count >= 2 ? "点选一个选项，或在下方输入自定义回答。" : "在下方输入回答后按 Return 发送。")
+            Text(hasChoices ? "点选一个选项，或在下方输入自定义回答。" : "在下方输入回答后按 Return 发送。")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -104,6 +191,25 @@ private struct CompactionStatusCard: View {
     let job: CompactionJob
 
     var body: some View {
+        if job.status == "done" {
+            HStack(spacing: 8) {
+                Label("上下文压缩完成", systemImage: "checkmark.circle")
+                    .font(.callout)
+                Spacer()
+                Button { runs.compaction = nil } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 15))
+                        .frame(width: 26, height: 26).contentShape(Rectangle())
+                }
+                .buttonStyle(NativeQuietButtonStyle())
+                .accessibilityLabel("关闭压缩提示").help("关闭压缩提示")
+            }
+            .foregroundStyle(.secondary)
+        } else {
+            activeCard
+        }
+    }
+
+    private var activeCard: some View {
         RunsCard(tint: job.status == "failed" ? .red : .accentColor) {
             HStack(spacing: 8) {
                 if job.status == "failed" {
@@ -284,7 +390,8 @@ struct FollowUpTray: View {
     private var selected: RunDetail? { targets.first { $0.id == target } ?? (targets.count == 1 ? targets.first : nil) }
 
     var body: some View {
-        if !waiting.isEmpty || !finished.isEmpty || !targets.isEmpty {
+        let showInput = !targets.isEmpty && (!empty || hasAttachments)
+        if !waiting.isEmpty || !finished.isEmpty || showInput {
             RunsCard {
                 ForEach(waiting) { FollowUpRow(runs: runs, item: $0) }
                 if !finished.isEmpty {
@@ -294,12 +401,12 @@ struct FollowUpTray: View {
                         Label("已处理消息 · \(finished.count)", systemImage: "tray.full").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                if !targets.isEmpty {
+                if showInput {
                     if hasAttachments {
                         Text("插话和排队仅支持文字。请移除附件，或等本轮结束后一起发送。")
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    input
+                    if !empty && !hasAttachments { input }
                 }
             }
         }
@@ -308,11 +415,8 @@ struct FollowUpTray: View {
     private var input: some View {
         HStack(spacing: 8) {
             if targets.count > 1 {
-                Picker("目标运行", selection: $target) {
-                    Text("选择运行").tag("")
-                    ForEach(targets) { Text($0.shortId).tag($0.id) }
-                }
-                .labelsHidden().controlSize(.small).fixedSize()
+                NativeChoice(title: "目标运行", options: [("", "选择运行")] + targets.map { ($0.id, $0.shortId) },
+                             selection: $target, showsTitle: false, compact: true).fixedSize()
             }
             Spacer()
             Button("插话本轮") { send("steer") }

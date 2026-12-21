@@ -258,7 +258,7 @@ try {
 
   await test('a 409 apply conflict refreshes the preview and requires a fresh selection', async () => {
     reset();
-    const stale = job({ id: 'memjob_stale', preview: { operations: [operation({ before: '旧内容', after: '旧整理结果' })] } });
+    const stale = job({ id: 'memjob_stale', scope: 'project', preview: { operations: [operation({ before: '旧内容', after: '旧整理结果' })] } });
     const fresh = job({ id: 'memjob_fresh', preview: { operations: [operation({ before: '新内容', after: '新整理结果', reason: '根据最新记忆重新整理' })] } });
     jobs = [stale];
     let previews = 0;
@@ -273,6 +273,7 @@ try {
     await click('应用所选操作 (1)');
     await click('确认应用 1 项');
     assert.equal(previews, 1);
+    assert.equal(calls.find(call => call.name === 'preview')?.value, 'project');
     assert.match(dialog()?.textContent || '', /已刷新整理预览，请重新检查并勾选操作/);
     assert.match(dialog()?.textContent || '', /新内容/);
     assert.match(dialog()?.textContent || '', /新整理结果/);

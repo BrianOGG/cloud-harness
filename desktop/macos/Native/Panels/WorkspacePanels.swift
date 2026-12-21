@@ -264,23 +264,19 @@ struct EmbeddedPanelsView: View {
     }
 
     private var toolPicker: some View {
-        HStack {
-            Menu {
-                ForEach(PanelTab.allCases) { tab in
-                    if tab != .file || panels.openedFile != nil {
-                        Button(tab.title, systemImage: tab == panels.tab ? "checkmark" : tab.systemImage) {
-                            panels.show(tab)
-                        }
+        let available = PanelTab.allCases.filter { $0 != .file || panels.openedFile != nil }
+        return HStack {
+            NativeChoice(title: "切换工具", options: available.map { ($0, $0.title) },
+                         selection: Binding(get: { panels.tab }, set: { panels.show($0) }),
+                         showsTitle: false, compact: true)
+            .background {
+                ForEach(available) { tab in
+                    Button(tab.title) { panels.show(tab) }
                         .keyboardShortcut(tab.shortcut, modifiers: [.command, .option])
-                    }
+                        .hidden()
                 }
-            } label: {
-                Label(panels.tab.title, systemImage: panels.tab.systemImage)
             }
-            .menuStyle(.borderlessButton)
             .fixedSize()
-            .padding(.leading, 8)
-            .help("切换工具")
             if panels.tab == .file {
                 Button("关闭文件", systemImage: "xmark.circle") { panels.closeFile() }
                     .labelStyle(.iconOnly)

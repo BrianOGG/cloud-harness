@@ -22,6 +22,19 @@ func writeSkillFixture(t *testing.T, root, name, description, body string) strin
 	return text
 }
 
+func TestSkillDescriptionContinuation(t *testing.T) {
+	header := "---\r\nname: review\r\ndescription: 说明\r\nEnglish summary\r\nversion: 1\r\n---\r\n"
+	s, err := parseSkill("review", strings.NewReader(header))
+	if err != nil || s.Description != "说明 English summary" {
+		t.Fatal(s, err)
+	}
+	for _, bad := range []string{"'quoted'\nextra", "one\ndescription: two", "one\nversion: 1\nextra", "\nextra", "one\n\xff"} {
+		if err := ValidateSkillImport([]byte("---\nname: review\ndescription: " + bad + "\n---\n")); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
 func TestDiscoverSkillsGlobalAndWorkspaceOverride(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("CLOUD_HARNESS_CONFIG", filepath.Join(config, "settings.json"))

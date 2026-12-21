@@ -49,7 +49,7 @@ struct SidebarView: View {
                 closeSearch()
                 store.showArchived = session.archivedAt != nil
             }
-            collapsedWorkspaces.remove(canonicalWorkspace(session.workspace ?? store.workspace.path))
+            collapsedWorkspaces.remove(canonicalWorkspace(session.groupPath ?? store.workspace.path))
             draft = store.title(for: session)
             renaming = id
             store.renameRequestID = nil
@@ -160,7 +160,7 @@ struct SidebarView: View {
                 Button {
                     (NSApp.delegate as? DesktopApp)?.chooseWorkspace()
                 } label: {
-                    Image(systemName: "folder.badge.plus")
+                    Image(systemName: "folder")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
@@ -217,24 +217,10 @@ struct SidebarView: View {
     }
 
     private var viewOptions: some View {
-        Menu {
-            Picker("筛选对话", selection: $store.showArchived) {
-                Text("最近对话").tag(false)
-                Text("已归档").tag(true)
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(store.showArchived ? Color.accentColor : Color.secondary)
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(NativeQuietButtonStyle())
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(store.showArchived ? "正在查看已归档" : "筛选对话")
+        NativeChoice(title: "筛选对话", options: [(false, "最近对话"), (true, "已归档")],
+                     selection: $store.showArchived, showsTitle: false, compact: true,
+                     symbol: store.showArchived ? "archivebox" : "slider.horizontal.3")
+            .font(.system(size: 12, weight: .medium))
     }
 
     private var selectionBinding: Binding<String?> {
@@ -245,7 +231,7 @@ struct SidebarView: View {
     }
 
     private var sessionRegion: some View {
-        let grouped = Dictionary(grouping: store.visibleSessions) { canonicalWorkspace($0.workspace ?? store.workspace.path) }
+        let grouped = Dictionary(grouping: store.visibleSessions) { canonicalWorkspace($0.groupPath ?? store.workspace.path) }
         let paths = [canonicalWorkspace(store.workspace.path)] + grouped.keys.filter { $0 != canonicalWorkspace(store.workspace.path) }.sorted()
         return List(selection: selectionBinding) {
             ForEach(paths, id: \.self) { path in
@@ -444,24 +430,6 @@ private struct SidebarNavigationRow: View {
     return resolved
 }
 
-struct WorkspaceMenuItems: View {
-    let workspace: URL
-
-    var body: some View {
-        if let app = NSApp.delegate as? DesktopApp {
-            ForEach(app.recent.filter { $0 != workspace.path }.prefix(5), id: \.self) { path in
-                Button(URL(fileURLWithPath: path).lastPathComponent, systemImage: "folder") {
-                    app.opensNewChat = true
-                    app.open(URL(fileURLWithPath: path, isDirectory: true))
-                }
-                .help(path)
-            }
-            Divider()
-            Button("打开文件夹…", systemImage: "folder.badge.plus", action: app.chooseWorkspace)
-        }
-    }
-}
-
 private struct SidebarWorkspaceRow: View {
     let store: WorkspaceStore
     let workspace: URL
@@ -517,9 +485,9 @@ private struct SidebarWorkspaceRow: View {
                     .rotationEffect(.degrees(expanded ? 90 : 0))
                     .foregroundStyle(.tertiary)
             } else {
-                Image(systemName: expanded ? "folder.fill" : "folder")
+                Image(systemName: "folder")
                     .font(.system(size: 12.5))
-                    .foregroundStyle(store.selection == nil ? Color.secondary : Color.accentColor)
+                    .foregroundStyle(.secondary)
             }
         }
         .frame(width: 16, height: 20)
@@ -579,11 +547,12 @@ private struct SidebarSessionRow: View {
     @State private var hovered = false
     @FocusState private var renameFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.workspaceWindowSize) private var window
 
     var body: some View {
         HStack(spacing: 0) {
             HStack(spacing: 6) {
-                statusSlot
+                statusSlot.frame(width: 8)
                 if renaming {
                     TextField("对话名称", text: $draft)
                         .textFieldStyle(.plain)
@@ -593,6 +562,10 @@ private struct SidebarSessionRow: View {
                         .onSubmit(commitRename)
                         .onExitCommand(perform: cancelRename)
                 } else {
+                    if session.projectWorkspace != nil {
+                        Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary)
+                            .accessibilityLabel("隔离工作树").help("隔离工作树")
+                    }
                     Text(store.title(for: session))
                         .font(.system(size: 14))
                         .foregroundStyle(session.archivedAt == nil ? .primary : .secondary)
@@ -639,7 +612,7 @@ private struct SidebarSessionRow: View {
         .padding(.horizontal, 3)
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
-        .help(store.title(for: session))
+        .help([store.title(for: session), time].filter { !$0.isEmpty }.joined(separator: " · "))
         .accessibilityHint(accessibilityHint)
     }
 
@@ -672,7 +645,7 @@ private struct SidebarSessionRow: View {
             Text("待处理")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.orange)
-        } else if !time.isEmpty {
+        } else if !time.isEmpty && window.width >= 1200 {
             Text(time)
                 .font(.caption)
                 .foregroundStyle(.secondary)

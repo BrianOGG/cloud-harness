@@ -4,6 +4,8 @@ struct SessionView: Codable, Identifiable, Hashable {
     let id: String
     var title: String?
     var workspace: String?
+    var projectWorkspace: String?
+    var groupPath: String? { projectWorkspace ?? workspace }
     var updatedAt: String
     var archivedAt: String?
     var runCount: Int
@@ -11,6 +13,7 @@ struct SessionView: Codable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, title, workspace
+        case projectWorkspace = "project_workspace"
         case updatedAt = "updated_at", archivedAt = "archived_at"
         case runCount = "run_count", latestRunStatus = "latest_run_status"
     }
@@ -178,6 +181,15 @@ struct ApprovalMode: Identifiable, Hashable {
     let id: String
     let label: String
     let detail: String
+
+    var symbol: String {
+        switch id {
+        case "safe": "eye"
+        case "workspace-write": "folder.badge.gearshape"
+        case "full-auto": "bolt.fill"
+        default: "checkmark.shield"
+        }
+    }
 
     static let all = [
         ApprovalMode(id: "ask", label: "按策略确认", detail: "按已有规则询问或拒绝。"),

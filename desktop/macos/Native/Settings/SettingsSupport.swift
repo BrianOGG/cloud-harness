@@ -141,6 +141,9 @@ enum SettingsFormat {
 /// Each settings pane scrolls beneath a fixed header in the main window.
 struct SettingsPage<Actions: View, Content: View>: View {
     @Environment(WorkspaceStore.self) private var store
+    @State private var searching = false
+    @FocusState private var searchFocused: Bool
+    private let columnWidth: CGFloat = 704
     private let search: Binding<String>?
     private let prompt: String
     private let actions: Actions
@@ -163,27 +166,47 @@ struct SettingsPage<Actions: View, Content: View>: View {
             HStack(spacing: 6) {
                 let title = NativeRegistry.settingsPanes.first { $0.id == store.settingsPane }?.title ?? "设置"
                 Text(title)
-                    .font(.system(size: 21, weight: .semibold))
+                    .font(.system(size: 21, weight: .medium))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
+                if let search {
+                    SettingsHeaderButton("搜索", systemImage: "magnifyingglass", help: prompt + "（⌘F）") {
+                        if searching && searchFocused {
+                            search.wrappedValue = ""
+                            searching = false
+                        } else {
+                            searching = true
+                            searchFocused = true
+                        }
+                    }
+                    .keyboardShortcut("f")
+                }
                 actions
             }
-            .frame(maxWidth: 820)
+            .frame(maxWidth: columnWidth)
             .padding(.horizontal, 28)
-            .frame(maxWidth: .infinity, minHeight: 80)
+            .padding(.top, 24)
+            .frame(maxWidth: .infinity, minHeight: 90)
             .background { WindowDragRegion() }
-            if let search {
+            if let search, searching || !search.wrappedValue.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
                     TextField(prompt, text: search)
                         .textFieldStyle(.plain)
+                        .focused($searchFocused)
+                        .onAppear { searchFocused = true }
+                        .onExitCommand { search.wrappedValue = ""; searching = false }
+                    SettingsHeaderButton("关闭搜索", systemImage: "xmark") {
+                        search.wrappedValue = ""
+                        searching = false
+                    }
                 }
                 .font(.body)
                 .padding(.horizontal, 10)
                 .frame(height: 32)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: NativeDesign.radiusSmall))
-                .frame(maxWidth: 820)
+                .frame(maxWidth: columnWidth)
                 .padding(.horizontal, 28)
                 .padding(.top, 4)
             }
@@ -191,15 +214,14 @@ struct SettingsPage<Actions: View, Content: View>: View {
                 let compact = bounds.size.height < 400
                 ScrollView {
                     VStack(alignment: .leading, spacing: compact ? 10 : 18) { content }
-                        .frame(maxWidth: 820, alignment: .leading)
+                        .frame(maxWidth: columnWidth, alignment: .leading)
                         .padding(.horizontal, 28)
                         .frame(maxWidth: .infinity)
-                        .padding(.top, search == nil ? 12 : 16)
+                        .padding(.top, 12)
                         .padding(.bottom, compact ? 12 : 24)
                         .frame(minHeight: bounds.size.height, alignment: .top)
                 }
                 .scrollIndicators(.hidden)
-                .overlay(alignment: .top) { Divider() }
             }
         }
     }
@@ -253,8 +275,7 @@ struct SettingsSegments<Value: Hashable>: View {
                         .background {
                             if selected {
                                 RoundedRectangle(cornerRadius: 6)
-                                    .fill(scheme == .dark ? Color.white.opacity(0.15) : Color.white)
-                                    .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
+                                    .fill(NativeDesign.hoverFill(colorScheme: scheme))
                             }
                         }
                         .contentShape(Rectangle())
@@ -265,7 +286,6 @@ struct SettingsSegments<Value: Hashable>: View {
         }
         .fixedSize()
         .padding(2)
-        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }
@@ -287,7 +307,7 @@ struct SettingsHeaderButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 14))
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
@@ -302,10 +322,8 @@ struct SettingsCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) { content }
-            .padding(14)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator))
     }
 }
 
@@ -341,8 +359,7 @@ struct SettingsBanner: View {
             if let retry { Button("重试", action: retry).controlSize(.small) }
         }
         .font(.callout)
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background((kind == .error ? Color.red : Color.green).opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
     }
 }
@@ -359,9 +376,7 @@ struct SettingsChip: View {
     var body: some View {
         Text(text)
             .font(.caption)
-            .padding(.horizontal, 7).padding(.vertical, 2)
             .foregroundStyle(tint)
-            .background(tint.opacity(0.12), in: Capsule())
     }
 }
 
@@ -377,10 +392,8 @@ struct SettingsStatTile: View {
             Text(value).font(.title2.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
             Text(note).font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(2)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator))
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 76, alignment: .topLeading)
         .help(help ?? "")
         .accessibilityElement(children: .combine)
     }

@@ -30,6 +30,7 @@ final class BrowserModel {
     }
 
     var controlling: Bool { token != nil }
+    var controlledElsewhere: Bool { !controlling && status?.control?.owner == "user" }
 
     var message: String? {
         guard let status else { return "正在连接浏览器。" }
@@ -68,7 +69,7 @@ final class BrowserModel {
                     try? await Task.sleep(for: .seconds(5))
                     guard let token, !Task.isCancelled else { continue }
                     do { _ = try await api.browserHeartbeat(session, token: token) }
-                    catch { lost(error) }
+                    catch { if !Task.isCancelled && self.token == token { lost(error) } }
                 }
             },
         ]
@@ -86,6 +87,7 @@ final class BrowserModel {
         viewportTask = nil
         let releaseToken = token
         token = nil
+        queue.removeAll()
         Task { [api, session] in
             _ = try? await api.browserViewport(session, width: 1280, height: 800)
             if let releaseToken { _ = try? await api.browserRelease(session, token: releaseToken) }
@@ -128,11 +130,16 @@ final class BrowserModel {
     }
 
     private func refresh() async {
+        let previous = token
         do {
             let next = try await api.browserStatus(session)
+            guard !Task.isCancelled, previous == token else { return }
             status = next
             if !editing, !navigating, let url = next.url, url != "about:blank" { address = url }
-            if token != nil, next.control?.owner != "user" { token = nil }
+            if token != nil, next.control?.owner != "user" {
+                token = nil
+                queue.removeAll()
+            }
             if !next.active { hasFrame = false } else { await syncViewport() }
         } catch {
             if status == nil { self.error = panelMessage(error) }
@@ -140,11 +147,14 @@ final class BrowserModel {
     }
 
     func navigate(to destination: URL? = nil) async {
+        guard !controlledElsewhere else { return }
         var target = (destination?.absoluteString ?? address).trimmingCharacters(in: .whitespaces)
         guard !target.isEmpty else { return }
         if !target.contains("://") { target = (target.hasPrefix("localhost") || target.hasPrefix("127.") ? "http://" : "https://") + target }
-        guard let url = URL(string: target), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.user == nil, url.password == nil else {
-            error = "请输入 HTTP 或 HTTPS 网址，地址中不能包含用户名或密码。"
+        guard let url = URL(string: target), let host = url.host, !host.isEmpty,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.user == nil, url.password == nil, (1...65535).contains(url.port ?? 80) else {
+            error = "请输入不含用户名或密码的 HTTP 或 HTTPS 网址，端口范围为 1–65535。"
             return
         }
         navigating = true
@@ -160,6 +170,7 @@ final class BrowserModel {
     }
 
     func takeControl() async {
+        guard !controlledElsewhere, !controlling else { return }
         do {
             let control = try await api.browserAcquire(session)
             guard let token = control.controlToken, !token.isEmpty else { throw APIError(status: 0, message: "浏览器控制权响应不完整。") }
@@ -184,6 +195,7 @@ final class BrowserModel {
     func releaseControl() async {
         guard let token else { return }
         self.token = nil
+        error = nil
         queue.removeAll()
         do { _ = try await api.browserRelease(session, token: token) }
         catch { self.error = "交还控制失败，控制权将在超时后自动释放。" }
@@ -209,7 +221,7 @@ final class BrowserModel {
                 let batch = Array(queue.prefix(32))
                 queue.removeFirst(batch.count)
                 do { try await api.browserInput(session, token: token, events: batch) }
-                catch { lost(error); return }
+                catch { if self.token == token { lost(error); return } }
                 // Pointer moves arrive far faster than the page needs them.
                 try? await Task.sleep(for: .milliseconds(25))
             }
@@ -276,7 +288,7 @@ private struct BrowserSessionView: View {
         @Bindable var model = model
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                if model.status?.active == true {
+                if model.status?.active == true, !model.controlledElsewhere {
                     Button("后退", systemImage: "chevron.left") { Task { await model.navigateHistory(back: true) } }
                         .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle())
                         .keyboardShortcut("[", modifiers: .command).help("后退（⌘[，会接管浏览器控制）")
@@ -288,6 +300,7 @@ private struct BrowserSessionView: View {
                         .keyboardShortcut("r", modifiers: .command).help("重新载入（⌘R）")
                 }
                 TextField("输入网址", text: $model.address)
+                    .disabled(model.controlledElsewhere)
                     .textFieldStyle(.plain).focused($addressFocused)
                     .padding(.horizontal, 8).frame(height: 28)
                     .background(NativeDesign.canvas, in: RoundedRectangle(cornerRadius: 8))
@@ -296,14 +309,17 @@ private struct BrowserSessionView: View {
                             .strokeBorder(addressFocused ? Color.accentColor.opacity(0.75) : NativeDesign.hairline)
                             .allowsHitTesting(false)
                     }
-                    .onSubmit { Task { await model.navigate() } }
+                    .onSubmit {
+                        addressFocused = false
+                        Task { await model.navigate() }
+                    }
                     .onChange(of: addressFocused) { model.setEditing(addressFocused) }
                 if model.navigating { ProgressView().controlSize(.small) }
                 if model.controlling {
                     Button("交还控制", systemImage: "hand.raised.slash") { Task { await model.releaseControl() } }
                         .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle())
                         .help("把浏览器交还给 Agent")
-                } else if model.status?.active == true {
+                } else if model.status?.active == true, !model.controlledElsewhere {
                     Button("接管控制", systemImage: "hand.point.up.left") { Task { await model.takeControl() } }
                         .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle())
                         .disabled(model.status?.ready != true).help("接管后可用鼠标和键盘直接操作页面")
@@ -328,8 +344,9 @@ private struct BrowserSessionView: View {
             }
             if model.message == nil || model.controlling {
                 HStack(spacing: 6) {
-                    Image(systemName: model.controlling ? "person.fill" : "cpu").foregroundStyle(model.controlling ? Color.accentColor : .secondary)
-                    Text(model.controlling ? "你正在控制浏览器，Agent 的浏览器操作会等待你交还。" : "Agent 控制中；画面实时同步。")
+                    Image(systemName: model.controlling || model.controlledElsewhere ? "person" : "cpu")
+                    Text(model.controlledElsewhere ? "其他窗口正在控制，只读预览" : model.controlling ? "你正在控制" : "Agent 正在控制")
+                        .fixedSize(horizontal: true, vertical: false)
                     Spacer()
                     if let title = model.status?.title, !title.isEmpty { Text(title).lineLimit(1) }
                 }

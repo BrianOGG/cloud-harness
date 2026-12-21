@@ -360,7 +360,9 @@ description: Review the current changes for regressions.
 Read the diff and check how errors propagate.
 ```
 
-Use UTF-8 text and single-line `key: value` frontmatter between `---` lines.
+Use UTF-8 text and `key: value` frontmatter between `---` lines. Fields are
+single-line except that a nonempty, unquoted description can continue on
+lines without a colon. The description summary folds these lines with spaces.
 The name must match the directory and use ASCII letters, digits, `_`, or `-`.
 The description must be nonempty. Matching outer quotes are optional. The
 harness reads regular files and skips invalid definitions during discovery.

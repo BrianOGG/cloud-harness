@@ -2,29 +2,7 @@ import { useEffect, useState } from 'react';
 import { errorText } from './format';
 import { fetchWithToken } from './api';
 import { Icon } from './Icon';
-
-export interface ToolImageArtifact {
-  id: string;
-  sha256?: string;
-  media_type?: string;
-  width?: number;
-  height?: number;
-  size_bytes?: number;
-}
-
-export function toolImageArtifacts(data: unknown): ToolImageArtifact[] {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
-  const value = (data as { image_artifacts?: unknown }).image_artifacts;
-  if (!Array.isArray(value)) return [];
-  return value.filter((item): item is ToolImageArtifact => (
-    Boolean(item && typeof item === 'object' && !Array.isArray(item)
-      && typeof (item as { id?: unknown }).id === 'string' && (item as { id: string }).id)
-  ));
-}
-
-export function toolImagePath(runId: string, artifactId: string): string {
-  return `/v1/runs/${encodeURIComponent(runId)}/tool-images/${encodeURIComponent(artifactId)}`;
-}
+import { toolImagePath, type ToolImageArtifact } from './toolImageArtifacts';
 
 export function ToolImage({ runId, artifact, toolName }: { runId: string; artifact: ToolImageArtifact; toolName: string }) {
   const [url, setUrl] = useState('');
@@ -33,8 +11,6 @@ export function ToolImage({ runId, artifact, toolName }: { runId: string; artifa
   useEffect(() => {
     let active = true;
     let objectUrl = '';
-    setUrl('');
-    setError('');
     fetchWithToken(toolImagePath(runId, artifact.id)).then(async (response) => {
       if (!response.ok) throw new Error(response.status === 401 ? '需要有效的 HTTP token' : `${response.status} ${response.statusText || '请求失败'}`);
       return response.blob();

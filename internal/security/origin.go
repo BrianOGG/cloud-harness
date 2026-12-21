@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 )
 
@@ -74,10 +75,8 @@ func canonicalHostPort(scheme, hostname, port string) string {
 		host = ip.String()
 	}
 	if port != "" {
-		for _, c := range port {
-			if c < '0' || c > '9' {
-				return ""
-			}
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return ""
 		}
 	}
 	if port == "" || (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {

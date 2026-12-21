@@ -107,6 +107,19 @@ final class ProvidersModel {
 
     // MARK: Role routing
 
+    func validateRoles() {
+        guard var draft = roles else { return }
+        var cleared = false
+        for definition in ModelRoles.definitions {
+            let previous = draft[keyPath: definition.path].fallbackModelId
+            draft[keyPath: definition.path].normalize(roleModels)
+            if !previous.isEmpty && draft[keyPath: definition.path].fallbackModelId.isEmpty { cleared = true }
+        }
+        roles = draft
+        rolesSaveError = nil
+        rolesNotice = cleared ? "已清除不兼容的备用模型" : nil
+    }
+
     func loadRoles() async {
         rolesLoading = true
         rolesError = nil
@@ -115,12 +128,21 @@ final class ProvidersModel {
             async let roles = api.modelRoles()
             (roleModels, self.roles) = try await (models, roles)
             savedRoles = self.roles
+            validateRoles()
         } catch { if !isCancellation(error) { rolesError = settingsErrorText(error) } }
         rolesLoading = false
     }
 
+    var hasMissingPrimary: Bool {
+        guard let roles else { return false }
+        return ModelRoles.definitions.contains { definition in
+            let id = roles[keyPath: definition.path].modelId
+            return !id.isEmpty && !roleModels.contains { $0.id == id }
+        }
+    }
+
     func saveRoles() async {
-        guard let draft = roles, !rolesSaving else { return }
+        guard let draft = roles, !rolesSaving, !rolesLoading, !hasMissingPrimary else { return }
         rolesSaving = true
         rolesSaveError = nil
         rolesNotice = nil
@@ -191,24 +213,19 @@ struct ProvidersPane: View {
                         .disabled(model.mutating)
                         .keyboardShortcut("n", modifiers: [.command, .shift])
                 }
+                .frame(maxHeight: model.roleModels.isEmpty ? .infinity : 180)
                 .padding(.vertical, 16)
             } else if filtered.isEmpty && !model.providers.isEmpty {
                 Text("没有匹配的模型服务。").foregroundStyle(.secondary)
             }
             ForEach(filtered) { provider in
+                if provider.id != filtered.first?.id { Divider().opacity(0.5) }
                 ProviderCard(provider: provider, model: model, edit: { editor = ProviderEditorTarget(provider: provider) }, delete: { deleting = provider })
             }
-            if model.rolesError != nil || model.savedRoles?.unconfigured == false || !model.providers.isEmpty {
-                Divider().padding(.vertical, 4)
-                SettingsSectionTitle("角色路由")
+            if model.rolesError != nil || model.savedRoles?.unconfigured == false || !model.providers.isEmpty || !model.roleModels.isEmpty {
+                SettingsSectionTitle("角色路由").padding(.top, 16)
+                    .help("主模型和备用模型需来自同一服务商。未配置时沿用当前对话的模型。")
                 ModelRolesSection(model: model)
-            } else if !model.roleModels.isEmpty {
-                DisclosureGroup("角色路由（可用模型 \(model.roleModels.count)）") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ModelRolesSection(model: model)
-                    }
-                    .padding(.top, 8)
-                }
             }
         }
         .task { await model.load(); await model.loadRoles() }
@@ -255,30 +272,44 @@ private struct ProviderCard: View {
         let check = model.checks[provider.id]
         let busy = check?.busy == true
         SettingsCard {
-            HStack {
-                Text(provider.name).font(.headline)
-                SettingsChip("\(ModelSpec.protocolName(provider.protocol)) · \(provider.enabledIDs.count) 个模型")
-                Spacer()
+            HStack(spacing: 8) {
+                Text(provider.name).font(.headline).lineLimit(1).help(provider.name)
+                if provider.hasApiKey {
+                    Image(systemName: provider.keyStorage == "keychain" ? "key.fill" : "key")
+                        .foregroundStyle(.secondary).font(.caption)
+                        .accessibilityLabel("密钥：" + provider.keySummary).help("密钥：" + provider.keySummary)
+                }
+                Spacer(minLength: 0)
                 if busy { ProgressView().controlSize(.small) }
-            }
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 4) {
-                GridRow {
-                    Text("地址").foregroundStyle(.secondary)
-                    Text(provider.baseUrl).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                SettingsHeaderButton("编辑模型服务", systemImage: "pencil", action: edit)
+                    .disabled(busy || model.mutating)
+                SettingsHeaderButton("连接检测", systemImage: "waveform.path.ecg") {
+                    Task { await model.test(provider.id) }
                 }
-                GridRow {
-                    Text("密钥").foregroundStyle(.secondary)
-                    HStack(spacing: 8) {
-                        Label(provider.keySummary, systemImage: provider.keyStorage == "keychain" ? "key.fill" : "key")
-                        if provider.canMoveKey {
-                            Button("移入钥匙串") { Task { await model.moveKey(provider.id) } }.buttonStyle(.link).disabled(busy)
-                        }
-                    }
+                .disabled(busy || model.mutating)
+                Menu {
+                    Button("刷新模型列表", systemImage: "arrow.clockwise") { Task { await model.refreshCatalog(provider.id) } }
+                    Divider()
+                    Button("删除模型服务", systemImage: "trash", role: .destructive, action: delete)
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 28, height: 28).contentShape(Rectangle())
                 }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("更多模型服务操作").help("更多操作")
+                .disabled(busy || model.mutating)
             }
-            .font(.callout)
+            HStack {
+                Text(ModelSpec.protocolName(provider.protocol)).fixedSize()
+                Text(verbatim: provider.baseUrl).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+            }
+            .font(.callout).foregroundStyle(.secondary)
+            if !provider.hasApiKey {
+                Label("密钥：" + provider.keySummary, systemImage: "key").font(.callout)
+            } else if provider.canMoveKey {
+                Button("移入钥匙串") { Task { await model.moveKey(provider.id) } }.buttonStyle(.link).disabled(busy)
+            }
             if !provider.enabledIDs.isEmpty {
-                DisclosureGroup("已启用模型") {
+                DisclosureGroup("已启用模型（\(provider.enabledIDs.count)）") {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(provider.enabledIDs, id: \.self) { id in
                             let spec = provider.catalog?.first { $0.id == id } ?? CatalogModel(id: id)
@@ -286,7 +317,10 @@ private struct ProviderCard: View {
                                 HStack(spacing: 6) {
                                     Text(spec.title).fontWeight(.medium)
                                     if spec.title != id { Text(id).font(.caption.monospaced()).foregroundStyle(.secondary) }
-
+                                    if id == provider.model {
+                                        Image(systemName: "checkmark").font(.caption).foregroundStyle(.secondary)
+                                            .accessibilityLabel("默认模型").help("默认模型")
+                                    }
                                 }
                                 ModelSpecTags(item: spec)
                             }
@@ -297,14 +331,6 @@ private struct ProviderCard: View {
                 }
                 .font(.callout)
             }
-            HStack {
-                Button("编辑", action: edit).disabled(model.mutating)
-                Button(busy ? "检测中…" : "连接检测") { Task { await model.test(provider.id) } }.disabled(busy || model.mutating)
-                Button("刷新模型列表") { Task { await model.refreshCatalog(provider.id) } }.disabled(busy || model.mutating)
-                Spacer()
-                Button("删除", role: .destructive, action: delete).disabled(model.mutating)
-            }
-            .controlSize(.small)
             if let message = check?.message { Label(message, systemImage: "checkmark.circle").font(.callout).foregroundStyle(.green) }
             if let error = check?.error { Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red).textSelection(.enabled) }
         }
@@ -315,6 +341,7 @@ private struct ProviderCard: View {
             Divider()
             Button("删除", role: .destructive, action: delete)
         }
+        .disabled(busy || model.mutating)
     }
 }
 
@@ -335,72 +362,58 @@ private struct ModelRolesSection: View {
                 Button("刷新模型列表") { Task { await model.loadRoles() } }
             }
         } else if let roles = model.roles {
-            Text("主模型和备用模型需来自同一服务商。留空表示不指定模型，当前对话继续使用已选模型。")
-                .font(.callout).foregroundStyle(.secondary)
-            ForEach(ModelRoles.definitions, id: \.key) { definition in
-                SettingsCard {
-                    Text(definition.label).font(.headline)
-                    Text(definition.detail).font(.caption).foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                HStack(spacing: 16) {
+                    Color.clear.frame(width: 98, height: 1)
+                    Text("主模型").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("备用模型").frame(maxWidth: .infinity, alignment: .leading)
+                        .help("须与主模型来自同一服务商")
+                }
+                .font(.callout).foregroundStyle(.secondary).padding(.bottom, 4)
+                ForEach(ModelRoles.definitions, id: \.key) { definition in
+                    if definition.key != ModelRoles.definitions.first?.key { Divider().opacity(0.5) }
                     HStack(spacing: 16) {
-                        rolePicker("主模型", definition.path.appending(path: \.modelId), fallbackOf: nil)
-                        rolePicker("备用模型", definition.path.appending(path: \.fallbackModelId), fallbackOf: roles[keyPath: definition.path].modelId)
+                        Text(definition.label).frame(width: 90, alignment: .leading)
+                            .help(definition.detail).accessibilityHint(definition.detail)
+                        rolePicker(definition.label + "主模型", definition.path.appending(path: \.modelId), options: model.roleModels)
+                        rolePicker(definition.label + "备用模型", definition.path.appending(path: \.fallbackModelId), options: roles[keyPath: definition.path].alternatives(model.roleModels))
                     }
+                    .padding(.vertical, 10)
                 }
             }
             .disabled(model.rolesSaving)
             if let error = model.rolesSaveError { SettingsBanner(kind: .error, text: error) { Task { await model.loadRoles() } } }
-            if let notice = model.rolesNotice { SettingsBanner(kind: .notice, text: notice) }
-            Button(model.rolesSaving ? "保存中…" : "保存角色路由") { Task { await model.saveRoles() } }
-                .disabled(model.rolesSaving || model.rolesLoading || roles == model.savedRoles)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-        }
-    }
-
-    private func rolePicker(_ title: String, _ path: WritableKeyPath<ModelRoles, String>, fallbackOf primaryID: String?) -> some View {
-        let value = model.roles?[keyPath: path] ?? ""
-        let primary = primaryID.flatMap { id in model.roleModels.first { $0.id == id } }
-        let options = model.roleModels.filter { candidate in primary.map { $0.sameProvider(candidate) } ?? true }
-        let binding = Binding<String>(get: { model.roles?[keyPath: path] ?? "" }, set: { model.roles?[keyPath: path] = $0; model.rolesSaveError = nil; model.rolesNotice = nil })
-        var choices = [(id: "", label: "未配置")] + options.map { (id: $0.id, label: $0.label) }
-        if !value.isEmpty, !options.contains(where: { $0.id == value }) {
-            let selected = model.roleModels.first { $0.id == value }
-            choices.append((value, "\(selected?.label ?? value)（\(selected == nil ? "已不可用" : "供应商不同")）"))
-        }
-        return ProviderChoice(title: title, options: choices, selection: binding)
-    }
-}
-
-struct ProviderChoice: View {
-    let title: String
-    let options: [(id: String, label: String)]
-    @Binding var selection: String
-    @State private var showing = false
-
-    var body: some View {
-        Button { showing.toggle() } label: {
-            HStack {
-                Text(title).foregroundStyle(.secondary).fixedSize()
-                Spacer(minLength: 4)
-                Text(options.first { $0.id == selection }?.label ?? selection).lineLimit(1).truncationMode(.middle)
-                Image(systemName: "chevron.down").font(.caption2)
-            }
-            .padding(.horizontal, 8).frame(height: 28)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
-        }
-        .buttonStyle(NativeQuietButtonStyle())
-        .popover(isPresented: $showing) {
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(options, id: \.id) { option in
-                        ChoiceRow(title: option.label, detail: nil, selected: option.id == selection) {
-                            if selection != option.id { selection = option.id }
-                            showing = false
-                        }
+            if let notice = model.rolesNotice {
+                SettingsBanner(kind: .notice, text: notice)
+                    .task(id: notice) {
+                        try? await Task.sleep(for: .seconds(3))
+                        if !Task.isCancelled && model.rolesNotice == notice { model.rolesNotice = nil }
                     }
-                }
             }
-            .frame(width: 262, height: min(260, CGFloat(options.count) * 36))
-            .padding(8)
+            if roles != model.savedRoles || model.rolesSaving {
+                Button(model.rolesSaving ? "保存中…" : "保存角色路由") { Task { await model.saveRoles() } }
+                    .disabled(model.rolesSaving || model.rolesLoading || model.hasMissingPrimary)
+                    .help(model.hasMissingPrimary ? "请先更换不可用的主模型" : "保存角色路由")
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
+    }
+
+    private func rolePicker(_ title: String, _ path: WritableKeyPath<ModelRoles, String>, options: [RoleModel]) -> some View {
+        let value = model.roles?[keyPath: path] ?? ""
+        let binding = Binding<String>(get: { model.roles?[keyPath: path] ?? "" }, set: {
+            model.roles?[keyPath: path] = $0
+            model.validateRoles()
+        })
+        let grouped = Dictionary(grouping: options, by: \.label)
+        let choices = [(id: "", label: "未配置")] + options.map { item in
+            let duplicate = (grouped[item.label]?.count ?? 0) > 1
+            let source = item.providerName ?? item.provider ?? item.id
+            return (id: item.id, label: duplicate ? "\(item.label) · \(source)" : item.label)
+        }
+        let display = choices.first { $0.id == value }?.label ?? "\(value)（已不可用）"
+        return NativeChoice(title: title, options: choices, selection: binding, showsTitle: false, display: display,
+                            keywords: { id in options.first { $0.id == id }?.name })
+            .disabled(options.isEmpty)
     }
 }

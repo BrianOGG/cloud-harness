@@ -143,7 +143,6 @@ export function GoalCard({ goal, runs, error, onRefresh, onOpenRun, onNewGoal }:
     {goal.status === 'budget_limited' && goal.pause_reason === 'goal_tokens' && <p className="goal-card-reason">剩余 token 不足，请提高上限后继续。</p>}
     {pauseLabel && <p className="goal-card-reason">{pauseLabel}</p>}
     {expanded && <div className="goal-card-body">
-      <p className="goal-card-text">{goal.objective}</p>
       {goal.success_criteria && <p className="goal-card-text"><strong>完成标准</strong>{'\n'}{goal.success_criteria}</p>}
       <div className="goal-usage" aria-label="目标用量">
         <Meter label="轮次" used={goal.turns_used} limit={goal.max_turns} format={(n) => String(n)} />

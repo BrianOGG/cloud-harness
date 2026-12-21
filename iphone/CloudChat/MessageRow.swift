@@ -111,7 +111,14 @@ struct MessageRow: View {
                         .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
                         .padding(.bottom, 6)
                 }
-                Reply(text: message.content)
+                let hideInlineChoices = message.kind == "question"
+                    && chat.pending?.id == message.runId
+                    && chat.pending?.waitReason == "USER"
+                    && (chat.pending?.answerChoices.count ?? 0) > 1
+                let rendered = hideInlineChoices ? Run.parseQuestion(message.content).prompt : message.content
+                if !rendered.isEmpty {
+                    Reply(text: rendered)
+                }
                 if message.kind != "question" {
                     HStack(spacing: 0) {
                         CopyControl(label: "复制回复", value: message.content)
@@ -248,8 +255,24 @@ private struct CodeBlock: View {
     }
 }
 
+private struct TableScrollHint: ViewModifier {
+    let contentWidth: CGFloat
+    @State private var overflows = false
+
+    func body(content: Content) -> some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            content.onGeometryChange(for: Bool.self) { $0.size.width < contentWidth } action: { overflows = $0 }
+            if overflows {
+                Label("左右滑动查看", systemImage: "arrow.left.and.right")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 struct Reply: View {
     let text: String
+    @ScaledMetric(relativeTo: .subheadline) private var tableUnit: CGFloat = 8
 
     var body: some View {
         let parts = ReplyBlock.parse(text)
@@ -277,24 +300,31 @@ struct Reply: View {
                             Capsule().fill(Color.cloudBlue.opacity(0.55)).frame(width: 3)
                         }
                 case .table(let rows):
+                    let widths = tableWidths(rows)
                     ScrollView(.horizontal) {
-                        Grid(alignment: .topLeading, horizontalSpacing: 20, verticalSpacing: 10) {
+                        VStack(alignment: .leading, spacing: 10) {
                             ForEach(rows.indices, id: \.self) { row in
-                                GridRow {
+                                if row > 0 { Divider() }
+                                HStack(alignment: .top, spacing: 16) {
                                     ForEach(rows[row].indices, id: \.self) { column in
                                         Text(inline(rows[row][column]))
                                             .fontWeight(row == 0 ? .semibold : .regular)
-                                            .frame(maxWidth: 220, alignment: .leading)
+                                            .multilineTextAlignment(.leading)
+                                            .lineLimit(nil)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .frame(width: widths[column], alignment: .leading)
                                     }
                                 }
-                                Divider().gridCellUnsizedAxes(.horizontal)
+                                .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         .font(.subheadline)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
                     }
+                    .scrollIndicatorsFlash(onAppear: true)
                     .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 16))
+                    .modifier(TableScrollHint(contentWidth: widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * 16 + 28))
                 case .code(let language, let code):
                     CodeBlock(language: language, code: code)
                 }
@@ -302,6 +332,18 @@ struct Reply: View {
         }
         .textSelection(.enabled)
         .tint(.cloudBlue)
+    }
+
+    // Give each row identical width proposals before measuring its tallest cell.
+    private func tableWidths(_ rows: [[String]]) -> [CGFloat] {
+        var widths = Array(repeating: tableUnit * 7, count: rows.map(\.count).max() ?? 0)
+        for row in rows {
+            for (index, cell) in row.enumerated() {
+                let units = cell.prefix(24).reduce(0) { $0 + ($1.isASCII ? 1 : 2) }
+                widths[index] = max(widths[index], tableUnit * CGFloat(min(24, units + 1)))
+            }
+        }
+        return widths
     }
 
     private func inline(_ value: String) -> AttributedString {
@@ -333,13 +375,7 @@ struct WaitingView: View {
                             Text(verbatim: resources[index]).font(.footnote.monospaced()).textSelection(.enabled)
                         }
                     }
-                    Text(verbatim: action.details ?? action.argsSummary)
-                        .font(.system(.footnote, design: .monospaced))
-                        .lineSpacing(3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(Color.cloudPaper, in: RoundedRectangle(cornerRadius: 12))
-                        .textSelection(.enabled)
+                    ApprovalDetailsView(action: action)
                     if let warnings = action.warnings {
                         ForEach(warnings.indices, id: \.self) { index in
                             Label(warnings[index], systemImage: "exclamationmark.triangle.fill")
@@ -358,7 +394,7 @@ struct WaitingView: View {
                             Text("批准并继续").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.cloudBlue)
+                        .tint(.primary)
                         .foregroundStyle(Color.cloudPaper)
                     }
                     .controlSize(.large)
@@ -371,12 +407,15 @@ struct WaitingView: View {
                 Text("请在云端查看完整的审批请求。")
             }
         case "USER":
+            let answers = run.answerChoices
             if let question = run.question, !chat.transcript.messages.contains(where: {
                 $0.runId == run.id && $0.kind == "question" && $0.content == question
             }) {
-                Reply(text: question)
+                let prompt = answers.count > 1 ? run.questionPrompt : question
+                if !prompt.isEmpty {
+                    Reply(text: prompt)
+                }
             }
-            let answers = run.answerChoices
             if answers.count > 1 {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(answers.indices, id: \.self) { index in
@@ -411,5 +450,84 @@ struct WaitingView: View {
 
     private func decide(_ decision: String) {
         Task { await chat.respond(run, fields: ["decision": decision]) }
+    }
+}
+
+private struct ApprovalDetailsView: View {
+    let action: Invocation
+
+    private var parsedObject: [String: Any]? {
+        let raw = action.details ?? action.argsSummary
+        guard let data = raw.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return json
+    }
+
+    var body: some View {
+        if let json = parsedObject {
+            if let oldStr = json["old_string"] as? String, let newStr = json["new_string"] as? String {
+                diffBox(removed: oldStr, added: newStr)
+            } else if let content = json["content"] as? String, !content.isEmpty {
+                codeBox(content)
+            } else if let cmd = json["command"] as? String {
+                let alreadyShown = action.resources?.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == cmd.trimmingCharacters(in: .whitespacesAndNewlines) }) == true
+                if !alreadyShown {
+                    codeBox(cmd)
+                }
+            } else {
+                codeBox(action.details ?? action.argsSummary)
+            }
+        } else {
+            let raw = action.details ?? action.argsSummary
+            if !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                codeBox(raw)
+            }
+        }
+    }
+
+    private func diffBox(removed: String, added: String) -> some View {
+        let oldLines = removed.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        let newLines = added.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        return ScrollView([.vertical, .horizontal]) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(oldLines.indices, id: \.self) { i in
+                    Text(verbatim: "- " + oldLines[i])
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(Color.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 1)
+                        .background(Color.red.opacity(0.10))
+                }
+                ForEach(newLines.indices, id: \.self) { i in
+                    Text(verbatim: "+ " + newLines[i])
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(Color.green)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 1)
+                        .background(Color.green.opacity(0.10))
+                }
+            }
+            .padding(.vertical, 8)
+            .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, maxHeight: 240, alignment: .leading)
+        .background(Color.cloudPaper, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func codeBox(_ text: String) -> some View {
+        ScrollView {
+            Text(verbatim: text)
+                .font(.system(.footnote, design: .monospaced))
+                .lineSpacing(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, maxHeight: 220, alignment: .leading)
+        .background(Color.cloudPaper, in: RoundedRectangle(cornerRadius: 12))
     }
 }

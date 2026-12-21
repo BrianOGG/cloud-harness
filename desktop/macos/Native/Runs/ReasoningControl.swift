@@ -1,35 +1,5 @@
 import SwiftUI
 
-struct ChoiceRow: View {
-    let title: String
-    let detail: String?
-    let selected: Bool
-    let action: () -> Void
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
-                    if let detail, !detail.isEmpty {
-                        Text(detail).font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer()
-                if selected { Image(systemName: "checkmark").font(.callout) }
-            }
-            .padding(.horizontal, 9).padding(.vertical, 7)
-            .background(Color.primary.opacity(hovered ? 0.09 : selected ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .onHover { hovered = $0 }
-    }
-}
-
 struct ModelControl: View {
     let store: WorkspaceStore
     @State private var showing = false
@@ -79,6 +49,7 @@ struct ModelControl: View {
                 if !unsupported, (current != "default" || model?.reasoningType == "toggle"), let effort = options.first(where: { $0.id == current }) {
                     Text(effort.label).foregroundStyle(.secondary).fixedSize()
                 }
+                Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
             }
             .font(.system(size: 12.5))
             .padding(.horizontal, 8)
@@ -109,30 +80,27 @@ struct ModelControl: View {
                         .padding(.top, 5)
                 }
             }
-            .padding(12).frame(width: 270)
+            .padding(choosingModel ? 0 : 12).frame(width: choosingModel ? nil : 270)
             .onDisappear { preview = nil }
         }
     }
 
     private var modelList: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(store.models) { item in
-                        ChoiceRow(title: item.label, detail: item.providerName, selected: model?.id == item.id) {
-                            if var next = store.preferences, next.modelId != item.id {
-                                next.modelId = item.id
-                                next.reasoningEffort = "default"
-                                store.savePreferences(next)
-                            }
-                            choosingModel = false
-                            if item.thinking == "unsupported" || options.count < 2 { showing = false }
-                        }
-                    }
-                }
+        let byID = Dictionary(store.models.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let duplicates = Dictionary(grouping: store.models, by: \.label)
+        return NativeChoiceList(options: store.models.map { ($0.id, $0.label) }, selection: model?.id ?? "",
+                         detail: { id in
+            guard let item = byID[id], (duplicates[item.label]?.count ?? 0) > 1 else { return nil }
+            return item.name == item.label ? item.id : item.name
+        }, keywords: { byID[$0]?.name }) { id in
+            guard let item = store.models.first(where: { $0.id == id }) else { return }
+            if var next = store.preferences, next.modelId != id {
+                next.modelId = id
+                next.reasoningEffort = "default"
+                store.savePreferences(next)
             }
-            .frame(height: min(240, CGFloat(store.models.count) * 50))
-            .onAppear { if let id = model?.id { proxy.scrollTo(id, anchor: .center) } }
+            choosingModel = false
+            if item.thinking == "unsupported" || options.count < 2 { showing = false }
         }
     }
 

@@ -14,10 +14,11 @@ func (s *Server) RunGoalQueue(ctx context.Context) {
 }
 
 func (s *Server) startGoalTurn(ctx context.Context, start agent.GoalTurnStart) (*agent.Execution, error) {
-	message, opts, err := s.prepareRunRequest(ctx, start.SessionID, runRequest{Message: start.Prompt, disablePersistedPlan: true})
+	message, opts, err := s.prepareRunRequest(ctx, start.SessionID, runRequest{Message: start.Input, disablePersistedPlan: true})
 	if err != nil {
 		return nil, err
 	}
 	opts.ReservedRunID = start.RunID
+	opts.GoalPrompt = start.Prompt
 	return s.Manager.StartMessage(ctx, start.SessionID, message, opts)
 }

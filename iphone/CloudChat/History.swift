@@ -40,7 +40,7 @@ struct History: View {
         rows.filter { row in
             let matches = query.isEmpty || row.label.localizedCaseInsensitiveContains(query)
                 || row.title?.localizedCaseInsensitiveContains(query) == true
-                || (row.workspace ?? "").localizedCaseInsensitiveContains(query)
+                || (row.projectWorkspace ?? row.workspace ?? "").localizedCaseInsensitiveContains(query)
             return matches && (row.archivedAt != nil) == (scope == .archived)
                 && (scope != .waiting || row.latestRunStatus == "WAITING")
         }
@@ -95,9 +95,10 @@ struct History: View {
                                     .font(.footnote).foregroundStyle(Color.cloudBlue).lineLimit(1)
                             }
                             layout {
-                                if let path = row.workspace {
-                                    Label(URL(fileURLWithPath: path).lastPathComponent, systemImage: "folder")
-                                        .lineLimit(1).truncationMode(.middle)
+                                if let path = row.projectWorkspace ?? row.workspace {
+                                    Label(URL(fileURLWithPath: path).lastPathComponent, systemImage: row.projectWorkspace == nil ? "folder" : "arrow.triangle.branch")
+                                        .lineLimit(large ? nil : 1).truncationMode(.middle)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                                 if let date = row.updatedDate {
                                     Text(date, format: .relative(presentation: .named))

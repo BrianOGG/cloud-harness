@@ -1,4 +1,5 @@
 import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
+import { Close as PopoverClose } from '@radix-ui/react-popover';
 import type { SessionView } from './api';
 import { Icon } from './Icon';
 import { SecretText } from './SecretText';
@@ -11,6 +12,7 @@ type Props = {
   title: string;
   meta?: SessionMeta;
   isCurrent: boolean;
+  sidebarOpen: boolean;
   busy: boolean;
   /** The unsaved name while this row is being renamed. The parent holds it so it survives the row moving between groups. */
   renameDraft?: string;
@@ -33,10 +35,11 @@ function sessionTime(timestamp: string) {
   return date.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
 }
 
-export function SessionRow({ session, title, meta, isCurrent, busy: rowBusy, renameDraft, onRenameDraft, onOpen, onRename, onTogglePin, onArchive, onDelete }: Props) {
+export function SessionRow({ session, title, meta, isCurrent, sidebarOpen, busy: rowBusy, renameDraft, onRenameDraft, onOpen, onRename, onTogglePin, onArchive, onDelete }: Props) {
   const isSessionActive = session.latest_run_status === 'RUNNING' || session.latest_run_status === 'WAITING';
   const archived = Boolean(session.archived_at);
-  const unread = !isCurrent && Boolean(session.latest_run_at && (!meta?.readAt || session.latest_run_at > meta.readAt));
+  const unread = !isCurrent && !isSessionActive && session.latest_run_status !== 'FAILED'
+    && meta?.readAt === '';
   // Titles can quote credentials; tooltips and accessible names get the same masking as the visible text.
   const label = maskUserText(title);
   return (
@@ -56,44 +59,21 @@ export function SessionRow({ session, title, meta, isCurrent, busy: rowBusy, ren
         {session.latest_run_status === 'WAITING' && <span className="dot tone-wait" aria-label="等待处理" />}
         {session.latest_run_status === 'FAILED' && <span className="dot tone-fail" aria-label="失败" />}
         {unread && <span className="dot tone-run session-unread" aria-label="未读" />}
+        {session.isolated && <Icon name="branch" size={14} label="隔离工作树" />}
         <span className="label session-title"><SecretText text={title} /></span>
         <time dateTime={session.updated_at}>{sessionTime(session.latest_run_at || session.updated_at)}</time>
       </button>}
-      {renameDraft === undefined && <Popover>
+      {sidebarOpen && renameDraft === undefined && <Popover>
         <PopoverTrigger asChild>
-          <button type="button" className="session-more" aria-label={`更多操作 ${label}`}>•••</button>
+          <button type="button" className="session-more" aria-label={`更多操作 ${label}`}><Icon name="more" size={16} /></button>
         </PopoverTrigger>
         <PopoverContent align="end" className="session-menu">
-          <button type="button" onClick={onTogglePin}>{meta?.pinned ? '取消置顶' : '置顶'}</button>
-          <button type="button" onClick={() => onRenameDraft(title)}>重命名</button>
-          <button type="button" disabled={rowBusy} onClick={() => onArchive(!archived)}>{archived ? '取消归档' : '归档'}</button>
-          <button type="button" className="danger" disabled={rowBusy || isSessionActive} onClick={onDelete}>删除对话</button>
+          <PopoverClose onClick={onTogglePin}>{meta?.pinned ? '取消置顶' : '置顶'}</PopoverClose>
+          <PopoverClose onClick={() => onRenameDraft(title)}>重命名</PopoverClose>
+          <PopoverClose disabled={rowBusy} onClick={() => onArchive(!archived)}>{archived ? '取消归档' : '归档'}</PopoverClose>
+          <PopoverClose className="danger" disabled={rowBusy || isSessionActive} onClick={onDelete}>删除对话</PopoverClose>
         </PopoverContent>
       </Popover>}
-      {renameDraft === undefined && <div className="session-row-actions">
-        <button type="button" className="session-action" data-active={meta?.pinned || undefined} aria-label={meta?.pinned ? `取消置顶对话 ${label}` : `置顶对话 ${label}`} title={meta?.pinned ? '取消置顶' : '置顶'} onClick={() => onTogglePin()}><Icon name="bookmark" size={14} /></button>
-        <button type="button" className="session-action" aria-label={`重命名对话 ${label}`} title="重命名" onClick={() => onRenameDraft(title)}><Icon name="compose" size={14} /></button>
-        <button
-          type="button"
-          className="session-action"
-          aria-label={archived ? `取消归档对话 ${label}` : `归档对话 ${label}`}
-          title={archived ? '取消归档' : '归档'}
-          disabled={rowBusy}
-          onClick={() => onArchive(!archived)}
-        >
-          <Icon name={archived ? 'archive-restore' : 'archive'} size={14} />
-        </button>
-        <button
-          type="button"
-          className="session-action danger"
-          aria-label={`删除对话 ${label}`}
-          title={isSessionActive ? '请先停止当前运行后再删除' : '删除对话'}
-          disabled={rowBusy || isSessionActive}
-          onClick={() => onDelete()}
-        >
-          <Icon name="trash" size={14} />
-        </button>
-      </div>}
     </div>
   )
 }

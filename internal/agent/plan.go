@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
+	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
 // planToolRegistry is the run's model-facing registry in plan mode. A nil
@@ -54,16 +55,23 @@ type approvedPlan struct {
 	sensitive bool
 }
 
-func (m *Manager) approvedPlan(ctx context.Context, sessionID, id string) (approvedPlan, error) {
+func (m *Manager) approvedPlan(ctx context.Context, session storage.Session, id string) (approvedPlan, error) {
 	run, err := m.Store.GetRun(ctx, id)
 	if err != nil {
 		return approvedPlan{}, err
 	}
-	if run.SessionID != sessionID || run.ParentRunID != "" || !run.PlanMode || run.Status != domain.RunCompleted || strings.TrimSpace(run.FinalAnswer) == "" {
+	if run.SessionID != session.ID || run.ParentRunID != "" || !run.PlanMode || run.Status != domain.RunCompleted || strings.TrimSpace(run.FinalAnswer) == "" {
 		return approvedPlan{}, domain.E(domain.CodeInvalidArgument, "请选择本对话中已完成的只读计划")
 	}
 	if run.ProjectID != "" {
-		project, err := m.MemoryProjectID(ctx)
+		root := m.sessionWorkspacePath(session)
+		if session.Worktree != nil || m.Worktree {
+			root = m.Workspace
+		}
+		if root == "" {
+			return approvedPlan{}, domain.E(domain.CodeConflict, "此计划所属的工作区已改变")
+		}
+		project, err := memoryProjectID(ctx, root)
 		if err != nil || project != run.ProjectID {
 			return approvedPlan{}, domain.E(domain.CodeConflict, "此计划所属的工作区已改变")
 		}

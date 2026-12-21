@@ -316,6 +316,53 @@ func (r Roots) List(ctx context.Context, input string) (Listing, error) {
 	return out, nil
 }
 
+// Create makes a new child directory inside an allowed parent directory and
+// returns its canonical path.
+func (r Roots) Create(parent, name string) (string, error) {
+	clean, canonical, _, err := r.browsePath(parent)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(canonical)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", domain.E(domain.CodeNotFound, "parent directory not found")
+		}
+		return "", deniedError()
+	}
+	if !info.IsDir() {
+		return "", domain.E(domain.CodeNotFound, "parent path is not a directory")
+	}
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || trimmed == "." || trimmed == ".." {
+		return "", domain.E(domain.CodeInvalidArgument, "workspace name is invalid")
+	}
+	if strings.IndexByte(trimmed, 0) >= 0 || strings.ContainsAny(trimmed, `/\`) {
+		return "", domain.E(domain.CodeInvalidArgument, "workspace name must be a single directory name")
+	}
+	if len(trimmed) > 255 {
+		return "", domain.E(domain.CodeInvalidArgument, "workspace name is too long")
+	}
+	targetClean := filepath.Join(clean, trimmed)
+	targetCanonical := filepath.Join(canonical, trimmed)
+	if len(targetCanonical) > MaxPathLength {
+		return "", domain.E(domain.CodeInvalidArgument, "path is too long")
+	}
+	if r.containingRoot(targetCanonical) == "" || r.isDenied(targetClean, targetCanonical) || !r.selectable(targetCanonical) {
+		return "", deniedError()
+	}
+	if err := os.Mkdir(targetCanonical, 0o755); err != nil {
+		if os.IsExist(err) {
+			return "", domain.E(domain.CodeConflict, "workspace directory already exists")
+		}
+		if os.IsPermission(err) {
+			return "", deniedError()
+		}
+		return "", err
+	}
+	return r.Resolve(targetCanonical)
+}
+
 func (r Roots) browsePath(input string) (clean, canonical, root string, err error) {
 	clean, err = validateInputPath(input)
 	if err != nil {

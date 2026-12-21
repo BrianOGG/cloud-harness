@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var messageRoot: URL? = nil
+}
+
 /// Block-level Markdown: paragraphs, headings, lists, quotes and fenced code.
 struct MarkdownText: View {
     enum Block: Hashable {
@@ -13,6 +17,7 @@ struct MarkdownText: View {
     }
 
     let blocks: [Block]
+    @Environment(\.messageRoot) private var messageRoot
 
     init(_ source: String) { blocks = Self.parse(source) }
 
@@ -88,7 +93,7 @@ struct MarkdownText: View {
     private func inline(_ text: String) -> Text {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         let parsed = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
-        return Text(MessageLinks.detect(in: parsed))
+        return Text(MessageLinks.detect(in: parsed, root: messageRoot))
     }
 
     static func parse(_ source: String) -> [Block] {
@@ -100,7 +105,8 @@ struct MarkdownText: View {
             var parts = row.replacingOccurrences(of: "\\|", with: "\u{1}").components(separatedBy: "|")
             if parts.first?.isEmpty == true { parts.removeFirst() }
             if parts.last?.isEmpty == true { parts.removeLast() }
-            return parts.map { $0.replacingOccurrences(of: "\u{1}", with: "|").trimmingCharacters(in: .whitespaces) }
+            return parts.map { $0.replacingOccurrences(of: "\u{1}", with: "|").trimmingCharacters(in: .whitespaces)
+                .replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression) }
         }
         func flushTable() {
             guard !tableRows.isEmpty else { return }
@@ -165,11 +171,23 @@ enum MessageLinks {
 
     // Keep the Markdown parser's labels and styles. Also recognize bare URLs
     // and common workspace filenames, including paths quoted as inline code.
-    static func detect(in source: AttributedString) -> AttributedString {
+    static func detect(in source: AttributedString, root: URL?) -> AttributedString {
+        func available(_ url: URL) -> Bool {
+            if ["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") { return true }
+            guard let root, let path = filePath(url, root: root.path) else { return false }
+            let base = root.resolvingSymlinksInPath()
+            let file = base.appendingPathComponent(path).resolvingSymlinksInPath()
+            guard file.pathComponents.starts(with: base.pathComponents) else { return false }
+            return (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+        }
         var result = source
         for run in source.runs {
             let text = String(source[run.range].characters)
             if let link = run.link {
+                guard available(link) else {
+                    result[run.range].link = nil
+                    continue
+                }
                 // Foundation sometimes includes adjacent Chinese punctuation
                 // and the rest of the sentence in an automatic URL.
                 guard text.contains(where: { "，。；！？、（）【】".contains($0) }),
@@ -178,14 +196,14 @@ enum MessageLinks {
             }
             if run.inlinePresentationIntent?.contains(.code) == true,
                text.contains(" "), !text.contains("\n"),
-               text.wholeMatch(of: #/[^<>|]*\.[a-zA-Z0-9]{1,10}/#) != nil {
-                result[run.range].link = URL(string: text)
+               text.wholeMatch(of: #/[^<>|]*\.[a-zA-Z][a-zA-Z0-9]{0,9}/#) != nil {
+                if let url = URL(string: text), available(url) { result[run.range].link = url }
                 continue
             }
             for match in text.matches(of: bareLink) {
                 var token = match.output.1
                 while let last = token.last, ".,;:!?)]}”’'".contains(last) { token = token.dropLast() }
-                guard let url = URL(string: String(token)) else { continue }
+                guard let url = URL(string: String(token)), available(url) else { continue }
                 let offset = text.distance(from: text.startIndex, to: token.startIndex)
                 let start = source.characters.index(run.range.lowerBound, offsetBy: offset)
                 let end = source.characters.index(start, offsetBy: token.count)

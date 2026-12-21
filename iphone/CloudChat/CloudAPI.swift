@@ -5,6 +5,17 @@ struct Transcript {
     var messages: [Message] = []
     var cursor = "0.0"
 
+    func intermediateReplyIDs(runs: [Run]) -> Set<String> {
+        let completed = Set(runs.filter { $0.status == "COMPLETED" && $0.parentId == nil }.map(\.id))
+        var seen = Set<String>()
+        var intermediate = Set<String>()
+        for row in messages.reversed() where row.role == "assistant" && row.kind == "response" {
+            guard let run = row.runId, completed.contains(run) else { continue }
+            if !seen.insert(run).inserted { intermediate.insert(row.id) }
+        }
+        return intermediate
+    }
+
     private var groupedApprovals: [Message] {
         // SQLite uses the approval ID for both rows. Backfilled decisions may sort before requests.
         var requests: [String: Message] = [:]
@@ -27,7 +38,17 @@ struct Transcript {
     // Some runs finish without a run_status message. Derive a display row after
     // their last visible message, keeping the server's sync snapshot untouched.
     func displayMessages(runs: [Run]) -> [Message] {
-        let messages = groupedApprovals
+        let completed = Set(runs.filter { $0.status == "COMPLETED" }.map(\.id))
+        var finalByRun = [String: String]()
+        for row in messages where row.role == "assistant" && row.kind == "response" {
+            if let id = row.runId, completed.contains(id), row.id == "msg_answer_" + id {
+                finalByRun[id] = row.content
+            }
+        }
+        let messages = groupedApprovals.filter { row in
+            guard row.kind == "response", row.id.hasPrefix("msg_response_"), let id = row.runId else { return true }
+            return finalByRun[id] != row.content
+        }
         let cancelled = runs.filter { $0.status == "CANCELLED" && $0.parentId == nil }
         var missing = Set(cancelled.map(\.id))
         guard !missing.isEmpty else { return messages }
@@ -157,7 +178,7 @@ struct CloudAPI {
         case 300..<400: throw CloudError("请直接填写重定向后的服务地址。")
         default:
             let detail = data.flatMap { try? decoder.decode(Envelope.self, from: $0) }
-            throw CloudError(detail?.error.message ?? "请求失败（HTTP \(http.statusCode)）")
+            throw CloudError(detail?.error.message ?? "请求失败（HTTP \(http.statusCode)）", status: http.statusCode)
         }
     }
 

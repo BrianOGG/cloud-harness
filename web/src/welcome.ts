@@ -25,7 +25,7 @@ export function welcomeContent(workspace: string | undefined, sessions: SessionV
   const name = path?.split(/[\\/]/).pop();
   if (!path || !name) return { title: '今天想构建什么？', suggestions: generic };
   const resumable = sessions
-    .filter(session => session.workspace === workspace && !session.archived_at && session.run_count > 0)
+    .filter(session => (session.project_workspace || session.workspace) === workspace && !session.archived_at && session.run_count > 0)
     .sort((a, b) => (b.latest_run_at || b.updated_at).localeCompare(a.latest_run_at || a.updated_at))
     .slice(0, 2)
     .map((session): WelcomeSuggestion => ({ label: `继续：${short(label(session), 18)}`, icon: 'arrow-right', prompt: '', sessionId: session.id }));

@@ -117,8 +117,14 @@ final class APIClient: Sendable {
         try await send(request("/v1/sessions/" + Self.escape(id) + "/preferences", method: "PUT", body: data))
     }
 
-    func createRun(_ id: String, message: String, preferences: SessionPreferences?, plan: Bool) async throws -> RunView {
-        var body: [String: Any] = ["message": message]
+    func createRun(_ id: String, message: String, preferences: SessionPreferences?, plan: Bool, extra: [String: Any] = [:]) async throws -> RunView {
+        var body = extra
+        if let command = message.wholeMatch(of: #/^\/skill[ \t]+([A-Za-z0-9_-]+)(?:\s([\s\S]*))?$/#) {
+            body["skill"] = String(command.1)
+            body["message"] = command.2.map(String.init) ?? ""
+        } else {
+            body["message"] = message
+        }
         if let preferences {
             if !preferences.modelId.isEmpty { body["model_id"] = preferences.modelId }
             if !preferences.approvalMode.isEmpty { body["approval_mode"] = preferences.approvalMode }

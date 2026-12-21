@@ -39,6 +39,9 @@ try {
     assert.ok(dialog)
     assert.match(dialog.textContent || '', /评审实施计划/)
     assert.match(dialog.textContent || '', /Inspect/)
+    assert.equal(document.activeElement?.getAttribute('aria-label'), '关闭计划评审')
+    await click('[aria-label="关闭计划评审"]')
+    assert.equal(document.querySelector('[role="dialog"]'), null)
   })
   await test('request changes submits trimmed feedback and closes on success', async () => {
     const calls: string[] = []

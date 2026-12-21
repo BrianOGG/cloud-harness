@@ -356,6 +356,7 @@ struct FilesPanel: View {
     @State private var deleting: WorkspaceFileEntry?
     @State private var dropTarget = false
     @State private var searchExpanded = false
+    @FocusState private var searchFocused: Bool
     @State private var showList = true
     @State private var showSource = false
 
@@ -479,12 +480,15 @@ struct FilesPanel: View {
                 .buttonStyle(.plain)
                 .help("返回文件列表")
             }
-            Text(displayPath)
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 8)
+            if openedFile != nil || (!searchExpanded && model.search.isEmpty) {
+                Text(displayPath)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(fullPath)
+                Spacer(minLength: 4)
+            }
             if openedFile == nil {
                 if searchExpanded || !model.search.isEmpty {
                     HStack(spacing: 3) {
@@ -493,6 +497,9 @@ struct FilesPanel: View {
                             .foregroundStyle(.tertiary)
                         TextField("搜索文件", text: $model.search)
                             .textFieldStyle(.plain)
+                            .focused($searchFocused)
+                            .onAppear { searchFocused = true }
+                            .onExitCommand { model.search = ""; searchExpanded = false }
                             .font(.system(size: 12.5))
                         Button {
                             if model.search.isEmpty { searchExpanded = false } else { model.search = "" }
@@ -504,7 +511,7 @@ struct FilesPanel: View {
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 7)
-                    .frame(width: 164, height: 28)
+                    .frame(maxWidth: .infinity).frame(height: 28)
                     .background(NativeDesign.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -513,8 +520,9 @@ struct FilesPanel: View {
                 } else {
                     toolButton("magnifyingglass", help: "搜索文件") { searchExpanded = true }
                 }
-                toolButton("arrow.clockwise", help: "刷新") { Task { await model.reload() } }
                 Menu {
+                    Button("刷新", systemImage: "arrow.clockwise") { Task { await model.reload() } }
+                    Divider()
                     Button("新建文件夹…") { name = ""; naming = .folder }
                     Button("上传文件或文件夹…") { model.chooseUploads() }
                     Button(model.showHidden ? "隐藏隐藏文件" : "显示隐藏文件") { model.showHidden.toggle() }
@@ -542,7 +550,7 @@ struct FilesPanel: View {
                         }
                             .disabled(editor.saving)
                     } else {
-                        toolButton("square.and.pencil", help: file.readOnlyReason ?? "编辑此文本文件") {
+                        toolButton("pencil", help: file.readOnlyReason ?? "编辑此文本文件") {
                             editor.begin(path: file.path, session: model.session, content: file.content ?? "")
                         }
                         .disabled(file.readOnlyReason != nil)
@@ -563,17 +571,15 @@ struct FilesPanel: View {
         .background(NativeDesign.canvas)
     }
 
+    private var fullPath: String {
+        guard let file = openedFile ?? (previewingFile ? model.selection : nil) else { return model.root }
+        return (model.root as NSString).appendingPathComponent(file)
+    }
+
     private var displayPath: String {
-        if let openedFile {
-            let workspace = (model.root as NSString).lastPathComponent
-            return ([workspace] + openedFile.components(separatedBy: "/"))
-                .filter { !$0.isEmpty }.joined(separator: " / ")
-        }
-        if previewingFile, let selection = model.selection {
-            let root = model.root.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            return root.isEmpty ? selection : "/" + root + "/" + selection
-        }
-        return model.root.isEmpty ? "工作区文件" : model.root
+        let root = model.root.isEmpty ? "工作区文件" : (model.root as NSString).lastPathComponent
+        guard let file = openedFile ?? (previewingFile ? model.selection : nil) else { return root }
+        return root + " / " + (file as NSString).lastPathComponent
     }
 
     private func toolButton(_ systemImage: String, help: String, action: @escaping () -> Void) -> some View {
@@ -628,7 +634,8 @@ struct FilesPanel: View {
                                     Image(systemName: entry.isDir ? "folder" : "doc")
                                         .foregroundStyle(.secondary)
                                     Text(model.searching ? entry.path : entry.name)
-                                        .lineLimit(1).truncationMode(.middle)
+                                        .lineLimit(2).truncationMode(.middle)
+                                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                 }
                                 .font(.system(size: 12))
                                 .padding(.leading, CGFloat(min(5, row.depth)) * 10 + 7)
@@ -818,6 +825,7 @@ struct FilesPanel: View {
                 } else if markdown && !showSource {
                     ScrollView {
                         MarkdownText(file.content ?? "").padding(14)
+                            .environment(\.messageRoot, URL(fileURLWithPath: model.root).appendingPathComponent(FilesModel.parent(file.path)))
                     }
                     .id(file.path)
                 } else if html && !showSource {
@@ -902,19 +910,23 @@ private struct FileRow: View {
             } else {
                 Spacer().frame(width: 14)
             }
-            Image(nsImage: icon).resizable().frame(width: 16, height: 16)
+            if row.entry.isDir {
+                Image(systemName: "folder").foregroundStyle(.secondary).frame(width: 16, height: 16)
+            } else {
+                Image(nsImage: icon).resizable().frame(width: 16, height: 16)
+            }
             Text(searching ? row.entry.path : row.entry.name)
                 .font(.system(size: 13))
-                .lineLimit(1)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 .truncationMode(.middle)
         }
-        .padding(.leading, CGFloat(row.depth) * 14)
-        .frame(height: 28)
+        .padding(.leading, CGFloat(min(5, row.depth)) * 12)
+        .frame(minHeight: 28)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .help(row.entry.path)
     }
 
     private var icon: NSImage {
-        if row.entry.isDir { return NSWorkspace.shared.icon(for: .folder) }
         let type = UTType(filenameExtension: (row.entry.name as NSString).pathExtension) ?? .data
         return NSWorkspace.shared.icon(for: type)
     }

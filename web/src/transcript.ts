@@ -6,6 +6,7 @@ import type { LiveReply, LiveSegment } from './timeline';
 export interface TranscriptTurn {
   id: string;
   root?: RunView;
+  implementation?: RunView;
   runs: RunView[];
   messages: SessionMessage[];
   conversation: SessionMessage[];
@@ -66,7 +67,12 @@ export function projectTranscript(messages: readonly SessionMessage[], runs: rea
     if (first !== second) parents.set(second, first);
   };
   const byRun = new Map(runs.map((run) => [run.id, run]));
+  const implementations = new Map<string, RunView>();
   for (const run of runs) {
+    if (run.plan_source_run_id && !run.parent_id && !run.plan_mode) {
+      // Session runs arrive oldest first, including any later retries.
+      implementations.set(run.plan_source_run_id, run);
+    }
     find(`run:${run.id}`);
     if (run.turn_id) join(`run:${run.id}`, `turn:${run.turn_id}`);
     if (run.parent_id) join(`run:${run.parent_id}`, `run:${run.id}`);
@@ -93,6 +99,7 @@ export function projectTranscript(messages: readonly SessionMessage[], runs: rea
     const roots = turn.runs.filter((run) => !run.parent_id);
     // A missing parent is not permission to promote a child to root.
     turn.root = roots.length === 1 ? roots[0] : undefined;
+    if (turn.root?.plan_mode) turn.implementation = implementations.get(turn.root.id);
     // Prefer the root's stable turn identity, including when children have
     // their own turn IDs. No refresh/version key may remount an expanded turn.
     turn.id = turn.root ? `run:${turn.root.id}` : turn.id;
@@ -210,7 +217,10 @@ export function processReplySegments(turn: TranscriptTurn, live: LiveReply | und
   if (!rootTerminal(turn)) return [];
   const finalKey = replyLaneSegments(turn, live)[0]?.key;
   const durableIds = new Set(turn.replyMessages.map((message) => message.id));
-  const segments: ReplySegment[] = turn.intermediateReplies.map((message) => ({
+  const hasFallback = turn.root && turn.finalResponseId === 'msg_answer_' + turn.root.id;
+  const segments: ReplySegment[] = turn.intermediateReplies.filter(message =>
+    !hasFallback || message.content !== turn.finalAnswer
+  ).map((message) => ({
     key: message.id,
     text: message.content,
     streaming: false,

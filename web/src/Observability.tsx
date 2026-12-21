@@ -13,7 +13,7 @@ const timestamps = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeSt
 const checkLabels: Record<string, string> = {
   config: '配置', mcp: 'MCP 服务', database: '数据库', workspace: '工作区', project_rules: '项目规则',
   policy: '策略', git: 'Git', shadow_repository: '快照仓库', worktrees: '隔离工作区', provider: '模型服务',
-  failed_runs: '失败运行', workspace_trust: '工作区信任', oracle: 'Oracle 咨询', overall: '总览',
+  failed_runs: '失败运行', workspace_trust: '工作区信任', oracle: '模型咨询', overall: '总览',
 };
 const checkStates: Record<string, { label: string; order: number }> = {
   fail: { label: '失败', order: 0 }, warn: { label: '警告', order: 1 }, ok: { label: '通过', order: 2 },
@@ -45,7 +45,7 @@ function Summary({ stats }: { stats: StatsView }) {
   const measuredInput = usage.cache_reported_input_tokens ?? 0;
   const cache = measuredInput > 0
     ? `${(usage.cached_tokens / measuredInput * 100).toFixed(1)}% 缓存命中${measuredInput < usage.input_tokens ? '（已报告用量）' : ''}`
-    : usage.cache_reported || usage.cached_tokens > 0 ? `已报告缓存命中 ${numbers.format(usage.cached_tokens)} tokens` : '未报告缓存命中率';
+    : usage.cache_reported || usage.cached_tokens > 0 ? `已报告缓存命中 ${numbers.format(usage.cached_tokens)} Token` : '未报告缓存命中率';
   const decisions = [
     { kind: 'allow', label: '允许', count: policy.allow },
     { kind: 'ask', label: '询问', count: policy.ask },
@@ -57,7 +57,7 @@ function Summary({ stats }: { stats: StatsView }) {
       <section className="stat-grid" aria-label="运行统计">
         <StatTile label="会话" value={stats.sessions} note={`${numbers.format(stats.runs)} 次运行 · ${numbers.format(stats.events)} 个持久事件`} />
         <StatTile label="活跃运行" value={stats.active_runs} note={`${numbers.format(stats.failed_runs)} 次失败运行`} tone={stats.active_runs ? 'tile-live' : undefined} />
-        <StatTile label="模型调用 · 近 30 天" value={stats.model_calls} note={`${numbers.format(usage.input_tokens)} 输入 · ${numbers.format(usage.output_tokens)} 输出 tokens`} />
+        <StatTile label="模型调用 · 近 30 天" value={stats.model_calls} note={`${numbers.format(usage.input_tokens)} 输入 · ${numbers.format(usage.output_tokens)} 输出 Token`} />
         <StatTile label="估算费用 · 近 30 天" value={cost} note={cache} tone={estimated && stats.model_calls ? undefined : 'tile-unavailable'} />
       </section>
 
@@ -131,7 +131,19 @@ export function Observability({ onOpenRun }: { onOpenRun: (runId: string) => voi
       }
     }
 
-    void Promise.all([load(api.getStats(signal), setStats), load(api.getDoctor(signal), setDoctor)]).then(() => {
+    async function statsWithUsage(): Promise<StatsView> {
+      const [stats, report] = await Promise.all([
+        api.getStats(signal),
+        api.getUsageAnalytics({ days: 30, tzOffsetMinutes: -new Date().getTimezoneOffset(), signal }).catch(() => null),
+      ]);
+      if (!report?.summary) return stats;
+      const { model_calls, estimated_cost_usd, input_tokens, output_tokens, cached_tokens, cache_reported_input_tokens } = report.summary;
+      return { ...stats, model_calls, usage: {
+        ...stats.usage, input_tokens, output_tokens, cached_tokens, cache_reported_input_tokens,
+        cache_reported: cache_reported_input_tokens > 0, cost: estimated_cost_usd,
+      } };
+    }
+    void Promise.all([load(statsWithUsage(), setStats), load(api.getDoctor(signal), setDoctor)]).then(() => {
       if (!signal.aborted) setLoading(false);
     });
     return () => controller.abort();

@@ -1,7 +1,28 @@
 import SwiftUI
 
+enum AppAppearance: String, CaseIterable {
+    case system, light, dark
+
+    var title: String {
+        switch self {
+        case .system: "跟随系统"
+        case .light: "浅色"
+        case .dark: "深色"
+        }
+    }
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
 @main
 struct CloudChatApp: App {
+    @AppStorage("appearance") private var appearance = AppAppearance.system
     @State private var connection: Connection?
     @State private var restored = false
     @State private var failure: String?
@@ -21,6 +42,7 @@ struct CloudChatApp: App {
                 }
             }
             .tint(.primary)
+            .preferredColorScheme(appearance.scheme)
             .task {
                 guard !restored else { return }
                 do { connection = try Connection.load() }
@@ -96,6 +118,7 @@ struct ConnectView: View {
                         }
                         field("key", .token) {
                             SecureField("HTTP 令牌", text: $token)
+                                .textContentType(.oneTimeCode)
                                 .submitLabel(.go)
                                 .onSubmit { Task { await connect() } }
                         }
@@ -150,6 +173,7 @@ struct ConnectView: View {
             let config = try Connection(address: address, token: token)
             let _: [Conversation] = try await CloudAPI(connection: config).get("sessions")
             try config.save()
+            token = ""
             connected(config)
         } catch {
             self.error = error.localizedDescription

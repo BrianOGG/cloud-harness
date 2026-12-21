@@ -89,6 +89,7 @@ enum RunsFormat {
         case "failed", "error", "denied", "rejected": return ("xmark.circle.fill", .red)
         case "running", "started", "executing": return ("circle.dotted", .accentColor)
         case "pending", "waiting", "awaiting_approval": return ("clock", .orange)
+        case "cancelled", "canceled": return ("stop.circle", .secondary)
         default: return ("circle", .secondary)
         }
     }

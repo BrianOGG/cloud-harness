@@ -322,11 +322,12 @@ try {
 
   await test('the effort pill starts closed, opens on toggle, and closes on Escape or outside pointer', async () => {
     await mount(<EffortPickerFixture models={[base]} />);
-    assert.equal(effortTrigger().textContent, 'Default · 默认');
+    assert.equal(effortTrigger().textContent, 'Default');
+    assert.equal(effortTrigger().title, 'Default · 默认');
     assert.equal(effortTrigger().getAttribute('aria-expanded'), 'false');
     assert.equal(document.querySelector('.reasoning-popover'), null);
     await openEffort();
-    assert.equal(effortTrigger().textContent, 'Default · 默认');
+    assert.equal(effortTrigger().textContent, 'Default');
     assert.equal(effortTrigger().getAttribute('aria-expanded'), 'true');
     assert.ok(document.querySelector('.reasoning-popover'));
     await openEffort(); assert.equal(document.querySelector('.reasoning-popover'), null);
@@ -347,7 +348,7 @@ try {
     await openEffort(); assert.equal(effortTrigger().textContent, 'Default · 关');
     await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="重置思考强度"]')!.click(); });
     assert.equal(effortSlider().getAttribute('aria-valuetext'), '默认');
-    await openEffort(); assert.equal(effortTrigger().textContent, 'Default · 默认');
+    await openEffort(); assert.equal(effortTrigger().textContent, 'Default');
   });
 
   await test('Agnes uses off/on, treats legacy levels as on, and reset stores the official on default', async () => {

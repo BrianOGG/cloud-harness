@@ -465,7 +465,7 @@ export const SHORTCUT_COMMANDS = [
   {
     id: 'toggle-browser-sidebar',
     label: '切换右侧预览',
-    description: '打开端口映射或内置浏览器预览。',
+    description: '打开工作区文件、终端或浏览器。',
     group: '工作区',
     keywords: 'browser preview port localhost 浏览器 预览 端口',
   },

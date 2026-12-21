@@ -35,6 +35,9 @@ enum ApprovalMode: String, CaseIterable {
 struct AttachmentMenu: View {
     @Bindable var chat: Chat
     let supportsImages: Bool
+    let openWorkspace: (() -> Void)?
+    let focusDraft: () -> Void
+    @State private var example: String?
     @State private var showPhotos = false
     @State private var showFiles = false
     @State private var photos: [PhotosPickerItem] = []
@@ -42,17 +45,17 @@ struct AttachmentMenu: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var choices = false
     @State private var goal = false
-    private enum Option { case photos, files, skills, approval }
+    private enum Option { case photos, files, skills, approval, workspace }
     @State private var pending: Option?
     @State private var destination: Option?
-    private static let compactPanel = PresentationDetent.height(326)
+    private static let compactPanel = PresentationDetent.height(410)
     @State private var panelSize = compactPanel
     private var photoSlots: Int { 10 - chat.attachments.filter(\.isImage).count }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func select(_ option: Option) {
         switch option {
-        case .photos, .files:
+        case .photos, .files, .workspace:
             pending = option
             choices = false
         case .skills, .approval:
@@ -77,13 +80,25 @@ struct AttachmentMenu: View {
             choices = true
         } label: { trigger }
         .buttonStyle(CloudPress())
-        .accessibilityLabel("附件与任务选项")
+        .accessibilityLabel(openWorkspace == nil ? "附件与任务选项" : "附件、工作区与任务选项")
+        .accessibilityValue(chat.workspaceLabel)
         .disabled(chat.busy || chat.importing || !chat.ready)
         .sheet(isPresented: $choices, onDismiss: {
             destination = nil
             showPhotos = pending == .photos
             showFiles = pending == .files
+            if pending == .workspace { openWorkspace?() }
             pending = nil
+            if let example {
+                if chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    chat.draft = example
+                    Task { @MainActor in
+                        await Task.yield()
+                        focusDraft()
+                    }
+                }
+                self.example = nil
+            }
         }) {
             NavigationStack {
                 options
@@ -115,18 +130,63 @@ struct AttachmentMenu: View {
 
     private var options: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(spacing: 6) {
                 let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
                 layout {
-                    shortcut("照片", symbol: "photo.on.rectangle.angled", color: .cloudBlue, option: .photos)
+                    shortcut("照片", symbol: "photo", option: .photos)
                         .disabled(!supportsImages || photoSlots == 0)
                         .opacity(supportsImages && photoSlots > 0 ? 1 : 0.4)
-                    shortcut("文件", symbol: "doc.fill", color: .teal, option: .files)
-                    shortcut("技能", symbol: "square.stack.3d.up.fill", color: .indigo, option: .skills)
+                    shortcut("文件", symbol: "doc", option: .files)
+                    shortcut("技能", symbol: "wand.and.stars", option: .skills)
                 }
                 if !supportsImages || photoSlots == 0 {
                     Text(!supportsImages ? "当前模型不支持图片" : "已添加 10 张图片")
                         .font(.footnote).foregroundStyle(.secondary)
+                }
+                Divider()
+                if chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if typeSize.isAccessibilitySize {
+                        DisclosureGroup {
+                            VStack(alignment: .leading, spacing: 12) { examples }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 8)
+                        } label: {
+                            Label("示例任务", systemImage: "lightbulb")
+                        }
+                        .tint(.primary)
+                    } else {
+                        Menu { examples } label: {
+                            HStack {
+                                Label("示例任务", systemImage: "lightbulb")
+                                Spacer()
+                                Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
+                            }
+                            .frame(minHeight: 46).contentShape(Rectangle())
+                        }
+                        .tint(.primary)
+                    }
+                }
+                if openWorkspace != nil {
+                    Button { select(.workspace) } label: {
+                        HStack {
+                            let row = typeSize.isAccessibilitySize
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                : AnyLayout(HStackLayout())
+                            row {
+                                Label(typeSize.isAccessibilitySize ? "工作区" : "工作区与文件", systemImage: "folder")
+                                    .layoutPriority(1).accessibilityLabel("工作区与文件")
+                                if !typeSize.isAccessibilitySize { Spacer() }
+                                Text(chat.workspaceLabel).font(typeSize.isAccessibilitySize ? .footnote : .subheadline)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(minHeight: 46).contentShape(Rectangle())
+                    }
+                    .buttonStyle(CloudPress())
                 }
                 let planning = chat.preferences?.workMode == "plan"
                 Toggle(isOn: planning ? .constant(true) : $chat.plan) {
@@ -135,7 +195,6 @@ struct AttachmentMenu: View {
                 .tint(.cloudBlue)
                 .frame(minHeight: 46)
                 .disabled(planning)
-                Divider()
                 Button { select(.approval) } label: {
                     HStack {
                         let row = typeSize.isAccessibilitySize
@@ -155,7 +214,6 @@ struct AttachmentMenu: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(CloudPress())
-                Divider()
                 Button { goal = true } label: {
                     HStack {
                         Label("持久目标", systemImage: "scope")
@@ -178,26 +236,39 @@ struct AttachmentMenu: View {
                 }
             }
             .padding(.horizontal, 22).padding(.top, 28)
+            .padding(.bottom, 16)
         }
         .scrollBounceBehavior(.basedOnSize)
         .accessibilityAction(.escape) { choices = false }
     }
 
-    private func shortcut(_ title: String, symbol: String, color: Color, option: Option) -> some View {
+    @ViewBuilder private var examples: some View {
+        suggestion("项目结构", "folder", "梳理当前项目的目录结构，说明核心模块和入口。")
+        suggestion("审查改动", "arrow.triangle.branch", "审查最近的代码改动，列出潜在问题和对应的测试建议。")
+        suggestion("制定计划", "checklist", "先帮我制定一份分步实现计划，需求是：")
+    }
+
+    private func suggestion(_ title: String, _ symbol: String, _ prompt: String) -> some View {
+        Button(title, systemImage: symbol) {
+            example = prompt
+            choices = false
+        }
+    }
+
+    private func shortcut(_ title: String, symbol: String, option: Option) -> some View {
         let stacked = typeSize >= .xxLarge
         let layout = stacked ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 10))
         return Button { select(option) } label: {
             layout {
-                Image(systemName: symbol).font(.title2)
+                Image(systemName: symbol).font(.title3)
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .foregroundStyle(color.gradient)
-                Text(title).font(.subheadline.weight(.medium))
+                Text(title).font(.subheadline)
                 if stacked { Spacer() }
             }
             .padding(.horizontal, stacked ? 16 : 4)
             .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: stacked ? 60 : 88)
-            .background(color.opacity(0.09), in: RoundedRectangle(cornerRadius: 20))
+            .frame(maxWidth: .infinity, minHeight: stacked ? 48 : 72)
+            .contentShape(Rectangle())
         }
         .buttonStyle(CloudPress())
     }
@@ -277,7 +348,7 @@ struct DraftStrip: View {
 
     @ViewBuilder private var items: some View {
         if let skill = chat.skill {
-            chip(skill, icon: "square.stack.3d.up") { chat.skill = nil }
+            chip(skill, icon: "wand.and.stars") { chat.skill = nil }
         }
         if chat.plan {
             chip("只做计划", icon: "list.bullet.clipboard") { chat.plan = false }
@@ -338,7 +409,7 @@ private struct SkillPicker: View {
             }
             if skills.isEmpty {
                 ScrollView {
-                    EmptySettings(symbol: "square.stack.3d.up", title: "暂无技能", button: "新建技能") {
+                    EmptySettings(symbol: "wand.and.stars", title: "暂无技能", button: "新建技能") {
                         creating = true
                     }
                 }

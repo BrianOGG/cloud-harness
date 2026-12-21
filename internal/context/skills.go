@@ -237,6 +237,7 @@ func parseSkill(directoryName string, r io.Reader) (Skill, error) {
 	}
 	skill := Skill{}
 	seen := make(map[string]bool)
+	continuingDescription := false
 	for line := 2; scanner.Scan(); line++ {
 		if scanner.Text() == "---" {
 			if !skillName.MatchString(skill.Name) {
@@ -255,6 +256,10 @@ func parseSkill(directoryName string, r io.Reader) (Skill, error) {
 			continue
 		}
 		key, value, ok := strings.Cut(text, ":")
+		if !ok && continuingDescription && utf8.ValidString(text) {
+			skill.Description += " " + strings.Join(strings.Fields(text), " ")
+			continue
+		}
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
 		if !ok || key == "" || !utf8.ValidString(value) {
 			return Skill{}, fmt.Errorf("line %d: expected a UTF-8 single-line key: value", line)
@@ -263,6 +268,7 @@ func parseSkill(directoryName string, r io.Reader) (Skill, error) {
 			return Skill{}, fmt.Errorf("line %d: duplicate field %q", line, key)
 		}
 		seen[key] = true
+		continuingDescription = key == "description" && value != "" && value[0] != '\'' && value[0] != '"'
 		if len(value) > 0 && (value[0] == '\'' || value[0] == '"') {
 			if len(value) < 2 || value[len(value)-1] != value[0] {
 				return Skill{}, fmt.Errorf("line %d: unterminated quoted string", line)

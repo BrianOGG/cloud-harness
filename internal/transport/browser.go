@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/browser"
@@ -16,6 +17,24 @@ import (
 func (s *Server) browserAvailable() bool { return s.Manager != nil && s.Manager.Browser != nil }
 
 func writeBrowserErr(w http.ResponseWriter, err error) {
+	var nav browser.NavigationError
+	if errors.As(err, &nav) {
+		message := "网页打开失败，请检查网址和网络连接。"
+		switch code := strings.TrimPrefix(string(nav), "net::"); code {
+		case "ERR_UNSAFE_PORT":
+			message = "浏览器禁止访问此端口，请检查服务地址。"
+		case "ERR_CONNECTION_REFUSED":
+			message = "无法连接，请确认服务已启动并检查端口。"
+		case "ERR_NAME_NOT_RESOLVED":
+			message = "无法解析域名，请检查网址。"
+		case "ERR_TIMED_OUT", "ERR_CONNECTION_TIMED_OUT":
+			message = "连接超时，请稍后重试。"
+		case "ERR_CERT_AUTHORITY_INVALID", "ERR_CERT_COMMON_NAME_INVALID", "ERR_CERT_DATE_INVALID":
+			message = "网站证书无效，无法建立安全连接。"
+		}
+		writeErr(w, domain.E(domain.CodeToolError, message))
+		return
+	}
 	var de *domain.Error
 	if errors.As(err, &de) {
 		writeErr(w, err)
@@ -71,7 +90,7 @@ func (s *Server) browserNavigate(w http.ResponseWriter, r *http.Request) {
 	}
 	canonical, _, err := security.NormalizeHTTPURL(body.URL)
 	if err != nil {
-		writeErr(w, domain.E(domain.CodeInvalidArgument, "invalid browser URL: "+err.Error()))
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "请输入不含用户名或密码的 HTTP 或 HTTPS 网址，端口范围为 1–65535。"))
 		return
 	}
 	page, err := s.Manager.Browser.NavigateUser(r.Context(), sessionID, canonical, body.ControlToken)

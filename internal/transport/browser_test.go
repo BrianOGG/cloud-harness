@@ -198,6 +198,20 @@ func TestBrowserControlHeartbeatAndReleaseAPI(t *testing.T) {
 	}
 }
 
+func TestBrowserNavigationMessages(t *testing.T) {
+	_, _, h, sessionID := browserAPIFixture(t)
+	status, body := browserAPIRequest(t, h, http.MethodPost, "/v1/sessions/"+sessionID+"/browser/navigate", `{"url":"http://127.0.0.1:99999/"}`)
+	data, _ := json.Marshal(body)
+	if status != http.StatusBadRequest || !strings.Contains(string(data), "1–65535") {
+		t.Fatalf("invalid port: %d %s", status, data)
+	}
+	rec := httptest.NewRecorder()
+	writeBrowserErr(rec, browser.NavigationError("net::ERR_UNSAFE_PORT"))
+	if !strings.Contains(rec.Body.String(), "禁止访问此端口") || strings.Contains(rec.Body.String(), "ERR_UNSAFE_PORT") {
+		t.Fatal(rec.Body.String())
+	}
+}
+
 func TestBrowserAPIAgentNavigatePausedDuringLease(t *testing.T) {
 	m, _, h, sessionID := browserAPIFixture(t)
 	base := "/v1/sessions/" + sessionID + "/browser"

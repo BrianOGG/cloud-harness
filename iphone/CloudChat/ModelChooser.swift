@@ -52,32 +52,40 @@ struct ModelChooser: View {
                             ContentUnavailableView.search(text: query)
                         }
                     }
-                    ForEach(matches) { model in
-                        Button { chat.choose(model) } label: {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(model.label).font(.body.weight(.medium))
-                                    Text(model.id == "default" ? "\(model.source) · 默认" : model.source)
-                                        .font(.footnote).foregroundStyle(.secondary)
-                                    if model.supportsImages == false && chat.attachments.contains(where: \.isImage) {
-                                        Label("不支持已选图片", systemImage: "exclamationmark.circle").font(.footnote)
+                }
+                let groups = Dictionary(grouping: matches, by: \.source)
+                ForEach(groups.keys.sorted(), id: \.self) { source in
+                    Section(source) {
+                        ForEach(groups[source] ?? []) { model in
+                            Button { chat.choose(model) } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(model.label).font(.body)
+                                        if groups[source]?.contains(where: { $0.id != model.id && $0.label == model.label }) == true {
+                                            Text(model.model).font(.footnote).foregroundStyle(.secondary)
+                                        }
+                                        if model.supportsImages == false && chat.attachments.contains(where: \.isImage) {
+                                            Label("不支持已选图片", systemImage: "exclamationmark.circle").font(.footnote)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                    if model.id == "default" { Text("默认").font(.caption).foregroundStyle(.secondary) }
+                                    if model.supportsImages == true {
+                                        Image(systemName: "photo").font(.subheadline).foregroundStyle(.secondary)
+                                            .accessibilityLabel("支持图片")
+                                    }
+                                    if model.id == selected?.id {
+                                        Image(systemName: "checkmark").font(.subheadline.weight(.semibold))
                                     }
                                 }
-                                Spacer()
-                                if model.supportsImages == true {
-                                    Image(systemName: "photo").font(.subheadline).foregroundStyle(.secondary)
-                                        .accessibilityLabel("支持图片")
-                                }
-                                if model.id == selected?.id {
-                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cloudBlue)
-                                }
+                                .frame(minHeight: 44).contentShape(Rectangle())
+                                .multilineTextAlignment(.leading)
                             }
-                            .contentShape(Rectangle())
-                            .multilineTextAlignment(.leading)
-                            .padding(.vertical, 4)
+                            .buttonStyle(.plain)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+                            .accessibilityAddTraits(model.id == selected?.id ? .isSelected : [])
+                            .disabled(chat.busy || chat.root != nil || !chat.ready)
                         }
-                        .accessibilityAddTraits(model.id == selected?.id ? .isSelected : [])
-                        .disabled(chat.busy || chat.root != nil || !chat.ready)
                     }
                 }
             }

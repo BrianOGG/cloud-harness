@@ -63,11 +63,9 @@ async function type(selector: string, value: string, scope: ParentNode = contain
 const textButton = (text: string, scope: ParentNode = document) => [...scope.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(text));
 
 try {
-  await test('mode selector is keyboard operable, removes plan from attachments, and goal creation uses session then goal APIs', async () => {
-    goal = null; goalRuns = []; requests = [];
-    await mount(<App />);
-    await click(container.querySelector('[aria-label="添加上下文"]'));
-    assert.equal([...container.querySelectorAll('button')].some((item) => item.textContent === '只读计划'), false);
+  await test('mode selector is keyboard operable', async () => {
+    let mode = '';
+    await mount(<WorkModeSelector value="normal" onChange={next => { mode = next; }} />);
     const trigger = container.querySelector<HTMLButtonElement>('[aria-label="工作模式：普通"]')!;
     await click(trigger);
     const menu = document.querySelector<HTMLElement>('.work-mode-popover')!;
@@ -76,13 +74,21 @@ try {
     (document.activeElement || menu).dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
     (document.activeElement || menu).dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     await flush();
+    assert.equal(mode, 'goal');
+  });
+  await test('the plus menu starts goal creation via session then goal APIs', async () => {
+    goal = null; goalRuns = []; requests = [];
+    await mount(<App />);
+    await click(container.querySelector('[aria-label="添加上下文"]'));
+    assert.ok(textButton('计划模式', container));
+    await click(textButton('持久目标', container));
     assert.ok(container.querySelector('.goal-editor'), 'goal editor opens');
     assert.equal(requests.some((item) => item.method === 'PUT' && item.path.endsWith('/preferences') && item.body?.work_mode === 'goal'), false, 'goal is not persisted as work_mode');
     await click(textButton('取消', container));
     assert.equal(container.querySelector('.goal-editor'), null, 'cancel closes the goal editor');
-    assert.ok(container.querySelector('button[aria-label="工作模式：普通"]'), 'cancel restores the persisted normal mode');
-    await click(container.querySelector('button[aria-label="工作模式：普通"]'));
-    await click([...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((item) => item.textContent?.includes('目标')));
+    assert.equal(container.querySelector('.work-mode-chip'), null);
+    await click(container.querySelector('[aria-label="添加上下文"]'));
+    await click(textButton('持久目标', container));
     assert.ok(container.querySelector('.goal-editor'), 'goal editor reopens');
     await act(async () => { container.querySelector('.goal-editor')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     await flush();
@@ -183,7 +189,7 @@ try {
     await mount(<WorkModeSelector value="plan" onChange={() => {}} planDisabledReason="目标进行中，不能进入计划模式；请先暂停目标" />);
     const trigger = container.querySelector<HTMLButtonElement>('.work-mode-chip')!;
     assert.equal(trigger.disabled, false, 'the selector stays operable so the user can leave plan mode');
-    assert.equal(trigger.title, '目标进行中，不能进入计划模式；请先暂停目标');
+    assert.equal(trigger.getAttribute('aria-description'), '目标进行中，不能进入计划模式；请先暂停目标');
     assert.equal(trigger.getAttribute('aria-label'), '工作模式：计划');
     await click(trigger);
     const planItem = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((item) => item.textContent?.includes('计划'))!;

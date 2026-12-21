@@ -130,11 +130,8 @@ struct MemoryPane: View {
                     ("global", "全局偏好 (\(globals))"),
                     ("project", "当前项目 (\(status.count - globals))")
                 ])
-                Picker("记忆状态筛选", selection: $model.archived) {
-                    Text("有效记忆").tag(false)
-                    Text("已归档").tag(true)
-                }
-                .pickerStyle(.menu).labelsHidden().fixedSize().frame(height: 28)
+                NativeChoice(title: "记忆状态筛选", options: [(false, "有效记忆"), (true, "已归档")],
+                             selection: $model.archived, showsTitle: false, compact: true).fixedSize()
             }
             Text("全局偏好适用于所有对话，项目记忆仅在当前工作区生效。已归档记忆暂停使用，可随时恢复。").font(.callout).foregroundStyle(.secondary)
             if let notice = model.notice { SettingsBanner(kind: .notice, text: notice) }
@@ -288,8 +285,8 @@ private struct MemoryEditor: View {
         VStack(spacing: 0) {
             Form {
                 Section(target.memory == nil ? "添加记忆" : "编辑记忆") {
-                    Picker("作用域", selection: $scope) { ForEach(MemoryText.scopes, id: \.id) { Text($0.label).tag($0.id) } }
-                    Picker("类型", selection: $kind) { ForEach(MemoryText.kinds, id: \.id) { Text($0.label).tag($0.id) } }
+                    NativeChoice(title: "作用域", options: MemoryText.scopes, selection: $scope)
+                    NativeChoice(title: "类型", options: MemoryText.kinds, selection: $kind)
                     Toggle("置顶优先注入", isOn: $pinned)
                 }
                 Section {
@@ -461,7 +458,7 @@ final class MemoryConsolidationModel {
             conflict = "记忆在预览后已发生变化，旧预览不会应用。正在刷新整理预览…"
             changed()
             do {
-                accept(try await api.previewConsolidation(scope: scope))
+                accept(try await api.previewConsolidation(scope: job.scope ?? scope))
                 conflict = "记忆在预览后已发生变化。已刷新整理预览，请重新检查并勾选操作。"
             } catch { self.error = "预览刷新失败：" + settingsErrorText(error) }
         } catch { self.error = "应用失败：" + settingsErrorText(error) }
@@ -487,12 +484,11 @@ private struct MemoryConsolidation: View {
                 Text("AI 整理记忆").font(.title3.weight(.semibold))
                 Text("先预览可审计建议，再由你勾选并确认应用。整理过程不会自动改写记忆。").font(.callout).foregroundStyle(.secondary)
                 SettingsFlowLayout(spacing: 8) {
-                    Picker("整理范围", selection: $model.scope) { ForEach(MemoryText.consolidationScopes, id: \.id) { Text($0.label).tag($0.id) } }.fixedSize()
+                    NativeChoice(title: "新预览范围", options: MemoryText.consolidationScopes, selection: $model.scope, compact: true)
                     if !model.jobs.isEmpty {
-                        Picker("整理记录", selection: Binding(get: { model.job?.id ?? "" }, set: { model.select($0) })) {
-                            ForEach(model.jobs) { Text("\(MemoryText.jobStatus[$0.status] ?? $0.status) · \(TaskTime.short($0.id))").tag($0.id) }
-                        }
-                        .fixedSize()
+                        NativeChoice(title: "整理记录", options: model.jobs.map {
+                            ($0.id, "\(MemoryText.jobStatus[$0.status] ?? $0.status) · \(TaskTime.short($0.id))")
+                        }, selection: Binding(get: { model.job?.id ?? "" }, set: { model.select($0) }), compact: true)
                     }
                 }
                 .disabled(model.busy || running)
@@ -558,10 +554,12 @@ private struct MemoryConsolidation: View {
     @ViewBuilder private func jobView(_ job: MemoryJob) -> some View {
         HStack {
             SettingsChip(MemoryText.jobStatus[job.status] ?? job.status, tint: job.status == "failed" ? .red : job.status == "applied" ? .green : .accentColor)
-            Text(TaskTime.short(job.id)).font(.caption.monospaced()).foregroundStyle(.secondary).help(job.id)
+            if let scope = MemoryText.consolidationScopes.first(where: { $0.id == job.scope }) {
+                Text(scope.label).font(.callout).foregroundStyle(.secondary).help(job.id)
+            }
             Text("尝试 \(job.attempts) 次").font(.caption).foregroundStyle(.secondary)
             Spacer()
-            if job.status == "done" { Button("重新生成预览") { Task { await model.startPreview() } }.disabled(model.busy) }
+            if job.status == "done" { Button(job.scope == model.scope ? "重新生成预览" : "按所选范围新建预览") { Task { await model.startPreview() } }.disabled(model.busy) }
             if job.status == "applied" { Button("生成新预览") { Task { await model.startPreview() } }.disabled(model.busy) }
         }
         if job.running {

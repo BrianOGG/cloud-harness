@@ -39,6 +39,30 @@ func strconvQuote(s string) string {
 	return string(raw)
 }
 
+func TestSessionWorkspacePlanApprovalUsesBoundProject(t *testing.T) {
+	ctx := t.Context()
+	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("create note.txt"), textOnly("done")}}
+	m, _, root := workspaceSessionManager(t, mock)
+	chosen := t.TempDir()
+	session, err := m.CreateSessionInWorkspace(ctx, chosen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := m.RunMessageWithOptions(ctx, session.ID, "plan", RunOptions{Plan: true})
+	if err != nil || plan.ProjectID == "" || plan.Status != domain.RunCompleted {
+		t.Fatalf("plan: %+v %v", plan, err)
+	}
+	changed := session
+	changed.WorkspacePath = root
+	if _, err := m.approvedPlan(ctx, changed, plan.ID); !domain.IsCode(err, domain.CodeConflict) {
+		t.Fatalf("expected project mismatch, got %v", err)
+	}
+	run, err := m.RunMessageWithOptions(ctx, session.ID, "", RunOptions{PlanSourceRunID: plan.ID})
+	if err != nil || run.Status != domain.RunCompleted || run.ProjectID != plan.ProjectID || run.WorkspacePath != chosen {
+		t.Fatalf("implementation: %+v %v", run, err)
+	}
+}
+
 func TestSessionWorkspaceRelativeWriteAndCommandStayInChosenDirectory(t *testing.T) {
 	mock := &mockprovider.Mock{Responses: []domain.ModelResponse{
 		toolResp(writeCall("note.txt", "chosen"), domain.ToolCall{ProviderCallID: "pwd", Name: "run_command", Arguments: json.RawMessage(`{"command":"pwd"}`)}),

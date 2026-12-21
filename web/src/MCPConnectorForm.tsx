@@ -108,7 +108,8 @@ export function MCPConnectorForm({ initial, editing, operator, localEdit, busy, 
       {instructions ? <OperatorSetup local={local} /> : <>
         {operator && !local && <p className="muted">命令、参数和环境令牌绑定仅可在本地配置中修改。</p>}
         <label className="mcp-readonly"><input type="checkbox" checked={readonly} onChange={(e) => setReadonly(e.target.checked)} /> 此服务的所有工具均为只读</label>
-        <small>{editing ? '保存后断开当前连接；重新连接后使用新配置。' : '保存后可连接并读取工具列表。'}</small>
+        {readonly && <small>只读工具仍按审批策略执行。</small>}
+        {editing && <small>保存后断开当前连接；重新连接后使用新配置。</small>}
       </>}
     </fieldset>
     <div className="settings-actions">

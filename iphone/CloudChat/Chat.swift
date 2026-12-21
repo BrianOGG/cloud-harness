@@ -6,6 +6,11 @@ final class Chat {
     let api: CloudAPI
     private(set) var id: String?
     var workspace: String?
+    let projectWorkspace: String?
+    var workspaceLabel: String {
+        if let projectWorkspace { return "隔离工作树 · " + URL(fileURLWithPath: projectWorkspace).lastPathComponent }
+        return workspace.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "默认工作区"
+    }
     private(set) var modelOverride: String?
     var effortOverride: Effort?
     private(set) var preferences: Preferences?
@@ -29,6 +34,21 @@ final class Chat {
     var approvalOverride: ApprovalMode?
     private(set) var uploadProgress: Double?
 
+    var needsSwitchConfirmation: Bool {
+        !answer.isEmpty || !attachments.isEmpty || skill != nil || plan || (id == nil && !draft.isEmpty)
+    }
+
+    func switching(to row: Conversation?, workspace: String?, drafts: inout [String: String], preserveDraft: Bool = true) -> Chat {
+        if preserveDraft, let id, !draft.isEmpty { drafts[id] = draft }
+        let next = Chat(api: api, conversation: row)
+        if let row {
+            next.draft = drafts.removeValue(forKey: row.id) ?? ""
+        } else if let workspace {
+            next.workspace = workspace
+        }
+        return next
+    }
+
     var approval: ApprovalMode {
         approvalOverride ?? preferences.flatMap { ApprovalMode(rawValue: $0.approvalMode) } ?? .ask
     }
@@ -51,6 +71,7 @@ final class Chat {
         self.api = api
         id = conversation?.id
         workspace = conversation?.workspace
+        projectWorkspace = conversation?.projectWorkspace
         ready = conversation == nil
     }
 
@@ -140,8 +161,8 @@ final class Chat {
                 guard !Task.isCancelled, generation == revision else { return }
                 self.error = error.localizedDescription
                 ready = false
-                failures += 1
-                if failures >= 3 { return }
+                guard CloudError.canRetryRead(after: error) else { return }
+                failures = min(failures + 1, 5)
                 try? await Task.sleep(for: .seconds(2 * failures))
             }
         }
@@ -316,6 +337,7 @@ final class Chat {
             // Do not replay writes after a dropped response. Reconcile before another submission.
             ready = id == nil
             self.error = error.localizedDescription
+            if id != nil, CloudError.canRetryRead(after: error) { revision += 1 }
         }
         busy = false
     }

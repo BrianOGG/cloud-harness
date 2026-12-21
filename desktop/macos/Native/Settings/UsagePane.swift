@@ -18,6 +18,11 @@ struct UsageSummary: Decodable {
     var avgOutputTokPerSec: Double?
     var totalLatencyMs: Int
     var estimatedCostUsd: Double?
+
+    var cacheNote: String {
+        guard cacheReportedInputTokens > 0 else { return "暂无缓存数据" }
+        return "命中 \(SettingsFormat.compact(cachedTokens)) / 已报告 \(SettingsFormat.compact(cacheReportedInputTokens))"
+    }
 }
 
 struct UsageDailyPoint: Decodable, Identifiable {
@@ -106,7 +111,7 @@ struct UsageCell: Identifiable {
 
     var summary: String {
         guard let point, point.totalTokens > 0 || point.modelCalls > 0 else { return date + " · 当日无模型调用" }
-        var parts = [date, SettingsFormat.compact(point.totalTokens) + " tokens",
+        var parts = [date, SettingsFormat.compact(point.totalTokens) + " Token",
                      "输入 " + SettingsFormat.compact(point.inputTokens) + " · 输出 " + SettingsFormat.compact(point.outputTokens),
                      SettingsFormat.integer(point.modelCalls) + " 次调用"]
         if let cost = point.estimatedCostUsd { parts.append(SettingsFormat.usd(cost)) }
@@ -315,8 +320,8 @@ struct UsagePane: View {
                  "总计 \(SettingsFormat.integer(summary.totalTokens)) tokens")
             stat("模型调用", SettingsFormat.integer(summary.modelCalls),
                  String(format: "累计耗时 %.1f 秒", Double(summary.totalLatencyMs) / 1000))
-            stat("缓存命中率", SettingsFormat.rate(summary.cacheHitRate),
-                 summary.cacheReportedInputTokens > 0 ? "命中 \(SettingsFormat.compact(summary.cachedTokens)) tokens" : "暂无缓存数据")
+            stat("缓存命中率", SettingsFormat.rate(summary.cacheHitRate), summary.cacheNote,
+                 "仅统计返回缓存数据的调用，未报告的输入不计入分母。")
             stat("平均输出速度", SettingsFormat.speed(summary.avgOutputTokPerSec),
                  "输出 \(SettingsFormat.integer(summary.outputTokens)) tokens")
         }
@@ -496,8 +501,7 @@ struct UsagePane: View {
             }
             .frame(height: 168)
         }
-        .padding(18)
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(NativeDesign.hairline))
+        .padding(.vertical, 12)
         .onDisappear { highlighted = nil }
     }
 
@@ -563,8 +567,8 @@ private struct UsageModelRowView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(selected ? Color.accentColor.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Color.accentColor : NativeDesign.hairline))
+        .background(selected ? Color.primary.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .contentShape(Rectangle())
     }
 }

@@ -10,14 +10,14 @@ import { skillInvocation } from './skills';
 import type { TurnActions } from './Chat';
 import { errorText, isActive, shortId, statusName, statusTone, waitLabels } from './format';
 import { Icon, type IconName } from './Icon';
+import { Select } from './components/ui/select';
 import { BrowserEntry, BrowserPanel, type DockIntent } from './BrowserEntry';
 import { extractLocalPortTarget } from './browserInput';
-import { workspaceFileApi } from './workspaceFileApi';
+import { workspaceFileApi, workspaceFileLookup } from './workspaceFileApi';
 import { WorkspaceLinkContext, type WorkspaceLinkActions } from './workspaceLinkContext';
 import { useWorkspaceAppearance } from './WorkspaceAppearance';
 import { RuleSources } from './RuleSources';
 import { SessionWorkspace } from './SessionWorkspace';
-import { settingsProject } from './workspacePaths';
 import { WorkspaceBrowseDialog, WorkspacePicker } from './WorkspacePicker';
 import { WorkModeSelector } from './WorkModeSelector';
 import { welcomeContent } from './welcome';
@@ -93,6 +93,9 @@ const BROWSER_WIDTH_KEY = 'cloud-harness.web-browser-width';
 const DEFAULT_BROWSER_WIDTH = 0;
 const DRAFT_PREFERENCES_KEY = 'cloud-harness.web-draft-preferences';
 const DEFAULT_PREFERENCES: SessionPreferences = { model_id: '', approval_mode: 'ask', work_mode: 'normal' };
+function runPreferences({ model_id, approval_mode, reasoning_effort }: SessionPreferences) {
+  return { model_id, approval_mode, reasoning_effort };
+}
 const NARROW = '(max-width: 860px)';
 
 import { EventPanel, TracePanel } from './RunDrawerPanels';
@@ -209,6 +212,7 @@ export default function App() {
   const [panel, setPanel] = useState<'trace' | 'events'>('trace');
   const [perRunDefault, setPerRunDefault] = useState(false);
   const [online, setOnline] = useState<boolean | null>(null);
+  const wasOffline = useRef(false);
   const [error, setError] = useState('');
   const [drafts, setDrafts] = useStoredTable<string>(DRAFTS_KEY, item => typeof item === 'string');
   const [draftContexts, setDraftContexts] = useState<Record<string, DraftContext>>(loadDraftContexts);
@@ -261,7 +265,8 @@ export default function App() {
   const navRevision = useRef(0);
   const selectSession = useCallback((sessionId: string | null, updateURL = true, trusted = true) => {
     const selected = sessionId ? sessionsRef.current.find(session => session.id === sessionId) : undefined;
-    if (selected?.workspace && !selected.isolated) setWorkspaceSelection(selected.workspace);
+    const project = selected?.project_workspace || (!selected?.isolated && selected?.workspace);
+    if (project) setWorkspaceSelection(project);
     if (trusted && sessionId) trustedSessionIds.add(sessionId);
     setMissingSession(null);
     setSessionLinkId(null);
@@ -612,8 +617,25 @@ export default function App() {
         if (stopped) return;
         setPerRunDefault(health?.workspace_mode === 'per_run');
         setOnline(true);
+        if (wasOffline.current) {
+          wasOffline.current = false;
+          const entry = document.querySelector<HTMLScriptElement>('script[type="module"][src^="/ui/assets/index-"]');
+          if (entry) void fetch('/ui/', { cache: 'no-store', redirect: 'error' })
+            .then(response => response.ok ? response.text() : '')
+            .then(html => {
+              const next = html.match(/src="(\/ui\/assets\/index-[\w-]+\.js)"/)?.[1];
+              if (!stopped && next && next !== entry.getAttribute('src')) {
+                toast.show('服务已更新，保存草稿后刷新页面即可使用新版。', {
+                  durationMs: 0, action: { label: '刷新', onPress: () => window.location.reload() },
+                });
+              }
+            }).catch(() => {});
+        }
       }).catch(() => {
-        if (!stopped) setOnline(false);
+        if (!stopped) {
+          wasOffline.current = true;
+          setOnline(false);
+        }
       });
     };
     const stopPolling = startVisiblePolling(() => {
@@ -624,7 +646,7 @@ export default function App() {
       stopped = true;
       stopPolling();
     };
-  }, [refreshSessions]);
+  }, [refreshSessions, toast]);
 
   useEffect(() => {
     if (!loadedSession) return;
@@ -888,8 +910,6 @@ export default function App() {
       : draftContext;
     const mcpInputs = preserveDraft ? [] : mcpDraft.take();
     const selectedPreferences = { ...effectivePreferences };
-    const runPreferences = { ...selectedPreferences };
-    delete runPreferences.work_mode;
     const originVersion = selectionVersion.current;
     setPendingBySession(previous => ({ ...previous, [draftKey]: { text } }));
     let sessionId = loadedSession;
@@ -949,7 +969,7 @@ export default function App() {
     try {
       const skill = skillInvocation(text);
       adopt(await withUploadedImages(target, context.images, ids => api.createRun(target, skill?.task ?? text, {
-        ...runPreferences, mcp_context: mcpInputs.length ? mcpInputs : undefined, skill: skill?.name, plan: context.plan || undefined,
+        ...runPreferences(selectedPreferences), mcp_context: mcpInputs.length ? mcpInputs : undefined, skill: skill?.name, plan: context.plan || undefined,
         // A revision is a new read-only planning turn; only an approval carries the plan to implement.
         plan_run_id: retryOptions?.planMode ? undefined : planRunId,
         files: context.files.length ? context.files : undefined, image_ids: ids.length ? ids : undefined,
@@ -1295,11 +1315,9 @@ export default function App() {
     loadEvents: run => turnActionHandlers.current?.loadEvents(run),
   }), []);
 
-  const workspaceOptions = useMemo(() => [...new Set(sessions.filter(session => !session.archived_at).map(session => session.workspace).filter((workspace): workspace is string => Boolean(workspace)))].sort(), [sessions]);
-  const welcomeWorkspace = workspaceOverride || sessionSummary?.workspace || workspaceSelection;
+  const workspaceOptions = useMemo(() => [...new Set(sessions.filter(session => !session.archived_at).map(session => session.project_workspace || session.workspace).filter((workspace): workspace is string => Boolean(workspace)))].sort(), [sessions]);
+  const welcomeWorkspace = workspaceOverride || sessionSummary?.project_workspace || sessionSummary?.workspace || workspaceSelection;
   const draftWorkspace = loadedSession ? undefined : welcomeWorkspace || undefined;
-  settingsProject.scope = { sessionId: loadedSession || undefined, draftWorkspace };
-  settingsProject.path = sessionSummary?.workspace || draftWorkspace;
   const chooseWorkspace = (path: string, isolated = false) => {
     setWorkspaceOverride(path);
     setWorkspaceSelection(path);
@@ -1322,13 +1340,13 @@ export default function App() {
     const activeGroups: { label: string; items: SessionView[] }[] = [];
     const archived: SessionView[] = [];
     for (const session of sorted) {
-      if (workspaceFilter !== 'all' && session.workspace !== workspaceFilter) continue;
+      const label = session.project_workspace || session.workspace || '';
+      if (workspaceFilter !== 'all' && label !== workspaceFilter) continue;
       if (query && ![sessionLabel(session), session.id].some(value => value.toLowerCase().includes(query))) continue;
       if (session.archived_at) {
         archived.push(session);
         continue;
       }
-      const label = session.workspace || '';
       const group = activeGroups.find((item) => item.label === label);
       if (group) group.items.push(session);
       else activeGroups.push({ label, items: [session] });
@@ -1377,8 +1395,8 @@ export default function App() {
     const session = sessions.find(item => item.id === target.data.sessionId)
     if (!session) return []
     return [
-      { id: 'open', label: '打开对话', icon: 'compose', onSelect: () => openSession(session.id) },
-      { id: 'rename', label: '重命名…', icon: 'compose', onSelect: () => setRenaming({ id: session.id, draft: sessionLabel(session) }) },
+      { id: 'open', label: '打开对话', icon: 'chat', onSelect: () => openSession(session.id) },
+      { id: 'rename', label: '重命名…', icon: 'edit', onSelect: () => setRenaming({ id: session.id, draft: sessionLabel(session) }) },
       { id: 'pin', label: sessionMeta[session.id]?.pinned ? '取消置顶' : '置顶对话', icon: 'bookmark', onSelect: () => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], pinned: !previous[session.id]?.pinned } })) },
       { id: 'unread', label: '标记为未读', icon: 'eye', onSelect: () => setSessionMeta(previous => ({ ...previous, [session.id]: { ...previous[session.id], readAt: '' } })) },
       { id: 'archive', label: session.archived_at ? '取消归档' : '归档对话', icon: session.archived_at ? 'archive-restore' : 'archive', onSelect: () => archiveSessionRef.current(session, !session.archived_at) },
@@ -1478,7 +1496,7 @@ export default function App() {
   };
 
   const renderSessionRow = (session: SessionView) => (
-    <SessionRow key={session.id} session={session} title={sessionLabel(session)} meta={sessionMeta[session.id]}
+    <SessionRow key={session.id} session={session} title={sessionLabel(session)} meta={sessionMeta[session.id]} sidebarOpen={sidebarOpen}
       isCurrent={view === 'chat' && session.id === activeSession} busy={Boolean(sessionBusy[session.id])}
       renameDraft={renaming?.id === session.id ? renaming.draft : undefined} onRenameDraft={draft => setRenaming(draft === undefined ? null : { id: session.id, draft })}
       onOpen={() => openSession(session.id)}
@@ -1498,12 +1516,13 @@ export default function App() {
     activeRuns.filter(run => !run.parent_id && isActive(run) && !acting[run.id]
       && (!answering || answering.id === run.id || answering.parent_id === run.id))
       .map(run => ({ id: run.id, running: run.status === 'RUNNING' }));
-  const workModeControl = !answering ? (
+  const planDisabledReason = goalBlocksPlan ? '目标进行中，不能进入计划模式；请先暂停目标' : undefined;
+  const workModeControl = !answering && workMode !== 'normal' ? (
     <WorkModeSelector
       value={workMode}
       onChange={changeWorkMode}
       disabled={empty ? (sending || goalStarting) : busy}
-      planDisabledReason={goalBlocksPlan ? '目标进行中，不能进入计划模式；请先暂停目标' : undefined}
+      planDisabledReason={planDisabledReason}
     />
   ) : undefined;
   const composer = (
@@ -1515,6 +1534,9 @@ export default function App() {
     </div>}
     {workMode === 'goal' && !openGoal ? <GoalEditor draft={goalDraft} onChange={(value) => setGoalDraft(draftKey, value)} onSubmit={() => void startGoal()} onCancel={() => setGoalEditorMode(draftKey, false)} busy={goalStarting} error={submitError} headerControl={workModeControl} /> : <Composer
       workModeControl={workModeControl}
+      modeActions={!answering && workMode === 'normal' ? { select: changeWorkMode, planDisabledReason } : undefined}
+      suggestions={empty && !draft.trim() && !answering ? welcome.suggestions : undefined}
+      onResume={openSession}
       followUp={loadedSession && activeRuns.length ? {
         session: loadedSession,
         targets: followUpTargets,
@@ -1542,7 +1564,7 @@ export default function App() {
       onStop={latestRun && isActive(latestRun) ? () => void stop() : undefined}
       busy={Boolean(busy || (!answering && modelBlocked))}
       stopping={latestRun ? acting[latestRun.id] : false}
-      placeholder={answering ? '回答问题…' : loadedSession ? '发消息…' : '输入任务或问题，按 / 查看命令'}
+      placeholder={answering ? '回答问题…' : loadedSession ? '发消息…' : '输入任务或问题'}
       skillsEnabled={!answering}
       hint={online === false ? '未连接' : answering ? '回复后继续本轮' : undefined}
       autoFocus={view === 'chat'}
@@ -1574,7 +1596,7 @@ export default function App() {
     {
       id: 'toggle-browser-sidebar',
       group: '快速操作',
-      label: browserOpen ? '收起右侧预览侧边栏' : '打开右侧实时预览（端口映射 / 浏览器）',
+      label: browserOpen ? '收起右侧边栏' : '展开右侧边栏',
       hint: 'Preview',
       icon: 'globe',
       keywords: 'browser preview port localhost 浏览器 预览 端口 侧边栏',
@@ -1662,7 +1684,11 @@ export default function App() {
   const sessionHasBrowserActivity = browserActive || activeRuns.some(run =>
     (events[run.id] || []).some(ev => ev.type === 'tool.result' && ev.data.includes('browser_navigate')),
   );
+  const fileExists = useMemo(() => workspaceFileLookup({
+    sessionId: loadedSession || undefined, draftWorkspace, sessionRevision, connectionRevision,
+  }), [loadedSession, draftWorkspace, sessionRevision, connectionRevision]);
   const workspaceLinks = useMemo<WorkspaceLinkActions>(() => ({
+    fileExists,
     workspace: sessionSummary?.workspace || draftWorkspace,
     openFile: (relPath: string) => openDockIntent({ tab: 'files', filePath: relPath }),
     downloadFile: (relPath: string) => {
@@ -1679,7 +1705,7 @@ export default function App() {
         openDockIntent({ tab: 'agent', browserUrl: rawUrl });
       }
     },
-  }), [loadedSession, openDockIntent, sessionSummary?.workspace, toast, draftWorkspace]);
+  }), [fileExists, loadedSession, openDockIntent, sessionSummary?.workspace, toast, draftWorkspace]);
   const Sidebar = narrow ? 'dialog' : 'aside';
   return (
     <EventReads.Provider value={eventReads}><WorkspaceLinkContext.Provider value={workspaceLinks}><div className={`app ${view === 'settings' ? 'show-settings' : ''} ${sidebarOpen ? 'with-sidebar' : 'collapsed'} ${inspectedRun && view === 'chat' ? 'with-inspector' : ''} ${showBrowserDock ? 'with-browser' : ''} ${browserResizing ? 'resizing-browser' : ''}`}>
@@ -1695,7 +1721,7 @@ export default function App() {
         <div className="side-head sidebar-top">
           <button type="button" className="brand" onClick={() => openSession(null)}><img className="brand-logo brand-logo-light" src="/ui/logo.svg" alt="" /><img className="brand-logo brand-logo-dark" src="/ui/logo-light.svg" alt="" />Cloud Harness</button>
           <span className="grow" />
-          <button type="button" className="icon-btn" aria-label="收起侧栏" title="收起侧栏" onClick={() => toggleSidebar(false)}><Icon name="sidebar" size={18} /></button>
+          <button type="button" className="icon-btn" aria-label="收起侧栏" title="收起侧栏" onClick={() => toggleSidebar(false)}><Icon name="sidebar-close" size={16} /></button>
         </div>
         <div className="side-ctl">
           <nav className="sidebar-nav" aria-label="新建">
@@ -1708,21 +1734,22 @@ export default function App() {
               if (searchOpen) setSessionQuery('');
               else requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.session-search input')?.focus());
             }}><Icon name="search" size={14} /></button>
-            {!perRunDefault && <button type="button" className="icon-btn" title="打开工作区" aria-label="打开工作区" disabled={sending || goalStarting} onClick={() => void openWorkspaceBrowser()}><Icon name="folder-plus" size={15} /></button>}
-            <label className="workspace-filter-control" title="按工作区筛选对话">
-              <Icon name="sliders" size={14} />
-              <select value={workspaceFilter} aria-label="按工作区筛选对话" onChange={event => setWorkspaceFilter(event.target.value)}>
-                <option value="all">全部工作区</option>
-                {workspaceOptions.map(path => <option key={path} value={path}>{workspaceDisplay(path, workspaceOptions).name}</option>)}
-              </select>
-            </label>
+            {!perRunDefault && <button type="button" className="icon-btn" title="打开工作区" aria-label="打开工作区" disabled={sending || goalStarting} onClick={() => void openWorkspaceBrowser()}><Icon name="folder-open" size={15} /></button>}
+            <Select value={workspaceFilter} onChange={setWorkspaceFilter} title="按工作区筛选对话" ariaLabel="按工作区筛选对话"
+              triggerContent={<Icon name="sliders" size={14} />} hideChevron align="end"
+              options={[{ value: 'all', label: '全部工作区' }, ...workspaceOptions.map(path => ({
+                value: path, label: workspaceDisplay(path, workspaceOptions).name, title: path,
+              }))]} />
           </div>
           <label className="session-search" hidden={!narrow && !searchOpen && !sessionQuery}>
             <Icon name="search" size={14} />
             <input type="search" aria-label="搜索对话" placeholder="搜索对话" value={sessionQuery} onChange={event => setSessionQuery(event.target.value)}
               onKeyDown={event => { if (event.key === 'Escape') { setSessionQuery(''); setSearchOpen(false); } }} />
           </label>
-          {workspaceFilter !== 'all' && <button className="workspace-filter-reset" type="button" onClick={() => setWorkspaceFilter('all')}>{workspaceDisplay(workspaceFilter, workspaceOptions).name} ×</button>}
+          {workspaceFilter !== 'all' && <button className="workspace-filter-reset" type="button" title="清除工作区筛选"
+            aria-label={`清除工作区筛选：${workspaceFilter}`} onClick={() => setWorkspaceFilter('all')}>
+            <span>{workspaceDisplay(workspaceFilter, workspaceOptions).name}</span><Icon name="close" size={14} />
+          </button>}
         </div>
         <div className="side-scroll">
         <div className="session-list">
@@ -1774,10 +1801,9 @@ export default function App() {
             <Icon name="settings" size={15} />
             <span>设置</span>
           </button>
-          {/* Connected is the normal state and stays quiet; only a problem is spelled out. */}
           <span className={`conn-state${online ? '' : ' conn-state-alert'}`} role="status" title={online === false ? '与本地服务的连接已断开' : online ? '已连接本地服务' : '正在连接本地服务…'}>
             <span className={`dot ${online === false ? 'tone-fail' : online ? 'tone-ok' : 'tone-idle'}`} />
-            <span className={online ? 'sr-only' : 'conn-status'}>{online === false ? '未连接' : online ? '已连接' : '连接中…'}</span>
+            <span className="conn-status">{online === false ? '未连接' : online ? '已连接' : '连接中…'}</span>
           </span>
           {appearanceControl}
         </div>
@@ -1797,12 +1823,13 @@ export default function App() {
       }}>
         <header className="topbar">
           {!sidebarOpen && <>
-            <button type="button" ref={openSidebarButton} className="icon-btn" aria-controls="workspace-sidebar" aria-expanded={false} aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar" size={16} /></button>
+            <button type="button" ref={openSidebarButton} className="icon-btn" aria-controls="workspace-sidebar" aria-expanded={false} aria-label="展开侧栏" title="展开侧栏" onClick={() => toggleSidebar(true)}><Icon name="sidebar-open" size={16} /></button>
             <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" size={16} /></button>
           </>}
           <h1>{view === 'settings' ? '设置' : activeSession && missingSession === activeSession ? '对话不存在' : activeSession ? <SecretText text={sessionSummary ? sessionLabel(sessionSummary) : sessionMeta[activeSession]?.title || titles[activeSession] || "正在打开对话…"} /> : '新对话'}</h1>
           {view === 'chat' && loadedSession && <CompactionControl key={loadedSession} sessionId={loadedSession} onCompleted={refreshHistory} />}
           {view === 'chat' && (!activeSession || loadedSession) && <BrowserEntry
+            disabled={!loadedSession && !draftWorkspace && !showBrowserDock}
             sessionId={loadedSession || undefined}
             open={showBrowserDock}
             onOpenChange={(next) => toggleBrowser(next)}
@@ -1851,7 +1878,7 @@ export default function App() {
             <div className="hero">
               <img className="brand-logo brand-logo-light" src="/ui/logo.svg" alt="" />
               <img className="brand-logo brand-logo-dark" src="/ui/logo-light.svg" alt="" />
-              <h2>{welcomeWorkspace ? '要构建什么？' : welcome.title}</h2>
+              <h2>{welcomeWorkspace ? '今天想构建什么？' : welcome.title}</h2>
             </div>
             <div className="composer-wrap">
               <div className="tray">
@@ -1861,17 +1888,6 @@ export default function App() {
                 </div>}
                 {composer}
               </div>
-              <details className="starter-tasks">
-                <summary>示例任务</summary>
-                <div className="suggs" role="group" aria-label="示例任务">
-                {welcome.suggestions.map(({ label, icon, prompt, sessionId }) => <button type="button" className="sugg" key={sessionId || label} title={prompt || label} onClick={event => {
-                  if (sessionId) { openSession(sessionId); return; }
-                  event.currentTarget.closest('details')?.removeAttribute('open');
-                  setDraft(prompt);
-                  event.currentTarget.closest('.welcome')?.querySelector('textarea')?.focus();
-                }}><span className="app-ic"><Icon name={icon} size={14} /></span><span>{label}</span></button>)}
-                </div>
-              </details>
             </div>
           </div>
         )}
@@ -1909,6 +1925,8 @@ export default function App() {
               <Skeleton className="h-64 w-full rounded-lg" />
             </div>}>
               <Settings
+                sessionId={loadedSession || undefined}
+                workspace={sessionSummary?.workspace || draftWorkspace}
                 connectionRevision={connectionRevision}
                 section={settingsSection}
                 onSectionChange={(next) => showPage('settings', next)}
@@ -1998,7 +2016,7 @@ export default function App() {
                     }
                     setPendingBySession(previous => ({ ...previous, [target]: { text: message } }));
                     try {
-                      const next = await api.createRun(target, message, effectivePreferences);
+                      const next = await api.createRun(target, message, runPreferences(effectivePreferences));
                       upsertRun(next);
                       if (activeSessionRef.current === target && window.history.state?.inspectorRun === inspectedRun.id) {
                         openInspector(next.id, true, 'changes');
@@ -2022,7 +2040,7 @@ export default function App() {
                     <span className="inspector-meta-pill">{approvalModeLabel(inspectedRun.approval_mode)}</span>
                     <code className="inspector-run-id" title={inspectedRun.id}>{shortId(inspectedRun.id)}</code>
                   </div>
-                  {inspectedRun.workspace && <div className="inspector-workspace" title={inspectedRun.workspace}><Icon name="folder" size={14} /><span>{inspectedRun.workspace}</span></div>}
+                  {inspectedRun.workspace && <div className="inspector-workspace" title={inspectedRun.workspace}><Icon name="folder" size={14} /><span>{sessionSummary?.project_workspace ? `隔离工作树 · ${sessionSummary.project_workspace}` : inspectedRun.workspace}</span></div>}
                 </div>
                 <RunBudget budget={inspectedRun.budget} />
                 <RuleSources events={events[inspectedRun.id] || []} />

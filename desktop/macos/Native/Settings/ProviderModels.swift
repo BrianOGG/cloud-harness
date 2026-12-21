@@ -123,6 +123,8 @@ struct ProviderTestResult: Decodable {
 
 struct RoleModel: Decodable, Identifiable, Hashable {
     var id: String
+    var legacyId: String?
+    var providerName: String?
     var name: String?
     var displayName: String?
     var model: String?
@@ -130,7 +132,11 @@ struct RoleModel: Decodable, Identifiable, Hashable {
     var providerId: String?
 
     var label: String {
-        for text in [name, displayName, model] { if let text, !text.isEmpty { return text } }
+        if let displayName, !displayName.isEmpty { return displayName }
+        if let name, let providerName, name.hasPrefix(providerName + " · ") {
+            return String(name.dropFirst(providerName.count + 3))
+        }
+        for text in [name, model] { if let text, !text.isEmpty { return text } }
         return id
     }
 
@@ -144,6 +150,21 @@ struct RoleModel: Decodable, Identifiable, Hashable {
 struct ModelRoleConfig: Codable, Hashable {
     var modelId: String
     var fallbackModelId: String
+
+    func alternatives(_ models: [RoleModel]) -> [RoleModel] {
+        guard let primary = models.first(where: { $0.id == modelId }) else { return [] }
+        return models.filter { $0.id != primary.id && primary.sameProvider($0) }
+    }
+
+    mutating func normalize(_ models: [RoleModel]) {
+        if !modelId.isEmpty, !models.contains(where: { $0.id == modelId }),
+           let current = models.first(where: { $0.legacyId == modelId }) { modelId = current.id }
+        guard !fallbackModelId.isEmpty else { return }
+        let choices = alternatives(models)
+        if !choices.contains(where: { $0.id == fallbackModelId }) {
+            fallbackModelId = choices.first { $0.legacyId == fallbackModelId }?.id ?? ""
+        }
+    }
 }
 
 struct ModelRoles: Codable, Hashable {

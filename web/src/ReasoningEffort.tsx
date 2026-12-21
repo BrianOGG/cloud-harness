@@ -192,6 +192,11 @@ export function ReasoningEffortPicker({ ref, models, selectedModel, modelsLoadin
   }), [triggerDisabled, models.length]);
   const modelName = selectedModel?.name || (modelsLoading ? '加载中…' : models.length === 0 ? '未配置模型' : '模型不可用');
   const label = selectedModel && !unsupported ? modelName + ' · ' + current.label : modelName;
+  const provider = selectedModel?.provider_name || selectedModel?.provider;
+  const shortName = selectedModel?.display_name || (provider && modelName.startsWith(`${provider} · `)
+    ? modelName.slice(provider.length + 3) : modelName);
+  const visibleLabel = selectedModel && !unsupported && (current.id !== 'default' || selectedModel.reasoning_type === 'toggle')
+    ? `${shortName} · ${current.label}` : shortName;
 
   const placePopover = () => {
     const anchor = trigger.current?.getBoundingClientRect();
@@ -240,7 +245,7 @@ export function ReasoningEffortPicker({ ref, models, selectedModel, modelsLoadin
     <button ref={trigger} type="button" className="reasoning-trigger" data-model-id={selectedModel?.id} data-model-name={selectedModel?.name} aria-label="选择思考强度" aria-haspopup="dialog" aria-expanded={open} disabled={triggerDisabled} onClick={() => {
       if (open) setOpen(false);
       else { setView('slider'); setOpen(true); }
-    }} title={label}><span>{label}</span><Icon name="down" /></button>
+    }} title={label} aria-description={label}><span>{visibleLabel}</span><Icon name="down" /></button>
     {open && createPortal(<div ref={popover} className="reasoning-popover" role="dialog" aria-label={view === 'slider' ? '思考强度' : '选择模型'} style={{ top: position.top, left: position.left }}>
       {view === 'slider' ? <>
         <button type="button" className="reasoning-reset" aria-label="重置思考强度" title="重置为默认" disabled={disabled || unsupported} onClick={() => onChange('default')}><Icon name="refresh" /></button>

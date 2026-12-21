@@ -262,13 +262,9 @@ private struct ScheduleEditor: View {
                     if let skills, skills.isEmpty {
                         Label("先在设置里创建一个技能", systemImage: "square.stack.3d.up").foregroundStyle(.secondary)
                     } else {
-                        Picker("技能", selection: $skill) {
-                            if skill.isEmpty { Text("选择").tag("") }
-                            ForEach(skills ?? [], id: \.name) { Text(verbatim: $0.name).tag($0.name) }
-                            if let skills, !skill.isEmpty, !skills.contains(where: { $0.name == skill }) {
-                                Text(verbatim: skill).tag(skill)
-                            }
-                        }
+                        let names = skills?.map(\.name) ?? []
+                        let options = names.contains(skill) || skill.isEmpty ? names : names + [skill]
+                        CloudMenu(title: "技能", options: options.map { ($0, $0) }, selection: $skill)
                     }
                     TextField("补充要求", text: $prompt, axis: .vertical).lineLimit(2...6)
                 }

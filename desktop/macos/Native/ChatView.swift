@@ -86,11 +86,13 @@ struct ChatView: View {
             }
             .overlay { if store.loadingMessages && store.messages.isEmpty { ProgressView() } }
             .overlay(alignment: .leading) {
-                let prompts = store.messages.filter { $0.role == "user" }
-                if prompts.count > 1 {
-                    HistoryRail(prompts: prompts, turns: turns, selected: historyID) { id in
-                        historyID = id
-                        proxy.scrollTo(id, anchor: .top)
+                GeometryReader { pane in
+                    let prompts = store.messages.filter { $0.role == "user" }
+                    if prompts.count > 1 && pane.size.width >= NativeDesign.contentWidth + 40 {
+                        HistoryRail(prompts: prompts, turns: turns, selected: historyID) { id in
+                            historyID = id
+                            proxy.scrollTo(id, anchor: .top)
+                        }
                     }
                 }
             }
@@ -186,28 +188,54 @@ private struct WelcomeView: View {
                 .frame(width: 46, height: 46)
                 .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
-            Text(store.needsProvider ? "添加模型服务后即可开始对话" : "要构建什么？")
+            Text(store.needsProvider ? "添加模型服务后即可开始对话" : "今天想构建什么？")
                 .font(.system(size: 17, weight: .medium))
-            Menu {
-                WorkspaceMenuItems(workspace: store.workspace)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "folder")
-                    Text(store.workspace.lastPathComponent)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Image(systemName: "chevron.down").font(.caption2)
+            HStack(spacing: 4) {
+                Button {
+                    (NSApp.delegate as? DesktopApp)?.presentWorkspaceChooser(newChat: true)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder")
+                        Text(store.workspace.lastPathComponent)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                 }
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .buttonStyle(NativeQuietButtonStyle())
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("切换工作区，当前为" + store.workspace.path)
+                .help(store.workspace.path)
+                if !store.needsProvider { worktreeToggle }
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel("切换工作区，当前为" + store.workspace.path)
-            .help(store.workspace.path)
         }
         .frame(maxWidth: NativeDesign.emptyComposerWidth)
+    }
+
+    private var worktreeToggle: some View {
+        let isolated = store.isolateNewSession
+        return Button {
+            if !isolated && !FileManager.default.fileExists(atPath: store.workspace.appendingPathComponent(".git").path) {
+                store.errorMessage = "隔离工作树需要有提交记录的 Git 仓库。请打开仓库根目录，或直接在当前文件夹中开始对话。"
+                return
+            }
+            store.isolateNewSession.toggle()
+        } label: {
+            Image(systemName: "arrow.triangle.branch")
+                .font(.system(size: 15)).frame(width: 30, height: 30)
+                .background(Color.primary.opacity(isolated ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: .bottomTrailing) {
+                    if isolated { Image(systemName: "checkmark.circle.fill").font(.caption2) }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(NativeQuietButtonStyle()).disabled(store.sending)
+        .accessibilityLabel("新建隔离工作树")
+        .accessibilityValue(isolated ? "已开启" : "已关闭")
+        .accessibilityAddTraits(isolated ? .isSelected : [])
+        .help(isolated ? "已开启隔离工作树，点击关闭" : "新建隔离工作树，在独立分支中修改")
     }
 }
 

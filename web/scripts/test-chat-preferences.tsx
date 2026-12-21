@@ -137,7 +137,7 @@ async function type(selector: string, value: string) {
   });
 }
 async function clickText(text: string) {
-  const button = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text || b.getAttribute('aria-label') === text);
+  const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text || b.getAttribute('aria-label') === text);
   assert.ok(button, 'Missing button: ' + text); assert.equal(button.disabled, false);
   await act(async () => { button.click(); });
 }
@@ -147,8 +147,9 @@ async function submitProvider() {
 function assertApprovalMode(mode: string, label: string) {
   const button = container.querySelector<HTMLButtonElement>('button[aria-label="审批模式"]')!;
   assert.equal(button.textContent, '');
+  assert.ok(button.querySelector('svg'));
   assert.equal(button.dataset.mode, mode);
-  assert.equal(button.title, label + ' · 下一轮生效');
+  assert.equal(button.getAttribute('aria-description'), label + ' · 下一轮生效');
 }
 try {
   await test('file and photo chips stay with their session and compose with skills and read-only plans', async () => {
@@ -179,10 +180,7 @@ try {
     await click('[data-session-id="ses_a"]');
     assert.equal(container.querySelectorAll('.reference-chips button').length, 2);
     await click('[aria-label="添加上下文"]');
-    assert.equal([...container.querySelectorAll('button')].some((button) => button.textContent === '只读计划'), false);
-    await click('button[aria-label="工作模式：普通"]');
-    const planMode = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((button) => button.textContent?.includes('计划'))!;
-    await act(async () => { planMode.click(); });
+    await clickText('计划模式');
     await click('button[aria-label="发送"]');
     await act(async () => new Promise(resolve => setTimeout(resolve, 80)));
     const upload = seen.find(request => request.path === '/v1/sessions/ses_a/images');
@@ -213,7 +211,7 @@ try {
     assert.equal(submit?.plan_run_id, 'run_done');
     assert.equal(submit?.approval_mode, 'safe');
     assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')!.value, '先保留这条草稿');
-    assert.ok(container.querySelector('button[aria-label="工作模式：普通"]'), 'implementation resets selector to normal');
+    assert.equal(container.querySelector('.work-mode-chip'), null, 'implementation resets selector to normal');
   });
 
   await test('revising a completed plan uses the memoized action and preserves the draft', async () => {
@@ -343,6 +341,10 @@ try {
     await reset(); await mount();
     await type('textarea', '继续当前对话');
     await clickText('设置'); await clickText('服务连接');
+    const requests = seen.length;
+    await type('#host-token', '错误令牌'); await submitProvider();
+    assert.match(container.querySelector('#host-token-error')!.textContent!, /格式不正确/);
+    assert.equal(seen.length, requests);
     await type('#host-token', 'rejected-test-value'); await submitProvider();
     assert.equal(localStorage.getItem('cloud-harness.http-token'), null);
     assert.match(container.textContent || '', /凭据无效/);
@@ -357,7 +359,7 @@ try {
     await mount();
     await type('textarea', 'draft before managing a skill');
     await clickText('设置');
-    await clickText('Skills');
+    await clickText('技能');
     assert.equal(window.location.hash, '#skills');
     await clickText('新建技能');
     await type('.skill-settings-form textarea', '未提交的技能指令');
@@ -368,7 +370,7 @@ try {
     assert.equal(container.querySelector('nav[aria-label="设置类别"] [aria-current="page"]')?.textContent, 'MCP 服务');
     await clickText('添加 MCP 服务');
     await type('.mcp-form [name="name"]', 'draft');
-    await clickText('Skills');
+    await clickText('技能');
     assert.equal(container.querySelector<HTMLTextAreaElement>('.skill-settings-form textarea')?.value, '未提交的技能指令');
     assert.equal(container.querySelector<HTMLButtonElement>('.skill-settings-form .select-trigger')?.dataset.value, 'global');
     await clickText('MCP 服务');
@@ -392,7 +394,9 @@ try {
     assert.deepEqual(visible(), ['检查工作区']);
     await type('[aria-label="搜索对话"]', '');
     assert.equal(visible().length, 2);
-    assert.equal(container.querySelectorAll('.suggs .sugg').length, 4);
+    assert.equal(container.querySelector('.suggs'), null);
+    await act(async () => container.querySelector<HTMLButtonElement>('.attach-trigger')!.click());
+    assert.equal(container.querySelectorAll('.context-options .suggs .sugg').length, 4);
     await clickText('创建工作区文件');
     const draft = container.querySelector('textarea')!;
     assert.ok(draft.value.includes('hello.txt'));
@@ -415,8 +419,8 @@ try {
   });
   await test('new conversation keeps local choices, then persists them and passes createRun options', async () => {
     await reset(); await mount(); await choose('审批模式', 'full-auto'); await choose('会话模型', 'profile:fast');
-    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="工作模式：普通"]')!.click(); });
-    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((button) => button.textContent?.includes('计划'))!.click(); });
+    await clickText('添加上下文');
+    await clickText('计划模式');
     assert.equal(seen.some((r) => r.method === 'PUT' && r.path.includes('/preferences')), false);
     assert.deepEqual(JSON.parse(localStorage.getItem('cloud-harness.web-draft-preferences')!), { approval_mode: 'full-auto', model_id: 'profile:fast', work_mode: 'plan' });
     await type('textarea', 'hello');
@@ -467,14 +471,14 @@ try {
     assert.equal(document.querySelector('[role="slider"][aria-label="思考强度"]'), null);
     assert.equal(composer.querySelector('.composer-hint'), null);
     assert.doesNotMatch(composer.innerHTML, /Enter|回车/);
-    assert.equal(composer.querySelector('textarea')?.placeholder, '输入任务或问题，按 / 查看命令');
+    assert.equal(composer.querySelector('textarea')?.placeholder, '输入任务或问题');
     assert.ok(composer.querySelector('button[aria-label="发送"]'));
     assert.equal(composer.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.title, '发送');
     assertApprovalMode('ask', '按策略确认');
     const barChildren = [...(composer.querySelector('.composer-bar')?.children ?? [])].map((el) => el.className);
     assert.equal(barChildren[0], 'context-menu');
-    assert.ok(barChildren[1].includes('work-mode-chip'));
-    assert.equal(barChildren[2], 'approval-mode');
+    assert.equal(composer.querySelector('.work-mode-chip'), null);
+    assert.equal(barChildren[1], 'approval-mode');
     assert.equal(composer.querySelector('.approval-mode-popover'), null);
     await act(async () => { composer.querySelector<HTMLButtonElement>('.reasoning-trigger')!.click(); });
     assert.equal(document.querySelector('.reasoning-popover') !== null, true);
@@ -528,14 +532,17 @@ try {
     assert.equal(container.querySelector<HTMLInputElement>('#provider-key')!.type, 'password');
     await submitProvider();
     assert.equal(providers.length, 1);
-    assert.ok(container.querySelector('[aria-label="搜索模型服务"]'));
+    const search = container.querySelector<HTMLButtonElement>('button[aria-label="搜索模型服务"]')!;
+    assert.equal(search.getAttribute('aria-expanded'), 'false');
+    await act(async () => search.click());
+    assert.ok(container.querySelector('input[aria-label="搜索名称或模型"]'));
     const id = providers[0].id;
     assert.equal(container.querySelector('input[type="password"]'), null);
     assert.ok(container.textContent?.includes('密钥已配置'));
     assert.equal(container.innerHTML.includes('test-only-form-key'), false);
     assert.deepEqual(preferences.ses_a, { model_id: 'profile:fast', approval_mode: 'safe' });
-    await clickText('刷新模型列表'); assert.ok(container.textContent?.includes('已刷新模型列表'));
-    connectionFailure = true; await clickText('刷新模型列表'); assert.ok(container.querySelector('.provider-card [role="alert"]'));
+    await clickText('更多操作'); await clickText('刷新模型列表'); assert.ok(container.textContent?.includes('已刷新模型列表'));
+    connectionFailure = true; await clickText('更多操作'); await clickText('刷新模型列表'); assert.ok(container.querySelector('.provider-card [role="alert"]'));
     await clickText('编辑');
     assert.equal(container.querySelector<HTMLInputElement>('#provider-key')!.value, '');
     assert.equal(container.querySelector<HTMLInputElement>('#provider-key')!.placeholder, '已保存；留空保留原值');
@@ -546,11 +553,11 @@ try {
     assert.equal(container.querySelector<HTMLTextAreaElement>('textarea')!.value, '保留我的草稿');
     assert.equal(container.querySelector<HTMLButtonElement>('.reasoning-trigger')!.dataset.modelId, 'profile:fast');
     await choose('会话模型', 'custom:' + id);
-    await clickText('设置'); await clickText('删除');
+    await clickText('设置'); await clickText('更多操作'); await clickText('删除');
     assert.ok(container.textContent?.includes('当前模型可能不可用'));
     assert.equal(seen.some((r) => r.method === 'DELETE'), false);
     await clickText('取消'); assert.equal(providers.length, 1);
-    await clickText('删除'); await clickText('确认删除'); assert.equal(providers.length, 0);
+    await clickText('更多操作'); await clickText('删除'); await clickText('确认删除'); assert.equal(providers.length, 0);
     assert.equal(preferences.ses_a.model_id, 'custom:' + id);
     await clickText('返回会话');
     assert.equal(container.querySelector<HTMLButtonElement>('.reasoning-trigger')?.disabled, false);
@@ -641,14 +648,23 @@ try {
     await reset(); await mount();
     const row = container.querySelector<HTMLElement>('[data-context-session-id="ses_a"]')!;
     assert.ok(row);
-    await act(async () => row.querySelector<HTMLButtonElement>('button[aria-label^="重命名对话"]')!.click());
+    async function choose(action: string) {
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-context-session-id="ses_a"] .session-more')!.click());
+      const item = [...document.querySelectorAll<HTMLButtonElement>('.session-menu button')].find(button => button.textContent === action);
+      assert.ok(item);
+      await act(async () => item.click());
+      assert.equal(document.querySelector('.session-menu'), null);
+    }
+    await choose('重命名');
     await type('.session-rename input', 'Renamed session');
     await act(async () => row.querySelector<HTMLButtonElement>('button[aria-label="保存对话名称"]')!.click());
     assert.match(row.textContent || '', /Renamed session/);
     const meta = JSON.parse(localStorage.getItem('cloud-harness.web-session-meta') || '{}');
     assert.equal(meta.ses_a.title, 'Renamed session');
-    await act(async () => row.querySelector<HTMLButtonElement>('button[aria-label^="置顶对话"]')!.click());
-    assert.equal(row.querySelector('button[aria-label^="取消置顶对话"]')?.getAttribute('data-active'), 'true');
+    await choose('置顶');
+    assert.equal(JSON.parse(localStorage.getItem('cloud-harness.web-session-meta') || '{}').ses_a.pinned, true);
+    await choose('取消置顶');
+    assert.equal(JSON.parse(localStorage.getItem('cloud-harness.web-session-meta') || '{}').ses_a.pinned, false);
   });
 } finally {
   if (root) await act(async () => { root!.unmount(); });

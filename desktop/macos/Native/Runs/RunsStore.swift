@@ -73,7 +73,7 @@ final class RunsStore {
         guard id != nil else { return }
         while !Task.isCancelled {
             await refresh()
-            let lively = activeRoot != nil || goal?.running == true || followUps.contains(where: \.pending)
+            let lively = compacting || activeRoot != nil || goal?.running == true || followUps.contains(where: \.pending)
             try? await Task.sleep(for: .milliseconds(lively ? 1500 : 6000))
         }
     }
@@ -87,6 +87,7 @@ final class RunsStore {
         goalRuns = []
         followUps = []
         compaction = nil
+        notice = nil
         rewind = nil
         loadingTraces = []
         tracing = []
@@ -99,7 +100,11 @@ final class RunsStore {
         async let nextFollowUps = try? api.followUps(id)
         let (loaded, goalResult, queue) = await (nextDetails, nextGoal, nextFollowUps)
         guard session == id, !Task.isCancelled else { return }
-        if let loaded, loaded != details { details = loaded }
+        if let loaded, loaded != details {
+            let previous = latestRoot?.id
+            details = loaded
+            if previous != latestRoot?.id, compaction?.status == "done" { compaction = nil }
+        }
         if goalResult.loaded, goalResult.goal != goal {
             goal = goalResult.goal
             goalRuns = goalResult.goal == nil ? [] : ((try? await api.goalRuns(id)) ?? goalRuns)
@@ -118,14 +123,8 @@ final class RunsStore {
         let wanted = active.union(tracing)
         tracing = active
         for run in wanted { await loadTrace(run, force: true) }
-        if let job = compaction, job.status == "pending" || job.status == "running", let next = try? await api.compaction(job.id) {
-            compaction = next
-            if next.status == "done" {
-                show("上下文压缩完成")
-                await store.reloadConversation(id)
-            } else if next.status == "failed", job.status != "failed" {
-                show("上下文压缩失败")
-            }
+        if let job = compaction, compacting, let next = try? await api.compaction(job.id), compaction == job {
+            await updateCompaction(next, sessionID: id)
         }
     }
 
@@ -333,19 +332,25 @@ final class RunsStore {
 
     var compacting: Bool { compaction?.status == "pending" || compaction?.status == "running" }
 
+    private func updateCompaction(_ job: CompactionJob, sessionID: String) async {
+        guard session == sessionID else { return }
+        compaction = job
+        if job.status == "done" {
+            await store.reloadConversation(sessionID)
+        }
+    }
+
     func compact() async {
         guard let id = session, !compacting else { return }
         await perform("compact") {
-            compaction = try await api.compact(id)
-            show("正在压缩上下文…")
+            try await updateCompaction(api.compact(id), sessionID: id)
         }
     }
 
     func retryCompaction() async {
-        guard let job = compaction, job.status == "failed" else { return }
+        guard let id = session, let job = compaction, job.status == "failed" else { return }
         await perform("compact") {
-            compaction = try await api.retryCompaction(job.id)
-            show("正在重试上下文压缩…")
+            try await updateCompaction(api.retryCompaction(job.id), sessionID: id)
         }
     }
 }

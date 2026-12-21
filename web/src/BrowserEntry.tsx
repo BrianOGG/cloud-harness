@@ -37,6 +37,7 @@ export interface DockIntent {
 }
 
 export interface BrowserEntryProps {
+  disabled?: boolean;
   sessionId?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -112,7 +113,7 @@ function formatPortInput(port: number, path?: string): string {
   return `${port}${cleanPath}`;
 }
 
-export function BrowserEntry({ sessionId, open: controlledOpen, onOpenChange, active, buttonRef }: BrowserEntryProps) {
+export function BrowserEntry({ sessionId, open: controlledOpen, onOpenChange, active, buttonRef, disabled }: BrowserEntryProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const localOpener = useRef<HTMLButtonElement>(null);
   const opener = buttonRef ?? localOpener;
@@ -123,10 +124,11 @@ export function BrowserEntry({ sessionId, open: controlledOpen, onOpenChange, ac
       ref={opener}
       type="button"
       className="icon-button browser-entry-btn"
+      disabled={disabled}
       aria-label="内置浏览器"
       aria-pressed={controlled ? isOpen : undefined}
       data-open={isOpen || undefined}
-      title={controlled ? (isOpen ? '收起右侧边栏' : '展开右侧边栏（文件 / 端口 / 浏览器 / 终端）') : '内置浏览器'}
+      title={disabled ? '请先选择工作区或打开对话' : controlled ? (isOpen ? '收起右侧边栏' : '展开右侧边栏') : '内置浏览器'}
       onClick={() => {
         const native = window.webkit?.messageHandlers?.workspaceBrowser;
         if (native) native.postMessage('open');
@@ -139,7 +141,7 @@ export function BrowserEntry({ sessionId, open: controlledOpen, onOpenChange, ac
         : <Globe size={14} strokeWidth={1.75} aria-hidden="true" />}
       {active && <span className="browser-entry-dot" aria-hidden="true" />}
     </button>
-    {!controlled && isOpen && <BrowserPanel sessionId={sessionId} opener={opener} onClose={() => setUncontrolledOpen(false)} />}
+    {!controlled && isOpen && <BrowserPanel key={sessionId} sessionId={sessionId} opener={opener} onClose={() => setUncontrolledOpen(false)} />}
   </>;
 }
 
@@ -326,10 +328,8 @@ export function BrowserPanel({
     setOpenTabs(next);
     if (mode === tab) activateMode(next[Math.min(index, next.length - 1)]);
   };
-  const [requestedFile, setRequestedFile] = useState<{ path: string; nonce: number }>(() => (
-    intent?.filePath ? { path: intent.filePath, nonce: intent.id } : { path: '', nonce: 0 }
-  ));
-  const pendingIntentRef = useRef<DockIntent | undefined>(intent);
+  const requestedFile = docked && intent?.tab === 'files' && intent.filePath ? intent : undefined;
+  const [selectedIntentId, setSelectedIntentId] = useState(0);
   const handledIntentId = useRef(0);
 
   // Port-forwarding preview state
@@ -345,8 +345,11 @@ export function BrowserPanel({
 
   // Agent CDP browser state
   const [address, setAddress] = useState('');
-  const [history, setHistory] = useState<string[]>([]);
-  const [index, setIndex] = useState(-1);
+  const editingAddress = useRef(false);
+  const [savedHistory] = useState(() => readBrowserHistory(sessionId));
+  const [{ entries: history, index }, setHistory] = useState<BrowserHistorySnapshot>({ entries: [], index: -1 });
+  const [navigating, setNavigating] = useState(false);
+  const navigation = useRef({ pending: false });
   const [frame, setFrame] = useState<LiveFrame>();
   const [frameZoom, setFrameZoom] = useState<{ compact: boolean; scale: number }>();
   const [compactPan, setCompactPan] = useState(true);
@@ -364,7 +367,6 @@ export function BrowserPanel({
   const lastMoveAt = useRef(0);
   const draggingPointer = useRef<number | undefined>(undefined);
   const canDriveRef = useRef(false);
-  const historySessionRef = useRef('');
   const wheelHandler = useRef<((event: WheelEvent) => void) | undefined>(undefined);
 
   const portPreviewEnabled = Boolean(previewStatus?.enabled);
@@ -383,10 +385,11 @@ export function BrowserPanel({
   const panMode = pannableFrame && compactPan;
   const controlOwner = status?.control?.owner === 'user' ? 'user' : 'agent';
   const userControls = controlOwner === 'user';
+  const controlledElsewhere = userControls && !holdingControl;
   const canDrive = activeMode === 'agent' && userControls && holdingControl && !panMode;
   const controlReady = Boolean(sessionId && livePage && status?.ready);
-  const shownURL = current || liveURL;
-  const reloadURL = current || liveURL;
+  const shownURL = liveURL || current;
+  const reloadURL = shownURL;
   const shownLocalTarget = extractLocalPortTarget(shownURL);
   const livePageRef = useRef(livePage);
 
@@ -398,8 +401,26 @@ export function BrowserPanel({
     livePageRef.current = livePage;
   }, [livePage]);
 
+  const recordPage = useCallback((url: string, target?: number) => {
+    const href = parseBrowserAddress(url)?.href;
+    if (!href) return;
+    setHistory(previous => {
+      if (!previous.entries.length && savedHistory?.entries.includes(href)) {
+        return savedHistory.entries[savedHistory.index] === href
+          ? savedHistory : { ...savedHistory, index: savedHistory.entries.lastIndexOf(href) };
+      }
+      const { entries, index } = previous;
+      if (target !== undefined && entries[target]) {
+        const next = entries.slice();
+        next[target] = href;
+        return { entries: next, index: target };
+      }
+      if (entries[index] === href) return previous;
+      return { entries: [...entries.slice(0, index + 1), href], index: index + 1 };
+    });
+  }, [savedHistory]);
+
   useEffect(() => {
-    if (!sessionId || historySessionRef.current !== sessionId) return;
     writeBrowserHistory(sessionId, history, index);
   }, [history, index, sessionId]);
 
@@ -470,51 +491,35 @@ export function BrowserPanel({
   }, [activeMode, docked, refreshPreviewPorts]);
 
   useEffect(() => {
-    if (!sessionId) {
-      historySessionRef.current = '';
-      setStatus(undefined);
-      setNotice('选择一个会话后，才能使用会话浏览器。');
-      return;
-    }
+    if (!sessionId) return;
     const id = sessionId;
     let cancelled = false;
     async function poll() {
+      const request = navigation.current;
+      if (request.pending) return;
       try {
         const next = await api.browserStatus(id);
-        if (cancelled) return;
+        if (cancelled || request !== navigation.current) return;
         setStatus(next);
         setNotice('');
         const url = realPageURL(next);
         if (url) {
-          setAddress(previous => document.activeElement === field.current && previous ? previous : url);
-          if (historySessionRef.current !== id) {
-            historySessionRef.current = id;
-            const saved = readBrowserHistory(id);
-            if (saved?.entries.includes(url)) {
-              setHistory(saved.entries);
-              setIndex(saved.entries[saved.index] === url ? saved.index : saved.entries.lastIndexOf(url));
-            } else {
-              setHistory([url]);
-              setIndex(0);
-            }
-          }
+          if (!editingAddress.current) setAddress(url);
+          if (hasLivePage(next)) recordPage(url);
         }
       } catch (reason) {
-        if (!cancelled) setNotice(reason instanceof Error ? reason.message : '无法读取浏览器状态。');
+        if (!cancelled && request === navigation.current) setNotice(reason instanceof Error ? reason.message : '无法读取浏览器状态。');
       }
     }
-    const stopPolling = startVisiblePolling(() => void poll(), activeMode === 'agent' ? 1500 : 5000, { immediate: true });
+    const stopPolling = startVisiblePolling(poll, activeMode === 'agent' ? 1500 : 5000, { immediate: true });
     return () => {
       cancelled = true;
       stopPolling();
     };
-  }, [sessionId, activeMode]);
+  }, [sessionId, activeMode, recordPage]);
 
   useEffect(() => {
-    if (activeMode !== 'agent' || !sessionId || !livePage) {
-      setFrame(undefined);
-      return;
-    }
+    if (activeMode !== 'agent' || !sessionId || !livePage) return;
     const id = sessionId;
     const controller = new AbortController();
     let stopped = false;
@@ -570,7 +575,7 @@ export function BrowserPanel({
         const next = await api.browserControlHeartbeat(id, token);
         if (!stopped) mergeControlState(next);
       } catch (reason) {
-        if (stopped) return;
+        if (stopped || token !== controlToken.current) return;
         controlToken.current = '';
         setHoldingControl(false);
         clearPendingInput();
@@ -595,6 +600,7 @@ export function BrowserPanel({
       try {
         await api.browserInput(id, token, batch);
       } catch (reason) {
+        if (token !== controlToken.current) return;
         if (reason instanceof ApiError && (reason.status === 403 || reason.status === 409)) {
           controlToken.current = '';
           setHoldingControl(false);
@@ -780,23 +786,28 @@ export function BrowserPanel({
     return () => element.removeEventListener('wheel', listener);
   }, [activeMode]);
 
-  const connectPort = useCallback(async (target: LocalPortTarget) => {
+  function preparePort(target: LocalPortTarget) {
     setPortBusy(true);
     setPortError('');
     setLastPortTarget(target);
     setPortInput(formatPortInput(target.port, target.path));
-    try {
-      const next = await api.previewSetTarget(target.port, target.path, sessionId);
+  }
+
+  const mapPort = useCallback((target: LocalPortTarget) => {
+    return api.previewSetTarget(target.port, target.path, sessionId).then(next => {
       setPreviewStatus(next);
       setIframeReload(n => n + 1);
       activateMode('port');
       toast.show(`已映射到 127.0.0.1:${target.port}`);
-    } catch (reason) {
+    }).catch(reason => {
       setPortError(reason instanceof Error ? reason.message : '无法连接到该本地端口。');
-    } finally {
-      setPortBusy(false);
-    }
+    }).finally(() => setPortBusy(false));
   }, [activateMode, sessionId, toast]);
+
+  function connectPort(target: LocalPortTarget) {
+    preparePort(target);
+    return mapPort(target);
+  }
 
   async function disconnectPort() {
     setPortBusy(true);
@@ -816,21 +827,26 @@ export function BrowserPanel({
     event.preventDefault();
     const target = parsePortTarget(portInput);
     if (!target) {
-      setPortError('请输入本地端口号或 localhost 地址，例如 8000 或 http://localhost:5173/app');
+      setPortError('请输入 1–65535 的本地端口号或 localhost 地址。');
       portField.current?.focus();
       return;
     }
     void connectPort(target);
   }
 
-  const navigate = useCallback(async (next: number, url: string) => {
-    if (!sessionId) return;
-    setIndex(next);
+  function prepareNavigation(url: string) {
+    setNavigating(true);
     setAddress(url);
     setError('');
     setNotice('正在打开网页。');
-    try {
-      const page = await api.browserNavigate(sessionId, url, controlToken.current || undefined);
+  }
+
+  const openPage = useCallback((url: string, target?: number) => {
+    if (!sessionId || controlledElsewhere || navigation.current.pending) return;
+    navigation.current = { pending: true };
+    editingAddress.current = false;
+    return api.browserNavigate(sessionId, url, controlToken.current || undefined).then(page => {
+      recordPage(page.url || url, target);
       setAddress(page.url || url);
       setStatus(previous => previous ? {
         ...previous,
@@ -839,83 +855,57 @@ export function BrowserPanel({
         url: page.url || url,
         title: page.title,
       } : previous);
-      setNotice('');
-    } catch (reason) {
-      setNotice('');
+    }).catch(reason => {
       setError(reason instanceof Error ? reason.message : '网页打开失败。');
-    }
-  }, [sessionId]);
+    }).finally(() => {
+      setNotice('');
+      navigation.current.pending = false;
+      setNavigating(false);
+    });
+  }, [sessionId, controlledElsewhere, recordPage]);
 
-  // Apply external dock intents (e.g. clicking a file link, localhost URL, or topbar tab button).
+  function navigate(url: string, target?: number) {
+    if (!sessionId || controlledElsewhere || navigation.current.pending) return;
+    prepareNavigation(url);
+    return openPage(url, target);
+  }
+
+  const nextIntent = docked && intent && (intent.tab !== 'port' || previewChecked) ? intent : undefined;
+  const mapTarget = nextIntent?.tab === 'port' && portPreviewEnabled;
+  if (nextIntent && nextIntent.id !== selectedIntentId) {
+    const tab = nextIntent.tab === 'port' && !portPreviewEnabled ? 'agent' : nextIntent.tab;
+    setSelectedIntentId(nextIntent.id);
+    setMode(tab);
+    if (!openTabs.includes(tab)) setOpenTabs([...openTabs, tab]);
+    if (mapTarget) {
+      if (nextIntent.portTarget) preparePort(nextIntent.portTarget);
+    } else if (nextIntent.browserUrl && sessionId && !controlledElsewhere && !navigating) {
+      prepareNavigation(nextIntent.browserUrl);
+    }
+  }
+
+  // Navigation is external; selecting an already open tab must not replay it.
   useEffect(() => {
-    if (!intent || !docked) return;
-    pendingIntentRef.current = intent;
-    if (intent.id === handledIntentId.current) return;
-    if (intent.tab === 'port' && !previewChecked) {
-      // Wait for /v1/preview/ports probe so we know whether port-forwarding is enabled.
-      return;
-    }
-    handledIntentId.current = intent.id;
+    if (!nextIntent || nextIntent.id === handledIntentId.current) return;
+    handledIntentId.current = nextIntent.id;
     userPickedMode.current = true;
-    if (intent.tab === 'files') {
-      activateMode('files');
-      if (intent.filePath) {
-        setRequestedFile({ path: intent.filePath, nonce: intent.id });
-      }
-      return;
+    if (mapTarget) {
+      if (nextIntent.portTarget) void mapPort(nextIntent.portTarget);
+    } else if (nextIntent.browserUrl) {
+      void openPage(nextIntent.browserUrl);
     }
-    if (intent.tab === 'terminal') {
-      activateMode('terminal');
-      return;
-    }
-    if (intent.tab === 'port') {
-      if (portPreviewEnabled) {
-        activateMode('port');
-        if (intent.portTarget) {
-          void connectPort(intent.portTarget);
-        }
-        return;
-      }
-      // Fallback to Agent browser when port-forwarding gateway is unavailable.
-      activateMode('agent');
-      if (intent.browserUrl) {
-        setAddress(intent.browserUrl);
-        if (sessionId) {
-          setHistory(prev => {
-            const nextList = [...prev, intent.browserUrl!];
-            void navigate(nextList.length - 1, intent.browserUrl!);
-            return nextList;
-          });
-        }
-      }
-      return;
-    }
-    activateMode('agent');
-    if (intent.browserUrl) {
-      setAddress(intent.browserUrl);
-      if (sessionId) {
-        setHistory(prev => {
-          const nextList = [...prev, intent.browserUrl!];
-          void navigate(nextList.length - 1, intent.browserUrl!);
-          return nextList;
-        });
-      }
-    }
-  }, [activateMode, connectPort, docked, intent, navigate, portPreviewEnabled, previewChecked, sessionId]);
+  }, [mapPort, openPage, nextIntent, mapTarget]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (controlledElsewhere) return;
     const url = parseBrowserAddress(address);
     if (!url) {
-      setError('请输入 HTTP 或 HTTPS 网址，地址中不能包含用户名或密码。');
+      setError('请输入不含用户名或密码的 HTTP 或 HTTPS 网址，端口范围为 1–65535。');
       field.current?.focus();
       return;
     }
-    if (url.href === current) void navigate(index, current);
-    else {
-      setHistory([...history.slice(0, index + 1), url.href]);
-      void navigate(index + 1, url.href);
-    }
+    void navigate(url.href);
   }
 
   async function takeControl() {
@@ -954,7 +944,7 @@ export function BrowserPanel({
     }
   }
 
-  const emptyMessage = notice || browserStatusMessage(status) || '等待浏览器画面。';
+  const emptyMessage = sessionId ? notice || browserStatusMessage(status) || '等待浏览器画面。' : '选择一个会话后，才能使用会话浏览器。';
   const waitingForFrame = livePage && !frame;
   const activePort = previewStatus?.active_port || 0;
   const activePortPath = previewStatus?.active_path || '/';
@@ -997,8 +987,8 @@ export function BrowserPanel({
       key={draftWorkspace}
       sessionId={sessionId}
       draftWorkspace={draftWorkspace}
-      requestedPath={requestedFile.path || undefined}
-      requestNonce={requestedFile.nonce}
+      requestedPath={requestedFile?.filePath}
+      requestNonce={requestedFile?.id}
       resizing={resizing}
     /></Suspense></div>}
     {openTabs.includes('terminal') && <div className="browser-dock-pane" hidden={activeMode !== 'terminal'}><Suspense fallback={<div className="browser-port-loading" role="status"><Skeleton className="h-5 w-40" /><Skeleton className="h-44 w-full rounded-lg" /><p>正在加载工作区终端…</p></div>}><WorkspaceTerminalPanel
@@ -1117,15 +1107,17 @@ export function BrowserPanel({
     </div>}
     {openTabs.includes('agent') && <div className="browser-dock-pane" hidden={activeMode !== 'agent'}>
       <form className="browser-preview-toolbar" onSubmit={submit}>
-        <button type="button" className="icon-button" disabled={!sessionId || index <= 0} aria-label="上一个预览地址" title="上一个预览地址"
-          onClick={() => void navigate(index - 1, history[index - 1])}><Icon name="left" /></button>
-        <button type="button" className="icon-button" disabled={!sessionId || index + 1 >= history.length} aria-label="下一个预览地址" title="下一个预览地址"
-          onClick={() => void navigate(index + 1, history[index + 1])}><Icon name="right" /></button>
-        <button type="button" className="icon-button" disabled={!sessionId || !livePage || !reloadURL} aria-label="重新加载预览" title="重新加载预览"
-          onClick={() => void navigate(index >= 0 ? index : 0, reloadURL)}><Icon name="refresh" /></button>
+        <button type="button" className="icon-button" disabled={!sessionId || controlledElsewhere || navigating || index <= 0} aria-label="上一个预览地址" title="上一个预览地址"
+          onClick={() => void navigate(history[index - 1], index - 1)}><Icon name="left" /></button>
+        <button type="button" className="icon-button" disabled={!sessionId || controlledElsewhere || navigating || index + 1 >= history.length} aria-label="下一个预览地址" title="下一个预览地址"
+          onClick={() => void navigate(history[index + 1], index + 1)}><Icon name="right" /></button>
+        <button type="button" className="icon-button" disabled={!sessionId || controlledElsewhere || navigating || !livePage || !reloadURL} aria-label="重新加载预览" title="重新加载预览"
+          onClick={() => void navigate(reloadURL, index)}><Icon name="refresh" /></button>
         <input ref={field} aria-label="网址" placeholder="输入网址，例如 https://example.com" inputMode="url" autoComplete="off"
-          autoCapitalize="none" spellCheck={false} value={address} onChange={event => { setAddress(event.target.value); setError(''); }} />
-        <button className="button" type="submit" disabled={!sessionId}>前往</button>
+          autoCapitalize="none" spellCheck={false} readOnly={controlledElsewhere || navigating} value={address}
+          onBlur={() => { editingAddress.current = false; }}
+          onChange={event => { editingAddress.current = true; setAddress(event.target.value); setError(''); }} />
+        <button className="button" type="submit" disabled={!sessionId || controlledElsewhere || navigating}>前往</button>
       </form>
       {error && <p className="browser-preview-error" role="alert">{error}</p>}
       {shownURL && <div className="browser-preview-source">
@@ -1145,13 +1137,13 @@ export function BrowserPanel({
         </div>
       </div>}
       {controlReady && <div className="browser-control" data-owner={controlOwner} role="status">
-        <span className="browser-control-owner">{userControls ? '你正在控制' : 'Agent 正在控制'}</span>
-        <span className="browser-control-help">{userControls
+        <span className="browser-control-owner">{controlledElsewhere ? '其他窗口正在控制' : userControls ? '你正在控制' : 'Agent 正在控制'}</span>
+        <span className="browser-control-help">{controlledElsewhere ? '只读预览' : userControls
           ? (panMode ? '当前为平移模式，点击“交互浏览器页面”后可操作页面' : '鼠标、键盘和滚动会直接作用于页面')
           : '预览为只读，接管后才能点击或输入'}</span>
-        {userControls ?
+        {!controlledElsewhere && (userControls ?
           <button type="button" className="button small" disabled={controlBusy} onClick={() => void handBack()}>交还给 Agent</button> :
-          <button type="button" className="button primary small" disabled={controlBusy} onClick={() => void takeControl()}>接管控制</button>}
+          <button type="button" className="button primary small" disabled={controlBusy} onClick={() => void takeControl()}>接管控制</button>)}
       </div>}
       {frame && compactFrame && frameSize && <div className="browser-frame-zoom" role="group" aria-label="浏览器画面缩放"
         style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 14px', flex: 'none', borderTop: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--ink-2)', fontSize: 12 }}>

@@ -2,7 +2,7 @@ import { Button } from './components/ui/button';
 import { useEffect, useState } from 'react';
 import { errorText } from './format';
 import { MCPConnectorForm } from './MCPConnectorForm';
-import { SettingsEmpty } from './SettingsEmpty';
+import { SettingsAction, SettingsEmpty } from './SettingsEmpty';
 import { ExtensionDiscovery } from './ExtensionDiscovery';
 import { Icon } from './Icon';
 import { mcpApi, type MCPForm, type MCPManagement, type MCPServer } from './mcpApi';
@@ -67,9 +67,9 @@ export function MCPSettings() {
     finally { setWorking(false); }
   }
   const empty = !servers.length && !editor && !error && !listError && !busy;
-  const add = <Button variant="primary" disabled={busy || !access.can_edit} onClick={() => {
+  const add = () => {
     setDeleting(''); setNotice(''); setError(''); setEditor({ initial: { name: '', readonly: false }, editing: false, operator: false });
-  }}><Icon name="plus" />添加 MCP 服务</Button>;
+  };
   if (discovering) return <ExtensionDiscovery kind="mcp" canEdit={access.can_edit} onClose={() => setDiscovering(false)}
     configure={(id, url) => {
       const name = (id.split('/').at(-1) || '').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64);
@@ -77,21 +77,27 @@ export function MCPSettings() {
       setEditor({ initial: { name, url, readonly: false }, editing: false, operator: false });
     }} />;
   return <section className="mcp-settings" aria-label="MCP 服务">
-    <div className="page-head"><h2>MCP 服务</h2><div className="settings-actions">
-      {!editor && <Button disabled={busy} onClick={() => setDiscovering(true)}><Icon name="search" />发现 MCP</Button>}
-      <Button variant="ghost" disabled={busy} onClick={() => void update()}><Icon name="refresh" />刷新状态</Button>
-      {!empty && add}</div></div>
+    {!editor && <div className="page-head"><h2>MCP 服务</h2><div className="settings-actions">
+      <SettingsAction label="刷新状态" icon="refresh" disabled={busy} onClick={() => void update()} />
+      {!empty && <>
+        <SettingsAction label="发现 MCP" icon="globe" disabled={busy} onClick={() => setDiscovering(true)} />
+        <SettingsAction label="添加 MCP 服务" icon="plus" disabled={busy || !access.can_edit} onClick={add} />
+      </>}
+    </div></div>}
     {error && <p role="alert" className="settings-error">{error}</p>}
     {listError && <p role="alert" className="settings-error">{listError}</p>}
     {notice && <p className="muted" role="status">{notice}</p>}
     {!busy && !error && !listError && !access.can_edit && <p className="muted">请从本机回环地址打开，或启用 HTTP 令牌后管理服务。</p>}
-    {editor && <MCPConnectorForm key={editor.editing ? 'edit:' + editor.initial.name : 'create'} {...editor} localEdit={access.can_edit_local} busy={busy} onCancel={() => setEditor(undefined)}
+    {editor ? <MCPConnectorForm key={editor.editing ? 'edit:' + editor.initial.name : 'create'} {...editor} localEdit={access.can_edit_local} busy={busy} onCancel={() => { setEditor(undefined); setError(''); }}
       onSave={(value) => void update(async () => {
         await (editor.editing ? mcpApi.edit(value) : mcpApi.create(value));
         setEditor(undefined); setNotice('已保存配置。点击连接以读取工具列表。');
-      })} />}
+      })} /> : <>
     {!servers.length && !editor && !error && !listError && busy && <p className="muted" role="status">正在读取服务…</p>}
-    {empty && <SettingsEmpty icon="plug" title="暂无 MCP 服务" description="连接 MCP 服务，让对话可以调用它提供的工具。">{add}</SettingsEmpty>}
+    {empty && <SettingsEmpty icon="plug" title="暂无 MCP 服务" description="连接 MCP 服务，让对话可以调用它提供的工具。">
+      <Button variant="primary" disabled={!access.can_edit} onClick={add}><Icon name="plus" />添加 MCP 服务</Button>
+      <Button variant="ghost" onClick={() => setDiscovering(true)}>发现 MCP</Button>
+    </SettingsEmpty>}
     {servers.some((s) => s.tools?.length) && <div className="settings-toolbar"><input aria-label="搜索 MCP 工具" placeholder="搜索工具名称" type="search" value={query} onChange={(e) => setQuery(e.target.value)} /></div>}
     <ul className="provider-list">{servers.map((s, index) => {
       const matches = s.tools?.filter((name) => name.toLowerCase().includes(query.trim().toLowerCase())) || [];
@@ -99,7 +105,7 @@ export function MCPSettings() {
       const editable = access.can_edit && (!operator || access.can_edit_operator);
       const relocate = editable && access.can_edit_local && s.transport === 'stdio' && s.state === 'failed';
       return <li className="provider-card" key={s.name + index}>
-        <div className="provider-heading"><strong>{s.name}</strong><span className="chip">{states[s.state] || s.state}</span></div>
+        <div className="provider-heading"><strong>{s.name}</strong><span className={s.state === 'failed' ? 'settings-error' : 'muted'}>{states[s.state] || s.state}</span></div>
         <p className="muted">{s.transport === 'stdio' ? '本地 stdio' : 'Streamable HTTP'} · {s.readonly ? '只读' : '可写'}{s.auth === 'oauth' ? ' · OAuth' : s.auth === 'token_env' ? ' · 环境令牌' : ''}</p>
         {s.error && <p className="settings-error mcp-diagnostic">{s.error}</p>}
         {s.warnings?.map((warning, i) => <p className="muted mcp-diagnostic" key={i}>{warning}</p>)}
@@ -111,8 +117,9 @@ export function MCPSettings() {
           {s.auth === 'oauth' && <Button disabled={busy} onClick={() => void update(async () => {
             const { url } = await mcpApi.authorize(s.name); window.location.assign(url);
           })}>{s.state === 'running' ? '重新授权' : '授权'}</Button>}
-          <Button disabled={busy || !editable} variant={relocate ? 'primary' : undefined} onClick={() => void edit(s)}>{relocate ? '重新选择可执行文件' : '编辑配置'}</Button>
-          <Button disabled={busy || !editable} onClick={() => { setDeleting(s.name); setEditor(undefined); setNotice(''); }}>删除</Button>
+          {relocate ? <Button disabled={busy} variant="primary" onClick={() => void edit(s)}>重新选择可执行文件</Button> :
+            <SettingsAction label="编辑配置" icon="sliders" disabled={busy || !editable} onClick={() => void edit(s)} />}
+          <SettingsAction label="删除" icon="trash" disabled={busy || !editable} onClick={() => { setDeleting(s.name); setNotice(''); }} />
         </div>
         {operator && !editable && <p className="muted">此服务由本地配置管理。启用 HTTP 令牌后可修改只读设置或删除服务。</p>}
         {deleting === s.name && <div className="mcp-delete" role="group" aria-label="确认删除服务">
@@ -126,6 +133,7 @@ export function MCPSettings() {
         </div>}
       </li>;
     })}</ul>
+    </>}
   </section>;
 }
 

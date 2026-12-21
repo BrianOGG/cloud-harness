@@ -81,7 +81,7 @@ struct MemoriesPage: View {
         }
         .id(reloadID)
         .searchable(text: $query, prompt: "搜索内容或类型")
-        .navigationTitle(archived ? "已归档记忆" : "记忆")
+        .navigationTitle(archived ? "已归档记忆" : "记忆中心")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button(archived ? "当前记忆" : "已归档", systemImage: archived ? "tray" : "archivebox") {
@@ -96,6 +96,7 @@ struct UsageReport: Decodable {
         let totalTokens, inputTokens, outputTokens, cachedTokens, reasoningTokens: Int
         let modelCalls, activeDays: Int
         let cacheHitRate, estimatedCostUsd: Double?
+        let cacheReportedInputTokens: Int?
     }
     struct Daily: Decodable {
         let date: String
@@ -155,7 +156,7 @@ struct UsagePage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle("用量")
+        .navigationTitle("模型用量")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -236,6 +237,10 @@ private struct UsageDetails: View {
                 LabeledContent("缓存", value: summary.cachedTokens.formatted())
                 if let rate = summary.cacheHitRate {
                     LabeledContent("缓存命中率", value: rate.formatted(.percent.precision(.fractionLength(1))))
+                    if let reported = summary.cacheReportedInputTokens, reported > 0 {
+                        Text("仅统计上报缓存数据的调用，输入共 \(reported.formatted()) Token。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
             }
             if let rows = report.byModel, !rows.isEmpty {

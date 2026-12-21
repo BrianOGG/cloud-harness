@@ -86,7 +86,9 @@ async function reset() {
 }
 async function mount(element: React.ReactNode) { root = createRoot(container); await act(async () => { root!.render(<StrictMode>{element}</StrictMode>); }); }
 async function click(text: string) {
-  const button = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text);
+  const providerAction = text === '刷新模型列表';
+  if (providerAction) await click('更多操作');
+  const button = [...(providerAction ? document : container).querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text);
   assert.ok(button, 'Missing button: ' + text); assert.equal(button.disabled, false);
   await act(async () => { button.click(); });
 }
@@ -153,7 +155,11 @@ try {
     await toggleModel('haiku');
     await submit();
     assert.equal(providers[0].protocol, 'anthropic'); assert.equal(providers[0].protocol_source, 'auto'); assert.deepEqual(providers[0].models, ['sonnet', 'haiku']);
-    assert.ok(container.querySelector('.provider-heading .chip')?.textContent?.includes('Anthropic · 2 个模型'));
+    assert.equal(container.querySelector('.provider-info dt')?.textContent, 'Anthropic');
+    const enabled = container.querySelector<HTMLDetailsElement>('.provider-card details')!;
+    assert.equal(enabled.open, false);
+    assert.equal(enabled.querySelector('summary')?.textContent, '已启用模型（2）');
+    assert.equal(enabled.querySelectorAll('.provider-enabled-model').length, 2);
     assert.equal(container.innerHTML.includes('form-only-fixture-key'), false);
     assert.equal(seen.some((r) => r.path.includes('/preferences')), false);
   });
@@ -218,7 +224,7 @@ try {
     try {
       await submit();
       assert.ok(container.querySelector('#provider-name')!.matches(':disabled'));
-      for (const label of ['添加模型服务', '编辑', '删除']) {
+      for (const label of ['添加模型服务', '编辑', '更多操作']) {
         assert.equal([...container.querySelectorAll('button')].find(b => b.textContent === label)?.disabled, true);
       }
       await click('服务连接');
@@ -319,7 +325,8 @@ try {
     try {
       failDetection = false; await click('刷新模型列表');
       assert.ok(release); assert.equal(container.querySelector('.provider-card [role="alert"]'), null);
-      assert.ok([...container.querySelectorAll('button')].some((button) => button.textContent === '刷新中…'));
+      assert.ok(container.querySelector<HTMLButtonElement>('.provider-heading button[title="更多操作"]')?.disabled);
+      assert.ok(container.querySelector('.provider-heading .spinner'));
       await act(async () => { release(Response.json({ ...providers[0], catalog: detection.models, catalog_fetched_at: fetchedAt })); });
       assert.match(container.querySelector('.provider-card [role="status"]')!.textContent!, /已刷新模型列表/);
     } finally { globalThis.fetch = baseFetch; }
@@ -348,18 +355,25 @@ try {
       assert.deepEqual([...container.querySelectorAll('.usage-provider-pill')].map((pill) => pill.textContent), ['My Service', 'openai', 'gemini']);
     } finally { globalThis.fetch = baseFetch; }
   });
-  await test('model role options keep the complete API name without repeating the provider', async () => {
+  await test('model role options show the model first and omit redundant providers', async () => {
     await reset();
     modelOverrides = { name: 'StepFun · Step 5', model: 'step-5', provider: 'openai', provider_name: 'StepFun' };
     await mount(<ModelRoleSettings />);
     const trigger = container.querySelector<HTMLButtonElement>('#model-role-executor-model')!;
     assert.ok(trigger);
     await act(async () => { trigger.click(); });
-    assert.deepEqual([...document.querySelectorAll('.select-popover [role="option"]')].map((option) => option.textContent), ['未配置', 'StepFun · Step 5', '服务 · sonnet']);
+    assert.deepEqual([...document.querySelectorAll('.select-popover [role="option"]')].map((option) => option.textContent), ['未配置', 'Step 5', 'sonnet']);
     const stepOption = [...document.querySelectorAll<HTMLButtonElement>('.select-popover [data-select-option]')].find((option) => option.dataset.value === 'default')!;
     await act(async () => { stepOption.click(); });
-    assert.equal(trigger.textContent?.trim(), 'StepFun · Step 5');
+    assert.equal(trigger.textContent?.trim(), 'Step 5');
     assert.equal(container.textContent?.includes('StepFun · Step 5 · StepFun'), false);
+  });
+  await test('model role options distinguish identical model names across providers', async () => {
+    await reset();
+    modelOverrides = { name: 'A · sonnet', model: 'sonnet', provider_name: 'A' };
+    await mount(<ModelRoleSettings />);
+    await act(async () => container.querySelector<HTMLButtonElement>('#model-role-executor-model')!.click());
+    assert.deepEqual([...document.querySelectorAll('.select-popover [role="option"]')].map(option => option.textContent), ['未配置', 'sonnet · A', 'sonnet · 服务']);
   });
   await test('usage filtered-empty state keeps the model filter and can clear it', async () => {
     await reset();

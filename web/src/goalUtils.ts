@@ -67,8 +67,8 @@ export function validateGoalDraft(draft: GoalDraft, usage?: { turns: number; sec
   }
   if (draft.tokens.trim()) {
     const value = parseTokensInput(draft.tokens);
-    if (value === null || value < GOAL_BOUNDS.tokens[0] || value > GOAL_BOUNDS.tokens[1]) errors.tokens = 'tokens 上限为 1 万–5000 万';
-    else if (requireAboveUsage && usage && value <= usage.tokens) errors.tokens = `tokens 上限必须高于已用 ${formatTokensCompact(usage.tokens)}`;
+    if (value === null || value < GOAL_BOUNDS.tokens[0] || value > GOAL_BOUNDS.tokens[1]) errors.tokens = 'Token 上限为 1 万–5000 万';
+    else if (requireAboveUsage && usage && value <= usage.tokens) errors.tokens = `Token 上限必须高于已用 ${formatTokensCompact(usage.tokens)}`;
     else values.max_tokens = value;
   }
   return { errors, values, valid: Object.keys(errors).length === 0 };

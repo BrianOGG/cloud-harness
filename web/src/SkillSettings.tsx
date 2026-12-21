@@ -1,12 +1,11 @@
 import { Button } from './components/ui/button';
-import { projectScopeLabel } from './workspacePaths';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { errorText } from './format';
 import { editDocument, newDocument, splitDocument } from './skillDocument';
-import { skillSettingsApi, type ScopedSkill, type SkillDocument, type SkillScope } from './skillSettingsApi';
+import { SkillSettingsContext, type ScopedSkill, type SkillDocument, type SkillScope } from './skillSettingsApi';
 import { skillCatalogChanged } from './skills';
-import { SettingsEmpty } from './SettingsEmpty';
+import { SettingsAction, SettingsEmpty } from './SettingsEmpty';
 import { ClawHubReview } from './ClawHubReview';
 import { ExtensionDiscovery } from './ExtensionDiscovery';
 import { Icon } from './Icon';
@@ -20,6 +19,7 @@ function SkillEditor({ editor, onDone, onCancel }: {
   onDone: (message: string) => void;
   onCancel?: () => void;
 }) {
+  const skillSettingsApi = useContext(SkillSettingsContext);
   const doc = editor.kind === 'edit' ? editor.doc : undefined;
   const [scope, setScope] = useState<SkillScope>(doc?.scope || 'project');
   const [name, setName] = useState(doc?.name || '');
@@ -84,7 +84,7 @@ function SkillEditor({ editor, onDone, onCancel }: {
           <label>名称<input value={name} readOnly={!!doc} required pattern="[A-Za-z0-9_\-]+" placeholder="review-code"
             onChange={e => setName(e.target.value)} /></label>}
         <label>作用域<Select menuLabel="作用域" value={scope} disabled={!!doc} onChange={value => setScope(value as SkillScope)} options={[
-          { value: 'project', label: projectScopeLabel() }, { value: 'global', label: '全局 · 所有项目' },
+          { value: 'project', label: skillSettingsApi.projectLabel }, { value: 'global', label: '全局 · 所有项目' },
         ]} /></label>
       </div>
       {doc?.truncated ? <>
@@ -112,6 +112,7 @@ function SkillEditor({ editor, onDone, onCancel }: {
 }
 
 export function SkillSettings() {
+  const skillSettingsApi = useContext(SkillSettingsContext);
   const [rows, setRows] = useState<ScopedSkill[]>([]);
   const [version, setVersion] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -134,7 +135,7 @@ export function SkillSettings() {
       if (!controller.signal.aborted) setListError(errorText(e));
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [version]);
+  }, [version, skillSettingsApi]);
 
   function reload() {
     setLoading(true);
@@ -172,22 +173,21 @@ export function SkillSettings() {
   }
 
   const empty = !loading && !listError && !rows.length;
-  const actions = <>
-    <Button type="button" variant="primary" disabled={busy} onClick={() => { begin(); setEditor({ kind: 'new' }); }}><Icon name="plus" />新建技能</Button>
-    <Button type="button" disabled={busy} onClick={() => fileInput.current?.click()}>导入 SKILL.md</Button>
-  </>;
+  const create = () => { begin(); setEditor({ kind: 'new' }); };
+  const discover = () => { begin(); setDiscovering(true); };
+  const pick = () => fileInput.current?.click();
   if (discovering) return <ExtensionDiscovery kind="skills" onClose={() => setDiscovering(false)}
     onDone={done} />;
   return <section className="skill-settings" aria-label="技能管理">
     {editor ? <SkillEditor editor={editor} onDone={done} onCancel={() => { setEditor(null); reload(); }} /> : <>
       <div className="page-head"><h2>技能</h2><div className="settings-actions">
-        <Button disabled={busy} onClick={() => { begin(); setDiscovering(true); }}><Icon name="search" />发现技能</Button>
-        <Button type="button" variant="ghost" disabled={busy || loading} onClick={reload}><Icon name="refresh" />刷新</Button>
+        <SettingsAction label="刷新" icon="refresh" disabled={busy || loading} onClick={reload} />
+        {!empty && <>
+          <SettingsAction label="发现技能" icon="globe" disabled={busy} onClick={discover} />
+          <SettingsAction label="导入 SKILL.md" icon="file" disabled={busy} onClick={pick} />
+          <SettingsAction label="新建技能" icon="plus" disabled={busy} onClick={create} />
+        </>}
       </div></div>
-      {!empty && <>
-        <p>在对话中输入 / 选择技能。项目技能优先于同名全局技能。</p>
-        <div className="skill-settings-actions">{actions}</div>
-      </>}
       <input type="file" accept=".md,text/markdown" ref={fileInput} hidden onChange={e => {
         const file = e.target.files?.[0];
         e.target.value = '';
@@ -196,7 +196,11 @@ export function SkillSettings() {
       {error && <p className="settings-error" role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       {loading ? <p role="status">正在读取技能…</p> : listError ? <p className="settings-error" role="alert">{listError}</p> :
-        !rows.length ? <SettingsEmpty icon="skill" title="暂无技能" description="把常用指令保存为技能，在对话中输入 / 即可调用。">{actions}</SettingsEmpty> : <ul>{rows.map(row => <li key={row.scope + '/' + row.name}>
+        !rows.length ? <SettingsEmpty icon="skill" title="暂无技能" description="把常用指令保存为技能，在对话中输入 / 即可调用。">
+          <Button variant="primary" disabled={busy} onClick={create}><Icon name="plus" />新建技能</Button>
+          <Button variant="ghost" disabled={busy} onClick={pick}>导入 SKILL.md</Button>
+          <Button variant="ghost" disabled={busy} onClick={discover}>发现技能</Button>
+        </SettingsEmpty> : <ul>{rows.map(row => <li key={row.scope + '/' + row.name}>
           <button type="button" disabled={busy} onClick={() => void open(row)} aria-label={`打开${scopeLabel[row.scope]}技能 ${row.name}`}>
             <strong>{row.name}</strong><small>{scopeLabel[row.scope]}{!row.effective && ' · 被项目覆盖'}</small>
             <span>{row.description}</span>

@@ -1,5 +1,6 @@
+import { createContext } from 'react';
 import { req } from './api';
-import { settingsUrl } from './workspacePaths';
+import { pathBaseName, settingsUrl, type WorkspaceScope } from './workspacePaths';
 import type { SkillSummary } from './skills';
 
 export type SkillScope = 'project' | 'global';
@@ -22,16 +23,23 @@ export interface SkillDocument {
 const base = '/v1/skill-definitions';
 const path = (scope: SkillScope, name: string) => `${base}/${scope}/${encodeURIComponent(name)}`;
 
-export const skillSettingsApi = {
-  list: (signal: AbortSignal) => req<ScopedSkill[]>(settingsUrl(base), { signal }),
-  open: ({ scope, name }: ScopedSkill) => req<SkillDocument>(settingsUrl(path(scope, name))),
-  create: (scope: SkillScope, content: string) => req<SkillDocument>(settingsUrl(`${base}/${scope}`), {
-    method: 'POST', body: JSON.stringify({ content }),
-  }),
-  update: ({ scope, name, revision }: SkillDocument, content: string) => req<SkillDocument>(settingsUrl(path(scope, name)), {
-    method: 'PUT', body: JSON.stringify({ content, revision }),
-  }),
-  remove: ({ scope, name, revision }: SkillDocument) => req<void>(settingsUrl(path(scope, name)), {
-    method: 'DELETE', body: JSON.stringify({ revision }),
-  }),
-};
+export function skillSettingsFor(project: WorkspaceScope, workspace?: string) {
+  const url = (endpoint: string) => settingsUrl(endpoint, project);
+  return {
+    url,
+    projectLabel: '项目 · ' + (workspace ? pathBaseName(workspace) : '当前工作区'),
+    list: (signal: AbortSignal) => req<ScopedSkill[]>(url(base), { signal }),
+    open: ({ scope, name }: ScopedSkill) => req<SkillDocument>(url(path(scope, name))),
+    create: (scope: SkillScope, content: string) => req<SkillDocument>(url(`${base}/${scope}`), {
+      method: 'POST', body: JSON.stringify({ content }),
+    }),
+    update: ({ scope, name, revision }: SkillDocument, content: string) => req<SkillDocument>(url(path(scope, name)), {
+      method: 'PUT', body: JSON.stringify({ content, revision }),
+    }),
+    remove: ({ scope, name, revision }: SkillDocument) => req<void>(url(path(scope, name)), {
+      method: 'DELETE', body: JSON.stringify({ revision }),
+    }),
+  };
+}
+
+export const SkillSettingsContext = createContext(skillSettingsFor({}));

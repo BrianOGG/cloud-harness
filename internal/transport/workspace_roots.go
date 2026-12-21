@@ -64,3 +64,31 @@ func (s *Server) workspaceDirs(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, listing)
 }
+
+func (s *Server) workspaceDirCreate(w http.ResponseWriter, r *http.Request) {
+	if s.WorkspaceRoots == nil {
+		writeErr(w, domain.E(domain.CodeNotImplemented, "workspace roots are not configured"))
+		return
+	}
+	var body struct {
+		Parent string `json:"parent"`
+		Name   string `json:"name"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, err)
+		return
+	}
+	parent := body.Parent
+	if parent == "" {
+		parent = s.WorkspaceRoots.Default
+	}
+	created, err := s.WorkspaceRoots.Create(parent, body.Name)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, workspaceRootView{
+		Path:  created,
+		Label: filepath.Base(created),
+	})
+}

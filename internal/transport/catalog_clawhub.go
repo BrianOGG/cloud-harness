@@ -239,23 +239,26 @@ func (c catalogClient) fetchBundle(ctx context.Context, id skills.SkillOrigin) (
 	var total int64
 	for _, file := range files {
 		if reason := file.rejectReason(); reason != "" {
-			preview.Reason = reason
+			preview.Reason = file.Path + "：" + reason
+			return preview, bundle, nil
+		}
+		if *file.Size > skills.MaxBundleBytes-total {
+			preview.Reason = file.Path + "：技能包总大小超过 512 KiB"
 			return preview, bundle, nil
 		}
 		total += *file.Size
 	}
-	if total > skills.MaxBundleBytes {
-		preview.Reason = "版本超过 512 KiB"
-		return preview, bundle, nil
-	}
 	params.Set("version", id.Version)
 	for _, file := range files {
 		params.Set("path", file.Path)
-		data, err := c.get(ctx, base+"/file", params, skills.MaxSkillBytes)
+		data, err := c.get(ctx, base+"/file", params, *file.Size)
 		if err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				preview.Reason = "文件超过 64 KiB"
+				preview.Reason = file.Path + " 的大小超过版本清单声明值。"
+				if file.Path == "SKILL.md" && *file.Size == skills.MaxSkillBytes {
+					preview.Reason = "SKILL.md 超过 64 KiB"
+				}
 				return preview, bundle, nil
 			}
 			return preview, bundle, err
@@ -272,7 +275,7 @@ func (c catalogClient) fetchBundle(ctx context.Context, id skills.SkillOrigin) (
 				return preview, bundle, nil
 			}
 			if err := skills.ValidateSkillImport(data); err != nil {
-				preview.Reason = err.Error()
+				preview.Reason = "SKILL.md：" + err.Error()
 				return preview, bundle, nil
 			}
 		}
@@ -306,7 +309,7 @@ func (file clawHubFile) rejectReason() string {
 	if file.Size == nil || *file.Size < 0 {
 		return "文件清单缺少有效的大小。"
 	}
-	if *file.Size > skills.MaxSkillBytes {
+	if file.Path == "SKILL.md" && *file.Size > skills.MaxSkillBytes {
 		return "文件超过 64 KiB，无法导入。"
 	}
 	if digest, err := hex.DecodeString(file.SHA256); err != nil || len(digest) != sha256.Size {

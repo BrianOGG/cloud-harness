@@ -3,8 +3,26 @@ import Security
 
 struct CloudError: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    let status: Int?
+    init(_ message: String, status: Int? = nil) {
+        self.message = message
+        self.status = status
+    }
     var errorDescription: String? { message }
+
+    static func canRetryRead(after error: Error) -> Bool {
+        if let status = (error as? CloudError)?.status {
+            return status == 408 || (500...599).contains(status)
+        }
+        guard let network = error as? URLError else { return false }
+        switch network.code {
+        case .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost,
+             .dnsLookupFailed, .notConnectedToInternet, .dataNotAllowed:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 struct Connection: Codable, Equatable {

@@ -72,103 +72,23 @@ struct CloudWave: View {
     }
 }
 
-// Layered paper, a code lens and a route share the same tilted, two-ink drawing style.
-private enum StarterArt {
-    case project, review, plan
-
-    var image: some View {
-        Canvas { context, size in
-            context.scaleBy(x: size.width / 48, y: size.height / 48)
-            let accent: Color = self == .plan ? .indigo : self == .review ? .teal : .cloudBlue
-            let wash = GraphicsContext.Shading.linearGradient(
-                Gradient(colors: [accent.opacity(0.06), accent.opacity(0.36)]),
-                startPoint: CGPoint(x: 8, y: 4), endPoint: CGPoint(x: 36, y: 42)
-            )
-            let ink = GraphicsContext.Shading.color(accent)
-            let stroke = StrokeStyle(lineWidth: 2.1, lineCap: .round, lineJoin: .round)
-            switch self {
-            case .project:
-                for y in [28, 21, 14] {
-                    let level = CGFloat(y)
-                    var layer = Path()
-                    layer.move(to: CGPoint(x: 5, y: level))
-                    layer.addLine(to: CGPoint(x: 24, y: level + 9))
-                    layer.addLine(to: CGPoint(x: 43, y: level))
-                    layer.addLine(to: CGPoint(x: 24, y: level - 9))
-                    layer.closeSubpath()
-                    context.fill(layer, with: .color(.cloudPaper))
-                    context.fill(layer, with: wash)
-                    context.stroke(layer, with: ink, style: stroke)
-                }
-            case .review:
-                let lens = Path(ellipseIn: CGRect(x: 6, y: 5, width: 30, height: 30))
-                context.fill(lens, with: wash)
-                context.stroke(lens, with: ink, style: stroke)
-                var detail = Path()
-                detail.move(to: CGPoint(x: 32, y: 31))
-                detail.addLine(to: CGPoint(x: 41, y: 40))
-                for direction: CGFloat in [-1, 1] {
-                    detail.move(to: CGPoint(x: 21 + 3 * direction, y: 16))
-                    detail.addLine(to: CGPoint(x: 21 + 7 * direction, y: 20))
-                    detail.addLine(to: CGPoint(x: 21 + 3 * direction, y: 24))
-                }
-                context.stroke(detail, with: ink, style: stroke)
-            case .plan:
-                var route = Path()
-                route.move(to: CGPoint(x: 10, y: 37))
-                route.addLine(to: CGPoint(x: 33, y: 37))
-                route.addCurve(to: CGPoint(x: 33, y: 24), control1: CGPoint(x: 42, y: 37), control2: CGPoint(x: 42, y: 24))
-                route.addLine(to: CGPoint(x: 14, y: 24))
-                route.addCurve(to: CGPoint(x: 14, y: 11), control1: CGPoint(x: 5, y: 24), control2: CGPoint(x: 5, y: 11))
-                route.addLine(to: CGPoint(x: 35, y: 11))
-                context.stroke(route, with: ink, style: stroke)
-                for point in [CGPoint(x: 10, y: 37), CGPoint(x: 23, y: 24), CGPoint(x: 35, y: 11)] {
-                    let node = Path(ellipseIn: CGRect(x: point.x - 4.5, y: point.y - 4.5, width: 9, height: 9))
-                    context.fill(node, with: .color(.cloudPaper))
-                    context.fill(node, with: wash)
-                    context.stroke(node, with: ink, style: stroke)
-                }
-            }
-        }
-        .frame(width: 42, height: 42)
-        .accessibilityHidden(true)
-    }
-}
-
 struct ConversationStart: View {
     let compact: Bool
-    let suggest: (String) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var stacked: Bool { typeSize >= .xxLarge }
 
     var body: some View {
         let accessible = typeSize.isAccessibilitySize
         let smallMark = compact || accessible
         VStack(spacing: accessible ? 8 : 18) {
-            CloudWave().frame(width: smallMark ? 90 : 170, height: smallMark ? 64 : 132)
-                .background {
-                    RadialGradient(colors: [.cloudBlue.opacity(0.11), .clear], center: .center,
-                                   startRadius: 0, endRadius: smallMark ? 70 : 150)
-                        .frame(width: 300, height: 300)
-                }
+            HarnessMark(size: smallMark ? 36 : 48)
+                .foregroundStyle(Color.cloudPaper)
+                .background(Color.primary, in: RoundedRectangle(cornerRadius: smallMark ? 10 : 14))
             if !compact {
-                Text(accessible ? "新对话" : "今天想做点什么？")
-                    .font(accessible ? .headline : .title.bold())
+                Text(accessible ? "新对话" : "今天想构建什么？")
+                    .font(accessible ? .headline : .title2.weight(.medium))
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
-                let layout = stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
-                layout {
-                    suggestion("项目结构", art: .project,
-                               prompt: "梳理当前项目的目录结构，说明核心模块和入口。")
-                    suggestion("审查改动", art: .review,
-                               prompt: "审查最近的代码改动，列出潜在问题和对应的测试建议。")
-                    suggestion("制定计划", art: .plan,
-                               prompt: "先帮我制定一份分步实现计划，需求是：")
-                }
-                .frame(maxWidth: accessible ? .infinity : 358)
-                .padding(.top, accessible ? 0 : 20)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8)))
             }
         }
         .padding(.horizontal, accessible ? 16 : 24)
@@ -176,22 +96,105 @@ struct ConversationStart: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: compact)
     }
 
-    private func suggestion(_ title: String, art: StarterArt, prompt: String) -> some View {
-        Button { suggest(prompt) } label: {
-            let layout = stacked ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(spacing: 10))
+}
+
+struct CloudMenu<Value: Hashable>: View {
+    let title: String
+    let options: [(id: Value, label: String)]
+    @Binding var selection: Value
+    var symbol: String?
+    var showsTitle = true
+    var detail: (Value) -> String? = { _ in nil }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var showing = false
+    @State private var search = ""
+
+    private var current: String { options.first { $0.id == selection }?.label ?? "选择" }
+    private var searchable: Bool { options.count > 9 }
+
+    var body: some View {
+        Button { search = ""; showing = true } label: {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
             layout {
-                art.image
-                Text(title).font(stacked ? .body : .subheadline.weight(.medium))
-                if stacked { Spacer(minLength: 0) }
+                if showsTitle {
+                    HStack(spacing: 12) {
+                        if let symbol, !typeSize.isAccessibilitySize {
+                            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 24)
+                        }
+                        Text(title).layoutPriority(1)
+                    }.layoutPriority(1)
+                }
+                HStack(spacing: 7) {
+                    if showsTitle && !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    Text(current).lineLimit(typeSize.isAccessibilitySize ? nil : 2).truncationMode(.middle)
+                        .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                    if !showsTitle || typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    Image(systemName: "chevron.down").font(.footnote.weight(.medium))
+                }.foregroundStyle(.secondary)
             }
-            .padding(.horizontal, stacked ? 14 : 2)
-            .padding(.vertical, stacked ? 8 : 14)
-            .frame(maxWidth: .infinity, minHeight: 52)
-            .background(Color.cloudSurface.opacity(0.68), in: RoundedRectangle(cornerRadius: 22))
-            .contentShape(RoundedRectangle(cornerRadius: 22))
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
         }
-        .accessibilityHint("填入输入框，可编辑后发送")
-        .buttonStyle(CloudPress())
+        .buttonStyle(.plain)
+        .disabled(options.isEmpty)
+        .accessibilityLabel(title).accessibilityValue(current)
+        .popover(isPresented: $showing) {
+            if searchable || typeSize.isAccessibilitySize {
+                NavigationStack {
+                    Group {
+                        if searchable {
+                            list.searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索")
+                        } else { list }
+                    }
+                    .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { showing = false } } }
+                }
+                .presentationDetents([.large])
+            } else {
+                list.frame(idealWidth: 280, idealHeight: options.reduce(CGFloat(16)) { height, item in
+                    height + (detail(item.id)?.isEmpty == false ? 60 : 48)
+                })
+                    .presentationBackground(Color(uiColor: .secondarySystemGroupedBackground))
+                    .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+
+    private var list: some View {
+        let matches = options.filter {
+            search.isEmpty || $0.label.localizedStandardContains(search) || detail($0.id)?.localizedStandardContains(search) == true
+        }
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(matches, id: \.id) { item in
+                        let chosen = item.id == selection
+                        Button {
+                            showing = false
+                            if !chosen { selection = item.id }
+                        } label: {
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.label).fontWeight(chosen ? .medium : .regular)
+                                    if let subtitle = detail(item.id), !subtitle.isEmpty {
+                                        Text(subtitle).font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                                if chosen { Image(systemName: "checkmark").font(.subheadline.weight(.semibold)) }
+                            }
+                            .padding(.vertical, 6).padding(.horizontal, 12)
+                            .frame(minHeight: 48).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
+                        .id(item.id)
+                    }
+                    if matches.isEmpty { Text("无匹配项").foregroundStyle(.secondary).padding() }
+                }
+                .padding(8)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .onAppear { proxy.scrollTo(selection, anchor: .center) }
+        }
     }
 }
 
@@ -233,23 +236,9 @@ struct CloudChoices<Value: Hashable>: View {
             .padding(.horizontal, 3)
             .background(Color.primary.opacity(0.055), in: Capsule())
             .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: selection)
-            Menu {
-                Picker(title, selection: $selection) {
-                    ForEach(options, id: \.self) { Text(label($0)).tag($0) }
-                }
-            } label: {
-                HStack {
-                    Text(label(selection)).font(.body.weight(.medium))
-                    Spacer()
-                    Image(systemName: "chevron.up.chevron.down").font(.footnote)
-                }
-                .foregroundStyle(Color.cloudBlue)
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                .frame(minHeight: 44)
-                .background(Color.cloudBlue.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
-            }
-            .accessibilityLabel(title)
-            .accessibilityValue(label(selection))
+            CloudMenu(title: title, options: options.map { ($0, label($0)) }, selection: $selection, showsTitle: false)
+                .padding(.horizontal, 12)
+                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 12))
         }
     }
 }
@@ -277,9 +266,12 @@ struct RetryNotice: View {
         VStack(alignment: .leading, spacing: 4) {
             Label(message, systemImage: "exclamationmark.circle")
                 .font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
-            Button("重新加载", systemImage: "arrow.clockwise", action: retry)
+            Button(action: retry) {
+                Label("重试", systemImage: "arrow.clockwise")
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44)
+            }
                 .font(.subheadline.weight(.medium)).foregroundStyle(Color.cloudBlue)
-                .frame(minHeight: 44)
                 .buttonStyle(.borderless)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

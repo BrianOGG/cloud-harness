@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CloudSettings: View {
+    @AppStorage("appearance") private var appearance = AppAppearance.system
     let api: CloudAPI
     let disconnect: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -33,28 +34,32 @@ struct CloudSettings: View {
                     }
                     .padding(.vertical, 7)
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                }
+                Section {
+                    CloudMenu(title: "外观", options: AppAppearance.allCases.map { ($0, $0.title) },
+                              selection: $appearance, symbol: "circle.lefthalf.filled")
                 }
                 Section {
                     NavigationLink { ProvidersPage(api: api) } label: {
                         SettingsLabel("模型服务", "cpu")
                     }
                     NavigationLink { RolesPage(api: api) } label: {
-                        SettingsLabel("模型角色", "arrow.triangle.branch")
+                        SettingsLabel("角色路由", "arrow.triangle.branch")
                     }
                     NavigationLink { UsagePage(api: api) } label: {
-                        SettingsLabel("用量", "chart.bar")
+                        SettingsLabel("模型用量", "chart.bar")
                     }
                 }
                 Section {
                     NavigationLink { MemoriesPage(api: api) } label: {
-                        SettingsLabel("记忆", "brain")
+                        SettingsLabel("记忆中心", "bookmark")
                     }
                     NavigationLink { MCPPage(api: api) } label: {
-                        SettingsLabel("MCP 服务", "cable.connector")
+                        SettingsLabel("MCP 服务", "powerplug")
                     }
                     NavigationLink { SkillsPage(api: api) } label: {
-                        SettingsLabel("技能", "square.stack.3d.up")
+                        SettingsLabel("技能", "wand.and.stars")
                     }
                 }
                 Section {
@@ -65,8 +70,10 @@ struct CloudSettings: View {
                 }
             }
             .navigationTitle("设置")
+            .listStyle(.plain)
+            .preferredColorScheme(appearance.scheme)
             .navigationBarTitleDisplayMode(.inline)
-            .listSectionSpacing(16)
+            .listSectionSpacing(12)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
@@ -113,10 +120,9 @@ private struct SettingsLabel: View {
         HStack(spacing: 12) {
             if !typeSize.isAccessibilitySize {
                 Image(systemName: symbol)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(Color.cloudBlue)
-                    .frame(width: 32, height: 32)
-                    .background(Color.cloudBlue.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 32)
                     .accessibilityHidden(true)
             }
             Text(title)
@@ -133,23 +139,10 @@ struct EmptySettings: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            ZStack {
-                ForEach([-1, 1], id: \.self) { side in
-                    RoundedRectangle(cornerRadius: 17)
-                        .fill(Color.cloudBlue.opacity(0.09))
-                        .rotationEffect(.degrees(Double(side) * 16))
-                        .offset(x: CGFloat(side) * 17, y: 6)
-                }
-                RoundedRectangle(cornerRadius: 17)
-                    .fill(Color.cloudPaper)
-                    .shadow(color: Color.cloudBlue.opacity(0.12), radius: 8, y: 4)
-                Image(systemName: symbol)
-                    .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(Color.cloudBlue.gradient)
-            }
-            .frame(width: 64, height: 64)
-            .padding(.bottom, 14)
-            .accessibilityHidden(true)
+            Image(systemName: symbol)
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             if let button, let action {
                 Button(action: action) {
                     Label(button, systemImage: "plus").font(.callout.weight(.medium))

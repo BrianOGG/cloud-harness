@@ -32,6 +32,18 @@ func waitSummaryJob(t *testing.T, store storage.Store, id string, want string) s
 	return storage.SummaryJob{}
 }
 
+func TestSummaryKeepsTextWithoutApplyingNonArrayEdits(t *testing.T) {
+	for _, delta := range []string{`{"op":"DELETE","id":"1"}`, `"no changes"`, `null`, `[]`} {
+		summary, _, edits, err := parseSummaryJSON(`{"turn_summary":"verified","memory_delta":`+delta+`}`, "turn")
+		if err != nil || summary != "verified" || len(edits) != 1 || edits[0].Op != "ADD" || edits[0].Text != summary || edits[0].Source != "turn" {
+			t.Fatalf("delta %s: summary=%q edits=%+v err=%v", delta, summary, edits, err)
+		}
+	}
+	if _, _, _, err := parseSummaryJSON(`{"turn_summary":"verified","memory_delta":["invalid"]}`, "turn"); err == nil {
+		t.Fatal("malformed edits inside an array must still fail validation")
+	}
+}
+
 func TestSlowSummarizerDoesNotBlockFinalAnswer(t *testing.T) {
 	m, db, _ := testManager(t, &mockprovider.Mock{Responses: []domain.ModelResponse{textOnly("visible answer")}})
 	started := make(chan struct{})

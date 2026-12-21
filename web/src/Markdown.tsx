@@ -81,6 +81,20 @@ function CopyAction({ label, choices }: { label: string; choices: () => CopyChoi
   </span>;
 }
 
+function VerifiedFile({ path, children, fallback }: { path: string; children: ReactNode; fallback: ReactNode }) {
+  const lookup = useWorkspaceLinks()?.fileExists;
+  const [verified, setVerified] = useState<{ path: string; lookup: typeof lookup }>();
+  useEffect(() => {
+    if (!lookup) return;
+    let current = true;
+    void lookup(path).then(exists => {
+      if (current && exists) setVerified({ path, lookup });
+    });
+    return () => { current = false; };
+  }, [path, lookup]);
+  return !lookup || (verified?.path === path && verified.lookup === lookup) ? children : fallback;
+}
+
 function ReplyLink({ href, children }: { href?: string; children?: ReactNode }) {
   const links = useWorkspaceLinks();
   if (!href) return <>{children}</>;
@@ -128,7 +142,8 @@ function ReplyLink({ href, children }: { href?: string; children?: ReactNode }) 
   if (links) {
     const filePath = resolveWorkspaceFileHref(href, links.workspace);
     if (filePath) {
-      return <span className="reply-file-chip" data-copy-path={href} data-context-menu-target="file" data-context-file-id={filePath} data-context-menu-label={`文件 ${filePath}`}>
+      return <VerifiedFile path={filePath} fallback={<span data-copy-path={href}>{children}</span>}>
+        <span className="reply-file-chip" data-copy-path={href} data-context-menu-target="file" data-context-file-id={filePath} data-context-menu-label={`文件 ${filePath}`}>
         <button
           type="button"
           className="reply-file-open"
@@ -147,7 +162,8 @@ function ReplyLink({ href, children }: { href?: string; children?: ReactNode }) 
         >
           <Download size={12} strokeWidth={1.75} aria-hidden="true" />
         </button>
-      </span>;
+        </span>
+      </VerifiedFile>;
     }
   }
   return <span data-copy-path={href}>{children}
@@ -172,7 +188,20 @@ function ReplyCodeBlock({ children }: { children?: ReactNode }) {
 }
 
 function TableWrapper({ children }: { children?: ReactNode }) {
-  return <div className="table-scroll"><table>{children}</table></div>;
+  const container = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  useEffect(() => {
+    const node = container.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setOverflow(node.scrollWidth > node.clientWidth));
+    observer.observe(node);
+    observer.observe(node.querySelector('table')!);
+    return () => observer.disconnect();
+  }, []);
+  return <>
+    <div className="table-scroll" ref={container} tabIndex={overflow ? 0 : undefined}><table>{children}</table></div>
+    {overflow && <small className="table-scroll-hint">可横向滚动查看其余列</small>}
+  </>;
 }
 
 // react-markdown rebuilds its processor from these props on every render. Keep

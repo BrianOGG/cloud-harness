@@ -66,7 +66,7 @@ export const MessageList = memo(function MessageList({ messages, rewindMessageId
                         title="回滚到此轮并重新编辑"
                         onClick={onRewind}
                       >
-                        <Icon name="undo" size={14} />
+                        <Icon name="undo" size={16} />
                       </button>
                     </div>
                   )}

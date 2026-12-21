@@ -203,10 +203,8 @@ struct ClawHubReview: View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
                 GridRow {
                     Text("作用域")
-                    Picker("作用域", selection: $scope) {
-                        ForEach(SkillScope.options, id: \.id) { Text($0.label).tag($0.id) }
-                    }
-                    .labelsHidden().fixedSize().disabled(lockedScope != nil)
+                    NativeChoice(title: "作用域", options: SkillScope.options, selection: $scope, showsTitle: false, compact: true)
+                        .disabled(lockedScope != nil)
                 }
                 GridRow {
                     Text("确切版本")

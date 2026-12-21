@@ -106,7 +106,7 @@ export function RewindDialog({ state, onModeChange, onClose, onConfirm }: {
               </button>
             </div>
 
-            {files.length > 0 && (
+            {restoresCode && files.length > 0 && (
               <div className="rewind-files">
                 <div className="rewind-files-head">
                   <Icon name="file" size={13} />

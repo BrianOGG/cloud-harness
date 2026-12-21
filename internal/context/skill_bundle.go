@@ -207,7 +207,11 @@ func inspectBundle(root *os.Root, record bundleRecord) (map[string][]byte, error
 			if !expected {
 				return skillConflict()
 			}
-			data, err := bundleRead(dir, e.Name(), MaxSkillBytes)
+			limit := MaxBundleBytes - total
+			if p == skillFile {
+				limit = min(limit, MaxSkillBytes)
+			}
+			data, err := bundleRead(dir, e.Name(), int64(limit))
 			if err != nil {
 				return err
 			}
@@ -237,8 +241,8 @@ func (b SkillBundle) record() ([]byte, string, error) {
 	total := 0
 	for p, data := range b.Files {
 		total += len(data)
-		if len(data) > MaxSkillBytes || total > MaxBundleBytes {
-			return nil, "", errors.New("文件大小超过限制")
+		if total > MaxBundleBytes {
+			return nil, "", errors.New("技能包总大小超过 512 KiB")
 		}
 		record.Hashes[p] = skillRevision(string(data))
 	}

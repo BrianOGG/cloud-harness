@@ -772,6 +772,10 @@ func (r *chromiumRuntime) Status(ctx context.Context) (Status, error) {
 	return Status{Ready: true, URL: page.URL, Title: page.Title}, nil
 }
 
+type NavigationError string
+
+func (e NavigationError) Error() string { return "navigation failed: " + string(e) }
+
 func (r *chromiumRuntime) Navigate(ctx context.Context, url string) (Page, error) {
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
@@ -789,7 +793,7 @@ func (r *chromiumRuntime) Navigate(ctx context.Context, url string) (Page, error
 		return Page{}, fmt.Errorf("navigate browser page: %w", err)
 	}
 	if navigation.ErrorText != "" {
-		return Page{}, fmt.Errorf("navigation failed: %s", navigation.ErrorText)
+		return Page{}, NavigationError(navigation.ErrorText)
 	}
 	select {
 	case <-loaded:

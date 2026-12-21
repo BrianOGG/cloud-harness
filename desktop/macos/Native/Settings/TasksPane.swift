@@ -331,7 +331,7 @@ private struct ScheduleCard: View {
             }
             Divider()
             HStack {
-                Button("编辑任务", systemImage: "square.and.pencil", action: edit)
+                Button("编辑任务", systemImage: "pencil", action: edit)
                 Button("立即运行", systemImage: "bolt") { Task { await model.runNow(schedule) } }
                 Button(schedule.paused ? "启用任务" : "停用任务", systemImage: schedule.paused ? "play" : "pause") { Task { await model.toggle(schedule) } }
                 Spacer()
@@ -449,10 +449,7 @@ private struct ScheduleEditor: View {
                     if skills == nil && skillsError == nil {
                         LabeledContent("技能") { ProgressView().controlSize(.small) }
                     } else {
-                        Picker("技能", selection: $skill) {
-                            Text("选择已安装的技能").tag("")
-                            ForEach(options, id: \.value) { Text($0.label).tag($0.value) }
-                        }
+                        NativeChoice(title: "技能", options: [("", "选择已安装的技能")] + options.map { ($0.value, $0.label) }, selection: $skill)
                         .disabled(options.isEmpty)
                     }
                     if let skillsError {
@@ -505,7 +502,7 @@ private struct ScheduleEditor: View {
                             }
                         }
                         VStack(alignment: .leading, spacing: 6) {
-                            Picker("时区", selection: $timezone) { ForEach(zones, id: \.self) { Text($0).tag($0) } }
+                            NativeChoice(title: "时区", options: zones.map { ($0, $0) }, selection: $timezone)
                             Text("表达式按该时区的本地时间触发，夏令时自动换算。").font(.caption).foregroundStyle(.secondary)
                         }
                     }

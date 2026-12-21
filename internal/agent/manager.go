@@ -311,6 +311,7 @@ type RunOptions struct {
 	Files           []string
 	// ReservedRunID links a previously claimed local task to its ordinary root run.
 	ReservedRunID     string
+	GoalPrompt        string
 	ExplicitSkill     *contextpkg.LoadedSkill
 	PreferencesUpdate *storage.SessionPreferencesUpdate
 	Images            []provider.Image
@@ -374,7 +375,7 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 		if opts.Plan {
 			return storage.Run{}, domain.E(domain.CodeInvalidArgument, "只读计划与实施不能同时启用")
 		}
-		approved, err := m.approvedPlan(ctx, sessionID, opts.PlanSourceRunID)
+		approved, err := m.approvedPlan(ctx, session, opts.PlanSourceRunID)
 		if err != nil {
 			return storage.Run{}, err
 		}
@@ -553,6 +554,10 @@ func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, m
 	}
 	m.retryModelSummaries(ctx, run.SessionID)
 	m.indexDoc(ctx, run.TurnID, run.SessionID, message, "user")
+	// The scheduler's instructions belong to the model, not the transcript or search index.
+	if opts.GoalPrompt != "" {
+		message = opts.GoalPrompt
+	}
 	system := m.System
 	if system == "" {
 		system = sessionSystem(m.identityModel(ctx, opts.Model))

@@ -19,7 +19,8 @@ import { ReasoningEffortPicker, type ReasoningPickerHandle } from './ReasoningEf
 import { pickerCommand } from './skills';
 import { approvalModeLabel, approvalOperation, approvalRequestKey, approvalWaitReason, approvalWorkingDirectory, type ApprovalRequest } from './approval';
 import { MessageList } from './MessageList';
-import { FollowUpTray, useFollowUps, type FollowUpContext } from './FollowUpPanel';
+import { FollowUpTray } from './FollowUpPanel';
+import { useFollowUps, type FollowUpContext } from './useFollowUps';
 import { SkillInput } from './SkillInput';
 import { processReplySegments, replyLaneSegments, turnSummary, workedLabel } from './transcript';
 import type { ReplySegment, TranscriptTurn } from './transcript';
@@ -31,12 +32,14 @@ import { Markdown } from './Markdown';
 import { buildWork } from './timeline';
 import type { WorkItem } from './timeline';
 import { runChanges } from './runChangesApi';
-import { ToolImage, toolImageArtifacts } from './ToolImage';
+import { ToolImage } from './ToolImage';
+import { toolImageArtifacts, toolImagePath } from './toolImageArtifacts';
 import { startVisiblePolling } from './polling';
 import { sameTurnProps } from './turnProps';
 import type { TurnProps } from './turnProps';
 
-import { ContextInput, ContextMenu, ReferenceChips } from './ComposerContext';
+import { ContextInput, ContextMenu, ReferenceChips, type ModeActions } from './ComposerContext';
+import type { WelcomeSuggestion } from './welcome';
 import { checkImages, hasReferences, type DraftContext } from './composerAttachments';
 
 const EMPTY_GOAL_RUNS: readonly GoalRunLink[] = [];
@@ -333,7 +336,7 @@ export function ProcessCall({ runId, call }: { runId: string; call: ToolCall }) 
   return <details className="process-call" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary><code>{call.name}</code> · {statusName(call.status)}</summary>
     <p className="process-note">调用 {call.id}</p>
-    {open && images.map((artifact) => <ToolImage key={artifact.id} runId={runId} artifact={artifact} toolName={call.name} />)}
+    {open && images.map((artifact) => <ToolImage key={toolImagePath(runId, artifact.id)} runId={runId} artifact={artifact} toolName={call.name} />)}
     {call.arguments !== undefined && <><strong>参数</strong><pre>{JSON.stringify(call.arguments, null, 2)}</pre></>}
     {call.result !== undefined && <><strong>结果</strong><pre>{JSON.stringify(call.result, null, 2)}</pre></>}
   </details>;
@@ -639,13 +642,22 @@ export const Turn = memo(function Turn({ turn, goalRuns = EMPTY_GOAL_RUNS, event
   const processReplies = useMemo(() => processReplySegments(turn, liveReply), [turn, liveReply]);
   const finalBeforeActions = useMemo(() => {
     if (!root) return undefined;
+    const implementation = turn.implementation;
+    if (root.plan_mode && implementation) {
+      return <div className="plan-review-head">
+        <span className="badge"><Icon name="check" size={16} />计划已批准</span>
+        <button type="button" className="link-button" onClick={() => actions.inspect(implementation.id, 'trace')}>
+          查看实施记录 · {statusName(implementation.status)}
+        </button>
+      </div>;
+    }
     if (root.plan_mode) return root.status === 'COMPLETED'
       ? <PlanReviewCard run={root} canReview={Boolean(canImplementPlan)} canRevise={Boolean(canImplementPlan && actions.revisePlan)}
         onApprove={() => actions.implementPlan?.(root)} onRevise={feedback => actions.revisePlan?.(root, feedback)} />
       : <div className="wait-actions"><span className="process-note">只读计划</span></div>;
     if (root.status === 'COMPLETED') return <ChangesCard runId={root.id} onOpen={() => actions.inspect(root.id, 'changes')} />;
     return undefined;
-  }, [actions, canImplementPlan, root]);
+  }, [actions, canImplementPlan, root, turn.implementation]);
   const finalActions = useMemo(() => <>
     {root?.status !== 'FAILED' && canRetry && terminalRoot && <button type="button" className="icon-button" aria-label="重试本轮" title="重试本轮" onClick={() => actions.retry?.(terminalRoot)}><Icon name="retry" size={15} /></button>}
     {root && !isActive(root) && <button type="button" className="icon-button" aria-label="运行详情" title="运行详情" onClick={() => actions.inspect(root.id, 'trace')}><Icon name="panel" size={16} /></button>}
@@ -655,7 +667,7 @@ export const Turn = memo(function Turn({ turn, goalRuns = EMPTY_GOAL_RUNS, event
   const streaming = replies.some((segment) => segment.streaming);
   return (
     <article className="turn run-turn" data-run-id={root?.id} data-turn-id={turn.id} data-status={root?.status} aria-label="对话轮次">
-      {goalDriven && goalLink && <div className="goal-turn-label">{goalLink.trigger === 'wrap_up' ? '收尾总结' : `目标续跑 #${goalLink.seq}`}</div>}
+      {goalDriven && goalLink && <div className="goal-turn-label">{goalLink.trigger === 'start' ? '开始持久目标' : goalLink.trigger === 'wrap_up' ? '收尾总结' : `目标续跑 #${goalLink.seq}`}</div>}
       <MessageList
         messages={conversation}
         rewindMessageId={canRewind ? primaryInput?.id : undefined}
@@ -701,10 +713,13 @@ export function PendingTurn({ text }: { text: string }) {
   );
 }
 
-export function Composer({ session, draftWorkspace, context, onContext, followUp, mcpPicker, hasMCPInput, workModeControl, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approval, onApprovalDecision, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+export function Composer({ session, draftWorkspace, context, onContext, followUp, mcpPicker, hasMCPInput, workModeControl, modeActions, suggestions, onResume, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approval, onApprovalDecision, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+  suggestions?: WelcomeSuggestion[];
+  onResume?: (id: string) => void;
   mcpPicker?: ReactNode;
   hasMCPInput?: boolean;
   workModeControl?: ReactNode;
+  modeActions?: ModeActions;
   followUp?: FollowUpContext;
   session?: string;
   draftWorkspace?: string;
@@ -811,7 +826,11 @@ export function Composer({ session, draftWorkspace, context, onContext, followUp
         </> : <SkillInput sessionId={session} draftWorkspace={draftWorkspace} inputRef={ref} value={value} placeholder={activePlaceholder} enabled={skillsEnabled && !followUpActive} onChange={onChange} onKeyDown={onKeyDown} />}
         {!followUpActive && mcpPicker}
         <div className="c-bar composer-bar">
-          {menuContextProps && <ContextMenu {...menuContextProps} mention={() => {
+          {menuContextProps && <ContextMenu {...menuContextProps} modeActions={modeActions} suggestions={suggestions} onSuggest={({ sessionId, prompt }) => {
+            if (sessionId) { onResume?.(sessionId); return; }
+            onChange(prompt);
+            ref.current?.focus();
+          }} mention={() => {
             const next = value + (value && !/\s$/.test(value) ? ' @' : '@');
             onChange(next);
             ref.current?.focus();

@@ -6,6 +6,7 @@ import type { WorkspaceDirEntry, WorkspaceDirsResponse, WorkspaceRoot, Workspace
 import { errorText } from './format';
 import { Icon } from './Icon';
 import { Button } from './components/ui/button';
+import { ActionHint } from './components/ui/tooltip';
 import { containingRoot, pathBaseName, preferredWorkspace, workspaceDisplay } from './workspacePaths';
 
 type MenuDirectory = { path: string; exists: boolean; kind: 'recent' | 'default' };
@@ -43,10 +44,13 @@ export function WorkspaceBrowseDialog({ initialPath = '', roots, onSelect, onClo
   const titleId = useId();
   const [listing, setListing] = useState<WorkspaceDirsResponse>();
   const [pathInput, setPathInput] = useState(initialPath);
+  const [editingPath, setEditingPath] = useState(false);
   const [selected, setSelected] = useState('');
   const [filter, setFilter] = useState('');
   const [showHidden, setShowHidden] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState('');
   const [error, setError] = useState('');
 
   const close = useCallback((path?: string) => {
@@ -58,6 +62,8 @@ export function WorkspaceBrowseDialog({ initialPath = '', roots, onSelect, onClo
 
   const navigate = useCallback(async (path?: string) => {
     const identity = ++request.current;
+    setCreating(false);
+    setNewName('');
     if (path) setPathInput(path);
     setLoading(true);
     setError('');
@@ -68,9 +74,13 @@ export function WorkspaceBrowseDialog({ initialPath = '', roots, onSelect, onClo
       if (request.current !== identity) return;
       setListing(next);
       setPathInput(next.path);
+      setEditingPath(false);
       return next;
     } catch (reason) {
-      if (request.current === identity) setError(browseFailure(reason));
+      if (request.current === identity) {
+        setEditingPath(true);
+        setError(browseFailure(reason));
+      }
     } finally {
       if (request.current === identity) setLoading(false);
     }
@@ -80,8 +90,6 @@ export function WorkspaceBrowseDialog({ initialPath = '', roots, onSelect, onClo
     const modal = dialog.current;
     if (!modal) return;
     modal.showModal();
-    pathField.current?.focus();
-    pathField.current?.select();
     void navigate(initial.current || undefined);
     return () => {
       request.current += 1;
@@ -94,9 +102,10 @@ export function WorkspaceBrowseDialog({ initialPath = '', roots, onSelect, onClo
     return (listing?.entries ?? []).filter((entry) => (showHidden || !entry.hidden) && (!prefix || entry.name.toLowerCase().startsWith(prefix)));
   }, [listing, filter, showHidden]);
   const currentRoot = listing ? containingRoot(listing.path, roots) : undefined;
-  const selectedEntry = listing?.entries.find((entry) => entry.path === selected);
+  const selectedEntry = entries.find((entry) => entry.path === selected);
   const typedPath = pathInput.trim();
   const target = selectedEntry ?? (pathInput === listing?.path ? listing : undefined);
+  const canCreate = !!listing && pathInput === listing.path && !loading && (!error || creating);
   const hiddenCount = (listing?.entries ?? []).filter((entry) => entry.hidden).length;
 
   const editPath = (value: string) => {
@@ -105,6 +114,7 @@ export function WorkspaceBrowseDialog({ initialPath = '', roots, onSelect, onClo
     setLoading(false);
     setError('');
     setSelected('');
+    setCreating(false);
     setPathInput(value);
   };
 
@@ -117,6 +127,26 @@ export function WorkspaceBrowseDialog({ initialPath = '', roots, onSelect, onClo
   const confirm = async () => {
     const directory = target ?? await navigate(typedPath);
     if (directory?.selectable) close(directory.path);
+  };
+
+  const createFolder = async () => {
+    const parent = listing?.path;
+    const trimmed = newName.trim();
+    if (!canCreate || !parent || !trimmed) return;
+    const identity = ++request.current;
+    setLoading(true);
+    setError('');
+    try {
+      const created = await api.createWorkspaceDir(parent, trimmed);
+      if (identity !== request.current) return;
+      setCreating(false);
+      setNewName('');
+      await navigate(created.path);
+    } catch (reason) {
+      if (identity !== request.current) return;
+      setError(browseFailure(reason));
+      setLoading(false);
+    }
   };
 
   const moveFocus = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -156,7 +186,7 @@ export function WorkspaceBrowseDialog({ initialPath = '', roots, onSelect, onClo
         <h2 id={titleId}>选择工作区目录</h2>
         <button type="button" className="icon-button" aria-label="关闭目录选择" title="关闭" onClick={() => close()}><Icon name="close" /></button>
       </div>
-      {roots.length > 0 && <div className="workspace-roots" role="group" aria-label="允许的根目录">
+      {roots.length > 1 && <div className="workspace-roots" role="group" aria-label="允许的根目录">
         {roots.map((root) => <button type="button" key={root.path} aria-pressed={currentRoot?.path === root.path} title={root.path} disabled={loading && currentRoot?.path === root.path} onClick={() => void navigate(root.path)}>{root.label || pathBaseName(root.path)}</button>)}
       </div>}
       <div className="workspace-location-row">
@@ -169,8 +199,12 @@ export function WorkspaceBrowseDialog({ initialPath = '', roots, onSelect, onClo
             <button type="button" aria-current={index === (listing.crumbs.length - 1) ? 'location' : undefined} title={crumb.path} onClick={() => void navigate(crumb.path)}>{crumb.name}</button>
           </Fragment>)}
         </nav>
+        <button type="button" className="icon-button workspace-edit-path" aria-label="编辑路径" onClick={() => {
+          setEditingPath(true);
+          window.requestAnimationFrame(() => { pathField.current?.focus(); pathField.current?.select(); });
+        }}><Icon name="folder-edit" size={16} /></button>
       </div>
-      <form className="workspace-path-form" onSubmit={(event) => { event.preventDefault(); if (typedPath) void navigate(typedPath); }}>
+      <form className="workspace-path-form" data-editing={editingPath} onSubmit={(event) => { event.preventDefault(); if (typedPath) void navigate(typedPath); }}>
         <input ref={pathField} value={pathInput} placeholder="输入工作区绝对路径" aria-label="工作区路径" aria-invalid={Boolean(error) || undefined} spellCheck={false} onChange={(event) => editPath(event.target.value)} />
         <button type="submit" className="icon-button" aria-label="转到路径" title="转到路径" disabled={loading || !typedPath}><Icon name="arrow-right" /></button>
       </form>
@@ -178,23 +212,42 @@ export function WorkspaceBrowseDialog({ initialPath = '', roots, onSelect, onClo
     </div>
 
     <div className="workspace-browser-tools">
-      <label className="workspace-filter"><Icon name="search" size={14} /><input value={filter} aria-label="按名称前缀筛选" placeholder="筛选文件夹" onChange={(event) => setFilter(event.target.value)} /></label>
-      <button type="button" className="workspace-switch" role="switch" aria-checked={showHidden} onClick={() => setShowHidden((value) => !value)}>
-        <span className="workspace-switch-track" aria-hidden="true"><span /></span>显示隐藏文件夹
+      <label className="workspace-filter"><Icon name="search" size={14} /><input value={filter} aria-label="按名称前缀筛选" placeholder="筛选文件夹" onChange={(event) => {
+        const next = event.target.value;
+        if (!selectedEntry?.name.toLowerCase().startsWith(next.trim().toLowerCase())) setSelected('');
+        setFilter(next);
+      }} /></label>
+      <button type="button" className="icon-button" aria-label="新建文件夹" title="新建文件夹" disabled={!canCreate} onClick={() => { setSelected(''); setCreating((value) => !value); setNewName(''); setError(''); }}>
+        <Icon name="folder-plus" size={17} />
+      </button>
+      <button type="button" className="workspace-switch" role="switch" aria-label="显示隐藏文件夹" title="显示隐藏文件夹" aria-checked={showHidden} onClick={() => {
+        if (showHidden && selectedEntry?.hidden) setSelected('');
+        setShowHidden(!showHidden);
+      }}>
+        <span className="workspace-switch-track" aria-hidden="true"><span /></span><span>显示隐藏文件夹</span>
       </button>
     </div>
+    {creating && listing && <form className="workspace-path-form workspace-create" onSubmit={(event) => { event.preventDefault(); void createFolder(); }}>
+      <span title={listing.path}>{pathBaseName(listing.path)} /</span>
+      <input value={newName} placeholder="输入新工作区文件夹名称" aria-label="新工作区名称" autoFocus onChange={(event) => setNewName(event.target.value)} />
+      <Button type="submit" variant="primary" disabled={!canCreate || !newName.trim()}>创建</Button>
+      <Button type="button" disabled={loading} onClick={() => { setCreating(false); setNewName(''); setError(''); }}>取消</Button>
+    </form>}
 
     <div className="workspace-list-wrap">
       {loading && <div className="workspace-list-status" role="status"><Icon name="loading" />正在加载文件夹…</div>}
       {!loading && error && !listing && <div className="workspace-list-status" role="alert">{error}</div>}
       {listing && <div className="workspace-list" role="listbox" aria-label="子文件夹" onKeyDown={moveFocus}>
-        {entries.map((entry) => <button type="button" key={`${entry.name}\0${entry.path}`} role="option" aria-selected={selected === entry.path} data-selectable={entry.selectable || undefined} title={entry.path}
+        {entries.map((entry) => <div className="workspace-entry" key={`${entry.name}\0${entry.path}`}>
+          <button type="button" role="option" aria-selected={selected === entry.path} data-selectable={entry.selectable || undefined} title={entry.path}
           className={`workspace-row${entry.hidden ? ' hidden-entry' : ''}`} onClick={() => selectRow(entry.path)} onDoubleClick={() => void navigate(entry.path)} onKeyDown={rowKeyDown(entry)}>
           <Icon name="folder" size={16} />
           <span className="workspace-row-name">{entry.name}</span>
           {entry.git && <span className="workspace-badge">Git</span>}
           {entry.symlink && <span className="workspace-badge" title="符号链接">链接</span>}
-        </button>)}
+          </button>
+          <button type="button" className="icon-button" aria-label={`进入 ${entry.name}`} onClick={() => void navigate(entry.path)}><Icon name="right" /></button>
+        </div>)}
         {!entries.length && <div className="workspace-empty" role="status">{filter ? '没有匹配前缀的文件夹。' : hiddenCount && !showHidden ? '没有可见文件夹；可开启显示隐藏文件夹。' : '此目录没有子文件夹。'}</div>}
       </div>}
       {listing?.truncated && <p className="workspace-truncated">仅显示前 1000 项，请输入路径缩小范围</p>}
@@ -204,7 +257,9 @@ export function WorkspaceBrowseDialog({ initialPath = '', roots, onSelect, onClo
       <span className="workspace-select-reason" role={target && !target.selectable ? 'status' : undefined}>{target && !target.selectable ? '此目录不能作为工作区' : ''}</span>
       <div className="workspace-browser-actions">
         <Button type="button" onClick={() => close()}>取消</Button>
-        <Button type="button" variant="primary" disabled={loading || !typedPath || target?.selectable === false || Boolean(error)} onClick={() => void confirm()}>选择此文件夹</Button>
+        <Button type="button" variant="primary" title={target?.path || typedPath} disabled={loading || creating || !typedPath || target?.selectable === false || Boolean(error)} onClick={() => void confirm()}>
+          <span className="truncate">{target ? `选择「${pathBaseName(target.path)}」` : '选择此文件夹'}</span>
+        </Button>
       </div>
     </div>
   </dialog>;
@@ -379,7 +434,7 @@ export function WorkspacePicker({ value, onChange, disabled, perRun, isolated = 
     </>}
     <div className="workspace-menu-separator" />
     <button type="button" role="menuitem" className="workspace-menu-item workspace-browse-item" onClick={() => { setOpen(false); setBrowseOpen(true); }}>
-      <Icon name="folder" size={16} /><span>选择文件夹…</span><span className="workspace-menu-check" />
+      <Icon name="folder-open" size={16} /><span>选择文件夹…</span><span className="workspace-menu-check" />
     </button>
   </div>, document.body);
 
@@ -391,10 +446,13 @@ export function WorkspacePicker({ value, onChange, disabled, perRun, isolated = 
       <Icon name="down" size={14} />
     </button>
     {perRun && <span className="workspace-mode-note" title="此服务每次运行都会使用独立工作树，不能选择其他目录">每次运行独立工作树</span>}
-    {!perRun && state.data?.default === effective && effective && <label className="isolation-option">
-      <input type="checkbox" checked={isolated} disabled={disabled} onChange={event => onChange(effective, event.target.checked)} />
-      新建隔离工作树
-    </label>}
+    {!perRun && state.data?.default === effective && effective &&
+      <ActionHint label={isolated ? '已开启隔离工作树，点击关闭' : '新建隔离工作树，在独立分支中修改'}>
+        <button type="button" className="composer-icon-btn isolation-option" aria-label="新建隔离工作树"
+          aria-pressed={isolated} disabled={disabled} onClick={() => onChange(effective, !isolated)}>
+          <Icon name="branch" size={16} />
+        </button>
+      </ActionHint>}
     {menu}
     {browseOpen && <WorkspaceBrowseDialog initialPath={effective} roots={state.data?.roots ?? []} onSelect={(path) => closeDialog(path)} onClose={() => closeDialog()} />}
   </>;

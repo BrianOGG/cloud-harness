@@ -239,19 +239,6 @@ extension APIClient {
         _ = try? await send(request("/v1/sessions/" + Self.escape(session) + "/images/" + Self.escape(id), method: "DELETE"))
     }
 
-    /// `createRun` with the extra body fields contributed by composer accessories (`files`, `image_ids`).
-    func createRun(_ id: String, message: String, preferences: SessionPreferences?, plan: Bool, extra: [String: Any]) async throws -> RunView {
-        var body: [String: Any] = ["message": message]
-        if let preferences {
-            if !preferences.modelId.isEmpty { body["model_id"] = preferences.modelId }
-            if !preferences.approvalMode.isEmpty { body["approval_mode"] = preferences.approvalMode }
-            if let effort = preferences.reasoningEffort, !effort.isEmpty { body["reasoning_effort"] = effort }
-        }
-        if plan { body["plan"] = true }
-        body.merge(extra) { $1 }
-        return try await post("/v1/sessions/" + Self.escape(id) + "/runs?wait=0", body)
-    }
-
     /// Models that are known not to accept image input.
     func modelsWithoutImages() async -> Set<String> {
         struct Model: Decodable { let id: String; var supportsImages: Bool? }

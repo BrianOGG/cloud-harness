@@ -89,11 +89,8 @@ struct SettingsView: View {
                         backButton.padding(.horizontal, 16)
                         navigationRail
                     }
-                    .frame(width: min(242, proxy.size.width * 0.235))
+                    .frame(width: min(224, proxy.size.width * 0.235))
                     .background(NativeDesign.sidebar)
-                    .overlay(alignment: .trailing) {
-                        Rectangle().fill(NativeDesign.hairline).frame(width: 0.5)
-                    }
                 }
                 VStack(spacing: 0) {
                     if compact {
@@ -202,21 +199,21 @@ private struct SettingsNavigationCell: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: pane.systemImage)
-                    .font(.system(size: 14, weight: selected ? .medium : .regular))
-                    .foregroundStyle(selected ? .primary : .secondary)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
                     .frame(width: 18, height: 22)
                 Text(pane.title)
-                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                    .font(.system(size: 13, weight: selected ? .medium : .regular))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.leading, 12)
             .padding(.trailing, 16)
-            .frame(height: 36)
+            .frame(height: 32)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? NativeDesign.hoverFill(colorScheme: colorScheme) : hovered ? NativeDesign.subtleFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(selected ? NativeDesign.hoverFill(colorScheme: colorScheme) : hovered ? NativeDesign.subtleFill(colorScheme: colorScheme) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }

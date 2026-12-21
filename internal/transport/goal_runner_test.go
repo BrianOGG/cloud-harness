@@ -166,6 +166,15 @@ func TestGoalRunnerContinuesAndCompletes(t *testing.T) {
 	}
 	goalTick(t, fx)
 	goal := currentGoal(t, fx.db, fx.ses.ID)
+	page, err := fx.db.ListMessages(context.Background(), fx.ses.ID, nil, 100)
+	if err != nil || len(page.Messages) == 0 || page.Messages[0].Content != goal.Objective {
+		t.Fatalf("goal transcript: %+v, %v", page.Messages, err)
+	}
+	for _, msg := range page.Messages {
+		if strings.Contains(msg.Content, "Rules for this goal turn:") {
+			t.Fatal("internal goal prompt in transcript")
+		}
+	}
 	if goal.Status != storage.GoalStatusComplete || goal.TurnsUsed != 3 {
 		t.Fatalf("goal = %+v", goal)
 	}
@@ -194,6 +203,28 @@ func TestGoalRunnerContinuesAndCompletes(t *testing.T) {
 	}
 	if len(mock.Requests) == 0 {
 		t.Fatal("mock saw no model requests")
+	}
+	var prompt string
+	for _, msg := range mock.Requests[0].Messages {
+		if msg.Role == "user" && strings.Contains(msg.Content, "Rules for this goal turn:") {
+			prompt = msg.Content
+		}
+	}
+	if !strings.Contains(prompt, goal.Objective) {
+		t.Fatal("scheduler instructions and objective must still reach the model")
+	}
+	legacy := page.Messages[0]
+	reply := "done\n\nGoal completion recorded for " + legacy.RunID + "."
+	if fx.srv.visibleAnswer(t.Context(), legacy.RunID, reply) != "done" ||
+		fx.srv.visibleAnswer(t.Context(), "another", reply) != reply {
+		t.Fatal("goal receipt must be hidden only for its own run")
+	}
+	legacy.Content = prompt
+	quoted := legacy
+	quoted.RunID = ""
+	views, err := fx.srv.transcriptViews(context.Background(), []storage.Message{legacy, quoted})
+	if err != nil || views[0].Content != goal.Objective || views[1].Content != prompt {
+		t.Fatalf("legacy projection must only replace linked goal inputs: %v", err)
 	}
 	names := map[string]bool{}
 	for _, def := range mock.Requests[0].Tools {

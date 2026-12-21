@@ -22,6 +22,7 @@ struct Goal: Decodable {
     let status: String
     let maxTurns, maxSeconds, maxTokens, turnsUsed, secondsUsed, tokensUsed, version: Int
     let lastBlocker: String?
+    let lastVerdict: String?
 
     var open: Bool { status != "complete" && status != "cleared" }
     var running: Bool { status == "active" || status == "waiting" }
@@ -52,7 +53,13 @@ extension View {
 struct GoalTurn: Decodable {
     let runId, trigger: String
     let seq: Int
-    var label: String { trigger == "wrap_up" ? "收尾总结" : "目标续跑 #\(seq)" }
+    var label: String {
+        switch trigger {
+        case "start": "开始持久目标"
+        case "wrap_up": "收尾总结"
+        default: "目标续跑 #\(seq)"
+        }
+    }
 }
 
 struct RewindPreview: Decodable {
@@ -166,6 +173,7 @@ struct GoalBar: View {
     let chat: Chat
     var placeholder = false
     @State private var editing = false
+    @State private var showingResult = false
 
     var body: some View {
         Group {
@@ -183,6 +191,43 @@ struct GoalBar: View {
                 }
                 .buttonStyle(CloudPress())
                 .accessibilityHint("查看或调整持久目标")
+            } else if let goal = chat.goal, goal.status == "complete", !placeholder {
+                Button { showingResult = true } label: {
+                    HStack(spacing: 8) {
+                        Label("目标已完成", systemImage: "checkmark.circle").fixedSize()
+                        Text(verbatim: goal.objective).lineLimit(1).foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline).padding(.horizontal, 14).frame(minHeight: 44)
+                    .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 16))
+                }
+                .buttonStyle(CloudPress())
+                .accessibilityHint("查看目标和验证结果")
+                .sheet(isPresented: $showingResult) {
+                    NavigationStack {
+                        List {
+                            Section("持久目标") {
+                                Text(verbatim: goal.objective)
+                                LabeledContent("轮次", value: "\(goal.turnsUsed) / \(goal.maxTurns)")
+                            }
+                            if let verdict = goal.lastVerdict, !verdict.isEmpty {
+                                Section("验证结果") {
+                                    Text(verbatim: verdict.replacingOccurrences(of: #"^met:\s*"#, with: "已满足：", options: .regularExpression))
+                                }
+                            }
+                            if let last = chat.goalTurns.values.max(by: { $0.seq < $1.seq }) {
+                                DisclosureGroup("运行详情") {
+                                    Text(verbatim: last.runId).font(.footnote.monospaced()).textSelection(.enabled)
+                                }
+                            }
+                        }
+                        .navigationTitle("目标已完成")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { Button("关闭") { showingResult = false } }
+                    }
+                    .presentationDetents([.medium, .large])
+                }
             } else if placeholder {
                 Button { editing = true } label: {
                     Label("设定持久目标", systemImage: "scope").font(.subheadline.weight(.medium))

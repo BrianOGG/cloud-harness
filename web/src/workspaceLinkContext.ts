@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 
 export interface WorkspaceLinkActions {
   workspace?: string;
+  fileExists?: (path: string) => Promise<boolean>;
   openFile: (relPath: string) => void;
   downloadFile: (relPath: string) => void;
   openUrl: (url: string) => void;

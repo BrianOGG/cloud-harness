@@ -81,6 +81,8 @@ final class WorkspaceStore {
     @ObservationIgnored private var preferenceWrite: Task<Void, Never>?
     @ObservationIgnored private var following: String?
     @ObservationIgnored private var streamTurn: UUID?
+    @ObservationIgnored private var sessionRequest = 0
+    @ObservationIgnored private var appliedSessionRequest = 0
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var titlesKey: String { "nativeTitles." + workspace.path }
 
@@ -169,8 +171,26 @@ final class WorkspaceStore {
         if selection == nil && !hasNewDraft && !opensNewChat { selection = visibleSessions.first?.id }
     }
 
-    func reloadSessions() async {
-        do { sessions = try await api.sessions() } catch { report(error) }
+    func reloadSessions(silent: Bool = false) async {
+        sessionRequest += 1
+        let request = sessionRequest
+        let previous = Set(sessions.map(\.id))
+        do {
+            let rows = try await api.sessions()
+            guard request > appliedSessionRequest, !Task.isCancelled else { return }
+            appliedSessionRequest = request
+            let removed = previous.subtracting(rows.map(\.id))
+            if !removed.isEmpty {
+                for id in removed {
+                    titles[id] = nil
+                    drafts[id] = nil
+                    WorkspacePanels.state(for: self)?.attachments.drafts[id] = nil
+                }
+                defaults.set(titles, forKey: titlesKey)
+                if let selection, removed.contains(selection) { newChat() }
+            }
+            if rows != sessions { sessions = rows }
+        } catch { if !silent && request > appliedSessionRequest { report(error) } }
         loadingSessions = false
     }
 
@@ -252,7 +272,18 @@ final class WorkspaceStore {
             guard selection == id else { return }
             messages = loadedMessages
             runs = loadedRuns
-        } catch { if selection == id { report(error) } }
+            if let index = sessions.firstIndex(where: { $0.id == id }) {
+                let latest = loadedRuns.last(where: { $0.parentId == nil }) ?? loadedRuns.last
+                sessions[index].latestRunStatus = latest?.status
+            }
+        } catch {
+            guard selection == id, !Task.isCancelled else { return }
+            if (error as? APIError)?.status == 404 {
+                await reloadSessions(silent: true)
+                guard selection == id else { return }
+            }
+            report(error)
+        }
     }
 
     /// Returns whether the server accepted the message, so the caller keeps the draft otherwise.

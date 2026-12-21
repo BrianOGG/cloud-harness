@@ -34,7 +34,7 @@ struct RolesPage: View {
         } content: { result in
             RoleEditor(api: api, models: result.0.filter { $0.category != "other" }, roles: result.1, original: result.1)
         }
-        .navigationTitle("模型角色")
+        .navigationTitle("角色路由")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -91,22 +91,19 @@ private struct RoleEditor: View {
                 }
             }
         } header: {
-            Label(title, systemImage: symbol).foregroundStyle(Color.secondary, Color.cloudBlue)
+            Label(title, systemImage: symbol).foregroundStyle(.secondary)
         }
     }
 
     private func picker(_ label: String, value: Binding<String>, choices: [Model]) -> some View {
-        Picker(label, selection: value) {
-            Text("未配置").tag("")
-            if !value.wrappedValue.isEmpty && !choices.contains(where: { $0.id == value.wrappedValue }) {
-                let legacy = choices.first { $0.legacyId == value.wrappedValue }
-                Text(legacy?.label ?? value.wrappedValue).tag(value.wrappedValue)
-            }
-            ForEach(choices) { model in
-                Text("\(model.label) · \(model.source)").tag(model.id)
-            }
+        var options = [("", "未配置")]
+        if !value.wrappedValue.isEmpty && !choices.contains(where: { $0.id == value.wrappedValue }) {
+            let legacy = choices.first { $0.legacyId == value.wrappedValue }
+            options.append((value.wrappedValue, legacy?.label ?? value.wrappedValue))
         }
-        .tint(.cloudBlue)
+        return CloudMenu(title: label, options: options + choices.map { ($0.id, $0.label) }, selection: value) { id in
+            choices.first { $0.id == id }?.source
+        }
     }
 }
 
@@ -272,11 +269,8 @@ private struct ProviderEditor: View {
                             Text("服务来源已更改，请填写新密钥。").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
-                    Picker("协议", selection: $service.protocol) {
-                        Text("OpenAI 兼容").tag("openai")
-                        Text("Anthropic").tag("anthropic")
-                        Text("Gemini").tag("gemini")
-                    }
+                    CloudMenu(title: "协议", options: [("openai", "OpenAI 兼容"), ("anthropic", "Anthropic"), ("gemini", "Gemini")],
+                              selection: $service.protocol)
                     .onChange(of: service.protocol) { _, _ in
                         service.protocolSource = "manual"
                         resetCatalog()
@@ -297,11 +291,8 @@ private struct ProviderEditor: View {
                 }
                 Section {
                     if !service.model.isEmpty {
-                        Picker("默认模型", selection: $service.model) {
-                            ForEach(service.models ?? [service.model], id: \.self) { id in
-                                Text(id).tag(id)
-                            }
-                        }
+                        CloudMenu(title: "默认模型", options: (service.models ?? [service.model]).map { ($0, $0) },
+                                  selection: $service.model)
                     }
                     ForEach(service.models ?? [], id: \.self) { id in
                         HStack {

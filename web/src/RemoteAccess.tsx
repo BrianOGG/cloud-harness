@@ -124,7 +124,7 @@ export function RemoteAccess() {
         {status.enabled && <Button disabled={busy} onClick={() => perform('stop')}>关闭连接</Button>}
       </div>
       {status.enabled ? <>
-        <p className="muted">{!proxy && '手机加入同一 Tailscale 网络后，'}在 CloudChat 中填写以下两项。</p>
+        <p className="muted">{!proxy && '手机加入同一 Tailscale 网络后，'}在 Cloud Harness 手机端填写以下两项。</p>
         <div className="remote-field">
           <span>服务地址</span>
           <code>{status.address}</code>

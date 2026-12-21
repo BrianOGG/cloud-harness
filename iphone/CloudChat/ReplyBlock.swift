@@ -111,7 +111,8 @@ enum ReplyBlock: Equatable {
         if row.first == "|" { row = row.dropFirst() }
         if row.last == "|" { row = row.dropLast() }
         return row.split(separator: "|", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .map { $0.trimmingCharacters(in: .whitespaces)
+                .replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression) }
     }
 
     private static func tableHeader(_ line: String, separator: String) -> [String]? {

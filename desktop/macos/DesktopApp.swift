@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Observation
+import SwiftUI
 
 @MainActor
 @Observable
@@ -29,7 +30,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let planMode: Bool
     }
     private var drafts: [String: WorkspaceDrafts] = [:]
-    var opensNewChat = false
+    private var opensNewChat = false
     private var browser: BrowserWindow?
     private var generation = 0
     private var quitting = false
@@ -113,7 +114,14 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return .terminateLater
     }
 
-    var recent: [String] { defaults.stringArray(forKey: "recentWorkspaces") ?? [] }
+    var recent: [String] {
+        var seen = Set<String>()
+        return (defaults.stringArray(forKey: "recentWorkspaces") ?? []).compactMap { path in
+            guard path.hasPrefix("/") else { return nil }
+            let canonical = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath().path
+            return seen.insert(canonical).inserted ? canonical : nil
+        }
+    }
     private var ports: [String: Int] { defaults.dictionary(forKey: "workspacePorts") as? [String: Int] ?? [:] }
     private var owners: [String: String] { defaults.dictionary(forKey: "portOwners") as? [String: String] ?? [:] }
 
@@ -148,45 +156,43 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc func chooseWorkspace() {
-        guard canChooseWorkspace else { return }
-        window.makeKeyAndOrderFront(nil)
-        let panel = NSOpenPanel()
-        panel.prompt = "打开工作区"
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = workspace
-        panel.beginSheetModal(for: window) { [weak self] result in
-            if result == .OK, let folder = panel.url { self?.open(folder) }
-        }
+        presentWorkspaceChooser()
     }
 
     @objc func enterWorkspacePath() {
+        presentWorkspaceChooser(editPath: true)
+    }
+
+    func presentWorkspaceChooser(editPath: Bool = false, newChat: Bool = false) {
         guard canChooseWorkspace else { return }
         window.makeKeyAndOrderFront(nil)
-        let alert = NSAlert()
-        alert.messageText = "输入工作区路径"
-        alert.informativeText = "输入已有文件夹的绝对路径，或用 ~/ 表示个人目录。"
-        let field = NSTextField(string: workspace?.path ?? "")
-        field.placeholderString = "~/Projects"
-        field.frame.size = NSSize(width: 380, height: 24)
-        field.lineBreakMode = .byClipping
-        field.cell?.isScrollable = true
-        field.setAccessibilityLabel("工作区路径")
-        alert.accessoryView = field
-        alert.addButton(withTitle: "打开工作区")
-        alert.addButton(withTitle: "取消")
-        alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn else { return }
-            let input = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            let path = (input as NSString).expandingTildeInPath
-            guard path.hasPrefix("/") else {
-                self?.notify("请输入绝对路径或以 ~/ 开头的路径。")
-                return
+        let sheet = NSWindow(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        sheet.titleVisibility = .hidden
+        sheet.titlebarAppearsTransparent = true
+        sheet.isReleasedWhenClosed = false
+        var choice: URL?
+        let finish: (URL?) -> Void = { [weak sheet] url in
+            guard let sheet, let parent = sheet.sheetParent else { return }
+            choice = url
+            parent.endSheet(sheet)
+        }
+        let chooser = WorkspaceChooser(current: workspace, recent: recent, editPath: editPath, browse: { [weak sheet] folder in
+            guard let sheet else { return }
+            let panel = NSOpenPanel()
+            panel.prompt = "打开工作区"
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.canChooseFiles = false
+            panel.directoryURL = folder
+            panel.beginSheetModal(for: sheet) { result in
+                if result == .OK { finish(panel.url) }
             }
-            self?.open(URL(fileURLWithPath: path, isDirectory: true))
+        }, finish: finish)
+        let host = NSHostingView(rootView: chooser)
+        sheet.contentView = host
+        sheet.setContentSize(host.fittingSize)
+        window.beginSheet(sheet) { [weak self] _ in
+            if let choice { self?.open(choice, newChat: newChat) }
         }
     }
 
@@ -194,7 +200,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let workspace { open(workspace) } else { chooseWorkspace() }
     }
 
-    func open(_ path: URL) {
+    func open(_ path: URL, newChat: Bool = false) {
         guard !quitting, !checkingSwitch, !updateActivity.busy else { return }
         let folder = path.standardizedFileURL.resolvingSymlinksInPath()
         let fm = FileManager.default
@@ -211,7 +217,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         if let current = workspace, page != nil || openingWorkspace,
            current.path == folder.path { return }
-        guard let helper, let page else { switchTo(folder); return }
+        guard let helper, let page else { switchTo(folder, newChat: newChat); return }
         if page.store.sending {
             notify("正在发送消息，请稍后再切换工作区。")
             return
@@ -232,7 +238,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard self.generation == revision, !self.quitting else { return }
             switch state {
             case .idle:
-                self.switchTo(folder)
+                self.switchTo(folder, newChat: newChat)
             case .busy:
                 let alert = NSAlert()
                 alert.messageText = "切换到“" + folder.lastPathComponent + "”？"
@@ -244,7 +250,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     self.checkingSwitch = false
                     guard self.generation == revision, !self.quitting, response == .alertSecondButtonReturn else { return }
                     if accessible() {
-                        self.switchTo(folder)
+                        self.switchTo(folder, newChat: newChat)
                     } else { self.notify("目标工作区已不可访问。") }
                 }
             case .unavailable:
@@ -260,7 +266,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         alert.beginSheetModal(for: window, completionHandler: nil)
     }
 
-    private func switchTo(_ folder: URL) {
+    private func switchTo(_ folder: URL, newChat: Bool) {
+        opensNewChat = newChat
         openingWorkspace = true
         generation += 1
         let revision = generation

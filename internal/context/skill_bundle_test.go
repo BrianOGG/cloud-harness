@@ -34,6 +34,7 @@ func applyBundle(t *testing.T, root string, b SkillBundle, p BundlePlan) {
 func TestSkillBundleUpdate(t *testing.T) {
 	root := t.TempDir()
 	b := sampleBundle()
+	b.Files["refs/a.bin"] = bytes.Repeat([]byte{255}, MaxBundleBytes-len(reviewDoc)-len("before"))
 	p := previewBundle(t, root, b)
 	if len(p.Changes) != 3 || p.Revision != "" || p.Reason != "" {
 		t.Fatalf("unexpected plan %+v", p)
@@ -46,8 +47,8 @@ func TestSkillBundleUpdate(t *testing.T) {
 	if err != nil || doc.Origin == nil || *doc.Origin != b.SkillOrigin || doc.Modified || doc.Content != reviewDoc {
 		t.Fatalf("provenance %+v %v", doc, err)
 	}
-	if got, err := os.ReadFile(filepath.Join(root, skillDir, "review", "refs", "a.bin")); err != nil || !bytes.Equal(got, []byte{0, 1, 255}) {
-		t.Fatalf("asset %x %v", got, err)
+	if got, err := os.ReadFile(filepath.Join(root, skillDir, "review", "refs", "a.bin")); err != nil || !bytes.Equal(got, b.Files["refs/a.bin"]) {
+		t.Fatalf("asset length %d %v", len(got), err)
 	}
 	b.Version = "2.0"
 	b.Files["refs/b.txt"] = []byte("after")

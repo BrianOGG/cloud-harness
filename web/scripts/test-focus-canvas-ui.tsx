@@ -218,7 +218,7 @@ try {
     await mount(<ToastProvider><App /></ToastProvider>);
     assert.equal(container.querySelector('.rail'), null, 'no redundant far-left rail');
     assert.equal(container.querySelector('.side-shortcuts'), null, 'observability/extensions consolidated into Settings; tasks removed');
-    assert.ok(container.querySelector('.composer-bar .work-mode-chip'), 'work mode sits inside composer bottom bar');
+    assert.equal(container.querySelector('.composer-bar .work-mode-chip'), null, 'ordinary mode does not duplicate the new chat icon');
     assert.ok(container.querySelector('.topbar [aria-label="内置浏览器"]'), 'right preview sidebar toggle visible in chat view');
     assert.equal(container.querySelector('.topbar-cmd'), null, 'topbar omits redundant Cmd+K button');
 
@@ -259,10 +259,12 @@ try {
     await mount(<ToastProvider><App /></ToastProvider>);
 
     // Archive ses_demo -> moves into collapsed 已归档 section
+    async function sessionAction(title: string, action: string) {
+      await act(async () => { container.querySelector<HTMLButtonElement>(`[aria-label="更多操作 ${title}"]`)!.click(); });
+      await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('.session-menu button')].find(button => button.textContent === action)!.click(); });
+    }
     assert.equal(container.querySelector('.archived-section'), null);
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[aria-label="归档对话 SSE 重连与校验"]')!.click();
-    });
+    await sessionAction('SSE 重连与校验', '归档');
     await flush(30);
     assert.equal(container.querySelector('.archived-count')?.textContent, '1');
     assert.equal(container.querySelector('[data-session-id="ses_demo"]'), null, 'archived session hidden until expanded');
@@ -273,17 +275,13 @@ try {
     });
     await flush(20);
     assert.ok(container.querySelector('[data-session-id="ses_demo"]'));
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[aria-label="取消归档对话 SSE 重连与校验"]')!.click();
-    });
+    await sessionAction('SSE 重连与校验', '取消归档');
     await flush(30);
     assert.equal(container.querySelector('.archived-section'), null, 'archived section disappears when empty');
     assert.ok(container.querySelector('[data-session-id="ses_demo"]'));
 
     // Delete ses_other via AlertDialog confirmation
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[aria-label="删除对话 模型配置排查"]')!.click();
-    });
+    await sessionAction('模型配置排查', '删除对话');
     await flush(30);
     assert.ok(document.querySelector('[role="alertdialog"]')?.textContent?.includes('模型配置排查'));
     await act(async () => {
@@ -379,6 +377,11 @@ try {
     assert.ok(dialog, 'rewind modal opens');
     assert.ok(dialog!.textContent?.includes('回滚对话与代码变更'));
     assert.ok(dialog!.textContent?.includes('src/app.ts'));
+    const modes = dialog!.querySelectorAll<HTMLButtonElement>('.rewind-mode-card');
+    await act(async () => { modes[1].click(); });
+    assert.equal(dialog!.querySelector('.rewind-files'), null, 'chat-only mode does not preview file operations');
+    await act(async () => { modes[0].click(); });
+    assert.ok(dialog!.querySelector('.rewind-files')?.textContent?.includes('src/app.ts'));
     await act(async () => {
       document.querySelector<HTMLButtonElement>('.alert-danger-btn')!.click();
     });

@@ -152,7 +152,7 @@ try {
     assert.equal(seen.some((request) => request.method === 'PUT'), false);
   });
 
-  await test('fallback choices stay on the primary provider and expose mismatches as disabled', async () => {
+  await test('fallback choices exclude the primary and clear stale cross-provider values', async () => {
     await reset();
     models = [...initialModels,
       { id: 'custom:a', name: 'Service A', model: 'a', provider: 'fixture', provider_id: 'a' },
@@ -162,16 +162,62 @@ try {
     ];
     roles.executor = { model_id: 'custom:a', fallback_model_id: 'other' };
     await mount();
-    assert.match(trigger('model-role-executor-fallback').textContent!, /供应商不同/);
+    assert.equal(trigger('model-role-executor-fallback').dataset.value, '');
     await act(async () => { trigger('model-role-executor-fallback').click(); });
     const options = [...document.querySelectorAll<HTMLButtonElement>('.select-popover [data-select-option]')];
-    assert.deepEqual(options.map((option) => option.dataset.value), ['', 'custom:a', 'custom:a/backup', 'other']);
+    assert.deepEqual(options.map((option) => option.dataset.value), ['', 'custom:a/backup']);
     assert.equal(options.find((option) => option.dataset.value === 'custom:b'), undefined, 'same protocol is not the same custom provider');
-    assert.ok(options.find((option) => option.dataset.value === 'other')!.hasAttribute('data-disabled'));
     await act(async () => { options.find((option) => option.dataset.value === 'custom:a/backup')!.click(); });
     await click('保存角色路由');
     const executor = seen.find((request) => request.method === 'PUT')?.body?.executor as ModelRoleConfig;
     assert.deepEqual(executor, { model_id: 'custom:a', fallback_model_id: 'custom:a/backup' });
+    await choose('model-role-executor-model', 'custom:b');
+    assert.equal(trigger('model-role-executor-fallback').dataset.value, '');
+    assert.ok(trigger('model-role-executor-fallback').disabled);
+  });
+
+  await test('long model menus search by provider and select on Return', async () => {
+    await reset();
+    models = Array.from({ length: 14 }, (_, index) => ({ id: `id${index}`, name: `Service · Variant ${index}`, model: `model-${index}`, provider: 'fixture', provider_name: 'Service' }));
+    await mount();
+    await act(async () => trigger('model-role-planner-model').click());
+    const input = document.querySelector<HTMLInputElement>('.role-model-list input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, 'service · variant 13');
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    assert.equal(document.querySelector('.role-model-list [role=option]')!.textContent, 'Variant 13');
+    await act(async () => { input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    assert.equal(trigger('model-role-planner-model').dataset.value, 'id13');
+    assert.equal(trigger('model-role-planner-model').textContent, 'Variant 13');
+  });
+
+  await test('a removed primary must be replaced or cleared before saving', async () => {
+    await reset();
+    roles.fast = { model_id: 'removed', fallback_model_id: 'fast' };
+    await mount();
+    const save = container.querySelector<HTMLButtonElement>('.model-role-settings button[type=submit]')!;
+    assert.ok(save.disabled);
+    assert.equal(trigger('model-role-fast-fallback').dataset.value, '');
+    await choose('model-role-fast-model', '');
+    assert.equal(save.disabled, false);
+    await click('保存角色路由');
+    assert.deepEqual(seen.find(request => request.method === 'PUT')?.body, blankRoles());
+  });
+
+  await test('changing primary keeps compatible fallbacks but never accepts itself', async () => {
+    await reset();
+    await mount();
+    const backup = trigger('model-role-executor-fallback');
+    assert.ok(backup.disabled);
+    await choose('model-role-executor-model', 'default');
+    await choose('model-role-executor-fallback', 'fast');
+    await choose('model-role-executor-model', 'planner');
+    assert.equal(backup.dataset.value, 'fast');
+    await choose('model-role-executor-model', 'fast');
+    assert.equal(backup.dataset.value, '');
+    await choose('model-role-executor-model', '');
+    assert.ok(backup.disabled);
   });
 
   await test('unconfigured roles stay editable, can be cleared, and save empty strings', async () => {
@@ -198,6 +244,7 @@ try {
     localStorage.setItem('cloud-harness.web-draft-preferences', JSON.stringify({ model_id: 'fast', approval_mode: 'safe' }));
     holdSave = new Promise<void>((resolve) => { releaseSave = resolve; });
     await mount();
+    await choose('model-role-executor-model', 'default');
     await choose('model-role-executor-fallback', 'fast');
     const storedSession = localStorage.getItem('cloud-harness.web-session');
     const storedPreferences = localStorage.getItem('cloud-harness.web-draft-preferences');
@@ -213,7 +260,7 @@ try {
     assert.equal(seen.some((request) => request.path.includes('/preferences')), false);
     assert.deepEqual(seen.find((request) => request.method === 'PUT')?.body, {
       version: 1,
-      executor: { model_id: '', fallback_model_id: 'fast' },
+      executor: { model_id: 'default', fallback_model_id: 'fast' },
       fast: { model_id: '', fallback_model_id: '' },
       planner: { model_id: '', fallback_model_id: '' },
     });

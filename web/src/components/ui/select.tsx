@@ -80,7 +80,7 @@ export function Select({ value, options, onChange, disabled, required, id, name,
     <SelectPrimitive.Trigger ref={(node) => { triggerRef.current = node; if (typeof ref === 'function') ref(node); else if (ref) ref.current = node; }} id={id} aria-label={ariaLabel} aria-labelledby={ariaLabelledby} aria-invalid={showInvalid || undefined} title={title}
       className={`select-trigger${compact ? ' select-trigger-compact' : ''}${triggerContent ? ' select-trigger-icon' : ''}${triggerClassName ? ' ' + triggerClassName : ''}`}
       data-value={value} data-empty={value === '' || undefined}>
-      {triggerContent ?? <SelectPrimitive.Value placeholder={placeholder} className="select-trigger-label" />}
+      {triggerContent ?? <span className="select-trigger-label"><SelectPrimitive.Value placeholder={placeholder} /></span>}
       {triggerContent && <span className="sr-only"><SelectPrimitive.Value placeholder={placeholder} /></span>}
       {!hideChevron && <SelectPrimitive.Icon className="select-chevron"><Icon name="down" /></SelectPrimitive.Icon>}
     </SelectPrimitive.Trigger>
@@ -90,12 +90,12 @@ export function Select({ value, options, onChange, disabled, required, id, name,
         onKeyDown={navigate} onEscapeKeyDown={(event) => event.stopPropagation()}>
         <SelectPrimitive.Viewport className="select-viewport">
           {emptyOption && <SelectPrimitive.Item value={EMPTY_OPTION_VALUE} disabled={emptyOption.disabled} textValue={emptyOption.label} className="select-option" data-select-option="" data-value="" title={emptyOption.title}>
-            <SelectPrimitive.ItemText className="select-option-label">{emptyOption.label}</SelectPrimitive.ItemText>
+            <SelectPrimitive.ItemText>{emptyOption.label}</SelectPrimitive.ItemText>
             <SelectPrimitive.ItemIndicator className="select-check"><Icon name="check" size={17} /></SelectPrimitive.ItemIndicator>
           </SelectPrimitive.Item>}
           {options.filter((option) => option.value !== '').map((option) => <SelectPrimitive.Item key={option.value} value={option.value}
-            disabled={option.disabled} textValue={option.label} className="select-option" data-select-option="" data-value={option.value} title={option.title}>
-            <SelectPrimitive.ItemText className="select-option-label">{option.label}</SelectPrimitive.ItemText>
+            disabled={option.disabled} textValue={option.label} className="select-option" data-select-option="" data-value={option.value} title={option.title ?? option.label}>
+            <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
             <SelectPrimitive.ItemIndicator className="select-check"><Icon name="check" size={17} /></SelectPrimitive.ItemIndicator>
           </SelectPrimitive.Item>)}
         </SelectPrimitive.Viewport>

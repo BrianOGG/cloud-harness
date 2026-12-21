@@ -52,7 +52,7 @@ struct RewindSheet: View {
                     }
                     .pickerStyle(.radioGroup).labelsHidden()
                 }
-                if !files.isEmpty {
+                if restoresCode, !files.isEmpty {
                     let total = preview.changedFilesTotal ?? files.count
                     GroupBox("变更文件（\(total)）") {
                         ScrollView {

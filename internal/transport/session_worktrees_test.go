@@ -53,6 +53,12 @@ func TestIsolatedProjectFilesHonorParentPolicy(t *testing.T) {
 	t.Setenv("CLOUD_HARNESS_CONFIG", filepath.Join(config, "config.json"))
 	m, h, id := sessionAPI(t, nil)
 	checkout := getSessionTree(t, h, id).Path
+	sessions := readComposerResponse[[]sessionView](t, modelConfigRequest(t, h, "GET", "/v1/sessions", nil, 200, ""))
+	if !slices.ContainsFunc(sessions, func(row sessionView) bool {
+		return row.ID == id && row.Isolated && row.Workspace == checkout && row.ProjectWorkspace == m.Workspace
+	}) {
+		t.Fatalf("expected separate project and checkout paths, got %+v", sessions)
+	}
 	write := func(root, path, content string) {
 		t.Helper()
 		path = filepath.Join(root, path)

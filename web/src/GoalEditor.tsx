@@ -28,7 +28,7 @@ export function GoalLimitsFields({ draft, onChange, errors, requireAboveUsage, u
       <small>1–1440 分钟{requireAboveUsage && usage ? `；已用 ${formatSecondsCompact(usage.seconds)}` : ''}</small>
       {errors?.minutes && <span role="alert" id="goal-minutes-error">{errors.minutes}</span>}
     </label>
-    <label>tokens 上限
+    <label>Token 上限
       <input {...field('tokens')} placeholder={formatTokensCompact(GOAL_DEFAULTS.max_tokens)} />
       <small>1 万–5000 万，可写“200 万”{requireAboveUsage && usage ? `；已用 ${formatTokensCompact(usage.tokens)}` : ''}</small>
       <small>按预估输入限制生成量，单次请求的实际用量可能超出上限。</small>
@@ -84,4 +84,3 @@ export function GoalEditor({ draft, onChange, onSubmit, onCancel, busy, error, h
     </div>
   </form>;
 }
-

@@ -5,7 +5,7 @@ import { installRadixTestGlobals } from './radix-test-shims';
 import React, { act, StrictMode } from 'react';
 import type { Root } from 'react-dom/client';
 import type { HarnessEvent, RunView, SessionMessage } from '../src/api';
-import { projectTranscript, turnSummary } from '../src/transcript';
+import { processReplySegments, projectTranscript, turnSummary } from '../src/transcript';
 import { updateLiveReply } from '../src/timeline';
 import type { LiveReply } from '../src/timeline';
 
@@ -183,6 +183,24 @@ try {
     const [finishTurn] = projectTranscript([input, intermediateSegment, finalSegment, fallback], [base], events);
     assert.equal(finishTurn.finalResponseId, fallback.id, 'finish_turn fallback is canonical even when an ANSWER response stored visible text');
     assert.deepEqual(finishTurn.intermediateReplies.map((message) => message.id), [intermediateSegment.id, finalSegment.id]);
+    assert.deepEqual(processReplySegments(finishTurn, undefined).map(segment => segment.messageId), [intermediateSegment.id]);
+  });
+
+  await test('approved plans show their implementation instead of another approval action', async () => {
+    const plan = { ...base, plan_mode: true };
+    const implementation = { ...base, id: 'run_implementation', turn_id: 'turn_implementation', plan_source_run_id: plan.id };
+    await reset();
+    await render(history([plan, implementation], [input]));
+    assert.match(container.textContent || '', /计划已批准/);
+    assert.doesNotMatch(container.textContent || '', /计划待评审|批准并实施/);
+    await click('.plan-review-head .link-button');
+    assert.deepEqual(inspected, [implementation.id]);
+    const retry = { ...implementation, id: 'retry', turn_id: 'retry_turn', status: 'FAILED' };
+    await render(history([plan, implementation, retry], [input]));
+    await click('.plan-review-head .link-button');
+    assert.deepEqual(inspected, [implementation.id, retry.id]);
+    await render(history([plan], [input]));
+    assert.match(container.textContent || '', /计划待评审/);
   });
 
   await test('completed default body has input, authoritative final and one expandable process, no approval wall or child final', async () => {
@@ -697,7 +715,7 @@ try {
     const fetch = globalThis.fetch;
     const media = new dom.window.EventTarget() as MediaQueryList;
     Object.assign(media, { matches: true });
-    window.matchMedia = query => query.includes('1099') ? media : matchMedia(query);
+    window.matchMedia = query => query.includes('1279') ? media : matchMedia(query);
     let modal = false;
     Object.assign(dom.window.HTMLDialogElement.prototype, {
       showModal() { this.open = true; modal = true; },

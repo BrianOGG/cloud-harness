@@ -4,6 +4,7 @@ struct Conversation: Codable, Hashable, Identifiable {
     let id: String
     let title: String?
     let workspace: String?
+    var projectWorkspace: String? = nil
     let archivedAt: String?
     let updatedAt: String
     let latestRunStatus: String?
@@ -167,16 +168,46 @@ struct Run: Decodable, Identifiable {
     var active: Bool { status == "RUNNING" || status == "WAITING" }
     var waiting: Bool { status == "WAITING" }
 
-    var answerChoices: [(label: String, value: String)] {
-        (question ?? "").split(whereSeparator: \.isNewline).compactMap { line in
-            let label = line.trimmingCharacters(in: .whitespaces)
-            guard let marker = label.range(of: #"^(?:\d+[.)]|[-*])\s+"#, options: .regularExpression) else {
-                return nil
-            }
-            let text = String(label[marker.upperBound...])
-            let value = text.replacingOccurrences(of: #"\s*[（(]推荐[）)]$"#, with: "", options: .regularExpression)
-            return value.isEmpty ? nil : (text, value)
+    private static func optionLines(_ line: Substring) -> [String] {
+        let raw = String(line)
+        let pattern = #"(?:^|[\s,，;；]+|(?<=[:：?？]))(?=(?:[（(][A-Za-z0-9][）)]|[A-Za-z0-9](?:[.)]\s+|、))\s*\S)"#
+        let parts = raw.replacingOccurrences(of: pattern, with: "\n", options: .regularExpression)
+            .components(separatedBy: "\n")
+        guard parts.count >= 3 else { return [raw] }
+        return parts.map {
+            $0.replacingOccurrences(of: #"[.。]\s*(?:Please (?:reply|choose|select)|请(?:选择|回答|回复)).*$"#,
+                                    with: "", options: [.regularExpression, .caseInsensitive])
+                .trimmingCharacters(in: CharacterSet(charactersIn: ",，;；。"))
         }
+    }
+
+    static func parseQuestion(_ question: String) -> (prompt: String, choices: [(label: String, value: String)]) {
+        let markerPattern = #"^(?:(?:[-*•]\s+)?(?:\*\*)?(?:[（(](?:[A-Za-z]|\d+)[）)](?:\*\*)?\s*|(?:[A-Za-z]|\d+)(?:[、：](?:\*\*)?\s*|[.):](?:\*\*)?\s+))|[-*•]\s+)"#
+        var promptLines: [String] = []
+        var choices: [(label: String, value: String)] = []
+        for rawLine in question.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).flatMap(optionLines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if let marker = trimmed.range(of: markerPattern, options: .regularExpression) {
+                let text = String(trimmed[marker.upperBound...]).trimmingCharacters(in: .whitespaces)
+                let value = text.replacingOccurrences(of: #"\s*[（(]推荐[）)]$"#, with: "", options: .regularExpression)
+                if !value.isEmpty {
+                    choices.append((text, value))
+                    continue
+                }
+            }
+            promptLines.append(String(rawLine))
+        }
+        guard choices.count > 1 else { return (question, choices) }
+        let prompt = promptLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (prompt, choices)
+    }
+
+    var answerChoices: [(label: String, value: String)] {
+        Self.parseQuestion(question ?? "").choices
+    }
+
+    var questionPrompt: String {
+        Self.parseQuestion(question ?? "").prompt
     }
 }
 

@@ -591,7 +591,7 @@ function MemoryConsolidationPanel({ onMemoriesChanged }: { onMemoriesChanged: ()
         setApplyConflict('记忆在预览后已发生变化，旧预览不会应用。正在刷新整理预览…');
         onMemoriesChanged();
         try {
-          const refreshed = await api.previewMemoryConsolidation(scope);
+          const refreshed = await api.previewMemoryConsolidation(job.scope);
           acceptJob(refreshed);
           setApplyConflict('记忆在预览后已发生变化。已刷新整理预览，请重新检查并勾选操作。');
         } catch (refreshReason) {
@@ -635,8 +635,8 @@ function MemoryConsolidationPanel({ onMemoriesChanged }: { onMemoriesChanged: ()
   return <div className="memory-consolidation-body">
     <div className="memory-consolidation-controls">
       <label>
-        <span>整理范围</span>
-        <Select menuLabel="整理范围" value={scope} disabled={busy || running} onChange={value => changeScope(value as MemoryConsolidationScope)} options={consolidationScopeOptions} />
+        <span>新预览范围</span>
+        <Select menuLabel="新预览范围" value={scope} disabled={busy || running} onChange={value => changeScope(value as MemoryConsolidationScope)} options={consolidationScopeOptions} />
       </label>
       {jobs.length > 0 && <label>
         <span>整理记录</span>
@@ -688,11 +688,11 @@ function MemoryConsolidationPanel({ onMemoriesChanged }: { onMemoriesChanged: ()
       <div className="memory-job-head">
         <div>
           <span className={`memory-job-status ${job.status}`}>{jobStatusLabels[job.status]}</span>
-          <code title={job.id}>{shortId(job.id)}</code>
+          <span title={job.id}>{consolidationScopeOptions.find(option => option.value === job.scope)?.label}</span>
           <span className="memory-job-attempts">尝试 {job.attempts} 次</span>
         </div>
         {job.status === 'done' && <Button type="button" size="small" disabled={busy} onClick={() => void startPreview()}>
-          {starting ? <><Loader2 className="h-4 w-4 animate-spin" />生成中…</> : '重新生成预览'}
+          {starting ? <><Loader2 className="h-4 w-4 animate-spin" />生成中…</> : job.scope === scope ? '重新生成预览' : '按所选范围新建预览'}
         </Button>}
         {job.status === 'applied' && <Button type="button" variant="primary" size="small" disabled={busy} onClick={() => void startPreview()}>
           {starting ? <><Loader2 className="h-4 w-4 animate-spin" />提交中…</> : '再次整理'}

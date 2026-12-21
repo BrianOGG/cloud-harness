@@ -14,6 +14,7 @@ for (const key of ['window', 'document', 'localStorage', 'HTMLElement', 'Event']
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const { createRoot } = await import('react-dom/client');
 const { SkillSettings } = await import('../src/SkillSettings');
+const { skillSettingsFor } = await import('../src/skillSettingsApi');
 const { SkillInput } = await import('../src/SkillInput');
 
 function Composer() {
@@ -24,6 +25,15 @@ function Composer() {
 
 const imported = "---\r\nx-author: local\r\nname: review\r\n description : 'Review: API'\r\n---\r\n# Review\r\n\r\nextra notes\r\n";
 
+test('skill settings keep each session or draft bound to its own project', () => {
+  const draft = skillSettingsFor({ draftWorkspace: '/work/A & B' }, '/work/A & B');
+  const session = skillSettingsFor({ sessionId: 'session/one' }, '/work/other');
+  assert.equal(session.url('/list'), '/list?session_id=session%2Fone');
+  assert.equal(draft.url('/preview?v=1'), '/preview?v=1&workspace=%2Fwork%2FA%20%26%20B');
+  assert.equal(draft.projectLabel, '项目 · A & B');
+  assert.equal(session.projectLabel, '项目 · other');
+});
+
 test('document edits preserve unknown fields, body bytes and CRLF', () => {
   assert.equal(editDocument(imported, 'Review: API', 'Updated', '# Review\r\n\r\nextra notes\r\n'),
     imported.replace("'Review: API'", 'Updated'));
@@ -31,6 +41,8 @@ test('document edits preserve unknown fields, body bytes and CRLF', () => {
     imported.split('# Review')[0] + 'line one\r\nline two\r\n');
   assert.equal(editDocument('---\nname: empty\ndescription: desc\n---', 'desc', 'desc', 'instructions'),
     '---\nname: empty\ndescription: desc\n---\ninstructions');
+  assert.equal(editDocument('---\r\nname: a\r\ndescription: 描述\r\nEnglish\r\nversion: 1\r\n---\r\n', '描述 English', 'New', ''),
+    '---\r\nname: a\r\ndescription: New\r\nversion: 1\r\n---\r\n');
 });
 
 test('author, preview/import, edit and confirmed delete use scoped revisions and refresh the picker', async () => {

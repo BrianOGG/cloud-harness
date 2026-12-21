@@ -15,7 +15,10 @@ struct RunInspector: View {
                 switch tab {
                 case "budget": BudgetPanel(run: run)
                 case "changes": ChangesPanel(store: store, run: run).id(run.id)
-                case "children": ChildrenPanel(runs: runs, run: run)
+                case "children": ChildrenPanel(runs: runs, run: run) { id in
+                    runs.inspected = id
+                    tab = "trace"
+                }
                 case "memory": MemoryPanel(store: store, run: run).id(run.id)
                 default: TracePanel(runs: runs, run: run)
                 }
@@ -62,14 +65,10 @@ struct RunInspector: View {
         let status = RunsFormat.status(run)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Menu {
-                    ForEach(Array(runs.roots.enumerated().reversed()), id: \.element.id) { index, root in
-                        Button("第 \(index + 1) 轮 · \(RunsFormat.status(root).label)") { runs.inspected = root.id }
-                    }
-                } label: {
-                    Text(title(run)).font(.system(size: 14, weight: .semibold))
-                }
-                .menuStyle(.borderlessButton).fixedSize()
+                NativeChoice(title: "运行轮次", options: runs.roots.enumerated().reversed().map { index, root in
+                    (root.id, "第 \(index + 1) 轮 · \(RunsFormat.status(root).label)")
+                }, selection: Binding(get: { run.id }, set: { runs.inspected = $0 }),
+                showsTitle: false, compact: true, display: title(run)).font(.system(size: 14, weight: .semibold))
                 Spacer()
                 Label(status.label, systemImage: status.symbol)
                     .font(.system(size: 10.5, weight: .medium))
@@ -134,7 +133,7 @@ private struct TracePanel: View {
                                 .listRowSeparator(.hidden)
                         } else {
                             Section(title) {
-                                ForEach(step.calls) { ToolCallRow(call: $0).listRowSeparator(.hidden) }
+                                ForEach(step.calls) { ToolCallRow(call: $0, runStatus: run.status).listRowSeparator(.hidden) }
                             }
                         }
                     }
@@ -150,6 +149,7 @@ private struct TracePanel: View {
 /// One tool call: name, target and status, expanding to arguments and result.
 struct ToolCallRow: View {
     let call: TraceCall
+    let runStatus: String?
     var approval: String?
     @State private var expanded = false
 
@@ -165,7 +165,10 @@ struct ToolCallRow: View {
     }
 
     var body: some View {
-        let status = RunsFormat.callStatus(call.result?.ok == false ? "failed" : call.status)
+        let cancelled = ["CANCELLED", "CANCELED"].contains(runStatus ?? "")
+            && ["pending", "waiting", "awaiting_approval", "running", "started", "executing"].contains(call.status.lowercased())
+            && call.result?.ok != true
+        let status = RunsFormat.callStatus(cancelled ? "cancelled" : call.result?.ok == false ? "failed" : call.status)
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(call.name).font(.callout.monospaced()).textSelection(.enabled)
@@ -185,6 +188,7 @@ struct ToolCallRow: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: status.symbol).foregroundStyle(status.tint).imageScale(.small)
+                if cancelled { Text("已取消").font(.caption).foregroundStyle(.secondary) }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(summary.isEmpty ? call.name : summary)
                         .font(.system(.callout, design: .monospaced))
@@ -284,6 +288,7 @@ private struct BudgetPanel: View {
 private struct ChildrenPanel: View {
     let runs: RunsStore
     let run: RunDetail
+    let showTrace: (String) -> Void
 
     var body: some View {
         let children = runs.children(of: run.id)
@@ -303,7 +308,7 @@ private struct ChildrenPanel: View {
                         Text(text).font(.callout).foregroundStyle(.secondary).lineLimit(4).textSelection(.enabled)
                     }
                     HStack {
-                        Button("查看详情") { runs.inspected = child.id }
+                        Button("查看轨迹") { showTrace(child.id) }
                         if child.active {
                             Button("停止") { Task { await runs.cancel(child.id) } }.disabled(runs.busy.contains("cancel:" + child.id))
                         }

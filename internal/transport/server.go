@@ -212,6 +212,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/workspace-files", s.workspaceFileDelete)
 	mux.HandleFunc("GET /v1/workspace-roots", s.workspaceRoots)
 	mux.HandleFunc("GET /v1/workspace-dirs", s.workspaceDirs)
+	mux.HandleFunc("POST /v1/workspace-dirs", s.workspaceDirCreate)
 	mux.HandleFunc("GET /v1/skills", s.skills)
 	mux.HandleFunc("GET /v1/skill-definitions", s.skillDefinitions)
 	mux.HandleFunc("POST /v1/skill-definitions/{scope}", s.skillDefinitions)
@@ -460,17 +461,18 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 }
 
 type sessionView struct {
-	Isolated        bool             `json:"isolated,omitempty"`
-	ID              string           `json:"id"`
-	Title           string           `json:"title,omitempty"`
-	Workspace       string           `json:"workspace"`
-	WorkspaceExists bool             `json:"workspace_exists"`
-	CreatedAt       time.Time        `json:"created_at"`
-	UpdatedAt       time.Time        `json:"updated_at"`
-	ArchivedAt      *time.Time       `json:"archived_at,omitempty"`
-	RunCount        int              `json:"run_count"`
-	LatestRunStatus domain.RunStatus `json:"latest_run_status,omitempty"`
-	LatestRunAt     *time.Time       `json:"latest_run_at,omitempty"`
+	Isolated         bool             `json:"isolated,omitempty"`
+	ProjectWorkspace string           `json:"project_workspace,omitempty"`
+	ID               string           `json:"id"`
+	Title            string           `json:"title,omitempty"`
+	Workspace        string           `json:"workspace"`
+	WorkspaceExists  bool             `json:"workspace_exists"`
+	CreatedAt        time.Time        `json:"created_at"`
+	UpdatedAt        time.Time        `json:"updated_at"`
+	ArchivedAt       *time.Time       `json:"archived_at,omitempty"`
+	RunCount         int              `json:"run_count"`
+	LatestRunStatus  domain.RunStatus `json:"latest_run_status,omitempty"`
+	LatestRunAt      *time.Time       `json:"latest_run_at,omitempty"`
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
@@ -482,9 +484,14 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	out := make([]sessionView, 0, len(sessions))
 	for _, session := range sessions {
 		workspace := s.workspaceForSessionRecord(session.WorkspacePath, session.WorktreePath)
+		var project string
+		if session.WorktreePath != "" {
+			project = s.workspaceForSessionRecord(session.WorkspacePath, "")
+		}
 		out = append(out, sessionView{
-			Isolated: session.WorktreePath != "",
-			ID:       session.ID, Title: session.Title, Workspace: workspace, WorkspaceExists: workspaceDirExists(workspace),
+			ProjectWorkspace: project,
+			Isolated:         session.WorktreePath != "",
+			ID:               session.ID, Title: session.Title, Workspace: workspace, WorkspaceExists: workspaceDirExists(workspace),
 			CreatedAt: session.CreatedAt, UpdatedAt: session.UpdatedAt, ArchivedAt: session.ArchivedAt,
 			RunCount: session.RunCount, LatestRunStatus: session.LatestRunStatus, LatestRunAt: session.LatestRunAt,
 		})
@@ -1160,7 +1167,7 @@ func (s *Server) runPublicChoices(ctx context.Context, runs []storage.Run) map[s
 func (s *Server) runViewWithChoices(ctx context.Context, run storage.Run, choices map[string]sqlite.RunPublicChoices) view {
 	v := view{PlanMode: run.PlanMode, PlanSourceRunID: run.PlanSourceRunID,
 		ID: run.ID, SessionID: run.SessionID, TurnID: run.TurnID, ParentID: run.ParentRunID, ParentInvocationID: run.ParentInvocationID, Status: run.Status, WaitReason: run.WaitReason,
-		WaitKind: string(run.WaitReason), Budget: run.Budget, FinalAnswer: run.FinalAnswer,
+		WaitKind: string(run.WaitReason), Budget: run.Budget, FinalAnswer: s.visibleAnswer(ctx, run.ID, run.FinalAnswer),
 		Error: run.Error, Version: run.Version,
 	}
 	if run.Status == domain.RunWaiting && run.WaitReason == domain.WaitBudget && run.Error != nil {

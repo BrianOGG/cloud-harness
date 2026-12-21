@@ -197,7 +197,7 @@ export function ModelUsage() {
       {data && summary && !error && hasAnyData && (
         <div className="usage-sections">
           <section className="stat-grid" aria-label="模型用量总览">
-            <article className="stat-tile" title={`总计 ${integers.format(summary.total_tokens)} tokens（输入 ${integers.format(summary.input_tokens)} · 输出 ${integers.format(summary.output_tokens)}）`}>
+            <article className="stat-tile" title={`总计 ${integers.format(summary.total_tokens)} Token（输入 ${integers.format(summary.input_tokens)} · 输出 ${integers.format(summary.output_tokens)}）`}>
               <span>总 Token{selectedModel ? ` · ${selectedModel}` : ''}</span>
               <strong className="tabular-nums">{formatCompactNumber(summary.total_tokens)}</strong>
               <small className="tabular-nums">输入 {formatCompactNumber(summary.input_tokens)} · 输出 {formatCompactNumber(summary.output_tokens)}</small>
@@ -207,7 +207,7 @@ export function ModelUsage() {
               <strong className="tabular-nums">{formatUsageRate(summary.cache_hit_rate)}</strong>
               <small className="tabular-nums">
                 {summary.cache_reported_input_tokens > 0
-                  ? `命中 ${formatCompactNumber(summary.cached_tokens)} tokens`
+                  ? `命中 ${formatCompactNumber(summary.cached_tokens)} / 已上报输入 ${formatCompactNumber(summary.cache_reported_input_tokens)} Token`
                   : '当前范围未上报缓存'}
               </small>
             </article>
@@ -219,7 +219,7 @@ export function ModelUsage() {
                 {typeof summary.estimated_cost_usd === 'number' ? ` · ${currency.format(summary.estimated_cost_usd)}` : ''}
               </small>
             </article>
-            <article className="stat-tile" title={summary.peak_day ? `单日峰值：${summary.peak_day}（${integers.format(summary.peak_day_tokens)} tokens）` : undefined}>
+            <article className="stat-tile" title={summary.peak_day ? `单日峰值：${summary.peak_day}（${integers.format(summary.peak_day_tokens)} Token）` : undefined}>
               <span>活跃天数</span>
               <strong className="tabular-nums">{summary.active_days} 天</strong>
               <small className="tabular-nums">连续 {summary.current_streak} 天 · 最长 {summary.longest_streak} 天</small>

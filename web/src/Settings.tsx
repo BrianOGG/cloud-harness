@@ -1,5 +1,6 @@
 import { Button } from './components/ui/button';
-import { useEffect, useRef, useState } from 'react';
+import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import type { CatalogModel, CustomProvider, ProviderProtocol } from './api';
 import { errorText } from './format';
@@ -8,6 +9,7 @@ import { ProjectMemories } from './ProjectMemory';
 import { HostConnection } from './HostConnection';
 import { RemoteAccess } from './RemoteAccess';
 import { SkillSettings } from './SkillSettings';
+import { SkillSettingsContext, skillSettingsFor } from './skillSettingsApi';
 import { MCPSettings } from './MCPSettings';
 import { ModelUsage } from './ModelUsage';
 import { ModelRoleSettings } from './ModelRoleSettings';
@@ -22,6 +24,20 @@ import { EFFORT_VALUE_OPTIONS, MODALITY_OPTIONS, formatModalities, formatReasoni
 
 export type SettingsSection = '模型服务' | '模型用量' | '项目记忆' | '服务连接' | '远程连接' | 'Skills' | 'MCP 服务' | '观测' | '任务中心';
 
+function ProviderActions({ disabled, refresh, remove }: { disabled: boolean; refresh: () => void; remove: () => void }) {
+  const [open, setOpen] = useState(false);
+  return <Popover open={open && !disabled} onOpenChange={setOpen}>
+    <PopoverTrigger asChild>
+      <Button type="button" variant="ghost" size="icon" disabled={disabled} title="更多操作"><Icon name="more" size={16} /><span className="sr-only">更多操作</span></Button>
+    </PopoverTrigger>
+    <PopoverContent align="end" className="w-40" aria-label="模型服务操作">
+      <Button variant="ghost" className="w-full justify-start" onClick={() => { setOpen(false); refresh(); }}><Icon name="refresh" />刷新模型列表</Button>
+      <hr className="my-1 border-border" />
+      <Button variant="ghost" className="w-full justify-start text-destructive" onClick={() => { setOpen(false); remove(); }}><Icon name="trash" />删除</Button>
+    </PopoverContent>
+  </Popover>;
+}
+
 const navGroups: { heading: string; items: { value: SettingsSection; label: string; icon: IconName }[] }[] = [
   {
     heading: '模型',
@@ -34,7 +50,7 @@ const navGroups: { heading: string; items: { value: SettingsSection; label: stri
   {
     heading: '扩展',
     items: [
-      { value: 'Skills', label: 'Skills', icon: 'skill' },
+      { value: 'Skills', label: '技能', icon: 'spark' },
       { value: 'MCP 服务', label: 'MCP 服务', icon: 'plug' },
     ],
   },
@@ -48,7 +64,7 @@ const navGroups: { heading: string; items: { value: SettingsSection; label: stri
   {
     heading: '通用',
     items: [
-      { value: '服务连接', label: '服务连接', icon: 'settings' },
+      { value: '服务连接', label: '服务连接', icon: 'plug' },
       { value: '远程连接', label: '远程连接', icon: 'globe' },
     ],
   },
@@ -60,7 +76,9 @@ function serviceOrigin(base: string) {
   catch { return undefined; }
 }
 
-export function Settings({ connectionRevision = 0, section: controlledSection, onSectionChange, onModelsChanged, onConnected, onOpenRun, onBack }: {
+export function Settings({ sessionId, workspace, connectionRevision = 0, section: controlledSection, onSectionChange, onModelsChanged, onConnected, onOpenRun, onBack }: {
+  sessionId?: string;
+  workspace?: string;
   section?: SettingsSection;
   onSectionChange?: (section: SettingsSection) => void;
   onModelsChanged: () => Promise<void>;
@@ -70,6 +88,9 @@ export function Settings({ connectionRevision = 0, section: controlledSection, o
   onBack: () => void;
 }) {
   const [internalSection, setInternalSection] = useState<SettingsSection>(controlledSection ?? '模型服务');
+  const projectSkills = useMemo(() => skillSettingsFor(
+    sessionId ? { sessionId } : { draftWorkspace: workspace }, workspace,
+  ), [sessionId, workspace]);
   const section = controlledSection ?? internalSection;
   const [search, setSearch] = useState('');
   const query = search.trim().toLowerCase();
@@ -91,10 +112,11 @@ export function Settings({ connectionRevision = 0, section: controlledSection, o
           <Icon name="left" size={14} /><span>返回会话</span>
         </button>
       </div>
-      <label className="settings-search">
+      <div className="settings-search">
         <Icon name="search" size={14} />
-        <input type="search" placeholder="搜索设置" aria-label="搜索设置" value={search} onChange={event => setSearch(event.target.value)} />
-      </label>
+        <input placeholder="搜索设置" aria-label="搜索设置" value={search} onChange={event => setSearch(event.target.value)} />
+        {search && <button type="button" aria-label="清除搜索" onClick={() => setSearch('')}><Icon name="close" /></button>}
+      </div>
       <nav className="settings-nav" aria-label="设置类别">
         {!groups.length && <span role="status">没有匹配的设置</span>}
         {groups.map((group) => (
@@ -123,7 +145,11 @@ export function Settings({ connectionRevision = 0, section: controlledSection, o
         <SettingsPanel active={section === '项目记忆'}><ProjectMemories /></SettingsPanel>
         <SettingsPanel active={section === '服务连接'}><HostConnection onConnected={() => onConnected?.()} /></SettingsPanel>
         {section === '远程连接' && <RemoteAccess key={connectionRevision} />}
-        <SettingsPanel active={section === 'Skills'}><SkillSettings /></SettingsPanel>
+        <SettingsPanel active={section === 'Skills'}>
+          <SkillSettingsContext.Provider value={projectSkills}>
+            <SkillSettings key={projectSkills.url('skills')} />
+          </SkillSettingsContext.Provider>
+        </SettingsPanel>
         <SettingsPanel active={section === 'MCP 服务'}><MCPSettings /></SettingsPanel>
         <SettingsPanel active={section === '任务中心'}><TaskCenter onOpenRun={(runId) => onOpenRun?.(runId)} onOpenSkills={() => selectSection('Skills')} /></SettingsPanel>
         <SettingsPanel active={section === '观测'}><Observability onOpenRun={(runId) => onOpenRun?.(runId)} /></SettingsPanel>
@@ -137,10 +163,12 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
   const [providers, setProviders] = useState<CustomProvider[]>([]);
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [catalogRevision, setCatalogRevision] = useState(0);
   const [listError, setListError] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);
   const [editing, setEditing] = useState<CustomProvider | 'new' | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -157,6 +185,7 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
     return () => { cancelled = true; };
   }, [revision]);
   const reload = () => {
+    setCatalogRevision(value => value + 1);
     setLoading(true); setError(''); setListError(''); setChecks({});
     setRevision(value => value + 1);
   };
@@ -180,6 +209,7 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
     setChecks((previous) => ({ ...previous, [id]: { busy: true } }));
     try {
       const result = await api.refreshProviderModels(id);
+      setCatalogRevision(value => value + 1);
       setProviders((previous) => previous.map((p) => p.id === id ? result : p));
       await onModelsChanged();
       setChecks((previous) => ({ ...previous, [id]: { message: '已刷新模型列表' } }));
@@ -211,15 +241,18 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
   };
   const filtered = providers.filter((p) => (p.name + ' ' + p.model).toLowerCase().includes(query.toLowerCase()));
   const empty = !loading && !error && !listError && !providers.length && !editing;
-  const add = <Button type="button" variant="primary" disabled={mutating} onClick={() => { setEditing('new'); setNotice(''); }}>
-    <Icon name="plus" />添加模型服务
+  const add = <Button type="button" variant={empty ? 'primary' : 'ghost'} size={empty ? 'default' : 'icon'} title="添加模型服务" disabled={mutating} onClick={() => { setEditing('new'); setNotice(''); }}>
+    <Icon name="plus" size={16} /><span className={empty ? undefined : 'sr-only'}>添加模型服务</span>
   </Button>;
   return <section aria-label="模型服务设置">
     <div className="page-head"><h2>模型服务</h2><div className="settings-actions">
-      <Button type="button" variant="ghost" disabled={loading || mutating} onClick={() => void reload()}><Icon name="refresh" />刷新</Button>
+      {providers.length > 0 && <Button type="button" variant="ghost" size="icon" title="搜索模型服务" aria-label="搜索模型服务"
+        aria-expanded={searching} onClick={() => { setSearching(!searching); setQuery(''); }}><Icon name="search" size={16} /></Button>}
+      <Button type="button" variant="ghost" size="icon" title="刷新模型服务" disabled={loading || mutating} onClick={() => void reload()}><Icon name="refresh" size={16} /><span className="sr-only">刷新</span></Button>
       {!empty && add}
     </div></div>
-    {providers.length > 0 && <div className="settings-toolbar"><input type="search" aria-label="搜索模型服务" placeholder="搜索名称或模型" value={query} onChange={(event) => setQuery(event.target.value)} /></div>}
+    {providers.length > 0 && searching && <div className="settings-toolbar"><input type="search" autoFocus aria-label="搜索名称或模型" placeholder="搜索名称或模型" value={query} onChange={(event) => setQuery(event.target.value)}
+      onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setQuery(''); setSearching(false); } }} /></div>}
     {error && <p className="settings-error" role="alert">{error}</p>}
     {listError && <p className="settings-error" role="alert">{listError}</p>}
     {notice && <p role="status" className="settings-notice">{notice}</p>}
@@ -245,10 +278,16 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
         const enabledIds = [...new Set([...(p.models || []), ...(p.model ? [p.model] : [])])];
         const catalogMap = new Map((p.catalog || []).map((item) => [item.id, item]));
         return <li key={p.id} className="provider-card">
-        <div className="provider-heading"><strong>{p.name}</strong><span className="chip">{protocolNames[p.protocol || 'openai']} · {enabledIds.length} 个模型</span></div>
+        <div className="provider-heading">
+          <strong>{p.name}</strong>
+          <div className="settings-actions">
+            <Button type="button" variant="ghost" size="icon" title="编辑模型服务" disabled={mutating} onClick={() => { setEditing(p); setNotice(''); }}><Icon name="edit" size={16} /><span className="sr-only">编辑</span></Button>
+            <Button type="button" variant="ghost" size="icon" title="连接检测" disabled={checks[p.id]?.busy || mutating} onClick={() => void testConnection(p.id)}><Icon name={checks[p.id]?.busy ? 'loading' : 'activity'} size={16} /><span className="sr-only">{checks[p.id]?.busy ? '处理中…' : '连接检测'}</span></Button>
+            <ProviderActions disabled={mutating || !!checks[p.id]?.busy} refresh={() => void refreshCatalog(p.id)} remove={() => setDeleting(p.id)} />
+          </div>
+        </div>
         <dl className="provider-info">
-          <div><dt>地址</dt><dd>{p.base_url}</dd></div>
-          <div><dt>默认模型</dt><dd>{p.model}</dd></div>
+          <div><dt>{protocolNames[p.protocol || 'openai']}</dt><dd>{p.base_url}</dd></div>
           <div><dt>密钥</dt><dd>{p.key_storage === 'keychain'
             ? (p.has_api_key ? '已配置 · 保存在钥匙串' : '钥匙串中的密钥不可读，请编辑后重新输入')
             : p.has_api_key ? (p.keychain_available ? '已配置 · 保存在配置文件' : '已配置') : '未配置'}
@@ -256,7 +295,9 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
               <> <button type="button" className="link-button" disabled={checks[p.id]?.busy} onClick={() => void moveKey(p.id)}>移入钥匙串</button></>}
           </dd></div>
         </dl>
-        {enabledIds.length > 0 && <ul className="provider-enabled-models" aria-label="已启用模型规格">
+        {enabledIds.length > 0 && <details className="provider-other-models">
+          <summary>已启用模型（{enabledIds.length}）</summary>
+          <ul className="provider-enabled-models" aria-label="已启用模型规格">
           {enabledIds.map((id) => {
             const spec = catalogMap.get(id) || { id };
             return <li key={id} className="provider-enabled-model">
@@ -268,15 +309,15 @@ function ProviderSettings({ onModelsChanged }: { onModelsChanged: () => Promise<
               <ModelSpecTags item={spec} />
             </li>;
           })}
-        </ul>}
-        <div className="settings-actions"><Button type="button" disabled={mutating} onClick={() => { setEditing(p); setNotice(''); }}>编辑</Button><Button type="button" disabled={checks[p.id]?.busy || mutating} onClick={() => void testConnection(p.id)}>{checks[p.id]?.busy ? '检测中…' : '连接检测'}</Button><Button type="button" disabled={checks[p.id]?.busy || mutating} onClick={() => void refreshCatalog(p.id)}>{checks[p.id]?.busy ? '刷新中…' : '刷新模型列表'}</Button><Button type="button" disabled={mutating} onClick={() => setDeleting(p.id)}>删除</Button></div>
+          </ul>
+        </details>}
         {checks[p.id]?.message && <p role="status">{checks[p.id].message}</p>}
         {checks[p.id]?.error && <p role="alert" className="settings-error">{checks[p.id].error}</p>}
         {deleting === p.id && <div className="provider-delete" role="group" aria-label="确认删除模型服务"><p>删除「{p.name}」？当前模型可能不可用，请重新选择。</p><div className="settings-actions"><Button type="button" disabled={mutating} onClick={() => setDeleting(null)}>取消</Button><Button type="button" variant="destructive" disabled={mutating} onClick={() => void remove(p.id)}>{removing ? '删除中…' : '确认删除'}</Button></div></div>}
       </li>;
       })}
     </ul>
-    <ModelRoleSettings />
+    <ModelRoleSettings catalogRevision={catalogRevision} />
   </section>;
 }
 

@@ -194,6 +194,7 @@ try {
     ] }));
     t.mock.method(runChanges, 'diff', async () => ({ truncated: false, diff: '@@ -2 +2 @@\n-before\n+after\n' }));
     const create = t.mock.method(api, 'createRun', async () => revised);
+    t.mock.method(api, 'getPreferences', async () => ({ model_id: 'default', approval_mode: 'ask', work_mode: 'normal' as const }));
     await mount();
     await enter('.composer textarea', '继续我的草稿');
     await click('[aria-label="运行详情"]');
@@ -210,6 +211,7 @@ try {
     assert.match(String(prompt), /menu\.ts（原文件第 2 行）/);
     assert.match(String(prompt), /恢复方向键处理/);
     assert.equal((settings as { approval_mode: string }).approval_mode, 'ask');
+    assert.equal(Object.hasOwn(settings as object, 'work_mode'), false);
     const traceTab = [...container.querySelectorAll<HTMLButtonElement>('.inspector [role="tab"]')].find(el => el.textContent?.includes('运行轨迹'))!;
     await act(async () => { traceTab.click(); });
     assert.equal(container.querySelector('.inspector-run-id')?.getAttribute('title'), revised.id);

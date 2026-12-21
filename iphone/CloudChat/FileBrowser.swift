@@ -12,7 +12,7 @@ struct WorkspaceEntry: Decodable, Identifiable {
     static let reference = "cloud-harness-file:"
     var icon: String {
         switch kind {
-        case "dir": "folder.fill"
+        case "dir": "folder"
         case "pdf": "doc.richtext"
         case "image", "svg": "photo"
         case "markdown": "doc.plaintext"
@@ -54,10 +54,8 @@ struct FileBrowser: View {
                     } label: {
                         HStack(alignment: .center, spacing: 14) {
                             Image(systemName: item.icon).font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                                .foregroundStyle(item.isDir ? Color.cloudBlue : Color.secondary)
+                                .foregroundStyle(.secondary)
                                 .frame(width: 38, height: 38)
-                                .background(item.isDir ? Color.cloudBlue.opacity(0.08) : Color.cloudSurface,
-                                            in: RoundedRectangle(cornerRadius: 11))
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.name).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                                     .truncationMode(.middle).fixedSize(horizontal: false, vertical: true)

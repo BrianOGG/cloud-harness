@@ -3,9 +3,10 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, type IconName } from './Icon';
 import type { WorkMode } from './goalUtils';
+import { ActionHint } from './components/ui/tooltip';
 
 const modes: { value: WorkMode; label: string; icon: IconName; hint: string }[] = [
-  { value: 'normal', label: '普通', icon: 'terminal', hint: '发送一次消息' },
+  { value: 'normal', label: '普通', icon: 'chat', hint: '发送一次消息' },
   { value: 'plan', label: '计划', icon: 'plan', hint: '先形成只读计划' },
   { value: 'goal', label: '目标', icon: 'goal', hint: '持续工作直到完成' },
 ];
@@ -21,6 +22,7 @@ export function WorkModeSelector({ value, onChange, disabled, planDisabledReason
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<CSSProperties>({});
   const current = modes.find((mode) => mode.value === value) ?? modes[0];
+  const hint = value === 'plan' && planDisabledReason ? planDisabledReason : `工作模式：${current.label} · ${current.hint}`;
 
   const place = useCallback(() => {
     const rect = trigger.current?.getBoundingClientRect();
@@ -98,10 +100,12 @@ export function WorkModeSelector({ value, onChange, disabled, planDisabledReason
   </div>, document.body);
 
   return <>
-    <button ref={trigger} type="button" className="composer-icon-btn work-mode-chip" data-mode={value} disabled={disabled} aria-haspopup="menu" aria-expanded={open}
-      aria-label={`工作模式：${current.label}`} title={value === 'plan' && planDisabledReason ? planDisabledReason : `工作模式：${current.label} · ${current.hint}`} onClick={() => open ? close(true) : setOpen(true)}>
-      <Icon name={current.icon} size={16} />
-    </button>
+    <ActionHint label={hint}>
+      <button ref={trigger} type="button" className="composer-icon-btn work-mode-chip" data-mode={value} disabled={disabled} aria-haspopup="menu" aria-expanded={open}
+        aria-label={`工作模式：${current.label}`} aria-description={hint} onClick={() => open ? close(true) : setOpen(true)}>
+        <Icon name={current.icon} size={16} />
+      </button>
+    </ActionHint>
     {menu}
   </>;
 }

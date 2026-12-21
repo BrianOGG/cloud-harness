@@ -21,6 +21,7 @@ dom.window.HTMLElement.prototype.scrollIntoView = function () {};
 const { createRoot } = await import('react-dom/client');
 const { Turn } = await import('../src/Chat');
 const { RunBudget } = await import('../src/RunBudget');
+const { RunInspector } = await import('../src/RunInspector');
 const { api } = await import('../src/api');
 const originalGetTrace = api.getTrace;
 api.getTrace = async (id) => ({ session_id: 'ses_duration', run: { id, status: 'WAITING', steps: [] } });
@@ -128,6 +129,25 @@ function budgetButton(): HTMLButtonElement {
 }
 
 try {
+  await test('Token help stays in the narrow modal and disappears when expanded', async () => {
+    const matchMedia = window.matchMedia;
+    window.matchMedia = query => ({ ...matchMedia(query), matches: true });
+    try {
+      await renderNode(<RunInspector trigger={{ current: null }} onClose={() => {}}>
+        <button aria-label="关闭运行详情" />
+        <RunBudget budget={baseBudget} />
+      </RunInspector>);
+      const toggle = container.querySelector<HTMLButtonElement>('[aria-label="Token 明细"]')!;
+      await act(async () => toggle.focus());
+      assert.match(container.querySelector('.inspector [role="tooltip"]')?.textContent ?? '', /输入.*输出/);
+      await act(async () => toggle.click());
+      assert.equal(document.querySelector('[role="tooltip"]'), null);
+      assert.equal(document.activeElement, toggle);
+    } finally {
+      window.matchMedia = matchMedia;
+    }
+  });
+
   await test('duration waits render the seconds input for wait_kind and optional limit_kind contracts', async () => {
     for (const markers of [
       { wait_kind: 'duration', limit_kind: 'duration' },
@@ -240,6 +260,14 @@ try {
     assert.ok(duration);
     assert.equal(duration.querySelector('.budget-value')?.textContent, '1,800 秒');
     assert.equal(duration.querySelector('.budget-track'), null);
+    const toggle = container.querySelector<HTMLButtonElement>('[aria-label="Token 明细"]')!;
+    assert.equal(toggle.closest('[title]'), null);
+    assert.match(toggle.getAttribute('aria-description')!, /输入.*输出/);
+    const details = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    assert.equal(details.hidden, true);
+    await act(async () => toggle.click());
+    assert.equal(details.hidden, false);
+    assert.match(details.textContent!, /输入 .*输出/);
   });
 } finally {
   if (root) await act(async () => { root!.unmount(); root = undefined; });

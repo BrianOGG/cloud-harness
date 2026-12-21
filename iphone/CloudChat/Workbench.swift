@@ -19,12 +19,30 @@ struct Workbench: View {
     let chat: Chat
     @Binding var tab: Tab
     let close: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var latest: Run? { chat.runs.last { $0.parentId == nil } }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                CloudChoices(title: "工作台", options: Tab.allCases, selection: $tab) { $0.rawValue }
+                if typeSize.isAccessibilitySize {
+                    HStack(spacing: 0) {
+                        ForEach(Tab.allCases, id: \.self) { item in
+                            Button { tab = item } label: {
+                                Label(item.rawValue, systemImage: item.symbol)
+                                    .labelStyle(.iconOnly).font(.system(size: 20, weight: .medium))
+                                    .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                                    .background(tab == item ? Color.primary.opacity(0.1) : .clear, in: Circle())
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(tab == item ? .isSelected : [])
+                            .accessibilityShowsLargeContentViewer { Label(item.rawValue, systemImage: item.symbol) }
+                        }
+                    }
+                } else {
+                    CloudChoices(title: "工作台", options: Tab.allCases, selection: $tab) { $0.rawValue }
+                }
                 Button("收起工作台", systemImage: "sidebar.trailing", action: close)
                     .labelStyle(.iconOnly).font(.body.weight(.medium)).foregroundStyle(.secondary)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -136,6 +154,7 @@ struct RunInspector: View {
     @State private var speed: String?
     @State private var failure: String?
     @State private var open: Set<String> = []
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var children: [Run] { chat.runs.filter { $0.parentId == run.id } }
     private var current: Run { chat.runs.first { $0.id == run.id } ?? run }
@@ -145,7 +164,7 @@ struct RunInspector: View {
             LazyVStack(alignment: .leading, spacing: 18) {
                 status
                 if !meters.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 10)], spacing: 10) {
+                    LazyVGrid(columns: [GridItem(typeSize.isAccessibilitySize ? .flexible() : .adaptive(minimum: 132), spacing: 10)], spacing: 10) {
                         ForEach(meters) { meter in gauge(meter) }
                     }
                 }
@@ -206,7 +225,9 @@ struct RunInspector: View {
                 Spacer()
                 Text(meter.id).font(.caption).foregroundStyle(.secondary)
             }
-            Text(meter.text).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            Text(meter.text).font(.subheadline.weight(.semibold)).monospacedDigit()
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.7)
+                .fixedSize(horizontal: false, vertical: true)
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule().fill(tint.opacity(0.12))

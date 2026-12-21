@@ -68,7 +68,7 @@ struct ChatScreen: View {
                 .background(Color.cloudPaper)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: options)
                 .sheet(isPresented: Binding(get: { options && !wide }, set: { options = $0 })) {
-                    WorkspaceSheet(chat: chat) { options = false }
+                    WorkspaceSheet(chat: chat, startInWorkspace: startInWorkspace) { options = false }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
                     width = $0
@@ -108,7 +108,7 @@ struct ChatScreen: View {
                         if open { focused = false }
                     }
                     .sheet(isPresented: $options) {
-                        WorkspaceSheet(chat: chat) { options = false }
+                        WorkspaceSheet(chat: chat, startInWorkspace: startInWorkspace) { options = false }
                     }
             }
         }
@@ -139,8 +139,8 @@ struct ChatScreen: View {
         .alert("无法添加", isPresented: Binding(get: { dropProblem != nil }, set: { _ in dropProblem = nil })) {
             Button("好", role: .cancel) {}
         } message: { Text(dropProblem ?? "") }
-        .confirmationDialog("放弃未发送的内容？", isPresented: $confirmSwitch, titleVisibility: .visible) {
-            Button("放弃并切换", role: .destructive) { switchTo(destination) }
+        .alert("放弃未发送的内容？", isPresented: $confirmSwitch) {
+            Button("放弃并切换", role: .destructive) { switchTo(destination, preserveDraft: false) }
             Button("保留草稿", role: .cancel) {}
         }
         .task { await loadModels() }
@@ -154,7 +154,20 @@ struct ChatScreen: View {
         History(api: api, chat: chat, sidebar: sidebar, searching: $searching,
                 drafts: drafts, select: open, inbox: { inbox = true }, tasks: { tasks = true }) { id in
             drafts[id] = nil
-            if chat.id == id { switchTo(nil) }
+            if chat.id == id { switchTo(nil, preserveDraft: false) }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !sidebar && !searching {
+                Button {
+                    history = false
+                    settings = true
+                } label: {
+                    Label("设置", systemImage: "gearshape").padding(.horizontal, 20)
+                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(CloudPress()).background(.bar).keyboardShortcut(",")
+            }
         }
         .disabled(chat.busy || chat.importing)
     }
@@ -191,15 +204,19 @@ struct ChatScreen: View {
                 }
                 ToolbarItem(placement: .principal) { modelMenu }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("设置", systemImage: "gearshape") { settings = true }
-                        .keyboardShortcut(",")
-                        .disabled(chat.busy || chat.importing)
-                    if pad || chat.id != nil || !chat.draft.isEmpty || !chat.attachments.isEmpty ||
-                        chat.skill != nil || chat.plan || chat.workspace != nil || chat.approvalOverride != nil ||
-                        chat.modelOverride != nil || chat.effortOverride != nil {
-                        Button("新对话", systemImage: "square.and.pencil") { open(nil) }
-                            .keyboardShortcut("n")
-                            .disabled(chat.busy || chat.importing)
+                    if pad || !history {
+                        if pad {
+                            Button("设置", systemImage: "gearshape") { settings = true }
+                                .keyboardShortcut(",")
+                                .disabled(chat.busy || chat.importing)
+                        }
+                        if pad || chat.id != nil || !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                            !chat.attachments.isEmpty || chat.skill != nil || chat.plan || chat.workspace != nil ||
+                            chat.approvalOverride != nil || chat.modelOverride != nil || chat.effortOverride != nil {
+                            Button("新对话", systemImage: "square.and.pencil") { open(nil) }
+                                .keyboardShortcut("n")
+                                .disabled(chat.busy || chat.importing)
+                        }
                     }
                 }
             }
@@ -341,23 +358,29 @@ struct ChatScreen: View {
             return
         }
         history = false
-        if !chat.answer.isEmpty || !chat.attachments.isEmpty || chat.skill != nil || chat.plan
-            || (chat.id == nil && !chat.draft.isEmpty) {
+        if chat.needsSwitchConfirmation {
             destination = row
             confirmSwitch = true
         } else {
-            if let id = chat.id, !chat.draft.isEmpty { drafts[id] = chat.draft }
             switchTo(row)
         }
     }
 
-    private func switchTo(_ row: Conversation?) {
+    private func switchTo(_ row: Conversation?, workspace: String? = nil, preserveDraft: Bool = true) {
         focused = false
         options = false
         showDetail()
-        let next = Chat(api: api, conversation: row)
-        if let row { next.draft = drafts.removeValue(forKey: row.id) ?? "" }
-        chat = next
+        chat = chat.switching(to: row, workspace: workspace, drafts: &drafts, preserveDraft: preserveDraft)
+    }
+
+    private func startInWorkspace(_ path: String, discard: Bool) {
+        guard !chat.busy, !chat.importing else { return }
+        options = false
+        if chat.id == nil {
+            chat.workspace = path
+        } else if chat.workspace != path {
+            switchTo(nil, workspace: path, preserveDraft: !discard)
+        }
     }
 
     private var modelMenu: some View {
@@ -432,12 +455,9 @@ private struct Timeline: View {
                                 RetryNotice(message: error, retry: chat.refresh).padding(24)
                             } else if chat.ready && !chat.busy {
                                 if bounds.size.height > 210 {
-                                    ConversationStart(compact: focused || !chat.draft.isEmpty || chat.importing ||
-                                                      !chat.attachments.isEmpty || chat.skill != nil) { prompt in
-                                        guard chat.draft.isEmpty else { return }
-                                        chat.draft = prompt
-                                        focused = true
-                                    }
+                                    let hasDraft = !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    ConversationStart(compact: focused || hasDraft || chat.importing ||
+                                                      !chat.attachments.isEmpty || chat.skill != nil)
                                 }
                             } else {
                                 CloudLoading(title: chat.busy ? "正在处理…" : "正在同步对话…")
@@ -446,8 +466,14 @@ private struct Timeline: View {
                         .frame(maxWidth: .infinity, minHeight: max(0, bounds.size.height - 26))
                     }
                     LazyVStack(alignment: .leading, spacing: 22) {
+                        let intermediate = chat.transcript.intermediateReplyIDs(runs: chat.runs)
                         ForEach(chat.transcript.displayMessages(runs: chat.runs)) { message in
-                            if !coveredByApproval(message) {
+                            if intermediate.contains(message.id) {
+                                DisclosureGroup("查看过程回复") {
+                                    MessageRow(message: message, chat: chat)
+                                }
+                                .font(.subheadline)
+                            } else if !coveredByApproval(message) {
                                 MessageRow(message: message, chat: chat)
                             }
                         }
@@ -457,6 +483,8 @@ private struct Timeline: View {
                                 Task { await chat.implement(run) }
                             }
                             .buttonStyle(.borderedProminent)
+                            .tint(.primary)
+                            .foregroundStyle(Color.cloudPaper)
                             .controlSize(.large)
                             .disabled(chat.busy || !chat.ready)
                         }
@@ -481,7 +509,7 @@ private struct Timeline: View {
                     .onGeometryChange(for: CGRect.self) { geometry in
                         geometry.frame(in: .named("timeline"))
                     } action: { current in
-                        bottomVisible = current.maxY <= bounds.size.height + 60
+                        bottomVisible = current.maxY <= bounds.size.height + 140
                         if bottomVisible {
                             following = true
                         } else if let contentTop, current.minY > contentTop + 1 {
@@ -492,30 +520,46 @@ private struct Timeline: View {
                 }
                 .coordinateSpace(name: "timeline")
                 .scrollDismissesKeyboard(.interactively)
+                .onTapGesture {
+                    if focused { focused = false }
+                }
                 .refreshable { chat.refresh() }
                 .simultaneousGesture(DragGesture().onChanged { value in
                     if value.translation.height > 8 { following = false }
                 })
-                .overlay(alignment: .bottom) {
-                    if !bottomVisible && (chat.pending?.waitReason == "APPROVAL" || chat.answering) {
-                        Button(chat.answering ? "查看问题" : "查看待审批请求",
-                               systemImage: chat.answering ? "bubble.left" : "hand.raised") {
+                .overlay(alignment: .bottomTrailing) {
+                    if !bottomVisible && !following && (chat.pending?.waitReason == "APPROVAL" || chat.answering) {
+                        Button {
                             following = true
                             withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
+                        } label: {
+                            Label(chat.answering ? "查看问题" : "待审批",
+                                  systemImage: "arrow.down")
+                                .font(.footnote.weight(.medium))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
                         }
-                        .controlSize(.large).buttonStyle(.borderedProminent)
-                        .padding(.bottom, 8)
+                        .foregroundStyle(Color.cloudPaper)
+                        .background(Color.cloudBlue, in: Capsule())
+                        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 10)
                     } else if hasConversation && !following && !bottomVisible {
                         Button {
                             following = true
                             withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
                         } label: {
                             Image(systemName: "arrow.down")
-                                .frame(width: 44, height: 44).contentShape(Circle())
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 36, height: 36).contentShape(Circle())
                         }
                         .accessibilityLabel("回到底部")
                         .background(.regularMaterial, in: Circle())
-                        .padding(.bottom)
+                        .overlay { Circle().strokeBorder(Color.primary.opacity(0.12)) }
+                        .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 10)
                     }
                 }
                 .onAppear {
@@ -556,6 +600,7 @@ private struct Composer: View {
     let supportsImages: Bool
     @FocusState.Binding var focused: Bool
     @Environment(\.verticalSizeClass) private var verticalSize
+    private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showingError = false
@@ -587,14 +632,15 @@ private struct Composer: View {
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
                     .accessibilityHint("查看完整错误信息")
-                    Button("刷新", systemImage: "arrow.clockwise") { chat.refresh() }
-                        .labelStyle(.iconOnly).frame(width: 44, height: 44).foregroundStyle(Color.cloudBlue)
+                    Button("重试", action: chat.refresh)
+                        .fixedSize().frame(minWidth: 44, minHeight: 44)
+                        .accessibilityHint("同步会话，不会重新发送消息")
                 }
                 .font(.footnote)
                 .padding(.leading, 12)
                 .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 16))
                 .alert("操作未完成", isPresented: $showingError) {
-                    Button("刷新") { chat.refresh() }
+                    Button("重试", action: chat.refresh)
                     Button("关闭", role: .cancel) {}
                 } message: { Text(error) }
             }
@@ -645,13 +691,17 @@ private struct Composer: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            let empty = chat.answering ? chat.answer.isEmpty : chat.draft.isEmpty
+            let empty = (chat.answering ? chat.answer : chat.draft).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let compact = verticalSize == .compact || locked ||
                 (empty && !focused && !typeSize.isAccessibilitySize && chat.attachments.isEmpty && chat.skill == nil)
-            let layout = compact ? AnyLayout(HStackLayout(spacing: 2)) : AnyLayout(VStackLayout(spacing: 4))
+            let inline = compact || (phone && chat.root == nil && !typeSize.isAccessibilitySize)
+            let layout = inline ? AnyLayout(HStackLayout(spacing: 2)) : AnyLayout(VStackLayout(spacing: 4))
             HStack(alignment: .bottom, spacing: 2) {
                 if chat.root == nil {
-                    AttachmentMenu(chat: chat, supportsImages: supportsImages)
+                    AttachmentMenu(chat: chat, supportsImages: supportsImages, openWorkspace: phone ? {
+                        focused = false
+                        options = true
+                    } : nil, focusDraft: { focused = true })
                 } else if chat.answering || !stopping {
                     Button {
                         Task { await chat.stop() }
@@ -678,45 +728,36 @@ private struct Composer: View {
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             .lineLimit(1...(typeSize.isAccessibilitySize || compact ? 2 : 5))
+                            .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 6)
-                            .padding(.top, compact ? 0 : 9)
-                            .padding(.bottom, compact ? 0 : 5)
+                            .padding(.top, inline ? 0 : 9)
+                            .padding(.bottom, inline ? 0 : 5)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(Rectangle())
                             .onTapGesture { focused = true }
                             .disabled(chat.busy || !chat.ready)
                     }
                     HStack(spacing: 2) {
-                        Button { focused = false; options.toggle() } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: chat.workspace == nil ? "folder" : "folder.fill")
-                                    .font(.body)
-                                    .foregroundStyle(chat.workspace == nil ? Color.secondary : .cloudBlue)
-                                if !compact && !typeSize.isAccessibilitySize {
-                                    Text(chat.workspace.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "工作区")
-                                        .font(.subheadline.weight(.medium))
-                                        .lineLimit(1).truncationMode(.middle)
+                        if !phone || chat.root != nil {
+                            Button { focused = false; options.toggle() } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "folder")
+                                    if !compact && !typeSize.isAccessibilitySize {
+                                        Text(chat.workspaceLabel).font(.subheadline.weight(.medium))
+                                            .lineLimit(1).truncationMode(.middle)
+                                    }
                                 }
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                             }
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                        }
-                        .keyboardShortcut("o")
-                        .accessibilityLabel("云端工作区与文件")
-                        .accessibilityValue(chat.workspace ?? "默认工作区")
-                        .buttonStyle(CloudPress())
-                        .disabled(chat.busy || chat.importing)
-                        if !compact { Spacer(minLength: 0) }
-                        if focused && !compact {
-                            Button { focused = false } label: {
-                                Image(systemName: "keyboard.chevron.compact.down")
-                                    .frame(width: 44, height: 44).contentShape(Rectangle())
-                            }
-                            .foregroundStyle(.secondary)
+                            .keyboardShortcut("o")
+                            .accessibilityLabel("云端工作区与文件")
+                            .accessibilityValue(chat.workspaceLabel)
                             .buttonStyle(CloudPress())
-                            .accessibilityLabel("收起键盘")
+                            .disabled(chat.busy || chat.importing)
                         }
+                        if !inline { Spacer(minLength: 0) }
                         submitButton
                     }
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -726,10 +767,9 @@ private struct Composer: View {
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 29))
             .overlay {
                 RoundedRectangle(cornerRadius: 29)
-                    .strokeBorder(focused ? Color.cloudBlue.opacity(0.55) : Color.primary.opacity(0.12))
+                    .strokeBorder(Color.primary.opacity(focused ? 0.28 : 0.12))
             }
-            .shadow(color: .black.opacity(0.08), radius: 12, y: 3)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.23), value: compact)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.23), value: inline)
             .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: locked)
         }
         .frame(maxWidth: 760)
@@ -763,7 +803,7 @@ private struct Composer: View {
             }
             .foregroundStyle(disabled ? Color.secondary : .cloudPaper)
             .frame(width: 40, height: 40)
-            .background(disabled ? Color.primary.opacity(0.08) : stopping ? .primary : .cloudBlue, in: Circle())
+            .background(disabled ? Color.primary.opacity(0.08) : .primary, in: Circle())
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }
@@ -777,7 +817,6 @@ private struct Composer: View {
         .keyboardShortcut(stopping ? "." : .return, modifiers: .command)
         .accessibilityLabel(chat.busy ? "正在处理" : stopping ? "停止运行" : (chat.answering ? "发送回答" : "发送"))
         .disabled(disabled)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: disabled)
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: stopping)
     }
 }
@@ -785,57 +824,65 @@ private struct Composer: View {
 struct WorkspaceSheet: View {
     let chat: Chat
     var embedded = false
+    var startInWorkspace: ((String, Bool) -> Void)? = nil
     let close: () -> Void
     @State private var roots: Workspaces?
     @State private var failure: String?
     @State private var files = false
-    @State private var size = PresentationDetent.medium
+    @State private var size = PresentationDetent.large
     @State private var action = SettingsAction()
+    @State private var creating = false
+    @State private var newName = ""
+    @State private var newParent = ""
+    @State private var createdPath: String?
+    @State private var proposedPath: String?
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var reload = 0
+
+    private struct CreateBody: Encodable {
+        let parent: String
+        let name: String
+    }
+
+    private var parentCandidates: [String] {
+        guard let roots else { return [] }
+        let raw = (roots.roots ?? []).map(\.path) + [roots.default]
+        var seen: Set<String> = []
+        return raw.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    private func selectWorkspace(_ path: String) {
+        if path == (chat.workspace ?? roots?.default) {
+            close()
+        } else if chat.id != nil && chat.needsSwitchConfirmation {
+            proposedPath = path
+        } else if let startInWorkspace {
+            startInWorkspace(path, false)
+        } else if chat.id == nil {
+            chat.workspace = path
+        }
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Button {
-                        action.run {
-                            try await chat.bindWorkspace()
-                            size = .large
-                            files = true
-                        }
-                    } label: {
-                        Label(chat.id == nil ? "新建会话并浏览文件" : "浏览文件", systemImage: "folder.fill")
-                            .frame(minHeight: 38)
-                            .foregroundStyle(Color.primary, Color.cloudBlue)
-                    }
-                    if let latest = chat.runs.last(where: { $0.parentId == nil }) {
-                        NavigationLink {
-                            RunChanges(api: chat.api, run: latest)
-                                .onAppear { size = .large }
-                        } label: {
-                            Label("最近一轮变更", systemImage: "doc.badge.clock")
-                                .foregroundStyle(Color.primary, Color.cloudBlue).frame(minHeight: 38)
-                        }
+                if chat.id != nil {
+                    Section("当前会话工作区") {
+                        Label(chat.projectWorkspace == nil ? (chat.workspace ?? "默认工作区") : chat.workspaceLabel,
+                              systemImage: chat.projectWorkspace == nil ? "folder" : "arrow.triangle.branch")
+                            .foregroundStyle(Color.primary, Color.secondary).textSelection(.enabled)
                     }
                 }
-                Section {
-                    if chat.id != nil {
-                        Label(chat.workspace ?? "默认工作区", systemImage: "folder")
-                            .foregroundStyle(Color.primary, Color.cloudBlue).textSelection(.enabled)
-                    } else if let roots {
+                Section(chat.id == nil ? "选择工作区" : "切换工作区（新对话）") {
+                    if let roots {
                         ForEach(roots.paths, id: \.self) { path in
-                            Button {
-                                chat.workspace = path
-                            } label: {
+                            Button { selectWorkspace(path) } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack {
                                             Text(URL(fileURLWithPath: path).lastPathComponent).fontWeight(.medium)
                                             if path == roots.default {
-                                                Text("默认").font(.caption.weight(.medium)).foregroundStyle(Color.cloudBlue)
-                                                    .padding(.horizontal, 8).padding(.vertical, 3)
-                                                    .background(Color.cloudBlue.opacity(0.09), in: Capsule())
+                                                Text("默认").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                                                     .fixedSize()
                                             }
                                         }
@@ -844,18 +891,54 @@ struct WorkspaceSheet: View {
                                     .multilineTextAlignment(.leading)
                                     Spacer()
                                     if path == (chat.workspace ?? roots.default) {
-                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cloudBlue)
+                                        Image(systemName: "checkmark").font(.subheadline.weight(.semibold))
                                     }
                                 }
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .disabled(chat.busy || chat.importing)
                             .accessibilityAddTraits(path == (chat.workspace ?? roots.default) ? .isSelected : [])
                         }
                     } else if let failure {
                         RetryNotice(message: failure) { reload += 1 }
                     } else {
                         CloudLoading(title: "正在读取工作区…")
+                    }
+                }
+                Section {
+                    Button {
+                        action.run {
+                            try await chat.bindWorkspace()
+                            size = .large
+                            files = true
+                        }
+                    } label: {
+                        Label(chat.id == nil ? "新建会话并浏览文件" : "浏览文件", systemImage: "folder")
+                            .frame(minHeight: 38)
+                            .foregroundStyle(Color.primary, Color.secondary)
+                    }
+                    Button {
+                        if newParent.isEmpty {
+                            newParent = parentCandidates.min(by: { $0.count < $1.count }) ?? roots?.default ?? ""
+                        }
+                        newName = ""
+                        creating = true
+                    } label: {
+                        Label("新建工作区", systemImage: "folder.badge.plus")
+                            .frame(minHeight: 38)
+                            .foregroundStyle(Color.primary, Color.secondary)
+                    }
+                    .disabled(roots == nil || chat.busy || chat.importing)
+                    if let latest = chat.runs.last(where: { $0.parentId == nil }) {
+                        NavigationLink {
+                            RunChanges(api: chat.api, run: latest)
+                                .onAppear { size = .large }
+                        } label: {
+                            Label("最近一轮变更", systemImage: "doc.badge.clock")
+                                .foregroundStyle(Color.primary, Color.secondary).frame(minHeight: 38)
+                        }
                     }
                 }
             }
@@ -867,10 +950,81 @@ struct WorkspaceSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { if !embedded { Button("完成", action: close) } }
             .task(id: reload) {
-                guard chat.id == nil else { return }
                 failure = nil
-                do { roots = try await chat.api.get("workspace-roots") }
-                catch { failure = error.localizedDescription }
+                do {
+                    let loaded: Workspaces = try await chat.api.get("workspace-roots")
+                    roots = loaded
+                    if newParent.isEmpty {
+                        newParent = parentCandidates.min(by: { $0.count < $1.count }) ?? loaded.default
+                    }
+                } catch {
+                    failure = error.localizedDescription
+                }
+            }
+            .alert("放弃未发送的内容？", isPresented: Binding(
+                get: { proposedPath != nil }, set: { if !$0 { proposedPath = nil } }
+            ), presenting: proposedPath) { path in
+                Button("保留草稿", role: .cancel) { close() }
+                Button("放弃并切换", role: .destructive) { startInWorkspace?(path, true) }
+            }
+            .sheet(isPresented: $creating, onDismiss: {
+                guard let path = createdPath else { return }
+                createdPath = nil
+                selectWorkspace(path)
+            }) {
+                NavigationStack {
+                    Form {
+                        if parentCandidates.count > 1 {
+                            Section {
+                                CloudMenu(title: "位置", options: parentCandidates.map { ($0, URL(fileURLWithPath: $0).lastPathComponent) },
+                                          selection: $newParent, detail: { $0 })
+                            } header: {
+                                Text("父目录")
+                            } footer: {
+                                if !newParent.isEmpty {
+                                    let preview = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    Text(verbatim: preview.isEmpty ? newParent : (newParent as NSString).appendingPathComponent(preview))
+                                        .font(.footnote.monospaced())
+                                }
+                            }
+                        } else if !newParent.isEmpty {
+                            Section("位置") {
+                                Text(newParent).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        Section("工作区名称") {
+                            TextField("例如 my-project", text: $newName)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                        }
+                    }
+                    .navigationTitle("新建工作区")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("取消") { creating = false }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("创建") {
+                                let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let parent = newParent.isEmpty ? (roots?.default ?? "") : newParent
+                                guard !name.isEmpty else { return }
+                                action.run {
+                                    let created: Workspaces.Root = try await chat.api.post(
+                                        "workspace-dirs",
+                                        body: CreateBody(parent: parent, name: name)
+                                    )
+                                    createdPath = created.path
+                                    creating = false
+                                    reload += 1
+                                }
+                            }
+                            .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || action.busy)
+                        }
+                    }
+                }
+                .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+                .presentationDragIndicator(.visible)
             }
         }
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large], selection: $size)
@@ -908,6 +1062,10 @@ private struct Drawer<Content: View, Panel: View>: View {
                 }
             ZStack(alignment: .leading) {
                 content
+                    .allowsHitTesting(!open)
+                    .accessibilityHidden(open)
+                Color.cloudPaper.opacity(progress)
+                    .ignoresSafeArea().allowsHitTesting(false)
                 Color.black.opacity(0.3 * progress)
                     .ignoresSafeArea()
                     .onTapGesture { withAnimation(motion) { open = false } }

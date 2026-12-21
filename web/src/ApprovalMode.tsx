@@ -2,6 +2,7 @@ import { Button } from './components/ui/button';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Icon, type IconName } from './Icon';
 import { approvalModeLabel, approvalModes } from './approval';
+import { ActionHint } from './components/ui/tooltip';
 
 const modeIcons: Record<string, IconName> = {
   ask: 'shield',
@@ -38,12 +39,15 @@ export function ApprovalModeMenu({ value, onChange, disabled }: { value: string;
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
   }, [open]);
+  const hint = `${approvalModeLabel(value)} · 下一轮生效`;
   return <div className="approval-mode" ref={ref}>
-    <button ref={button} type="button" className="composer-icon-btn approval-mode-trigger" data-mode={value} aria-label="审批模式" aria-expanded={open} disabled={disabled} title={`${approvalModeLabel(value)} · 下一轮生效`} onClick={event => {
-      setOpenedBy(open ? null : event.detail > 0 ? 'pointer' : 'keyboard');
-    }}>
-      <Icon name={modeIcons[value] || 'shield'} size={16} />
-    </button>
+    <ActionHint label={hint}>
+      <button ref={button} type="button" className="composer-icon-btn approval-mode-trigger" data-mode={value} aria-label="审批模式" aria-description={hint} aria-expanded={open} disabled={disabled} onClick={event => {
+        setOpenedBy(open ? null : event.detail > 0 ? 'pointer' : 'keyboard');
+      }}>
+        <Icon name={modeIcons[value] || 'shield'} size={16} />
+      </button>
+    </ActionHint>
     {open && <div className="approval-mode-popover" data-opened-by={openedBy} role="group" aria-label="选择下一轮审批模式" onKeyDown={event => {
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
       event.preventDefault();

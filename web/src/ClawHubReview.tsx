@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react';
-import { projectScopeLabel, settingsUrl } from './workspacePaths';
+import { useContext, useEffect, useState } from 'react';
 import { req } from './api';
 import { Button } from './components/ui/button';
 import { errorText } from './format';
-import { skillSettingsApi, type SkillOrigin, type SkillScope } from './skillSettingsApi';
+import { SkillSettingsContext, type SkillOrigin, type SkillScope } from './skillSettingsApi';
 import { Select } from './components/ui/select';
 
 type Change = { path: string; kind: 'added' | 'modified' | 'removed'; before?: string; after?: string; old_sha256?: string; sha256?: string };
@@ -14,17 +13,18 @@ type Preview = {
 const action = { added: '新增', modified: '修改', removed: '移除' };
 
 function Review({ query, scope, installedName, onDone }: { query: string; installedName?: string; scope: SkillScope; onDone: (message: string) => void }) {
+  const skillSettingsApi = useContext(SkillSettingsContext);
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    req<Preview>(settingsUrl('/v1/catalog/skills/preview?' + query), { signal: controller.signal })
+    req<Preview>(skillSettingsApi.url('/v1/catalog/skills/preview?' + query), { signal: controller.signal })
       .then(result => { if (!controller.signal.aborted) setPreview(result); })
       .catch(e => { if (!controller.signal.aborted) setError(errorText(e)); });
     return () => controller.abort();
-  }, [query, attempt]);
+  }, [query, attempt, skillSettingsApi]);
   const plan = preview?.plan;
   async function apply(manual = false) {
     if (!plan || busy) return;
@@ -34,7 +34,7 @@ function Review({ query, scope, installedName, onDone }: { query: string; instal
         if (!preview?.content || !plan.manual_import) return;
         await skillSettingsApi.create(scope, preview.content);
       } else {
-        await req(settingsUrl('/v1/catalog/skills/install?' + query), { method: 'POST', body: JSON.stringify({ digest: plan.digest, revision: plan.revision }) });
+        await req(skillSettingsApi.url('/v1/catalog/skills/install?' + query), { method: 'POST', body: JSON.stringify({ digest: plan.digest, revision: plan.revision }) });
       }
       onDone(`已保存${scope === 'project' ? '项目' : '全局'}技能 ${plan.name}`);
     } catch (e) { setError(errorText(e)); }
@@ -46,7 +46,7 @@ function Review({ query, scope, installedName, onDone }: { query: string; instal
   const reason = preview.reason || plan?.reason || (changedName ? '此版本不再对应当前安装的技能，请返回目录查看。' : '');
   return <>
     {plan?.installed && <p>已安装 {plan.installed.owner}/{plan.installed.slug} · {plan.installed.version}</p>}
-    {reason && <p role="status">{reason}</p>}
+    {reason && <p role="status" className="settings-error">{reason}</p>}
     <details><summary>版本文件（{preview.files.length}）</summary><pre>{preview.files.join('\n')}</pre></details>
     {preview.content && <details><summary>查看 SKILL.md</summary><pre>{preview.content}</pre></details>}
     {plan?.changes.map(change => <details key={change.path}>
@@ -64,6 +64,7 @@ function Review({ query, scope, installedName, onDone }: { query: string; instal
 export function ClawHubReview({ origin, lockedScope, installedName, onDone }: {
   origin: SkillOrigin; lockedScope?: SkillScope; installedName?: string; onDone: (message: string) => void;
 }) {
+  const { projectLabel } = useContext(SkillSettingsContext);
   const [scope, setScope] = useState<SkillScope>(lockedScope || 'project');
   const [version, setVersion] = useState(origin.version);
   const [draft, setDraft] = useState(version);
@@ -82,7 +83,7 @@ export function ClawHubReview({ origin, lockedScope, installedName, onDone }: {
   return <section className="skill-settings-form" aria-label="审核版本">
     <div className="skill-identity">
       <label>作用域<Select menuLabel="作用域" value={scope} disabled={!!lockedScope} onChange={value => setScope(value as SkillScope)} options={[
-        { value: 'project', label: projectScopeLabel() }, { value: 'global', label: '全局 · 所有项目' },
+        { value: 'project', label: projectLabel }, { value: 'global', label: '全局 · 所有项目' },
       ]} /></label>
       <form onSubmit={e => { e.preventDefault(); setVersion(draft.trim()); setDraft(draft.trim()); setNotice(''); }}>
         <label>确切版本<input value={draft} maxLength={128} disabled={checking} onChange={e => setDraft(e.target.value)} /></label>

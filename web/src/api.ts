@@ -100,6 +100,7 @@ export interface PreviewStatus {
 
 export interface SessionView {
   isolated?: boolean;
+  project_workspace?: string;
   id: string;
   title?: string;
   workspace?: string;
@@ -683,6 +684,10 @@ export const api = {
     const query = path === undefined ? '' : `?path=${encodeURIComponent(path)}`;
     return req<WorkspaceDirsResponse>(`/v1/workspace-dirs${query}`, { signal });
   },
+  createWorkspaceDir: (parent: string, name: string) => req<WorkspaceRoot>(
+    '/v1/workspace-dirs',
+    { method: 'POST', body: JSON.stringify({ parent, name }) },
+  ),
   getPreferences: (sessionId: string) => req<SessionPreferences>('/v1/sessions/' + encodeURIComponent(sessionId) + '/preferences'),
   savePreferences: (sessionId: string, value: SessionPreferences) => req<SessionPreferences>('/v1/sessions/' + encodeURIComponent(sessionId) + '/preferences', { method: 'PUT', body: JSON.stringify(value) }),
   listModels: () => req<ModelOption[]>('/v1/models'),
