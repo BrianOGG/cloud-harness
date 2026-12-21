@@ -135,6 +135,10 @@ struct UsagePage: View {
                     RetryNotice(message: error) { revision += 1 }
                 } else if let data = model.data, !model.loading {
                     overview(data)
+                    CloudChoices(title: "用量指标", options: UsageMetric.allCases, selection: $model.metric) { $0.label }
+                        .buttonStyle(.borderless)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
                     activity
                     if model.hasData {
                         trend(model.bars(data))
@@ -174,7 +178,7 @@ struct UsagePage: View {
         return Section {
             if model.hasData {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: typeSize.isAccessibilitySize ? 1 : 2),
-                          alignment: .leading, spacing: 18) {
+                          alignment: .leading, spacing: 10) {
                     stat("总 Token", SettingsFormat.compact(summary.totalTokens),
                          "输入 \(SettingsFormat.compact(summary.inputTokens)) · 输出 \(SettingsFormat.compact(summary.outputTokens))")
                     stat("模型调用", SettingsFormat.integer(summary.modelCalls),
@@ -183,7 +187,8 @@ struct UsagePage: View {
                     stat("平均输出速度", SettingsFormat.speed(summary.avgOutputTokPerSec),
                          "输出 \(SettingsFormat.integer(summary.outputTokens)) Token")
                 }
-                .padding(.vertical, 6)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
             }
         } header: {
             Text(data.startDate == data.endDate ? data.endDate : data.startDate + " – " + data.endDate)
@@ -198,7 +203,9 @@ struct UsagePage: View {
             Text(value).font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.65)
             Text(detail).font(.caption).foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
         .accessibilityElement(children: .combine)
     }
 
@@ -234,23 +241,20 @@ struct UsagePage: View {
     }
 
     private func trend(_ bars: [UsageModel.Bar]) -> some View {
-        @Bindable var model = model
-        let step = max(1, (bars.count + 4) / 5)
-        let ticks = bars.indices.filter { $0.isMultiple(of: step) }.map { bars[$0].id }
+        let ticks = UsageModel.trendTicks(bars, limit: typeSize.isAccessibilitySize ? 2 : 5)
         return Section("用量趋势") {
             VStack(spacing: 12) {
-                CloudChoices(title: "用量指标", options: UsageMetric.allCases, selection: $model.metric) { $0.label }
-                    .buttonStyle(.borderless)
                 Chart(bars) { bar in
-                    BarMark(x: .value("时间", bar.id), y: .value(model.metric.label, bar.value), width: .ratio(0.64))
+                    BarMark(x: .value("时间", bar.id), y: .value(model.metric.label, bar.value),
+                            width: bars.count <= 2 ? .fixed(70) : .ratio(0.64))
                         .foregroundStyle(Color.cloudBlue.opacity(highlighted == nil || highlighted == bar.id ? 0.88 : 0.36))
                         .cornerRadius(3)
                 }
                 .chartXSelection(value: $highlighted)
                 .chartXAxis {
                     AxisMarks(values: ticks) { tick in
-                        AxisValueLabel {
-                            if let bar = bars.first(where: { $0.id == tick.as(String.self) }) { Text(bar.label) }
+                        AxisValueLabel(anchor: UsageModel.trendAnchor(tick.as(String.self), in: bars), collisionResolution: .greedy) {
+                            if let bar = bars.first(where: { $0.id == tick.as(String.self) }) { Text(bar.label).fixedSize() }
                         }
                     }
                 }

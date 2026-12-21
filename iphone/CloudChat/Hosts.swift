@@ -217,9 +217,12 @@ final class DevDesk {
 @MainActor @Observable
 final class ChatWindow {
     var showingAssistant: Bool
+    var windowed = false
+    var headerTopInset: CGFloat { windowed ? 48 : 0 }
     private(set) var host: UUID
     private(set) var desk: DevDesk
     private var desks: [UUID: DevDesk] = [:]
+    var assistantOverride: UUID?
     var botChats: [UUID: [String: Chat]] = [:]
     var selectedTopics: [UUID: String] = [:]
 
@@ -239,10 +242,37 @@ final class ChatWindow {
     }
 
     func reconcile(_ library: HostLibrary) {
+        if library.host(assistantOverride) == nil { assistantOverride = nil }
         desks = desks.filter { library.host($0.key) != nil }
         botChats = botChats.filter { library.host($0.key) != nil }
         selectedTopics = selectedTopics.filter { library.host($0.key) != nil }
         if library.host(host) == nil, let first = library.preferred { show(first) }
+    }
+}
+
+// iPadOS 26 places its window controls over custom headers, inside the top safe area.
+// Measure the whole scene, since a narrow detail column can also be full screen.
+@available(iOS 26, *)
+private struct WindowSizeReader: UIViewRepresentable {
+    let window: ChatWindow
+
+    final class Reader: UIView {
+        weak var state: ChatWindow?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let scene = window?.windowScene else { return }
+            let windowed = scene.effectiveGeometry.coordinateSpace.bounds.size != scene.screen.bounds.size
+            if state?.windowed != windowed {
+                DispatchQueue.main.async { [weak self] in self?.state?.windowed = windowed }
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Reader { Reader() }
+
+    func updateUIView(_ view: Reader, context: Context) {
+        view.state = window
     }
 }
 
@@ -257,7 +287,7 @@ struct HostRoot: View {
     var body: some View {
         Group {
             if window.showingAssistant {
-                BotScreen()
+                BotScreen(selected: window.assistantOverride)
             } else {
                 ChatScreen(api: window.desk.chat.api, desk: window.desk)
                     .id(window.host)
@@ -266,9 +296,15 @@ struct HostRoot: View {
                     }
             }
         }
+        .background {
+            if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .pad {
+                WindowSizeReader(window: window)
+            }
+        }
         .environment(window)
         .environment(\.locale, Locale(identifier: "zh-Hans"))
         .onChange(of: library.list.hosts.map(\.id)) { window.reconcile(library) }
+        .onChange(of: library.list.mainID) { window.assistantOverride = nil }
     }
 }
 

@@ -4,7 +4,7 @@ struct BotScreen: View {
     @Environment(HostLibrary.self) private var library
     @Environment(ChatWindow.self) private var window
     @Environment(\.scenePhase) private var phase
-    @State private var selected: UUID?
+    @State var selected: UUID?
     @State private var topics: [Conversation] = []
     @State private var chat: Chat?
     @State private var failure: String?
@@ -42,6 +42,9 @@ struct BotScreen: View {
                             Composer(chat: chat, options: $details,
                                      supportsImages: catalog.selected(for: chat)?.supportsImages != false,
                                      focused: $focused)
+                        }
+                        .task(id: chat.transcript.cursor) {
+                            await refreshUntitledTopic(chat)
                         }
                         .id(ObjectIdentifier(chat))
                         .sheet(isPresented: $details) {
@@ -139,6 +142,7 @@ struct BotScreen: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+        .padding(.top, window.headerTopInset)
         .background(Color.cloudPaper, ignoresSafeAreaEdges: .top)
     }
 
@@ -160,7 +164,7 @@ struct BotScreen: View {
                         Button {
                             open(topic, on: host)
                         } label: {
-                            Label(topic.label, systemImage: topic.id == chat?.id ? "checkmark" : "bubble.left")
+                            Label(topic.topicTitle ?? "新话题", systemImage: topic.id == chat?.id ? "checkmark" : "bubble.left")
                         }
                     }
                     Button("刷新话题", systemImage: "arrow.clockwise") {
@@ -180,7 +184,7 @@ struct BotScreen: View {
                         .fixedSize()
                 }
                 if let topic = topics.first(where: { $0.id == chat?.id }) {
-                    Text(topic.title ?? "新话题").font(.caption).foregroundStyle(.secondary)
+                    Text(topic.topicTitle ?? "新话题").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .lineLimit(1)
@@ -193,8 +197,20 @@ struct BotScreen: View {
     private func switchBot(to id: UUID?) {
         chat = nil
         topics = []
+        window.assistantOverride = id
         selected = id
         request = UUID()
+    }
+
+    // The server derives titles from the first input or goal, after topic creation.
+    private func refreshUntitledTopic(_ current: Chat) async {
+        guard !current.transcript.messages.isEmpty,
+              let topic = topics.first(where: { $0.id == current.id }), topic.topicTitle == nil else { return }
+        guard let sessions: [Conversation] = try? await current.api.get("sessions"),
+              !Task.isCancelled, chat === current,
+              let updated = sessions.first(where: { $0.id == current.id && $0.bot == true }),
+              let index = topics.firstIndex(of: topic) else { return }
+        topics[index] = updated
     }
 
     private func load() async {

@@ -408,7 +408,7 @@ export function WorkspaceFilesPanel({
         </div> : fileData ? <>
           {(fileData.kind === 'html' || fileData.kind === 'svg') && effectiveView === 'preview' ? (
             <div className="ws-html-preview-stage">
-              <div className="ws-html-preview-frame" style={{ '--preview-ratio': previewRatio } as CSSProperties}>
+              <div className="ws-html-preview-frame" style={{ '--preview-ratio': previewRatio, '--preview-zoom': previewZoom } as CSSProperties}>
                 {fileData.preview_url ? (
                   <iframe
                     key={`${fileData.preview_url}#${fileNonce}`}

@@ -22,6 +22,7 @@ struct Workbench: View {
 
     let chat: Chat
     @Binding var tab: Tab
+    var startInWorkspace: ((String, Bool) -> Void)? = nil
     let close: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     private var latest: Run? { chat.runs.last { $0.parentId == nil } }
@@ -56,8 +57,8 @@ struct Workbench: View {
             .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6)
             switch tabs.contains(tab) ? tab : .files {
             case .files:
-                if chat.id == nil {
-                    WorkspaceSheet(chat: chat, embedded: true, close: close)
+                if chat.id == nil || startInWorkspace != nil {
+                    WorkspaceSheet(chat: chat, embedded: true, startInWorkspace: startInWorkspace, close: close)
                 } else {
                     NavigationStack { FileBrowser(chat: chat, path: "", close: {}) }
                 }

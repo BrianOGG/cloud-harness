@@ -79,6 +79,11 @@ func serverDate(_ value: String) -> Date {
 }
 
 extension Conversation {
+    var topicTitle: String? {
+        guard let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return label
+    }
+
     static func topics(_ sessions: [Conversation]) -> [Conversation] {
         sessions.filter { $0.bot == true && $0.archivedAt == nil }.sorted {
             (serverDate($0.createdAt ?? $0.updatedAt), $0.id) < (serverDate($1.createdAt ?? $1.updatedAt), $1.id)

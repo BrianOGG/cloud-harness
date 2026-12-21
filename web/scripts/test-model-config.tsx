@@ -403,6 +403,13 @@ try {
       if (url.pathname === '/v1/usage') {
         requestedModels.push(url.searchParams.get('model') || '');
         ranges.push(url.searchParams.get('period') || url.searchParams.get('days') || '');
+        if (url.searchParams.get('days') === '365') {
+          return Response.json({ ...populated, end_date: '2026-11-09', daily: [
+            { date: '2026-11-01', ...summary },
+            { date: '2026-11-02', ...summary, total_tokens: 9, input_tokens: 1, output_tokens: 8 },
+            { date: '2026-11-09', ...summary, total_tokens: 6, input_tokens: 3, output_tokens: 3, model_calls: 3 },
+          ] });
+        }
         if (url.searchParams.get('period') === 'day' && !url.searchParams.has('model')) {
           return Response.json({ ...populated, hourly: [{ hour: 9, total_tokens: 10, output_tokens: 4, model_calls: 1 }] });
         }
@@ -413,18 +420,36 @@ try {
     try {
       await mount(<ModelUsage />);
       assert.deepEqual(ranges.slice(-2), ['month', '365']);
+      const detail = () => container.querySelector('.usage-day-detail')!.textContent!;
+      const cells = container.querySelectorAll<HTMLButtonElement>('button.usage-cell');
+      assert.match(detail(), /峰值 2026-11-01/);
+      assert.equal([...cells].filter(cell => cell.tabIndex === 0).length, 1);
+      await act(async () => {
+        cells[8].focus();
+        cells[8].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      });
+      assert.equal(document.activeElement, cells[1]);
+      assert.equal(cells[1].tabIndex, 0);
+      await act(async () => { cells[1].click(); });
+      assert.equal(cells[1].getAttribute('aria-selected'), 'true');
+      await act(async () => { cells[1].click(); });
+      assert.equal(cells[1].getAttribute('aria-selected'), 'false');
+      assert.match(detail(), /峰值 2026-11-01/);
       ranges.length = 0;
       await click('日');
       assert.deepEqual(ranges, ['day']);
       assert.equal(container.querySelector('.usage-trend-bar')?.getAttribute('aria-label'), '09:00 · 10');
       await click('输出');
       assert.equal(container.querySelector('.usage-trend-bar')?.getAttribute('aria-label'), '09:00 · 4');
+      assert.match(detail(), /峰值 2026-11-02/);
       await click('周');
       await click('累计');
       assert.deepEqual(ranges, ['day', 'week', 'all']);
       await act(async () => { container.querySelector<HTMLButtonElement>('.usage-model-row')!.click(); });
       assert.equal(requestedModels.at(-1), 'empty-model');
       assert.match(container.querySelector('.page-empty h3')!.textContent!, /empty-model.*暂无用量记录/);
+      await click('调用');
+      assert.match(detail(), /峰值 2026-11-09/);
       const chip = container.querySelector<HTMLButtonElement>('.usage-filter-chip')!;
       assert.ok(chip);
       assert.equal(chip.getAttribute('aria-label'), '清除模型筛选：empty-model');

@@ -117,7 +117,7 @@ export default function App() {
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(() => currentRoute().settingsSection);
   const [inspected, setInspected] = useState<string | null>(() => window.history.state?.inspectorRun || null);
   const [inspectorTab, setInspectorTab] = useState<'changes' | 'trace' | 'subagents'>('trace');
-  const [browserOpen, setBrowserOpen] = useState(false);
+  const [browserOpen, setBrowserOpen] = useState(() => phone && Boolean(window.history.state?.phoneFiles));
   const [browserActive, setBrowserActive] = useState(false);
   const [dockIntent, setDockIntent] = useState<DockIntent>();
   const dockIntentSeq = useRef(0);
@@ -321,7 +321,11 @@ export default function App() {
   useEffect(() => {
     const sync = () => {
       setInspected(window.history.state?.inspectorRun || null);
-      // Inspector-only entries share the URL and preserve the current answer target.
+      if (phone) {
+        setBrowserOpen(Boolean(window.history.state?.phoneFiles));
+        setDockIntent(undefined);
+      }
+      // Overlay entries share the URL and preserve the current answer target.
       if (window.location.href === routeURL.current) return;
       routeURL.current = window.location.href;
       navRevision.current++;
@@ -352,7 +356,7 @@ export default function App() {
       window.removeEventListener('popstate', sync);
       window.removeEventListener('hashchange', sync);
     };
-  }, [selectSession, writeLocation]);
+  }, [phone, selectSession, writeLocation]);
   const runsRef = useRef(runs);
   const runRequests = useRef<Record<string, number>>({});
 
@@ -1200,6 +1204,10 @@ export default function App() {
   };
 
   const toggleBrowser = useCallback((next: boolean, intent?: Omit<DockIntent, 'id'>) => {
+    if (phone && !next && window.history.state?.phoneFiles) {
+      window.history.back();
+      return;
+    }
     if (next) {
       if (window.history.state?.inspectorRun) {
         const nextState = { ...window.history.state };
@@ -1208,17 +1216,21 @@ export default function App() {
         window.history.replaceState(nextState, '');
       }
       setInspected(null);
+      if (phone && !window.history.state?.phoneFiles) {
+        window.history.pushState({ ...window.history.state, phoneFiles: true }, '');
+      }
       if (intent) {
         setDockIntent({ ...intent, id: ++dockIntentSeq.current });
       }
     }
     setBrowserOpen(next);
-  }, []);
+  }, [phone]);
 
   const openDockIntent = useCallback((intent: Omit<DockIntent, 'id'>) => {
+    if (assistant && loadedSession) setDetailTopic(loadedSession);
     if (view !== 'chat') showPage('chat');
     toggleBrowser(true, intent);
-  }, [showPage, toggleBrowser, view]);
+  }, [assistant, loadedSession, showPage, toggleBrowser, view]);
 
   const startBrowserResize = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -1648,7 +1660,7 @@ export default function App() {
     { id: 'new-chat', group: '快速操作', label: '新建对话', hint: 'New', icon: 'compose', keywords: 'new chat session', onSelect: () => openSession(null) },
     { id: 'start-goal', group: '快速操作', label: '启动持久目标模式 (Goal)', hint: 'Goal', icon: 'goal', keywords: 'goal target objective', onSelect: () => { showPage('chat'); changeWorkMode('goal'); } },
     { id: 'toggle-sidebar', group: '快速操作', label: sidebarOpen ? '收起侧栏' : '展开侧栏', hint: 'Layout', icon: 'sidebar', keywords: 'sidebar zen focus', onSelect: () => toggleSidebar(!sidebarOpen) },
-    ...(!phone ? [{
+    ...(!assistant && !phone ? [{
       id: 'toggle-browser-sidebar',
       group: '快速操作',
       label: browserOpen ? '收起右侧边栏' : '展开右侧边栏',
@@ -1660,16 +1672,16 @@ export default function App() {
         toggleBrowser(!browserOpen, !browserOpen ? { tab: 'port' } : undefined);
       },
     }] : []),
-    {
+    ...(!assistant ? [{
       id: 'open-workspace-files',
       group: '快速操作',
       label: phone ? '打开工作区文件' : '打开右侧工作区文件（浏览 / 预览 / 下载）',
       hint: 'Files',
-      icon: 'folder',
+      icon: 'folder' as const,
       keywords: 'files workspace folder html download upload 文件 预览 下载 管理',
       onSelect: () => openDockIntent({ tab: 'files' }),
-    },
-    ...(!phone ? [{
+    }] : []),
+    ...(!assistant && !phone ? [{
       id: 'open-workspace-terminal',
       group: '快速操作',
       label: '打开右侧工作区终端（Shell）',
@@ -2032,9 +2044,9 @@ export default function App() {
       </main>
 
       {showBrowserDock && <>
-        <div className="browser-dock-backdrop" aria-hidden="true" onClick={() => toggleBrowser(false)} />
         {phone ? <PhoneFiles
           key={loadedSession || 'new-session'}
+          opener={browserTrigger}
           sessionId={loadedSession || undefined}
           draftWorkspace={draftWorkspace}
           intent={dockIntent}

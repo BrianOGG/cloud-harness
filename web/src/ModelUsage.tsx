@@ -12,7 +12,6 @@ import {
   formatCompactNumber,
   formatUsageRate,
   formatUsageSpeed,
-  type HeatmapCell,
   type HeatmapMetric,
   usageTrend,
 } from './usageHeatmap';
@@ -157,6 +156,20 @@ export function ModelUsage() {
           </article>
         </section>
       )}
+      {(activity.data || hasAnyData) && (
+        <div className="usage-metric">
+          <SegmentedControl<HeatmapMetric>
+            label="用量指标"
+            value={metric}
+            onChange={setMetric}
+            options={[
+              { value: 'tokens', label: '总 Token' },
+              { value: 'output', label: '输出' },
+              { value: 'calls', label: '调用' },
+            ]}
+          />
+        </div>
+      )}
       {activity.data && <ActivityHeatmap data={activity.data} metric={metric} />}
       {activity.error && (
         <div className="observability-error" role="alert">
@@ -185,16 +198,6 @@ export function ModelUsage() {
           <section aria-label="用量趋势">
             <div className="usage-heatmap-head">
               <h3>用量趋势</h3>
-              <SegmentedControl<HeatmapMetric>
-                label="用量指标"
-                value={metric}
-                onChange={setMetric}
-                options={[
-                  { value: 'tokens', label: '总 Token' },
-                  { value: 'output', label: '输出' },
-                  { value: 'calls', label: '调用' },
-                ]}
-              />
             </div>
             <UsageTrend data={data} period={period} metric={metric} />
           </section>
@@ -259,7 +262,8 @@ export function ModelUsage() {
 }
 
 function ActivityHeatmap({ data, metric }: { data: UsageAnalyticsResponse; metric: HeatmapMetric }) {
-  const [hoveredCell, setHoveredCell] = useState<HeatmapCell | null>(null);
+  const [previewDate, setPreviewDate] = useState<string | null>(null);
+  const [focusDate, setFocusDate] = useState(data.end_date);
   const [pinnedDate, setPinnedDate] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const grid = useMemo(() => {
@@ -278,23 +282,28 @@ function ActivityHeatmap({ data, metric }: { data: UsageAnalyticsResponse; metri
     return map;
   }, [grid.monthLabels]);
 
-  const peakDay = data?.summary.peak_day;
-  const activeCell = useMemo(() => {
-    if (hoveredCell) return hoveredCell;
-    if (pinnedDate) {
-      for (const col of grid.weeks) {
-        const hit = col.find((c) => c.inRange && c.date === pinnedDate);
-        if (hit) return hit;
-      }
+  const days = useMemo(() => grid.weeks.flat().filter(cell => cell.inRange), [grid]);
+  const selectedDate = previewDate ?? pinnedDate;
+  const activeCell = selectedDate
+    ? days.find(cell => cell.date === selectedDate)
+    : days.findLast(cell => cell.value > 0 && cell.value === grid.maxValue);
+
+  function navigate(event: React.KeyboardEvent<HTMLButtonElement>, date: string) {
+    const index = days.findIndex(cell => cell.date === date);
+    let next: number;
+    switch (event.key) {
+      case 'ArrowLeft': next = index - 7; break;
+      case 'ArrowRight': next = index + 7; break;
+      case 'ArrowUp': next = index - 1; break;
+      case 'ArrowDown': next = index + 1; break;
+      case 'Home': next = 0; break;
+      case 'End': next = days.length - 1; break;
+      default: return;
     }
-    if (peakDay) {
-      for (const col of grid.weeks) {
-        const hit = col.find((c) => c.inRange && c.date === peakDay);
-        if (hit) return hit;
-      }
-    }
-    return null;
-  }, [hoveredCell, pinnedDate, grid.weeks, peakDay]);
+    event.preventDefault();
+    const target = scrollRef.current?.querySelectorAll<HTMLButtonElement>('button.usage-cell')[next];
+    target?.focus();
+  }
 
   return (
     <section className="usage-heatmap-card" aria-label="每日模型用量热力图">
@@ -336,15 +345,25 @@ function ActivityHeatmap({ data, metric }: { data: UsageAnalyticsResponse; metri
                         key={cell.date}
                         type="button"
                         role="gridcell"
+                        tabIndex={cell.date === focusDate ? 0 : -1}
                         aria-label={label}
-                        aria-pressed={isPinned}
+                        aria-selected={isPinned}
                         title={label}
                         className={`usage-cell level-${cell.level}${isPinned ? ' pinned' : ''}`}
-                        onMouseEnter={() => setHoveredCell(cell)}
-                        onMouseLeave={() => setHoveredCell(null)}
-                        onFocus={() => setHoveredCell(cell)}
-                        onBlur={() => setHoveredCell(null)}
-                        onClick={() => setPinnedDate((prev) => (prev === cell.date ? null : cell.date))}
+                        onKeyDown={event => navigate(event, cell.date)}
+                        onPointerEnter={event => {
+                          if (event.pointerType === 'mouse') setPreviewDate(cell.date);
+                        }}
+                        onPointerLeave={() => setPreviewDate(null)}
+                        onFocus={event => {
+                          setFocusDate(cell.date);
+                          if (event.currentTarget.matches(':focus-visible')) setPreviewDate(cell.date);
+                        }}
+                        onBlur={() => setPreviewDate(null)}
+                        onClick={() => {
+                          setPreviewDate(null);
+                          setPinnedDate(prev => prev === cell.date ? null : cell.date);
+                        }}
                       />
                     );
                   })}
@@ -358,7 +377,7 @@ function ActivityHeatmap({ data, metric }: { data: UsageAnalyticsResponse; metri
       <div className="usage-heatmap-foot">
         <span className="usage-day-detail tabular-nums" role="status">
           {activeCell
-            ? (hoveredCell || pinnedDate ? dayDetailSummary(activeCell) : `峰值 ${dayDetailSummary(activeCell)}`)
+            ? (selectedDate ? dayDetailSummary(activeCell) : `峰值 ${dayDetailSummary(activeCell)}`)
             : '悬停或点击任意日期格查看当日明细'}
         </span>
         <div className="usage-legend" aria-label="热力图图例">

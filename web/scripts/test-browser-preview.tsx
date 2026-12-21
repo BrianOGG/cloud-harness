@@ -7,6 +7,7 @@ import React, { act, StrictMode } from 'react';
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'http://127.0.0.1:8080/ui/' });
 installRadixTestGlobals(dom);
+Object.assign(dom.window, { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
 for (const key of ['window', 'document', 'HTMLElement', 'Event'] as const) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
 }
@@ -561,7 +562,7 @@ try {
     </StrictMode>));
     await act(async () => new Promise(resolve => setTimeout(resolve, 15)));
 
-    assert.ok(document.querySelector('aside.browser-dock'), 'expected docked aside');
+    assert.ok(document.querySelector('dialog.browser-dock[open]'), 'expected open dock');
     assert.equal(document.querySelector('dialog.browser-preview'), null);
     assert.equal(frame(), null, 'no iframe before port selected');
     const portPill = [...document.querySelectorAll<HTMLButtonElement>('.browser-port-pill')].find(el => el.textContent?.includes(':8000'));
@@ -694,6 +695,11 @@ try {
     await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
     assert.equal(frame()?.getAttribute('src'), 'https://preview.example.ts.net:8448/__ch_workspace/tok123/index.html')
     assert.equal(document.querySelector<HTMLElement>('.ws-html-preview-frame')?.style.getPropertyValue('--preview-ratio'), '2');
+    const preview = frame();
+    await click('放大文件预览');
+    assert.equal(document.querySelector<HTMLElement>('.ws-html-preview-frame')?.style.getPropertyValue('--preview-zoom'), '1.25');
+    assert.equal(frame(), preview, 'zoom should preserve the loaded page');
+    await click('重置文件缩放');
 
     const sourceRadio = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(el => el.textContent === '源码');
     assert.ok(sourceRadio, 'expected source toggle');

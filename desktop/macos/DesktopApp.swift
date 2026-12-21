@@ -29,6 +29,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let text: [String: String]
         let attachments: [String: AttachmentsModel.Draft]
         let selection: String?
+        let panels: PanelsState.Snapshot?
         let isolated: Bool
         let planMode: Bool
     }
@@ -339,15 +340,15 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                                        origin: connection.origin, token: connection.token)
             if let saved = drafts.removeValue(forKey: page.store.scope) {
                 page.store.drafts = saved.text
-                if !bot { page.store.restoredSelection = saved.selection }
+                if !bot && !newChat {
+                    page.store.restoredSelection = saved.selection
+                    page.store.restoredPanels = saved.panels
+                }
                 page.store.isolateNewSession = saved.isolated
                 page.store.planMode = !bot && saved.planMode
                 WorkspacePanels.state(for: page.store)?.attachments.drafts = saved.attachments
             }
-            if newChat {
-                page.store.restoredSelection = nil
-                page.store.opensNewChat = true
-            }
+            if newChat { page.store.opensNewChat = true }
             if let settingsPane { page.store.showSettings(pane: settingsPane) }
             if smokeWorkspace != nil {
                 Task { [weak self] in
@@ -374,9 +375,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func detachPage() {
         guard let store = page?.store else { return }
-        let attachments = WorkspacePanels.state(for: store)?.attachments.drafts ?? [:]
+        let panels = WorkspacePanels.state(for: store)
         drafts[store.scope] = WorkspaceDrafts(
-            text: store.drafts.filter { !$0.value.isEmpty }, attachments: attachments, selection: store.selection,
+            text: store.drafts.filter { !$0.value.isEmpty }, attachments: panels?.attachments.drafts ?? [:],
+            selection: store.selection ?? store.restoredSelection,
+            panels: store.isBot ? nil : store.restoredPanels ?? panels?.snapshot,
             isolated: store.isolateNewSession, planMode: store.planMode)
         page?.detach()
         page = nil

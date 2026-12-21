@@ -78,6 +78,29 @@ final class PanelsState {
     var width: Double?
     var dragWidth: Double?
 
+    // Keep navigation only. The new workspace reloads the file through its own API.
+    struct Snapshot {
+        let tab: PanelTab
+        let openedFile: String?
+        let markdownPosition: (path: String, fraction: CGFloat)?
+        let visible: Bool
+        let width: Double?
+    }
+
+    var snapshot: Snapshot {
+        Snapshot(tab: tab, openedFile: openedFile, markdownPosition: fileEditor.markdownPosition,
+                 visible: visible, width: width)
+    }
+
+    func restore(_ snapshot: Snapshot) {
+        guard !visible else { return }
+        openedFile = snapshot.openedFile
+        fileEditor.markdownPosition = snapshot.markdownPosition
+        tab = snapshot.tab
+        width = snapshot.width
+        visible = snapshot.visible
+    }
+
     init(store: WorkspaceStore) {
         self.store = store
         attachments = AttachmentsModel(store: store)
@@ -136,6 +159,7 @@ final class PanelsState {
 
     func closeFile() {
         openedFile = nil
+        fileEditor.markdownPosition = nil
         if tab == .file { tab = .files }
     }
 

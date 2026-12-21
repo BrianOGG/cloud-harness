@@ -204,6 +204,7 @@ final class WorkspaceStore {
 
     var opensNewChat = false
     var restoredSelection: String?
+    var restoredPanels: PanelsState.Snapshot?
 
     func start() async {
         if isBot {
@@ -218,7 +219,6 @@ final class WorkspaceStore {
            sessions.contains(where: { $0.id == restoredSelection && $0.archivedAt == nil }) {
             selection = restoredSelection
         }
-        restoredSelection = nil
         if isBot, selection == nil, !opensNewChat {
             selection = sessions.filter { $0.archivedAt == nil }.min {
                 (SettingsFormat.date($0.createdAt ?? $0.updatedAt) ?? .distantFuture)
@@ -231,6 +231,12 @@ final class WorkspaceStore {
         }
         let hasNewDraft = drafts[""] != nil || WorkspacePanels.state(for: self)?.attachments.drafts[""] != nil
         if !isBot && selection == nil && !hasNewDraft && !opensNewChat { selection = visibleSessions.first?.id }
+        // A deleted or archived session can fall back to a different workspace.
+        if let restoredPanels, !opensNewChat, selection == restoredSelection {
+            WorkspacePanels.state(for: self)?.restore(restoredPanels)
+        }
+        restoredPanels = nil
+        restoredSelection = nil
     }
 
     func reloadSessions(silent: Bool = false) async {

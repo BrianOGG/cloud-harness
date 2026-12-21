@@ -29,7 +29,7 @@ const container = document.getElementById('root')!;
 let root: Root | undefined;
 
 const now = '2026-12-03T04:00:00Z';
-let mockSessions: { id: string; title: string; created_at: string; updated_at: string; archived_at?: string; run_count: number; latest_run_status: string }[] = [
+let mockSessions: { id: string; title: string; created_at: string; updated_at: string; archived_at?: string; run_count: number; latest_run_status: string; bot?: boolean }[] = [
   { id: 'ses_demo', title: 'SSE 重连与校验', created_at: now, updated_at: now, run_count: 1, latest_run_status: 'COMPLETED' },
 ];
 let mockRunsBySession: Record<string, unknown[]> = {};
@@ -249,6 +249,25 @@ try {
     assert.equal(container.querySelector('.topbar [aria-label="内置浏览器"]'), null, 'browser entry hidden outside chat view');
   });
 
+  await test('assistant command palette omits unavailable workbench actions', async () => {
+    localStorage.clear();
+    window.history.replaceState(null, '', '/ui/?session=ses_assistant');
+    mockSessions.push({ ...mockSessions[0], id: 'ses_assistant', bot: true });
+    try {
+      await mount(<ToastProvider><App /></ToastProvider>);
+      await flush();
+      assert.ok(container.querySelector('.topbar [aria-label="查看工作台"]'));
+      await act(async () => {
+        window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
+      });
+      const commands = document.querySelector('[role="listbox"]')?.textContent;
+      assert.ok(commands?.includes('新建对话'));
+      assert.doesNotMatch(commands, /工作区文件|工作区终端|右侧边栏/);
+    } finally {
+      mockSessions.pop();
+    }
+  });
+
   await test('phone workspaces expose files without browser or terminal controls', async () => {
     localStorage.clear();
     window.history.replaceState(null, '', '/ui/?session=ses_demo');
@@ -260,9 +279,24 @@ try {
       assert.equal(container.querySelector('.topbar [aria-label="内置浏览器"]'), null);
       const files = container.querySelector<HTMLButtonElement>('.topbar [aria-label="工作区文件"]');
       assert.ok(files);
+      const historyLength = window.history.length;
       await act(async () => { files.click(); });
-      assert.ok(container.querySelector('aside[aria-label="工作区文件"]'));
+      assert.equal(window.history.length, historyLength + 1);
+      const panel = () => container.querySelector('dialog[open][aria-label="工作区文件"]');
+      assert.ok(panel());
       assert.equal(container.querySelector('[aria-label="预览模式"]'), null);
+      await act(async () => { window.history.back(); });
+      await flush();
+      assert.equal(panel(), null);
+      assert.equal(window.location.search, '?session=ses_demo');
+      assert.equal(document.activeElement, files);
+      await act(async () => { window.history.forward(); });
+      await flush();
+      assert.ok(panel());
+      await act(async () => { panel()!.dispatchEvent(new Event('cancel', { cancelable: true })); });
+      await flush();
+      assert.equal(panel(), null);
+      assert.equal(window.location.search, '?session=ses_demo');
       await act(async () => {
         window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
       });

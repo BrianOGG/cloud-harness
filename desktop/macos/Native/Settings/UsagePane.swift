@@ -39,6 +39,9 @@ struct UsagePane: View {
                     }
                 }
                 if model.hasData { content(data) }
+                SettingsSegments(title: "用量指标", selection: $model.metric,
+                                 options: UsageMetric.allCases.map { ($0, $0.label) })
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 if let activity = model.activity {
                     heatmap(activity)
                 } else if let error = model.activityError {
@@ -126,10 +129,8 @@ struct UsagePane: View {
     @State private var highlighted: String?
 
     private func trend(_ data: UsageResponse) -> some View {
-        @Bindable var model = model
         let points = model.bars(data)
-        let step = max(1, (points.count + 6) / 7)
-        let ticks = points.indices.filter { $0.isMultiple(of: step) }.map { points[$0].id }
+        let ticks = UsageModel.trendTicks(points, limit: 7)
         return VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text("用量趋势").font(.headline)
@@ -138,20 +139,18 @@ struct UsagePane: View {
                         .font(.callout).monospacedDigit().foregroundStyle(.secondary)
                 }
                 Spacer()
-                SettingsSegments(title: "用量指标", selection: $model.metric,
-                                 options: UsageMetric.allCases.map { ($0, $0.label) })
             }
             Chart(points) { bar in
                 BarMark(x: .value("时间", bar.id), y: .value(model.metric.label, bar.value),
-                        width: .ratio(0.64))
+                        width: points.count <= 2 ? .fixed(70) : .ratio(0.64))
                     .foregroundStyle(Color.accentColor.opacity(highlighted == nil || highlighted == bar.id ? 0.88 : 0.36))
                     .cornerRadius(4)
             }
             .chartXAxis {
                 AxisMarks(values: ticks) { tick in
-                    AxisValueLabel {
+                    AxisValueLabel(anchor: UsageModel.trendAnchor(tick.as(String.self), in: points), collisionResolution: .greedy) {
                         if let bar = points.first(where: { $0.id == tick.as(String.self) }) {
-                            Text(bar.label)
+                            Text(bar.label).fixedSize()
                         }
                     }
                 }

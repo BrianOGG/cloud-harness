@@ -149,7 +149,13 @@ final class Chat {
                 let rows = try await api.runs(id)
                 let messages = try await api.sync(id, previous: transcript)
                 let queue: [FollowUp] = (try? await api.get("sessions/\(id)/follow-ups")) ?? []
-                let target: Goal? = bot ? nil : try? await api.get("sessions/\(id)/goal")
+                // A null response clears the goal. A failed read should keep the last known state.
+                let target: Goal?
+                do {
+                    target = try await api.get("sessions/\(id)/goal")
+                } catch {
+                    target = goal
+                }
                 let links: [GoalTurn] = target == nil ? [] : (try? await api.get("sessions/\(id)/goal/runs")) ?? []
                 guard generation == revision, !Task.isCancelled else { return }
                 followUps = queue
@@ -322,9 +328,9 @@ final class Chat {
         var body = body
         if let goal, goal.open {
             body.version = goal.version
-            _ = try await api.write("PATCH", "sessions/\(id)/goal", body: body)
+            self.goal = try await api.updateGoal(id, edit: body)
         } else {
-            _ = try await api.write("POST", "sessions/\(id)/goal", body: body)
+            goal = try await api.post("sessions/\(id)/goal", body: body)
         }
         refresh()
     }
@@ -333,8 +339,9 @@ final class Chat {
         guard let id, let goal else { return }
         if verb == "clear" {
             try await api.action("DELETE", "sessions/\(id)/goal")
+            self.goal = nil
         } else {
-            _ = try await api.write("POST", "sessions/\(id)/goal/\(verb)", body: ["version": goal.version])
+            self.goal = try await api.post("sessions/\(id)/goal/\(verb)", body: ["version": goal.version])
         }
         refresh()
     }

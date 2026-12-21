@@ -321,6 +321,8 @@ final class FilesModel {
 @MainActor
 @Observable
 final class FileEditorState {
+    // Read only when mounting the preview. Scrolling should not rebuild the document.
+    @ObservationIgnored var markdownPosition: (path: String, fraction: CGFloat)?
     var editingPath: String?
     var sessionID: String?
     var draft = ""
@@ -826,10 +828,21 @@ struct FilesPanel: View {
                 } else if file.binary == true {
                     ContentUnavailableView("无法显示文本", systemImage: "doc", description: Text("可使用“快速查看”打开原文件。"))
                 } else if markdown && !showSource {
+                    let position = editor.markdownPosition
+                    let fraction = position?.path == file.path ? position?.fraction ?? 0 : 0
                     ScrollView {
                         MarkdownText(file.content ?? "").padding(14)
                             .environment(\.messageRoot, model.api.local ? URL(fileURLWithPath: model.root).appendingPathComponent(FilesModel.parent(file.path)) : nil)
+                            .onGeometryChange(for: CGFloat.self) { geometry in
+                                guard let viewport = geometry.bounds(of: .scrollView) else { return 0 }
+                                let distance = geometry.size.height - viewport.height
+                                guard distance > 0 else { return 0 }
+                                return min(1, max(0, viewport.minY / distance))
+                            } action: { progress in
+                                editor.markdownPosition = (file.path, progress)
+                            }
                     }
+                    .defaultScrollAnchor(UnitPoint(x: 0, y: fraction))
                     .id(file.path)
                 } else if html && !showSource {
                     HTMLPreview(file: file, api: model.api, session: model.session)

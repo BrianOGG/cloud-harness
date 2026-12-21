@@ -254,6 +254,14 @@ final class CloudChatTests: XCTestCase {
         XCTAssertEqual(grid.cells.map(\.level), [0, 0, 4])
         XCTAssertEqual(UsageGrid(report, metric: .output).cells.last?.value, 3)
         XCTAssertEqual(UsageGrid(report, metric: .calls).cells.last?.value, 1)
+        var activity = report
+        activity.daily?.append(UsageDailyPoint(date: "2024-02-28", totalTokens: 10, inputTokens: 1,
+                                              outputTokens: 9, cachedTokens: 0, modelCalls: 2))
+        XCTAssertEqual(UsageGrid(activity, metric: .tokens).peak?.date, "2024-03-01")
+        XCTAssertEqual(UsageGrid(activity, metric: .output).peak?.date, "2024-02-28")
+        XCTAssertEqual(UsageGrid(activity, metric: .calls).peak?.date, "2024-02-28")
+        activity.daily = []
+        XCTAssertNil(UsageGrid(activity, metric: .calls).peak)
     }
 
     func testReasoningControlsMatchAdvertisedCapabilities() throws {

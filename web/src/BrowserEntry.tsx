@@ -22,6 +22,7 @@ import { startVisiblePolling } from './polling';
 import { SegmentedControl } from './components/ui/segmented-control';
 import { Skeleton } from './components/ui/skeleton';
 import { useToast } from './components/ui/toastContext';
+import { PortalScope } from './portalRoot';
 
 const WorkspaceFilesPanel = lazy(() => import('./WorkspaceFilesPanel').then(module => ({ default: module.WorkspaceFilesPanel })));
 const WorkspaceTerminalPanel = lazy(() => import('./WorkspaceTerminalPanel').then(module => ({ default: module.WorkspaceTerminalPanel })));
@@ -285,8 +286,56 @@ async function streamFrames(id: string, signal: AbortSignal, show: (frame: LiveF
   }
 }
 
-export function PhoneFiles({ sessionId, draftWorkspace, intent, onClose }: BrowserPanelProps) {
-  return <aside className="browser-dock" aria-label="工作区文件">
+// Keep the same subtree (including editors and terminal) across the dock breakpoint.
+function BrowserDock({ children, phone, opener, onClose, width, resizing }: {
+  children: React.ReactNode;
+  phone?: boolean;
+} & Pick<BrowserPanelProps, 'opener' | 'onClose' | 'width' | 'resizing'>) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [portal, setPortal] = useState<HTMLDialogElement | null>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const trigger = opener?.current;
+    const media = window.matchMedia('(max-width: 959px)');
+    const update = () => {
+      const focused = document.activeElement;
+      if (dialog.open) dialog.close();
+      if (phone || media.matches) {
+        dialog.showModal();
+        setPortal(dialog);
+      } else {
+        // A modeless dock should not steal focus from the composer.
+        dialog.open = true;
+        setPortal(null);
+      }
+      if (focused instanceof HTMLElement && dialog.contains(focused)) focused.focus();
+    };
+    update();
+    media.addEventListener('change', update);
+    return () => {
+      media.removeEventListener('change', update);
+      dialog.close();
+      if (phone || media.matches) trigger?.focus();
+    };
+  }, [opener, phone]);
+
+  return <dialog ref={ref} className="browser-dock"
+    aria-label={phone ? '工作区文件' : undefined}
+    aria-labelledby={phone ? undefined : 'browser-preview-title'}
+    style={width ? { width: `${width}px` } : undefined}
+    data-resizing={resizing || undefined}
+    onCancel={event => { event.preventDefault(); onClose(); }}
+    onClick={event => {
+      if (!portal || event.target !== event.currentTarget) return;
+      const bounds = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX >= bounds.right || event.clientY < bounds.top || event.clientY >= bounds.bottom) onClose();
+    }}>
+    <PortalScope value={portal}>{children}</PortalScope>
+  </dialog>;
+}
+
+export function PhoneFiles({ sessionId, draftWorkspace, intent, opener, onClose }: BrowserPanelProps) {
+  return <BrowserDock phone opener={opener} onClose={onClose}>
     <div className="browser-preview-body">
       <div className="browser-preview-heading">
         <h2>工作区文件</h2>
@@ -299,7 +348,7 @@ export function PhoneFiles({ sessionId, draftWorkspace, intent, onClose }: Brows
         </Suspense>
       </div>
     </div>
-  </aside>;
+  </BrowserDock>;
 }
 
 export function BrowserPanel({
@@ -1204,12 +1253,7 @@ export function BrowserPanel({
   </div>;
 
   if (docked) {
-    return <aside
-      className="browser-dock"
-      aria-labelledby="browser-preview-title"
-      style={width ? { width: `${width}px` } : undefined}
-      data-resizing={resizing || undefined}
-    >
+    return <BrowserDock opener={opener} onClose={onClose} width={width} resizing={resizing}>
       {onResizeStart && <div
         className="browser-resize-handle"
         role="separator"
@@ -1220,7 +1264,7 @@ export function BrowserPanel({
         onDoubleClick={onResizeReset}
       />}
       {content}
-    </aside>;
+    </BrowserDock>;
   }
 
   return <dialog ref={dialog} className="browser-preview" aria-labelledby="browser-preview-title"

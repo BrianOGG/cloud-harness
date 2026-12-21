@@ -248,7 +248,6 @@ struct SidebarView: View {
                 )
                 if !store.isBot {
                     SidebarWorkspaceRow(store: store, workspace: URL(fileURLWithPath: path), expanded: expanded)
-                        .background(ListSelectionHider())
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
                         .listRowBackground(Color.clear)
@@ -271,6 +270,9 @@ struct SidebarView: View {
                             requestDelete: { deleting = session }
                         )
                         .tag(session.id)
+                        .background {
+                            if store.selection == session.id { ListSelectionHider() }
+                        }
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
                         .listRowBackground(Color.clear)

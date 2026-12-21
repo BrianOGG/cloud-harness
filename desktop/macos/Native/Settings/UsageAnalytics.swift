@@ -135,6 +135,7 @@ struct UsageCell: Identifiable {
 
 struct UsageGrid {
     var cells: [UsageCell] = []
+    var peak: UsageCell?
     var weeks = 0
     var months: [(week: Int, label: String)] = []
 
@@ -172,8 +173,11 @@ struct UsageGrid {
                 if monthForWeek < 0 || calendar.component(.day, from: day) == 1 { monthForWeek = month }
                 let date = Self.formatter.string(from: day)
                 let value = metric.value(points[date])
-                cells.append(UsageCell(date: date, week: weeks, weekday: weekday, value: value,
-                                       level: Self.level(value, maxValue), point: points[date]))
+                let cell = UsageCell(date: date, week: weeks, weekday: weekday, value: value,
+                                     level: Self.level(value, maxValue), point: points[date])
+                cells.append(cell)
+                // Match the server's latest-day tie break, using the selected metric.
+                if value > 0 && value == maxValue { peak = cell }
             }
             if monthForWeek >= 0, monthForWeek != previousMonth {
                 if weeks - lastLabel >= 3 { months.append((weeks, "\(monthForWeek)月")); lastLabel = weeks }
@@ -192,7 +196,12 @@ struct UsageGrid {
     }
 
     static func color(_ level: Int) -> Color {
-        level == 0 ? Color.primary.opacity(0.07) : Color.accentColor.opacity([0.3, 0.5, 0.75, 1][level - 1])
+        #if os(iOS)
+        let accent = Color.cloudBlue
+        #else
+        let accent = Color.accentColor
+        #endif
+        return level == 0 ? Color.primary.opacity(0.07) : accent.opacity([0.3, 0.5, 0.75, 1][level - 1])
     }
 }
 
@@ -252,16 +261,28 @@ final class UsageModel {
     }
 
     var activeCell: UsageCell? {
-        for date in [hovered, pinned, activity?.summary.peakDay] {
+        for date in [hovered, pinned] {
             if let date, let cell = activityGrid.cells.first(where: { $0.date == date }) { return cell }
         }
-        return nil
+        return activityGrid.peak
     }
 
     struct Bar: Identifiable {
         let id: String
         let label: String
         let value: Int
+    }
+
+    static func trendTicks(_ bars: [Bar], limit: Int) -> [String] {
+        guard bars.count > limit else { return bars.map(\.id) }
+        return (0..<limit).map { bars[$0 * (bars.count - 1) / (limit - 1)].id }
+    }
+
+    static func trendAnchor(_ tick: String?, in bars: [Bar]) -> UnitPoint {
+        guard bars.count > 2 else { return .top }
+        if tick == bars.first?.id { return .topLeading }
+        if tick == bars.last?.id { return .topTrailing }
+        return .top
     }
 
     func bars(_ data: UsageResponse) -> [Bar] {
@@ -293,10 +314,30 @@ final class UsageModel {
 
 struct UsageHeatmap: View {
     let model: UsageModel
+    #if os(iOS)
+    private let cellSize: CGFloat = 22
+    #else
+    private let cellSize: CGFloat = 14
+    #endif
 
     var body: some View {
+        HStack(alignment: .bottom, spacing: 6) {
+            VStack(spacing: 0) {
+                ForEach(0..<7, id: \.self) { day in
+                    Text(["", "一", "", "三", "", "五", ""][day])
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .frame(height: cellSize)
+                }
+            }
+            .accessibilityHidden(true)
+            calendar
+        }
+    }
+
+    private var calendar: some View {
         let grid = model.activityGrid
-        ScrollView(.horizontal) {
+        return ScrollView(.horizontal) {
             Chart(grid.cells) { cell in
                 RectangleMark(xStart: .value("周", Double(cell.week) + 0.08), xEnd: .value("周", Double(cell.week) + 0.92),
                               yStart: .value("星期", Double(6 - cell.weekday) + 0.08), yEnd: .value("星期", Double(6 - cell.weekday) + 0.92))
@@ -314,11 +355,8 @@ struct UsageHeatmap: View {
                     }
                 }
             }
-            .chartYAxis {
-                AxisMarks(position: .leading, values: [5.5, 3.5, 1.5]) { value in
-                    AxisValueLabel { if let y = value.as(Double.self) { Text(y == 5.5 ? "一" : y == 3.5 ? "三" : "五") } }
-                }
-            }
+            .chartYAxis(.hidden)
+            .chartPlotStyle { plot in plot.frame(height: cellSize * 7) }
             .chartOverlay { proxy in
                 GeometryReader { geometry in
                     Rectangle().fill(.clear).contentShape(Rectangle())
@@ -334,13 +372,7 @@ struct UsageHeatmap: View {
                         }
                 }
             }
-            #if os(iOS)
-            .frame(height: 176)
-            .frame(width: CGFloat(grid.weeks) * 22 + 32)
-            #else
-            .frame(height: 130)
-            .frame(width: CGFloat(grid.weeks) * 14 + 30)
-            #endif
+            .frame(width: CGFloat(grid.weeks) * cellSize)
         }
         .defaultScrollAnchor(.trailing)
         .scrollIndicators(.hidden)

@@ -294,7 +294,7 @@ struct GoalSheet: View {
             .confirmationDialog("清除这个目标？", isPresented: $clearing, titleVisibility: .visible) {
                 Button("清除目标", role: .destructive) { act("clear") }
             }
-            .onAppear {
+            .onChange(of: goal != nil, initial: true) {
                 guard let goal else { return }
                 objective = goal.objective
                 criteria = goal.successCriteria ?? ""

@@ -59,7 +59,7 @@ struct ChatScreen: View {
                 .background(Color.cloudPaper)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: options)
                 .sheet(isPresented: Binding(get: { options && !wide }, set: { options = $0 })) {
-                    WorkspaceSheet(chat: chat, startInWorkspace: startInWorkspace) { options = false }
+                    Workbench(chat: chat, tab: $bench, startInWorkspace: startInWorkspace) { options = false }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
                     width = $0
@@ -155,7 +155,62 @@ struct ChatScreen: View {
         .disabled(chat.busy || chat.importing)
     }
 
+    private var showNewChat: Bool {
+        pad || (!history && (chat.id != nil || !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+            !chat.attachments.isEmpty || chat.skill != nil || chat.plan || chat.workspace != nil ||
+            chat.approvalOverride != nil || chat.modelOverride != nil || chat.effortOverride != nil))
+    }
+
+    private func headerButton(_ title: LocalizedStringKey, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .labelStyle(.iconOnly)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .disabled(chat.busy || chat.importing)
+    }
+
+    private var header: some View {
+        HStack(spacing: 4) {
+            headerButton("历史对话", icon: pad ? "sidebar.leading" : "line.3.horizontal") {
+                if !pad {
+                    history = true
+                } else if horizontalSize == .compact {
+                    compactColumn = .sidebar
+                } else {
+                    columns = columns == .detailOnly ? .all : .detailOnly
+                }
+            }
+            headerButton("日常助手", icon: "sparkles") { window.showingAssistant = true }
+            modelMenu
+                .frame(minWidth: 0, maxWidth: .infinity)
+            if pad {
+                headerButton("设置", icon: "gearshape") { settings = true }
+                    .keyboardShortcut(",")
+            }
+            if showNewChat {
+                headerButton("新对话", icon: "square.and.pencil") { open(nil) }
+                    .keyboardShortcut("n")
+            }
+        }
+        .font(.title3)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .padding(.top, window.headerTopInset)
+        .background(Color.cloudPaper, ignoresSafeAreaEdges: .top)
+    }
+
     private var conversation: some View {
+        VStack(spacing: 0) {
+            header
+            timeline
+        }
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var timeline: some View {
         Timeline(chat: chat, focused: $focused)
             .id(ObjectIdentifier(chat))
             .safeAreaInset(edge: .bottom) {
@@ -173,38 +228,6 @@ struct ChatScreen: View {
                     RoundedRectangle(cornerRadius: 24).strokeBorder(Color.cloudBlue, lineWidth: 2)
                         .background(Color.cloudBlue.opacity(0.05), in: RoundedRectangle(cornerRadius: 24))
                         .padding(8).allowsHitTesting(false)
-                }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(Color.cloudPaper, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbar {
-                if !pad {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("历史对话", systemImage: "line.3.horizontal") { history = true }
-                            .disabled(chat.busy || chat.importing)
-                    }
-                }
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("日常助手", systemImage: "sparkles") { window.showingAssistant = true }
-                        .disabled(chat.busy || chat.importing)
-                }
-                ToolbarItem(placement: .principal) { modelMenu }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if pad || !history {
-                        if pad {
-                            Button("设置", systemImage: "gearshape") { settings = true }
-                                .keyboardShortcut(",")
-                                .disabled(chat.busy || chat.importing)
-                        }
-                        if pad || chat.id != nil || !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                            !chat.attachments.isEmpty || chat.skill != nil || chat.plan || chat.workspace != nil ||
-                            chat.approvalOverride != nil || chat.modelOverride != nil || chat.effortOverride != nil {
-                            Button("新对话", systemImage: "square.and.pencil") { open(nil) }
-                                .keyboardShortcut("n")
-                                .disabled(chat.busy || chat.importing)
-                        }
-                    }
                 }
             }
             .background {
@@ -248,7 +271,7 @@ struct ChatScreen: View {
         }
         list.append(Command(id: "inbox", title: "待处理看板", symbol: "tray.full", keys: "⇧⌘I") { inbox = true })
         list.append(Command(id: "tasks", title: "任务中心", symbol: "calendar.badge.clock", keys: "⇧⌘T") { tasks = true })
-        if pad && horizontalSize == .regular {
+        if pad {
             for (index, tab) in Workbench.Tab.allCases.enumerated() {
                 list.append(Command(id: "bench-\(index)", title: "工作台 · " + tab.rawValue, symbol: tab.symbol, keys: "⌘\(index + 1)") {
                     bench = tab
@@ -377,6 +400,7 @@ struct ChatScreen: View {
                     Text(selected?.label ?? (chat.modelId == "default" ? "Cloud Harness" : chat.modelId))
                         .font(.headline)
                     Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
+                        .fixedSize()
                 }
                 HStack(spacing: 6) {
                     if library.list.hosts.count > 1, let current = library.host(window.host) {
@@ -384,6 +408,7 @@ struct ChatScreen: View {
                     }
                     if let selected, !selected.efforts.isEmpty && chat.effort != .standard {
                         Text("思考 · \(selected.effortLabel(chat.effort))")
+                            .layoutPriority(1)
                     }
                 }
                 .font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -391,7 +416,7 @@ struct ChatScreen: View {
             .lineLimit(1)
             .truncationMode(.middle)
             .minimumScaleFactor(0.85)
-            .frame(minHeight: 44)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

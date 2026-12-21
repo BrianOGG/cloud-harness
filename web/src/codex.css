@@ -623,9 +623,12 @@
 .inspector::backdrop { background: color-mix(in srgb, var(--ink) 14%, transparent); }
 
 .app.resizing-browser { user-select: none; cursor: col-resize; }
-.browser-dock-backdrop { display: none; }
 .browser-dock {
   position: relative;
+  inset: auto;
+  max-height: none;
+  border: 0;
+  padding: 0;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -686,11 +689,7 @@
   .with-sidebar .browser-dock { max-width: calc(100vw - var(--side-w) - 510px); }
 }
 @media (max-width: 959px) {
-  .browser-dock-backdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 44;
+  .browser-dock::backdrop {
     background: color-mix(in srgb, var(--ink) 28%, transparent);
     backdrop-filter: blur(3px);
   }

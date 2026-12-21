@@ -219,6 +219,11 @@ struct CloudAPI: Sendable {
         return try decoder.decode(Result.self, from: response)
     }
 
+    func updateGoal(_ id: String, edit: Goal.Edit) async throws -> Goal {
+        let data = try await write("PATCH", "sessions/\(id)/goal", body: edit)
+        return try decoder.decode(Goal.self, from: data)
+    }
+
     func create(workspace: String?) async throws -> String {
         struct Created: Decodable { let id: String }
         let body = try await data(request("sessions", post: workspace.map { ["workspace": $0] } ?? [:]))
