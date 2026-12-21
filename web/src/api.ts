@@ -1,4 +1,4 @@
-import { getStored } from './storage';
+import { clientToken } from './credentials';
 // Same-origin API client. Requests carry the optional bearer token used by serve.
 
 import { EventStreamDecoder, parseEventStream } from './sse';
@@ -59,6 +59,7 @@ export interface PendingInvocation {
 }
 
 export interface RunView {
+  updated_at?: string;
   plan_mode?: boolean;
   plan_source_run_id?: string;
   id: string;
@@ -99,6 +100,7 @@ export interface PreviewStatus {
 }
 
 export interface SessionView {
+  bot?: boolean;
   isolated?: boolean;
   project_workspace?: string;
   id: string;
@@ -552,7 +554,7 @@ export interface DoctorCheck {
 }
 
 const TOKEN_HINT = '需要有效的 HTTP token。请打开「设置 → 服务连接」更新凭据。';
-export const HTTP_TOKEN_KEY = 'cloud-harness.http-token';
+export { HTTP_TOKEN_KEY } from './credentials';
 
 declare global {
   interface Window {
@@ -586,9 +588,10 @@ function eventsError(response: Response): Error {
 
 export function fetchWithToken(path: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
-  const token = globalThis.window?.__cloudHarnessDesktopToken || getStored(HTTP_TOKEN_KEY);
+  if (!/^\/(?![/\\])/.test(path)) throw new Error('只能访问当前服务。');
+  const token = globalThis.window?.__cloudHarnessDesktopToken || clientToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
-  return fetch(path, { ...init, headers });
+  return fetch(path, { ...init, headers, redirect: 'error', mode: 'same-origin' });
 }
 
 export async function req<T>(path: string, init?: RequestInit): Promise<T> {

@@ -40,6 +40,9 @@ func isChildBaselineReadTool(name string) bool {
 }
 
 func rootOnlyTool(name string) bool {
+	if isBotTool(name) {
+		return true
+	}
 	return name == domain.ToolAskUser || name == domain.ToolDelegateTask || name == tools.ToolAskOracle || isGoalTool(name) || tools.IsBrowserTool(name)
 }
 

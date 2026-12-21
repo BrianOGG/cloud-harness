@@ -166,15 +166,15 @@ final class FilesModel {
     }
 
     func localURL(_ entry: WorkspaceFileEntry) -> URL? {
-        root.isEmpty ? nil : URL(fileURLWithPath: root).appendingPathComponent(entry.path)
+        !api.local || root.isEmpty ? nil : URL(fileURLWithPath: root).appendingPathComponent(entry.path)
     }
 
     func reveal(_ entry: WorkspaceFileEntry?) {
-        guard !root.isEmpty else { return }
+        guard api.local, !root.isEmpty else { return }
         NSWorkspace.shared.activateFileViewerSelecting([entry.flatMap(localURL) ?? URL(fileURLWithPath: root, isDirectory: true)])
     }
 
-    /// Quick Look reads the file on disk; the helper runs on this Mac, so the workspace path is local.
+    /// Remote paths never identify files on this Mac.
     func look(_ entry: WorkspaceFileEntry) {
         if let url = localURL(entry), FileManager.default.isReadableFile(atPath: url.path) {
             quickLook = url
@@ -185,7 +185,9 @@ final class FilesModel {
                 let data = try await api.fileData(session: session, path: entry.path)
                 let folder = FileManager.default.temporaryDirectory.appendingPathComponent("CloudHarnessPreview-" + UUID().uuidString, isDirectory: true)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let url = folder.appendingPathComponent(entry.name)
+                let name = (entry.name as NSString).lastPathComponent
+                guard !["", ".", "..", "/"].contains(name) else { throw CocoaError(.fileWriteInvalidFileName) }
+                let url = folder.appendingPathComponent(name)
                 try data.write(to: url)
                 quickLook = url
             } catch { self.error = panelMessage(error) }
@@ -261,13 +263,14 @@ final class FilesModel {
         // The upload truncates its destination, so a file dropped onto itself would be emptied.
         let rootURL = URL(fileURLWithPath: root, isDirectory: true)
         func destination(_ path: String) -> URL { rootURL.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath() }
-        if !root.isEmpty { files.removeAll { $0.0.standardizedFileURL.resolvingSymlinksInPath() == destination($0.1) } }
+        if api.local && !root.isEmpty { files.removeAll { $0.0.standardizedFileURL.resolvingSymlinksInPath() == destination($0.1) } }
         guard !files.isEmpty else { return 0 }
-        let existing = root.isEmpty ? [] : files.filter { FileManager.default.fileExists(atPath: destination($0.1).path) }
-        if !existing.isEmpty {
+        let existing = api.local && !root.isEmpty ? files.filter { FileManager.default.fileExists(atPath: destination($0.1).path) } : []
+        if !existing.isEmpty || !api.local {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = existing.count == 1 ? "“\(existing[0].1)”已存在，要替换吗？" : "有 \(existing.count) 个文件已存在，要替换吗？"
+            if !api.local { alert.messageText = "上传到远程工作区并覆盖同名文件？" }
             alert.informativeText = "替换后原有内容无法恢复。"
             alert.addButton(withTitle: "替换")
             alert.addButton(withTitle: "取消")
@@ -527,7 +530,7 @@ struct FilesPanel: View {
                     Button("上传文件或文件夹…") { model.chooseUploads() }
                     Button(model.showHidden ? "隐藏隐藏文件" : "显示隐藏文件") { model.showHidden.toggle() }
                     Divider()
-                    Button("在访达中显示工作区") { model.reveal(nil) }
+                    if model.api.local { Button("在访达中显示工作区") { model.reveal(nil) } }
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 12, weight: .semibold))
@@ -558,7 +561,7 @@ struct FilesPanel: View {
                 }
                 toolButton("eye", help: "快速查看") { quickPreview(entry) }
                 toolButton("arrow.down.circle", help: "下载此文件") { model.download(entry) }
-                toolButton("arrow.up.forward.app", help: "在访达中显示") { model.reveal(entry) }
+                if model.api.local { toolButton("arrow.up.forward.app", help: "在访达中显示") { model.reveal(entry) } }
             }
             if openedFile != nil {
                 toolButton("folder", help: showList ? "收起文件列表" : "显示文件列表") { showList.toggle() }
@@ -691,7 +694,7 @@ struct FilesPanel: View {
             } else {
                 Button("新建文件夹…") { model.selection = nil; name = ""; naming = .folder }
                 Button("上传…") { model.selection = nil; model.chooseUploads() }
-                Button("在访达中显示工作区") { model.reveal(nil) }
+                if model.api.local { Button("在访达中显示工作区") { model.reveal(nil) } }
             }
         } primaryAction: { paths in
             if let entry = model.entry(paths.first), entry.isDir, !model.searching { model.toggle(entry) }
@@ -712,7 +715,7 @@ struct FilesPanel: View {
             Button("附加到消息") { attachments.addReference(entry.path) }
             Divider()
         }
-        Button("在访达中显示") { model.reveal(entry) }
+        if model.api.local { Button("在访达中显示") { model.reveal(entry) } }
         Button("拷贝路径") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(entry.path, forType: .string)
@@ -825,7 +828,7 @@ struct FilesPanel: View {
                 } else if markdown && !showSource {
                     ScrollView {
                         MarkdownText(file.content ?? "").padding(14)
-                            .environment(\.messageRoot, URL(fileURLWithPath: model.root).appendingPathComponent(FilesModel.parent(file.path)))
+                            .environment(\.messageRoot, model.api.local ? URL(fileURLWithPath: model.root).appendingPathComponent(FilesModel.parent(file.path)) : nil)
                     }
                     .id(file.path)
                 } else if html && !showSource {
@@ -863,7 +866,7 @@ struct FilesPanel: View {
                 Text(Self.size(entry.size) + " · 此类型不支持内联预览")
             } actions: {
                 Button("快速查看") { quickPreview(entry) }
-                Button("在访达中显示") { model.reveal(entry) }
+                if model.api.local { Button("在访达中显示") { model.reveal(entry) } }
             }
         }
     }
@@ -876,7 +879,7 @@ struct FilesPanel: View {
             if let entry {
                 Button("快速查看", systemImage: "eye") { quickPreview(entry) }.help("快速查看（空格）")
                 Button("下载", systemImage: "arrow.down.circle") { model.download(entry) }.help("下载此文件")
-                Button("在访达中显示", systemImage: "arrow.up.forward.app") { model.reveal(entry) }.help("在访达中显示")
+                if model.api.local { Button("在访达中显示", systemImage: "arrow.up.forward.app") { model.reveal(entry) }.help("在访达中显示") }
             }
         }
         .labelStyle(.iconOnly).buttonStyle(.borderless)

@@ -11,11 +11,11 @@ struct RunsAccessories: View {
                 Label(notice, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
                     .transition(.opacity)
             }
-            if let job = runs.compaction {
+            if !store.botChat, let job = runs.compaction {
                 CompactionStatusCard(runs: runs, job: job)
             }
-            if let goal = runs.goal, goal.status != "cleared" { GoalCard(runs: runs, goal: goal) }
-            if let plan = runs.reviewablePlan, store.blockedRun == nil { PlanReviewCard(runs: runs, plan: plan) }
+            if !store.botChat, let goal = runs.goal, goal.status != "cleared" { GoalCard(runs: runs, goal: goal) }
+            if !store.botChat, let plan = runs.reviewablePlan, store.blockedRun == nil { PlanReviewCard(runs: runs, plan: plan) }
             if let run = store.blockedRun, run.waitReason == "USER", let question = run.question, !question.isEmpty {
                 QuestionCard(store: store, question: question, child: run.parentId != nil)
             }
@@ -385,7 +385,7 @@ struct FollowUpTray: View {
     @State private var showHistory = false
 
     private var waiting: [FollowUpItem] { runs.followUps.filter(\.pending) }
-    private var finished: [FollowUpItem] { runs.followUps.filter { !$0.pending && $0.status != "cancelled" } }
+    private var finished: [FollowUpItem] { store.botChat ? [] : runs.followUps.filter { !$0.pending && $0.status != "cancelled" } }
     private var targets: [RunDetail] { store.blockedRun == nil ? runs.followUpTargets : [] }
     private var selected: RunDetail? { targets.first { $0.id == target } ?? (targets.count == 1 ? targets.first : nil) }
 

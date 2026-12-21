@@ -68,6 +68,9 @@ func (m *Manager) currentProjectID(ctx context.Context) string {
 }
 
 func (m *Manager) executeSaveMemory(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+	if session, _ := ctx.Value(sessionKey).(string); BotTopic(session) && m.Bot != nil {
+		return m.sharedBotPreference(ctx, session, args)
+	}
 	if m.Store == nil {
 		return nil, domain.E(domain.CodeToolError, "memory store is unavailable")
 	}
@@ -233,6 +236,9 @@ func (m *Manager) resolveReflector(ctx context.Context) (provider.Provider, stri
 // project lessons asynchronously after a root turn finishes, without blocking
 // the user-visible response.
 func (m *Manager) scheduleMemoryReflection(ctx context.Context, run storage.Run, answer string) {
+	if BotTopic(run.SessionID) || BotJob(run.SessionID) {
+		return
+	}
 	if (!m.EnableAutoMemory && m.Reflector == nil) || m.Store == nil || run.ParentRunID != "" || m.Depth > 0 {
 		return
 	}

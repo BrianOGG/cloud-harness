@@ -75,6 +75,7 @@ func (m *Manager) ensureTools() {
 	if m.Broker == nil {
 		return
 	}
+	m.registerBotTools()
 	if m.Workspace != "" {
 		_ = tools.EnsureLocal(m.Broker, m.Workspace)
 	} else if !m.Broker.Has("edit_file") || !m.Broker.Has("list_dir") || !m.Broker.Has("list_files") || !m.Broker.Has("grep") || !m.Broker.Has("git_status") || !m.Broker.Has("git_diff") || !m.Broker.Has("git_log") {
@@ -121,7 +122,7 @@ func (m *Manager) ensureTools() {
 				if err != nil {
 					return nil, err
 				}
-				if doc.SessionID != session && mgr.Depth > 0 {
+				if doc.SessionID != session && (mgr.Depth > 0 || BotTopic(session) || BotTopic(doc.SessionID) || BotJob(session)) {
 					return nil, domain.E(domain.CodeAuthDenied, "history row is outside this session")
 				}
 				return json.Marshal(map[string]string{
@@ -147,6 +148,17 @@ func (m *Manager) ensureTools() {
 				}
 				if err := json.Unmarshal(args, &body); err != nil {
 					return nil, domain.E(domain.CodeInvalidArgument, "query is required")
+				}
+				if BotTopic(session) && body.Scope != "" && body.Scope != "session" && mgr.Depth == 0 {
+					runID, _ := ctx.Value(runKey).(string)
+					hits, err := mgr.Store.SearchBotTopics(ctx, runID, body.Query)
+					if err != nil {
+						return nil, err
+					}
+					return json.Marshal(hits)
+				}
+				if BotJob(session) || BotTopic(session) {
+					body.Scope = "session"
 				}
 				hits, err := mgr.Store.SearchHistoryByScope(ctx, body.Scope, session, mgr.currentProjectID(ctx), body.Query, 10)
 				if err != nil {
@@ -223,6 +235,7 @@ func (m *Manager) ensureTools() {
 }
 
 type loopState struct {
+	botSession      string
 	responseItems   []domain.ResponseItem
 	ruleScope       *rules.Scope
 	modelID         string
@@ -313,6 +326,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		st = &loopState{}
 	}
 	ctx = withActiveManager(ctx, m)
+	st.botSession = run.SessionID
 	ctx = m.withRunDurationGuard(ctx, run.ID)
 	ctx, err := m.withModelRouting(ctx)
 	if err != nil {
@@ -384,7 +398,9 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 			if profiled != nil {
 				// Keep custom, child and legacy checkpoint instructions verbatim.
 				if m.System == "" && len(messages) > 0 && messages[0].Role == "system" && strings.HasPrefix(messages[0].Content, defaultIdentity) {
-					profiled.SystemForModel = sessionSystem
+					profiled.SystemForModel = func(model string) string {
+						return sessionSystem(model) + m.botInstructions(run.SessionID)
+					}
 				}
 				model = profiled
 			}
@@ -1067,6 +1083,13 @@ func (m *Manager) installGrants(ctx context.Context, run storage.Run) error {
 		add(domain.ToolPoll, "")
 		add(domain.ToolExecuteProgram, "")
 		add(domain.ToolDelegateTask, "")
+		if m.Bot != nil && !run.PlanMode {
+			for _, name := range botToolNames {
+				if botToolAllowed(run.SessionID, name) {
+					add(name, "")
+				}
+			}
+		}
 	}
 	for _, g := range grants {
 		if g.ID == "" {
@@ -1341,7 +1364,7 @@ func isEgressTool(b *tools.Broker, name string, args json.RawMessage) bool {
 	if name == "run_command" {
 		return tools.CommandMayEgress(jsonString(args, "command"))
 	}
-	if name == "http_fetch" || name == tools.ToolAskOracle || tools.IsBrowserTool(name) {
+	if name == "http_fetch" || name == tools.ToolAskOracle || tools.IsBrowserTool(name) || (isBotTool(name) && name != "list_hosts") {
 		return true
 	}
 	if strings.HasPrefix(name, "mcp.") && b != nil {

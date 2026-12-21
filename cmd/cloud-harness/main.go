@@ -79,6 +79,10 @@ func MainWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "serve":
 		return cmdServe(args[1:], stdin, stdout, stderr)
+	case "remote", "bot", "devices":
+		return cmdAdmin(args, stdout, stderr)
+	case "service":
+		return cmdService(args[1:], stdout, stderr)
 	case "run":
 		return cmdRun(args[1:], stdout, stderr)
 	case "chat":
@@ -133,6 +137,10 @@ const usage = `Cloud Harness
 
   cloud-harness version
   cloud-harness update [--check] [--yes] [--json]
+  cloud-harness service install [--workspace DIR] | start | restart | stop | status
+  cloud-harness remote enable [--port 8443] | disable | status
+  cloud-harness bot enable | disable | status | configure [--main-id ID] [--auto-fetch-mb MB]
+  cloud-harness devices issue --name NAME [--scope client|dispatch|approve] | list | revoke ID
   cloud-harness serve [--worktree] [--addr 127.0.0.1:19421] [--preview-addr 127.0.0.1:19448] [--preview-public-url URL] [--http-token TOKEN] [--http-allowed-hosts HOST[,HOST]] [--db path] [--workspace dir] [--workspace-root DIR]... [--provider openai|openai-responses|anthropic]
   cloud-harness run --message TEXT [--plan] [--stream] [--worktree] [--no-repomap] [--db path] [--workspace dir] [--provider openai|openai-responses|anthropic]
   cloud-harness chat [--message TEXT] [--session ID] [--stream=false] [--worktree] [--db path] [--workspace dir] [--provider openai|openai-responses|anthropic]
@@ -632,6 +640,7 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	c := addCommon(fs)
 	desktop := fs.Bool("desktop", false, "use the desktop parent's private startup pipe")
+	userService := fs.Bool("user-service", false, "使用 Linux 用户服务的私有管理套接字")
 	useWorktree := fs.Bool("worktree", false, "run HTTP-created runs in retained isolated Git worktrees")
 	defaultGate := os.Getenv("CLOUD_HARNESS_WORKTREE_TEST_COMMAND")
 	if defaultGate == "" {
@@ -681,6 +690,12 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := cfg.ValidateBind(); err != nil {
 		printCLIError(stderr, err)
 		return 1
+	}
+	if *userService {
+		if err := configureUserService(&cfg, *desktop); err != nil {
+			printCLIError(stderr, err)
+			return 1
+		}
 	}
 	configuredRoots, useConfiguredRoots := workspaceRootConfiguration(workspaceRootFlags, os.Getenv("CLOUD_HARNESS_WORKSPACE_ROOTS"))
 	home, err := os.UserHomeDir()
@@ -809,7 +824,13 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if *desktop {
 		models = desktopModels(models, cfg.ModelRoles.Executor)
 	}
+	stateDir, err := transport.DeviceDirectory(cfg.DBPath)
+	if err != nil {
+		printCLIError(stderr, err)
+		return 1
+	}
 	apiServer := &transport.Server{
+		StateDir:      stateDir,
 		GitHub:        githubClient,
 		WorktreeMerge: sessionMergeOptions(mgr.Provider, db, *mergeGate),
 		ModelsDev:     catalog,
@@ -821,12 +842,24 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		DesktopAddr:  desktopAddr,
 		LoopbackBind: loopback, AllowedHosts: cfg.HTTPAllowedHosts,
 	}
+	srv := apiServer.NewHTTPServer(cfg.ListenAddr)
 	if err := apiServer.RecoverExpired(ctx); err != nil {
 		printCLIError(stderr, err)
 		return 1
 	}
-	srv := apiServer.NewHTTPServer(cfg.ListenAddr)
+	stopBot := apiServer.StartBot(ctx)
+	defer stopBot()
 	defer apiServer.CloseRemote()
+	stopRemoteService := apiServer.StartRemoteService(ctx, srv, configDir, mgr.Workspace, cfg.DBPath, stderr)
+	defer stopRemoteService()
+	if *userService {
+		stopAdmin, err := startServiceAdmin(srv, cfg.HTTPToken)
+		if err != nil {
+			printCLIError(stderr, err)
+			return 1
+		}
+		defer stopAdmin()
+	}
 	stopQueue, queueStopped, goalStopped := startServeQueues(ctx, apiServer)
 	defer func() { stopQueue(); <-queueStopped; <-goalStopped }()
 	errCh := make(chan error, 2)
@@ -849,6 +882,13 @@ func cmdServe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	go func() { errCh <- srv.Serve(listener) }()
 	if previewSrv != nil && previewListener != nil {
 		go func() { errCh <- previewSrv.Serve(previewListener) }()
+	}
+	if *userService {
+		if err := notifyServiceReady(); err != nil {
+			printCLIError(stderr, err)
+			shutdownServeAll(srv, previewSrv)
+			return 1
+		}
 	}
 	select {
 	case <-ctx.Done():

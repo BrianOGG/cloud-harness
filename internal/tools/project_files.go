@@ -77,9 +77,9 @@ func projectDir(parent *os.Root, name string) (*os.Root, error) {
 	return dir, nil
 }
 
-// The trusted reference flag selects this bounded read after the same
-// read_file grant and budget checks as a normal tool invocation.
-func projectFileContent(workspace, path string) (json.RawMessage, error) {
+// OpenProjectFile opens a regular file without following symlinks. Callers
+// must authorize the read against the workspace policy before opening it.
+func OpenProjectFile(workspace, path string) (*os.File, error) {
 	if !validProjectPath(path) {
 		return nil, domain.E(domain.CodeInvalidArgument, "无效的项目文件路径")
 	}
@@ -106,11 +106,22 @@ func projectFileContent(workspace, path string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(info, opened) {
+		_ = f.Close()
 		return nil, fs.ErrPermission
 	}
+	return f, nil
+}
+
+// The trusted reference flag selects this bounded read after the same
+// read_file grant and budget checks as a normal tool invocation.
+func projectFileContent(workspace, path string) (json.RawMessage, error) {
+	f, err := OpenProjectFile(workspace, path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, contextpkg.MaxReferenceFileBytes+1))
 	if err != nil {
 		return nil, err

@@ -130,7 +130,17 @@ func (s *Server) resolveWorkspaceRoot(ctx context.Context, sessionID string) (st
 	return root, nil
 }
 
+// Check canonical paths as a workspace may include the user's configuration
+// folder or contain a symlink into it. Worktree directories remain accessible.
+func privateServicePath(path string) bool {
+	p := "/" + strings.ToLower(filepath.ToSlash(filepath.Clean(path))) + "/"
+	return strings.Contains(p, "/.cloud-harness/private/") || strings.HasSuffix(p, "/.cloud-harness/")
+}
+
 func resolveWorkspacePath(root, rawRel string, allowRoot bool) (absPath string, cleanRel string, err error) {
+	if privateServicePath(root) {
+		return "", "", domain.E(domain.CodeAuthDenied, "无法访问服务私有目录")
+	}
 	trimmed := strings.TrimSpace(rawRel)
 	if strings.ContainsRune(trimmed, 0) {
 		return "", "", domain.E(domain.CodeInvalidArgument, "文件路径包含非法字符")
@@ -158,7 +168,7 @@ func resolveWorkspacePath(root, rawRel string, allowRoot bool) (absPath string, 
 	if evalErr != nil {
 		return "", "", domain.E(domain.CodeInvalidArgument, "无法解析文件路径")
 	}
-	if !pathutil.Inside(root, resolved) {
+	if !pathutil.Inside(root, resolved) || privateServicePath(resolved) {
 		return "", "", domain.E(domain.CodeAuthDenied, "文件路径超出当前工作区范围")
 	}
 	rel, relErr := filepath.Rel(root, resolved)
@@ -282,7 +292,7 @@ func listWorkspaceDirEntries(root, dirAbs string, showHidden bool) ([]WorkspaceF
 		}
 		full := filepath.Join(dirAbs, name)
 		resolved, evalErr := pathutil.EvalPath(full)
-		if evalErr != nil || !pathutil.Inside(root, resolved) {
+		if evalErr != nil || !pathutil.Inside(root, resolved) || privateServicePath(resolved) {
 			continue
 		}
 		info, statErr := os.Stat(resolved)
@@ -344,7 +354,7 @@ func searchWorkspaceEntries(root, startDir, query string, showHidden bool) ([]Wo
 			return nil
 		}
 		resolved, evalErr := pathutil.EvalPath(p)
-		if evalErr != nil || !pathutil.Inside(root, resolved) {
+		if evalErr != nil || !pathutil.Inside(root, resolved) || privateServicePath(resolved) {
 			return nil
 		}
 		info, statErr := os.Stat(resolved)

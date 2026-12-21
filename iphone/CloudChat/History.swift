@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct History: View {
+    @Environment(ChatWindow.self) private var window
     let api: CloudAPI
     let chat: Chat
     let sidebar: Bool
@@ -49,6 +50,10 @@ struct History: View {
     var body: some View {
         let results = filtered
         List {
+            if !searching {
+                HostPicker()
+                    .listRowSeparator(.hidden)
+            }
             let waiting = rows.filter { $0.archivedAt == nil && $0.latestRunStatus == "WAITING" }.count
             CloudChoices(title: "对话范围", options: [.all, .waiting, .archived], selection: $scope) { item in
                 switch item {
@@ -208,7 +213,7 @@ struct History: View {
     private func actions(_ row: Conversation) -> some View {
         let restoring = row.archivedAt != nil
         if multipleWindows {
-            Button("在新窗口打开", systemImage: "macwindow.badge.plus") { openWindow(id: "chat", value: row) }
+            Button("在新窗口打开", systemImage: "macwindow.badge.plus") { openWindow(id: "chat", value: WindowTarget(host: window.host, conversation: row)) }
         }
         Button(restoring ? "取消归档" : "归档", systemImage: restoring ? "tray.and.arrow.up" : "archivebox") {
             if !restoring && (row.latestRunStatus == "WAITING" || row.latestRunStatus == "RUNNING") {
@@ -235,7 +240,7 @@ struct History: View {
         do {
             let sessions: [Conversation] = try await api.get("sessions")
             guard request == generation, !Task.isCancelled else { return }
-            rows = sessions.sorted { $0.updatedAt > $1.updatedAt }
+            rows = sessions.filter { $0.bot != true }.sorted { $0.updatedAt > $1.updatedAt }
             failure = nil
         } catch {
             guard request == generation, !Task.isCancelled else { return }

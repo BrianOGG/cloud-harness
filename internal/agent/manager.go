@@ -34,6 +34,7 @@ import (
 
 // Manager runs one user message to a terminal or waiting state.
 type Manager struct {
+	Bot              BotRuntime
 	Store            storage.Store
 	Provider         provider.Provider
 	ProviderResolver func(string) (provider.Provider, error)
@@ -562,6 +563,7 @@ func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, m
 	if system == "" {
 		system = sessionSystem(m.identityModel(ctx, opts.Model))
 	}
+	system += m.botInstructions(run.SessionID)
 	digest := m.ToolDigest
 	if digest == "" {
 		digest = toolDigest
@@ -718,7 +720,13 @@ func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, m
 	for _, ref := range references {
 		_ = m.event(ctx, run.ID, "context.reference", ref)
 	}
-	if run.ParentRunID == "" {
+	if BotTopic(run.SessionID) && m.Bot != nil {
+		contextText, err := m.Bot.BotContext(ctx, run.SessionID)
+		if err != nil {
+			return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
+		}
+		recent = append(recent, contextpkg.Message{Role: "user", Content: contextText})
+	} else if run.ParentRunID == "" {
 		memory, hits, err := m.dynamicMemoryContext(ctx, run.ProjectID, message)
 		if err != nil {
 			return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
@@ -781,7 +789,9 @@ func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, m
 		}
 	}
 	st.ruleScope = &rules.Scope{}
-	messages = m.injectProjectRules(ctx, run, messages, st, ruleTargets)
+	if !BotTopic(run.SessionID) || len(ruleTargets) > 0 {
+		messages = m.injectProjectRules(ctx, run, messages, st, ruleTargets)
+	}
 	messages = m.injectSkillCatalog(messages, st)
 	if opts.Plan {
 		st.planTools = m.registerPlanTools()
@@ -902,7 +912,7 @@ func (m *Manager) finishTransition(ctx context.Context, run storage.Run, event d
 }
 
 func (m *Manager) notifyTransition(ctx context.Context, run storage.Run, cause *domain.Error) {
-	if m.Notifier == nil {
+	if m.Notifier == nil || BotJob(run.SessionID) {
 		return
 	}
 	eventType := ""

@@ -19,9 +19,12 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let defaults = UserDefaults.standard
     private let smokeWorkspace: URL?
     private var workspace: URL?
-    private var helper: Helper?
+    // A project owns its helper until the application quits, independently
+    // of which window content is currently mounted.
+    private var helpers: [String: Helper] = [:]
+    let hosts = Hosts()
     private var page: NativeWorkspace?
-    // Keep unsent content in memory, keyed by the canonical project path.
+    // Keep unsent content in memory, scoped by host and conversation mode.
     private struct WorkspaceDrafts {
         let text: [String: String]
         let attachments: [String: AttachmentsModel.Draft]
@@ -31,10 +34,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     private var drafts: [String: WorkspaceDrafts] = [:]
     private var opensNewChat = false
+    private var openingBotID: String?
     private var browser: BrowserWindow?
     private var generation = 0
     private var quitting = false
-    private var checkingSwitch = false
     private var openingWorkspace = false
     let updateActivity = UpdateActivity()
 
@@ -70,11 +73,13 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 self.finishSmoke(false, "等待超时：" + DesktopSmoke.stage)
             }
             open(smokeWorkspace)
+        } else if let host = hosts.host(defaults.string(forKey: "lastDeveloperHost")) {
+            status("选择主机", retry: false)
+            present(host)
         } else if let last = recent.first {
             open(URL(fileURLWithPath: last, isDirectory: true))
         } else {
-            status("选择项目文件夹", retry: false)
-            chooseWorkspace()
+            status("选择本地项目或连接主机", retry: false)
         }
     }
 
@@ -107,10 +112,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         generation += 1
         page?.detach()
         page = nil
-        guard let helper else { return .terminateNow }
-        helper.stop {
-            DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) }
-        }
+        guard !helpers.isEmpty else { return .terminateNow }
+        stopAll { DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) } }
         return .terminateLater
     }
 
@@ -152,7 +155,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private var canChooseWorkspace: Bool {
-        !quitting && !checkingSwitch && !updateActivity.busy && smokeWorkspace == nil && window.attachedSheet == nil
+        !quitting && !openingWorkspace && !updateActivity.busy && smokeWorkspace == nil && window.attachedSheet == nil
     }
 
     @objc func chooseWorkspace() {
@@ -196,12 +199,37 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    @objc private func pairHost() {
+        let sheet = NSWindow(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        sheet.titleVisibility = .hidden
+        sheet.isReleasedWhenClosed = false
+        var paired: ServiceHost?
+        let editor = ConnectionEditor(kind: .client, hosts: hosts, api: nil) { [weak self, weak sheet] host in
+            guard let self, let sheet else { return }
+            paired = host
+            self.window.endSheet(sheet, returnCode: .OK)
+        } cancel: { [weak self, weak sheet] in
+            if let sheet { self?.window.endSheet(sheet, returnCode: .cancel) }
+        }
+        let view = NSHostingView(rootView: editor)
+        sheet.contentView = view
+        sheet.setContentSize(view.fittingSize)
+        window.beginSheet(sheet) { [weak self] response in
+            guard let self, response == .OK, let paired else { return }
+            self.present(paired)
+        }
+    }
+
+    @objc private func openKnown(_ sender: NSButton) {
+        if let host = hosts.host(sender.identifier?.rawValue) { present(host) }
+    }
+
     @objc private func retry() {
         if let workspace { open(workspace) } else { chooseWorkspace() }
     }
 
-    func open(_ path: URL, newChat: Bool = false) {
-        guard !quitting, !checkingSwitch, !updateActivity.busy else { return }
+    func open(_ path: URL, newChat: Bool = false, botID: String? = nil) {
+        guard !quitting, !openingWorkspace, !updateActivity.busy else { return }
         let folder = path.standardizedFileURL.resolvingSymlinksInPath()
         let fm = FileManager.default
         func accessible() -> Bool {
@@ -211,52 +239,130 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         guard accessible() else {
             let reason = "工作区文件夹不存在或不可访问：" + folder.path
-            if workspace != nil { notify(reason) }
+            if page != nil { notify(reason) }
             else { workspace = folder; showFailure(reason) }
             return
         }
-        if let current = workspace, page != nil || openingWorkspace,
-           current.path == folder.path { return }
-        guard let helper, let page else { switchTo(folder, newChat: newChat); return }
-        if page.store.sending {
-            notify("正在发送消息，请稍后再切换工作区。")
+        if page?.store.host.id == folder.path, page?.store.isBot == false {
+            if newChat { page?.store.newChat() }
             return
         }
-        if let panels = WorkspacePanels.state(for: page.store), panels.hasOpenEditor {
+        if let host = hosts.host(folder.path) {
+            present(host, newChat: newChat)
+            return
+        }
+        guard canLeavePage() else { return }
+        openingBotID = botID
+        switchTo(folder, newChat: newChat)
+    }
+
+    private func canLeavePage() -> Bool {
+        guard !quitting, !openingWorkspace, !updateActivity.busy else { return false }
+        guard let page else { return true }
+        if page.store.sending {
+            notify("正在发送消息，请稍后再切换。")
+            return false
+        }
+        if WorkspacePanels.state(for: page.store)?.hasOpenEditor == true {
             let alert = NSAlert()
-            alert.messageText = "切换工作区会丢弃未保存的文件编辑"
+            alert.messageText = "切换会丢弃未保存的文件编辑"
             alert.informativeText = "可以先留在当前工作区保存文件。"
             alert.addButton(withTitle: "留在当前工作区")
             alert.addButton(withTitle: "丢弃编辑并继续").hasDestructiveAction = true
-            guard alert.runModal() == .alertSecondButtonReturn else { return }
+            return alert.runModal() == .alertSecondButtonReturn
         }
-        checkingSwitch = true
-        let revision = generation
-        helper.prepareSwitch { [weak self] state in
-            guard let self else { return }
-            self.checkingSwitch = false
-            guard self.generation == revision, !self.quitting else { return }
-            switch state {
-            case .idle:
-                self.switchTo(folder, newChat: newChat)
-            case .busy:
-                let alert = NSAlert()
-                alert.messageText = "切换到“" + folder.lastPathComponent + "”？"
-                alert.informativeText = "当前工作区正在执行任务。切换会停止当前服务，取消仍在执行的运行。已暂停等待人工处理的运行会保留。"
-                alert.addButton(withTitle: "留在当前工作区")
-                alert.addButton(withTitle: "停止任务并切换")
-                self.checkingSwitch = true
-                alert.beginSheetModal(for: self.window) { response in
-                    self.checkingSwitch = false
-                    guard self.generation == revision, !self.quitting, response == .alertSecondButtonReturn else { return }
-                    if accessible() {
-                        self.switchTo(folder, newChat: newChat)
-                    } else { self.notify("目标工作区已不可访问。") }
-                }
-            case .unavailable:
-                self.notify("无法确认服务状态，已保留当前工作区。")
+        return true
+    }
+
+    func showAssistant(from store: WorkspaceStore, host: ServiceHost? = nil) {
+        guard page?.store === store else { return }
+        if host == nil && store.botSettings == nil && store.botIssue == nil {
+            Task {
+                await store.refreshBot(sync: true)
+                guard self.page?.store === store else { return }
+                self.openAssistant(store: store, host: nil)
             }
+            return
         }
+        openAssistant(store: store, host: host)
+    }
+
+    private func openAssistant(store: WorkspaceStore, host: ServiceHost?) {
+        guard let destination = host ?? hosts.main else {
+            if let folder = hosts.savedMainProject {
+                open(folder, botID: hosts.mainID)
+                return
+            }
+            store.showSettings(pane: NativeSettings.hosts)
+            store.errorMessage = "尚未连接主 Bot。请配对对应主机、打开本地项目或重新选择主 Bot。"
+            return
+        }
+        present(destination, bot: true)
+    }
+
+    func returnToDevelopment() {
+        if let host = hosts.host(hosts.developerID) { present(host) }
+        else if let host = hosts.known.first { present(host) }
+        else { chooseWorkspace() }
+    }
+
+    func forget(_ host: ServiceHost) throws {
+        guard host.remote != nil else { return }
+        let current = page?.store.host.id == host.id
+        guard !current || canLeavePage() else { return }
+        try hosts.forget(host)
+        if current {
+            detachPage()
+            status("选择本地项目或连接主机", retry: false)
+        }
+        drafts[host.id] = nil
+        drafts["bot." + host.id] = nil
+        for prefix in ["nativeTitles.", "nativeTitles.bot."] {
+            defaults.removeObject(forKey: prefix + host.id)
+        }
+    }
+
+    func present(_ host: ServiceHost, bot: Bool = false, newChat: Bool = false, settingsPane: String? = nil) {
+        guard canLeavePage(), let host = hosts.host(host.id) else { return }
+        do {
+            let connection = try hosts.connection(host)
+            detachPage()
+            if !bot {
+                hosts.developerID = host.id
+                if smokeWorkspace == nil { defaults.set(host.id, forKey: "lastDeveloperHost") }
+            }
+            if let origin = connection.origin {
+                workspace = host.workspace
+                if !bot { remember(host.workspace, port: origin.port) }
+            }
+            let page = NativeWorkspace(host: host, hosts: hosts, bot: bot,
+                                       origin: connection.origin, token: connection.token)
+            if let saved = drafts.removeValue(forKey: page.store.scope) {
+                page.store.drafts = saved.text
+                if !bot { page.store.restoredSelection = saved.selection }
+                page.store.isolateNewSession = saved.isolated
+                page.store.planMode = !bot && saved.planMode
+                WorkspacePanels.state(for: page.store)?.attachments.drafts = saved.attachments
+            }
+            if newChat {
+                page.store.restoredSelection = nil
+                page.store.opensNewChat = true
+            }
+            if let settingsPane { page.store.showSettings(pane: settingsPane) }
+            if smokeWorkspace != nil {
+                Task { [weak self] in
+                    let failure = await DesktopSmoke.run(page.store, window: self?.window ?? NSWindow())
+                    self?.finishSmoke(failure == nil, failure ?? "原生界面及认证请求已验证。")
+                }
+            }
+            self.page = page
+            window.title = (bot ? "日常助手 · " : "") + host.label + " — Cloud Harness"
+            window.toolbar = nil
+            window.contentView = page.contentView
+            window.contentMinSize = NSSize(width: 640, height: 460)
+            window.makeFirstResponder(page.contentView)
+            window.makeKeyAndOrderFront(nil)
+        } catch { notify(error.localizedDescription) }
     }
 
     private func notify(_ message: String) {
@@ -266,91 +372,71 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         alert.beginSheetModal(for: window, completionHandler: nil)
     }
 
+    private func detachPage() {
+        guard let store = page?.store else { return }
+        let attachments = WorkspacePanels.state(for: store)?.attachments.drafts ?? [:]
+        drafts[store.scope] = WorkspaceDrafts(
+            text: store.drafts.filter { !$0.value.isEmpty }, attachments: attachments, selection: store.selection,
+            isolated: store.isolateNewSession, planMode: store.planMode)
+        page?.detach()
+        page = nil
+    }
+
     private func switchTo(_ folder: URL, newChat: Bool) {
         opensNewChat = newChat
         openingWorkspace = true
         generation += 1
-        let revision = generation
-        if let store = page?.store {
-            let text = store.drafts.filter { !$0.value.isEmpty }
-            let attachments = WorkspacePanels.state(for: store)?.attachments.drafts ?? [:]
-            if !text.isEmpty || !attachments.isEmpty {
-                drafts[store.workspace.path] = WorkspaceDrafts(
-                    text: text, attachments: attachments, selection: store.selection,
-                    isolated: store.isolateNewSession, planMode: store.planMode)
-            }
-        }
         workspace = folder
-        page?.detach()
-        page = nil
+        detachPage()
         window.title = folder.lastPathComponent + " — Cloud Harness"
         window.makeKeyAndOrderFront(nil)
         status("正在打开工作区…", retry: false)
-        afterStopping { [weak self] in
-            guard let self, self.generation == revision, !self.quitting else { return }
-            let savedPort = self.smokeWorkspace == nil ? self.ports[folder.path] ?? 0 : 0
-            self.start(folder, port: (1...65535).contains(savedPort) ? savedPort : 0,
-                       revision: revision, retries: 1)
-        }
+        let savedPort = smokeWorkspace == nil ? ports[folder.path] ?? 0 : 0
+        start(folder, port: (1...65535).contains(savedPort) ? savedPort : 0, revision: generation, retries: 1)
     }
 
-    private func afterStopping(_ completion: @escaping () -> Void) {
-        guard let old = helper else { completion(); return }
-        old.stop { [weak self, weak old] in
-            if self?.helper === old { self?.helper = nil }
-            completion()
+    private func stopAll(_ completion: @escaping () -> Void) {
+        let group = DispatchGroup()
+        for helper in helpers.values {
+            group.enter()
+            helper.stop { group.leave() }
         }
+        group.notify(queue: .main, execute: completion)
     }
 
     private func start(_ folder: URL, port: Int, revision: Int, retries: Int) {
         let child = Helper()
-        helper = child
-        let current = { [weak self, weak child] in
-            guard let self, let child else { return false }
-            return !self.quitting && self.generation == revision && self.helper === child
-        }
-        let retryWithNewPort = { [weak self] in
-            self?.afterStopping { [weak self] in
-                guard let self, !self.quitting, self.generation == revision else { return }
-                self.start(folder, port: 0, revision: revision, retries: retries - 1)
-            }
-        }
-        child.start(workspace: folder, port: port) { [weak self] origin, token in
-            guard let self, current() else { return }
+        helpers[folder.path] = child
+        child.start(workspace: folder, port: port) { [weak self, weak child] origin, token in
+            guard let self, let child, !self.quitting, self.helpers[folder.path] === child else { return }
             if self.smokeWorkspace == nil, let owner = self.owners[String(origin.port)], owner != folder.path {
-                // Web storage belongs to an origin. Never load another project's saved origin.
-                if retries > 0 { retryWithNewPort() } else { self.showFailure("工作区端口与其他项目冲突。") }
+                // Web storage belongs to an origin. Never reuse another project's origin.
+                self.startFailed(folder, reason: "工作区端口与其他项目冲突。", revision: revision, retries: retries)
                 return
             }
-            self.remember(folder, port: origin.port)
-            let page = NativeWorkspace(origin: origin, token: token, workspace: folder)
-            if let saved = self.drafts.removeValue(forKey: folder.path) {
-                page.store.drafts = saved.text
-                page.store.selection = saved.selection
-                page.store.isolateNewSession = saved.isolated
-                page.store.planMode = saved.planMode
-                WorkspacePanels.state(for: page.store)?.attachments.drafts = saved.attachments
-            }
-            if self.opensNewChat {
-                page.store.selection = nil
-                page.store.opensNewChat = true
-                self.opensNewChat = false
-            }
-            if self.smokeWorkspace != nil {
-                Task { [weak self] in
-                    let failure = await DesktopSmoke.run(page.store, window: self?.window ?? NSWindow())
-                    self?.finishSmoke(failure == nil, failure ?? "原生界面及认证请求已验证。")
-                }
-            }
-            self.page = page
+            let expected = self.openingBotID
+            self.openingBotID = nil
+            let host = self.hosts.registerLocal(folder, origin: origin, token: token, expected: expected)
             self.openingWorkspace = false
-            self.window.toolbar = nil
-            self.window.contentView = page.contentView
-            self.window.contentMinSize = NSSize(width: 640, height: 460)
-            self.window.makeFirstResponder(page.contentView)
-        } onFailure: { [weak self] reason, retryPort in
-            guard let self, current() else { return }
-            if retryPort && port != 0 && retries > 0 { retryWithNewPort() } else { self.showFailure(reason) }
+            self.present(host, bot: expected != nil, newChat: self.opensNewChat)
+        } onFailure: { [weak self, weak child] reason, retryPort in
+            guard let self, let child, !self.quitting, self.helpers[folder.path] === child else { return }
+            if let host = self.hosts.host(folder.path) {
+                try? self.hosts.forget(host)
+                self.helpers[folder.path] = nil
+                if self.page?.store.host.id == folder.path { self.showFailure(reason) }
+            } else {
+                self.startFailed(folder, reason: reason, revision: revision, retries: retryPort && port != 0 ? retries : 0)
+            }
+        }
+    }
+
+    private func startFailed(_ folder: URL, reason: String, revision: Int, retries: Int) {
+        helpers[folder.path]?.stop { [weak self] in
+            guard let self, !self.quitting, self.generation == revision else { return }
+            self.helpers[folder.path] = nil
+            if retries > 0 { self.start(folder, port: 0, revision: revision, retries: retries - 1) }
+            else { self.showFailure(reason) }
         }
     }
 
@@ -358,10 +444,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         openingWorkspace = false
         if smokeWorkspace != nil { finishSmoke(false, reason); return }
         generation += 1
-        page?.detach()
-        page = nil
+        detachPage()
         status(reason, retry: true)
-        afterStopping {}
     }
 
     private func finishSmoke(_ success: Bool, _ message: String) {
@@ -370,7 +454,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         page?.detach()
         page = nil
         FileHandle.standardError.write(Data(("CloudHarness smoke: " + message + "\n").utf8))
-        afterStopping { exit(success ? 0 : 1) }
+        stopAll { exit(success ? 0 : 1) }
     }
 
     private func status(_ message: String, retry: Bool) {
@@ -386,8 +470,18 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let title = NSTextField(labelWithString: message)
         title.font = .systemFont(ofSize: 17, weight: .medium)
         stack.addArrangedSubview(title)
+        if !openingWorkspace, !hosts.known.isEmpty {
+            for host in hosts.known {
+                let button = NSButton(title: host.label, target: self, action: #selector(openKnown(_:)))
+                button.identifier = NSUserInterfaceItemIdentifier(host.id)
+                stack.addArrangedSubview(button)
+            }
+        }
         if retry { stack.addArrangedSubview(NSButton(title: "重试", target: self, action: #selector(self.retry))) }
-        stack.addArrangedSubview(NSButton(title: "选择工作区…", target: self, action: #selector(chooseWorkspace)))
+        if !openingWorkspace {
+            stack.addArrangedSubview(NSButton(title: "选择工作区…", target: self, action: #selector(chooseWorkspace)))
+            stack.addArrangedSubview(NSButton(title: "连接主机…", target: self, action: #selector(pairHost)))
+        }
         content.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: content.centerXAnchor),
@@ -550,10 +644,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(workspaceCommand(_:)) {
-            guard page?.commandsAvailable == true, !checkingSwitch, window.attachedSheet == nil else { return false }
-            return true
+            guard page?.commandsAvailable == true, !openingWorkspace, window.attachedSheet == nil else { return false }
+            return menuItem.representedObject as? String != "web-workbench" || page?.store.api.local == true
         }
-        return !checkingSwitch && !updateActivity.busy && window.attachedSheet == nil && !quitting
+        return !openingWorkspace && !updateActivity.busy && window.attachedSheet == nil && !quitting
     }
 
     private func installMenu() {

@@ -1,12 +1,11 @@
-import { getStored, persist } from './storage';
+import { clientToken, setClientToken } from './credentials';
 import { Button } from './components/ui/button';
 import { useState } from 'react';
-import { HTTP_TOKEN_KEY } from './api';
 import { errorText } from './format';
 
 export function HostConnection({ onConnected }: { onConnected: () => void }) {
   const [token, setToken] = useState('');
-  const [saved, setSaved] = useState(() => Boolean(getStored(HTTP_TOKEN_KEY)));
+  const [saved, setSaved] = useState(() => Boolean(clientToken()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -21,13 +20,13 @@ export function HostConnection({ onConnected }: { onConnected: () => void }) {
         const candidate = token.trim();
         try {
           if (!/^[!-~]+$/.test(candidate)) {
-            setError('HTTP Token 格式不正确，请从 Mac 端重新复制，不要包含中文、空格或换行。');
+            setError('HTTP Token 格式不正确，请从目标主机重新复制，不要包含中文、空格或换行。');
             return;
           }
-          const result = await fetch('/v1/sessions', { headers: { Authorization: 'Bearer ' + candidate }, redirect: 'error' });
+          const result = await fetch('/v1/sessions', { headers: { Authorization: 'Bearer ' + candidate }, redirect: 'error', mode: 'same-origin', cache: 'no-store' });
           if (!result.ok) throw new Error(result.status === 401 ? '凭据无效，请重新输入。' : '服务连接失败（' + result.status + '）。');
-          localStorage.setItem(HTTP_TOKEN_KEY, candidate);
-          setToken(''); setSaved(true); setNotice('已验证并保存。');
+          const stored = await setClientToken(candidate);
+          setToken(''); setSaved(true); setNotice(stored ? '已验证并加密保存。' : '已验证，本次仅在当前页面使用。');
           onConnected();
         } catch (reason) { setError(errorText(reason)); }
         finally { setBusy(false); }
@@ -35,12 +34,13 @@ export function HostConnection({ onConnected }: { onConnected: () => void }) {
         <label htmlFor="host-token">HTTP Token</label>
         <input id="host-token" type="password" autoComplete="one-time-code" spellCheck={false} value={token} disabled={busy}
           aria-invalid={Boolean(error)} aria-describedby={error ? 'host-token-error' : undefined}
-          placeholder={saved ? '本浏览器已保存凭据' : '受保护的服务需要凭据'} onChange={event => { setToken(event.target.value); setError(''); setNotice(''); }} />
+          placeholder={saved ? '当前已验证凭据' : '客户端令牌或原有 HTTP Token'} onChange={event => { setToken(event.target.value); setError(''); setNotice(''); }} />
         <div className="settings-actions">
           <Button variant="primary" disabled={busy || !token.trim()}>{busy ? '正在验证…' : '验证并保存'}</Button>
-          {saved && <Button type="button" disabled={busy} onClick={() => {
-            if (!persist(HTTP_TOKEN_KEY, null)) { setError('无法清除本机凭据，请检查浏览器存储权限。'); return; }
-            window.location.reload();
+          {saved && <Button type="button" disabled={busy} onClick={async () => {
+            setBusy(true);
+            try { await setClientToken(''); window.location.reload(); }
+            catch { setError('无法清除本机凭据，请检查浏览器存储权限。'); setBusy(false); }
           }}>清除本机凭据并重新载入</Button>}
         </div>
         {error && <p id="host-token-error" role="alert" className="settings-error">{error}</p>}

@@ -1,6 +1,6 @@
 import { MCPContextPicker } from './MCPContextPicker';
 import { useMCPDraft, mcpTrigger } from './mcpDraft';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { ApiError, api, isNotFound } from './api';
 import type { ModelOption, SessionPreferences, BudgetExtension, HarnessEvent, RunView, SessionView } from './api';
 import { emptyContext, hasReferences, withUploadedImages, type DraftContext } from './composerAttachments';
@@ -30,6 +30,11 @@ import { RunEventStatus } from './RunEventStatus';
 import { EventReads, type EventRead } from './eventReads';
 import { RunInspector } from './RunInspector'
 import { SubagentBoard } from './SubagentBoard';
+import { BotHistory } from './BotHistory';
+import { botApi, botError } from './botApi';
+import { useHosts, navigateHost } from './useHosts';
+import { HostPicker, TopicMenu } from './BotNavigation';
+import { oldestTopic } from './botTimeline';
 import { SessionHistory } from './SessionHistory';
 import type { SettingsSection } from './Settings';
 import { SegmentedControl } from './components/ui/segmented-control';
@@ -149,7 +154,10 @@ export default function App() {
   const [linkedRun, setLinkedRun] = useState(() => new URLSearchParams(window.location.search).get('run'));
   const [linkFailure, setLinkFailure] = useState<{ id: string; message: string } | null>(null);
   const [linkRetry, setLinkRetry] = useState(0);
-  const [activeSession, setActiveSession] = useState<string | null>(() => new URLSearchParams(window.location.search).get('session') || (linkedRun ? null : getStored(SESSION_KEY)));
+  const [botTarget, setBotTarget] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('bot'));
+  const [creatingTopic, setCreatingTopic] = useState(false);
+  const [detailTopic, setDetailTopic] = useState('');
+  const [activeSession, setActiveSession] = useState<string | null>(() => new URLSearchParams(window.location.search).get('session') || (linkedRun || botTarget ? null : getStored(SESSION_KEY)));
   const [sessionLinkId, setSessionLinkId] = useState<string | null>(() => {
     const id = new URLSearchParams(window.location.search).get('session');
     return id && !trustedSessionIds.has(id) ? id : null;
@@ -179,6 +187,7 @@ export default function App() {
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
   const [connectionRevision, setConnectionRevision] = useState(0);
+  const hosts = useHosts(connectionRevision);
   const [workspaceSelection, setWorkspaceSelection] = useState('');
   const [isolatedDraft, setIsolatedDraft] = useState(false);
   const [workspaceBlocked, setWorkspaceBlocked] = useState('');
@@ -266,15 +275,14 @@ export default function App() {
   const selectSession = useCallback((sessionId: string | null, updateURL = true, trusted = true) => {
     const selected = sessionId ? sessionsRef.current.find(session => session.id === sessionId) : undefined;
     const project = selected?.project_workspace || (!selected?.isolated && selected?.workspace);
-    if (project) setWorkspaceSelection(project);
+    if (project && !selected?.bot) setWorkspaceSelection(project);
     if (trusted && sessionId) trustedSessionIds.add(sessionId);
     setMissingSession(null);
     setSessionLinkId(null);
     sessionValidationRequest.current = null;
     // Save inside the selection action: a reload must not beat a passive
     // effect, and an old effect must not overwrite a newer selection.
-    if (sessionId) persist(SESSION_KEY, sessionId);
-    else persist(SESSION_KEY, null);
+    if (!selected?.bot) persist(SESSION_KEY, sessionId);
     if (activeSessionRef.current !== sessionId) {
       selectionVersion.current++;
       setLoadedPreferences(null);
@@ -318,6 +326,7 @@ export default function App() {
       navRevision.current++;
       const params = new URLSearchParams(window.location.search);
       const route = currentRoute();
+      setBotTarget(new URLSearchParams(window.location.hash.slice(1)).get('bot'));
       setView(route.view);
       setSettingsSection(route.settingsSection);
       setError('');
@@ -351,13 +360,16 @@ export default function App() {
   const activeRuns = useMemo(() => loadedSession ? (runs[loadedSession] || []) : [], [loadedSession, runs]);
   const pendingApproval = useMemo(() => findPendingApproval(activeRuns), [activeRuns]);
   const sessionSummary = sessions.find((session) => session.id === loadedSession);
+  const botTopic = Boolean(sessionSummary?.bot);
+  const assistant = botTopic && detailTopic !== loadedSession;
+  const devSessions = useMemo(() => sessions.filter(session => !session.bot), [sessions]);
   const sessionRevision = sessionSummary ? `${sessionSummary.updated_at}:${sessionSummary.run_count}:${sessionSummary.latest_run_at}:${sessionSummary.latest_run_status}` : '';
   const latestRun = [...activeRuns].reverse().find((run) => !run.parent_id) || activeRuns[activeRuns.length - 1] || null;
   const followKey = useMemo(() => activeRuns.filter(isActive).map((run) => run.id).join(','), [activeRuns]);
   const historyRevision = `${connectionRevision}|${sessionRevision}|${activeRuns.map((run) => `${run.id}:${run.version}:${run.status}:${events[run.id]?.at(-1)?.seq || 0}`).join('|')}`;
   const history = useSessionMessages(loadedSession, historyRevision, forgetMissingSession);
   const goalActivityKey = activeRuns.map((run) => `${run.id}:${run.version}:${run.status}:${events[run.id]?.at(-1)?.seq || 0}`).join('|');
-  const sessionGoal = useSessionGoal(loadedSession, goalActivityKey);
+  const sessionGoal = useSessionGoal(assistant ? null : loadedSession, goalActivityKey);
   const openGoal = Boolean(sessionGoal.goal && openGoalStatus(sessionGoal.goal.status));
   const goalBlocksPlan = sessionGoal.goal?.status === 'active' || sessionGoal.goal?.status === 'waiting';
   const previousPrompt = useMemo(() => {
@@ -765,6 +777,8 @@ export default function App() {
     setError('');
     focusRun.current = null;
     setView('chat');
+    setBotTarget(null);
+    setDetailTopic('');
     if (drawer.current) setSidebarOpen(false);
     if (window.history.state?.inspectorRun) window.history.replaceState(null, '');
     setInspected(null);
@@ -908,7 +922,7 @@ export default function App() {
     const context = preserveDraft
       ? { ...emptyContext, plan: Boolean(retryOptions?.planMode) }
       : draftContext;
-    const mcpInputs = preserveDraft ? [] : mcpDraft.take();
+    const mcpInputs = preserveDraft || assistant ? [] : mcpDraft.take();
     const selectedPreferences = { ...effectivePreferences };
     const originVersion = selectionVersion.current;
     setPendingBySession(previous => ({ ...previous, [draftKey]: { text } }));
@@ -967,7 +981,7 @@ export default function App() {
       }).catch(() => undefined);
     }, 500);
     try {
-      const skill = skillInvocation(text);
+      const skill = assistant ? null : skillInvocation(text);
       adopt(await withUploadedImages(target, context.images, ids => api.createRun(target, skill?.task ?? text, {
         ...runPreferences(selectedPreferences), mcp_context: mcpInputs.length ? mcpInputs : undefined, skill: skill?.name, plan: context.plan || undefined,
         // A revision is a new read-only planning turn; only an approval carries the plan to implement.
@@ -1245,6 +1259,45 @@ export default function App() {
     }
   };
 
+  const openHandoff = useEffectEvent((id: string, target: string) => {
+    if (botTarget === target && view === 'chat') openSession(id);
+  });
+  useEffect(() => {
+    // A cross-origin handoff carries just the expected service ID. Never
+    // create a session or follow another host automatically from a URL.
+    if (view !== 'chat' || !botTarget || listState !== 'ready' || hosts.config?.id !== botTarget || !hosts.config.enabled) return;
+    const topic = oldestTopic(sessions);
+    if (topic) queueMicrotask(() => openHandoff(topic.id, botTarget));
+  }, [view, botTarget, listState, hosts.config, sessions]);
+
+  const connectionSettings = () => showPage('settings', '服务连接');
+  const enterBot = async (newTopic = false) => {
+    if (creatingTopic) return;
+    if (!newTopic && !botTarget && hosts.main && hosts.main.url !== window.location.origin) {
+      navigateHost(hosts.main, true);
+      return;
+    }
+    if (!hosts.config?.enabled || (botTarget && hosts.config.id !== botTarget)
+        || (!newTopic && !botTarget && !hosts.main) || listState !== 'ready') {
+      connectionSettings();
+      return;
+    }
+    const topic = !newTopic && oldestTopic(sessions);
+    if (topic) { openSession(topic.id); return; }
+    const revision = navRevision.current;
+    setCreatingTopic(true);
+    try {
+      const created = await botApi.createTopic();
+      const { id } = created;
+      listRequest.current++;
+      sessionsRef.current = [created, ...sessionsRef.current];
+      setSessions(previous => [created, ...previous.filter(row => row.id !== id)]);
+      if (navRevision.current === revision) openSession(id);
+    } catch (reason) {
+      toast.show(botError(reason), { tone: 'error', action: { label: '重试', onPress: () => enterBot(newTopic) } });
+    } finally { setCreatingTopic(false); }
+  };
+
   useEffect(() => {
     if (!linkedRun) return;
     let cancelled = false;
@@ -1315,7 +1368,7 @@ export default function App() {
     loadEvents: run => turnActionHandlers.current?.loadEvents(run),
   }), []);
 
-  const workspaceOptions = useMemo(() => [...new Set(sessions.filter(session => !session.archived_at).map(session => session.project_workspace || session.workspace).filter((workspace): workspace is string => Boolean(workspace)))].sort(), [sessions]);
+  const workspaceOptions = useMemo(() => [...new Set(devSessions.filter(session => !session.archived_at).map(session => session.project_workspace || session.workspace).filter((workspace): workspace is string => Boolean(workspace)))].sort(), [devSessions]);
   const welcomeWorkspace = workspaceOverride || sessionSummary?.project_workspace || sessionSummary?.workspace || workspaceSelection;
   const draftWorkspace = loadedSession ? undefined : welcomeWorkspace || undefined;
   const chooseWorkspace = (path: string, isolated = false) => {
@@ -1332,10 +1385,10 @@ export default function App() {
       setError(errorText(reason));
     }
   };
-  const welcome = useMemo(() => welcomeContent(welcomeWorkspace, sessions, session => maskUserText(sessionLabel(session))), [welcomeWorkspace, sessions, sessionLabel]);
+  const welcome = useMemo(() => welcomeContent(welcomeWorkspace, devSessions, session => maskUserText(sessionLabel(session))), [welcomeWorkspace, devSessions, sessionLabel]);
   const { groups, archivedSessions } = useMemo(() => {
     const query = sessionQuery.trim().toLowerCase();
-    const sorted = [...sessions].sort((a, b) => Number(Boolean(sessionMeta[b.id]?.pinned)) - Number(Boolean(sessionMeta[a.id]?.pinned))
+    const sorted = [...devSessions].sort((a, b) => Number(Boolean(sessionMeta[b.id]?.pinned)) - Number(Boolean(sessionMeta[a.id]?.pinned))
       || (b.latest_run_at || b.updated_at).localeCompare(a.latest_run_at || a.updated_at));
     const activeGroups: { label: string; items: SessionView[] }[] = [];
     const archived: SessionView[] = [];
@@ -1355,7 +1408,7 @@ export default function App() {
       activeGroups.unshift({ label: draftWorkspace, items: [] });
     }
     return { groups: activeGroups, archivedSessions: archived };
-  }, [sessions, sessionLabel, sessionMeta, sessionQuery, workspaceFilter, draftWorkspace]);
+  }, [devSessions, sessionLabel, sessionMeta, sessionQuery, workspaceFilter, draftWorkspace]);
   const archivedExpanded = showArchived || Boolean(sessionQuery.trim() && archivedSessions.length > 0);
 
   const archiveSessionRef = useRef<(session: SessionView, archived: boolean, force?: boolean) => Promise<void>>(async () => {})
@@ -1532,9 +1585,10 @@ export default function App() {
       {modelsError && <button type="button" className="ghost-button" onClick={() => void refreshModels()}>重试</button>}
       <button type="button" className="ghost-button" onClick={() => showPage('settings', '模型服务')}>去配置模型服务</button>
     </div>}
-    {workMode === 'goal' && !openGoal ? <GoalEditor draft={goalDraft} onChange={(value) => setGoalDraft(draftKey, value)} onSubmit={() => void startGoal()} onCancel={() => setGoalEditorMode(draftKey, false)} busy={goalStarting} error={submitError} headerControl={workModeControl} /> : <Composer
-      workModeControl={workModeControl}
-      modeActions={!answering && workMode === 'normal' ? { select: changeWorkMode, planDisabledReason } : undefined}
+    {!assistant && workMode === 'goal' && !openGoal ? <GoalEditor draft={goalDraft} onChange={(value) => setGoalDraft(draftKey, value)} onSubmit={() => void startGoal()} onCancel={() => setGoalEditorMode(draftKey, false)} busy={goalStarting} error={submitError} headerControl={workModeControl} /> : <Composer
+      assistant={assistant}
+      workModeControl={assistant ? undefined : workModeControl}
+      modeActions={!assistant && !answering && workMode === 'normal' ? { select: changeWorkMode, planDisabledReason } : undefined}
       suggestions={empty && !draft.trim() && !answering ? welcome.suggestions : undefined}
       onResume={openSession}
       followUp={loadedSession && activeRuns.length ? {
@@ -1549,15 +1603,15 @@ export default function App() {
       context={draftContext}
       onContext={value => setSessionContext(draftKey, value)}
       inputRef={composerInput}
-      hasMCPInput={!answering && mcpDraft.items.length > 0}
-      mcpPicker={!answering && <MCPContextPicker key={draftKey} draft={draft} changeDraft={setDraft} items={mcpDraft.items}
+      hasMCPInput={!assistant && !answering && mcpDraft.items.length > 0}
+      mcpPicker={!assistant && !answering && <MCPContextPicker key={draftKey} draft={draft} changeDraft={setDraft} items={mcpDraft.items}
         changeItems={mcpDraft.change} focus={() => composerInput.current?.focus()} />}
       previousPrompt={previousPrompt}
       value={draft}
       onChange={setDraft}
       onSubmit={() => {
-        const text = draft.trim() || (!answering && mcpDraft.items.length ? '请参考附加的 MCP 内容。' : '');
-        if ((!text && (answering || !hasReferences(draftContext))) || busy || (!answering && (modelBlocked || mcpTrigger(draft)))) return;
+        const text = draft.trim() || (!assistant && !answering && mcpDraft.items.length ? '请参考附加的 MCP 内容。' : '');
+        if ((!text && (answering || !hasReferences(draftContext))) || busy || (!answering && (modelBlocked || (!assistant && mcpTrigger(draft))))) return;
         if (answering) void answer(answering, text);
         else void send(text);
       }}
@@ -1578,7 +1632,7 @@ export default function App() {
       approvalMode={effectivePreferences.approval_mode}
       onApprovalModeChange={(approval_mode) => { void changePreferences({ ...effectivePreferences, approval_mode }).catch(() => undefined); }}
       preferencesBusy={preferencesBusy || modelBlocked}
-      approval={pendingApproval}
+      approval={assistant ? undefined : pendingApproval}
       onApprovalDecision={(runId, decision) => respond(runId, { decision })}
     />}
     </>
@@ -1670,7 +1724,7 @@ export default function App() {
     { id: 'nav-remote', group: '设置', label: '远程连接', hint: '#remote', icon: 'globe', keywords: 'tailscale https 手机 iPad', onSelect: () => showPage('settings', '远程连接') },
     { id: 'nav-tasks', group: '设置', label: '任务中心：定时 Skill 与运行收件箱', hint: '#tasks', icon: 'goal', keywords: 'tasks schedules skill inbox cron 任务 定时 收件箱', onSelect: () => showPage('settings', '任务中心') },
     { id: 'nav-obs', group: '设置', label: '观测：统计指标与 Doctor 体检', hint: '#observability', icon: 'activity', keywords: 'stats doctor observability', onSelect: () => showPage('settings', '观测') },
-    ...sessions.filter((session) => !session.archived_at).slice(0, 8).map((session) => ({
+    ...devSessions.filter((session) => !session.archived_at).slice(0, 8).map((session) => ({
       id: `session-${session.id}`,
       group: '最近会话',
       label: maskUserText(sessionLabel(session)),
@@ -1680,7 +1734,7 @@ export default function App() {
       onSelect: () => openSession(session.id),
     })),
   ];
-  const showBrowserDock = browserOpen && view === 'chat' && !inspectedRun && (!activeSession || Boolean(loadedSession));
+  const showBrowserDock = browserOpen && !assistant && view === 'chat' && !inspectedRun && (!activeSession || Boolean(loadedSession));
   const sessionHasBrowserActivity = browserActive || activeRuns.some(run =>
     (events[run.id] || []).some(ev => ev.type === 'tool.result' && ev.data.includes('browser_navigate')),
   );
@@ -1724,7 +1778,12 @@ export default function App() {
           <button type="button" className="icon-btn" aria-label="收起侧栏" title="收起侧栏" onClick={() => toggleSidebar(false)}><Icon name="sidebar-close" size={16} /></button>
         </div>
         <div className="side-ctl">
+          <HostPicker state={hosts} settings={connectionSettings} />
           <nav className="sidebar-nav" aria-label="新建">
+            <button type="button" className="row nav-item" aria-current={assistant ? 'page' : undefined}
+              disabled={creatingTopic || hosts.loading} onClick={() => void enterBot()} title={hosts.main?.name || '配置日常助手'}>
+              <Icon name={creatingTopic ? 'loading' : 'spark'} size={16} /><span className="label">日常助手</span>
+            </button>
             <button type="button" aria-current={view === 'chat' && !activeSession ? 'page' : undefined} className={`row new nav-item new-chat ${view === 'chat' && !activeSession ? 'current' : ''}`} onClick={() => openSession(null)}><Icon name="compose" size={16} /><span className="label">新对话</span></button>
           </nav>
           <div className="workspace-heading">
@@ -1801,7 +1860,7 @@ export default function App() {
             <Icon name="settings" size={15} />
             <span>设置</span>
           </button>
-          <span className={`conn-state${online ? '' : ' conn-state-alert'}`} role="status" title={online === false ? '与本地服务的连接已断开' : online ? '已连接本地服务' : '正在连接本地服务…'}>
+          <span className={`conn-state${online ? '' : ' conn-state-alert'}`} role="status" title={online === false ? '与服务的连接已断开' : online ? '已连接服务' : '正在连接服务…'}>
             <span className={`dot ${online === false ? 'tone-fail' : online ? 'tone-ok' : 'tone-idle'}`} />
             <span className="conn-status">{online === false ? '未连接' : online ? '已连接' : '连接中…'}</span>
           </span>
@@ -1827,8 +1886,15 @@ export default function App() {
             <button type="button" className="icon-button" aria-label="新对话" title="新对话" onClick={() => openSession(null)}><Icon name="compose" size={16} /></button>
           </>}
           <h1>{view === 'settings' ? '设置' : activeSession && missingSession === activeSession ? '对话不存在' : activeSession ? <SecretText text={sessionSummary ? sessionLabel(sessionSummary) : sessionMeta[activeSession]?.title || titles[activeSession] || "正在打开对话…"} /> : '新对话'}</h1>
-          {view === 'chat' && loadedSession && <CompactionControl key={loadedSession} sessionId={loadedSession} onCompleted={refreshHistory} />}
-          {view === 'chat' && (!activeSession || loadedSession) && <BrowserEntry
+          {botTopic && view === 'chat' && loadedSession && <>
+            <TopicMenu sessions={sessions} label={sessionLabel} open={openSession} create={() => void enterBot(true)} busy={creatingTopic} />
+            <button className="icon-button" type="button" title={assistant ? '查看工作台' : '返回助手'} aria-label={assistant ? '查看工作台' : '返回助手'}
+              onClick={() => { setDetailTopic(assistant ? loadedSession : ''); setInspected(null); setBrowserOpen(false); }}>
+              <Icon name={assistant ? 'terminal' : 'spark'} />
+            </button>
+          </>}
+          {view === 'chat' && !assistant && loadedSession && <CompactionControl key={loadedSession} sessionId={loadedSession} onCompleted={refreshHistory} />}
+          {view === 'chat' && !assistant && (!activeSession || loadedSession) && <BrowserEntry
             disabled={!loadedSession && !draftWorkspace && !showBrowserDock}
             sessionId={loadedSession || undefined}
             open={showBrowserDock}
@@ -1865,7 +1931,7 @@ export default function App() {
           <button type="button" className="ghost-button" onClick={() => setAnswerRun(null)}>结束此次答复</button>
         </div>}
 
-        {view === 'chat' && loadedSession && <SessionWorkspace
+        {view === 'chat' && !assistant && loadedSession && <SessionWorkspace
           key={loadedSession + connectionRevision}
           sessionId={loadedSession}
           missingPath={sessionSummary?.workspace_exists === false ? sessionSummary.workspace : undefined}
@@ -1873,7 +1939,14 @@ export default function App() {
           onBlocked={onWorkspaceBlocked}
         />}
 
-        {view === 'chat' && empty && (
+        {view === 'chat' && botTarget && <div className="flash" role="status">
+          {hosts.loading || listState === 'loading' ? <Skeleton className="h-10 w-56" /> :
+            hosts.config?.id === botTarget && hosts.config.enabled && listState === 'ready' ?
+              <button className="button" disabled={creatingTopic} onClick={() => void enterBot(true)}>新建助手话题</button> :
+              <><span>{hosts.error || '请核对主机 ID、登录凭据和助手启用状态。'}</span>
+              <button className="button" onClick={connectionSettings}>服务连接</button></>}
+        </div>}
+        {view === 'chat' && !botTarget && empty && (
           <div className="home welcome">
             <div className="hero">
               <img className="brand-logo brand-logo-light" src="/ui/logo.svg" alt="" />
@@ -1899,7 +1972,9 @@ export default function App() {
             setAwayFromBottom(!stickToBottom.current);
           }}>
             <div className="thread-inner">
-              <SessionHistory messages={history.messages} runs={activeRuns} goalRuns={sessionGoal.runs} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} canRewind={canRewindSession} canRetry={canRewindSession && !modelBlocked} canImplementPlan={!busy && !modelBlocked && !answering} dockedApprovalRunId={workMode === 'goal' && !openGoal ? undefined : pendingApproval?.run.id} loading={history.loading} error={online === false ? '' : history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />
+              {assistant ? <BotHistory key={loadedSession} session={loadedSession} messages={history.messages} runs={activeRuns}
+                actions={actions} acting={acting} loading={history.loading} error={history.error} onRefresh={refreshHistory} /> :
+              <SessionHistory messages={history.messages} runs={activeRuns} goalRuns={sessionGoal.runs} events={events} live={live} acting={acting} actions={actions} approvalMode={preferencesBusy ? undefined : preferences.approval_mode} canRewind={canRewindSession} canRetry={canRewindSession && !modelBlocked} canImplementPlan={!busy && !modelBlocked && !answering} dockedApprovalRunId={workMode === 'goal' && !openGoal ? undefined : pendingApproval?.run.id} loading={history.loading} error={online === false ? '' : history.error} onRefresh={refreshHistory} onInspect={actions.inspect} />}
               {optimistic && <PendingTurn text={optimistic.text} />}
             </div>
           </div>
@@ -1911,8 +1986,11 @@ export default function App() {
               setAwayFromBottom(false);
             }}><Icon name="down" size={14} />回到最新消息</button>}
             <div className="composer-wrap dock-inner">
-              {sessionGoal.goal && <GoalCard goal={sessionGoal.goal} runs={sessionGoal.runs} error={sessionGoal.error} onRefresh={() => void sessionGoal.refresh()} onOpenRun={(id) => actions.inspect(id)} onNewGoal={startNewGoal} />}
-              {composer}
+              {!assistant && sessionGoal.goal && <GoalCard goal={sessionGoal.goal} runs={sessionGoal.runs} error={sessionGoal.error} onRefresh={() => void sessionGoal.refresh()} onOpenRun={(id) => actions.inspect(id)} onNewGoal={startNewGoal} />}
+              {assistant && !hosts.config?.enabled ?
+                <div className="model-notice" role="status">{hosts.error || (hosts.loading ? '正在连接助手…' : '此主机已停用助手。')}
+                  <button type="button" className="ghost-button" onClick={connectionSettings}>服务连接</button>
+                </div> : composer}
             </div>
           </div>
         </>}
@@ -1925,6 +2003,7 @@ export default function App() {
               <Skeleton className="h-64 w-full rounded-lg" />
             </div>}>
               <Settings
+                hosts={hosts}
                 sessionId={loadedSession || undefined}
                 workspace={sessionSummary?.workspace || draftWorkspace}
                 connectionRevision={connectionRevision}

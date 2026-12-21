@@ -23,33 +23,40 @@ enum AppAppearance: String, CaseIterable {
 @main
 struct CloudChatApp: App {
     @AppStorage("appearance") private var appearance = AppAppearance.system
-    @State private var connection: Connection?
+    @State private var library = HostLibrary()
     @State private var restored = false
     @State private var failure: String?
 
     var body: some Scene {
         // One scene serves the first window and every conversation opened beside it.
-        WindowGroup(id: "chat", for: Conversation.self) { conversation in
+        WindowGroup(id: "chat", for: WindowTarget.self) { target in
             Group {
-                if let connection {
-                    ChatScreen(api: CloudAPI(connection: connection), conversation: conversation.wrappedValue) {
-                        self.connection = nil
-                    }
+                if restored, let first = library.preferred {
+                    HostRoot(first: library.host(target.wrappedValue?.host) ?? first, target: target.wrappedValue)
+                } else if let failure {
+                    RetryNotice(message: failure) { restore() }.padding()
                 } else if restored {
-                    ConnectView(error: failure) { connection = $0 }
+                    ConnectView { _ = try library.add($0) }
                 } else {
                     CloudLoading(title: "正在恢复连接…")
                 }
             }
+            .environment(library)
             .tint(.primary)
             .preferredColorScheme(appearance.scheme)
             .task {
                 guard !restored else { return }
-                do { connection = try Connection.load() }
-                catch { failure = error.localizedDescription }
-                restored = true
+                restore()
             }
         }
+    }
+
+    private func restore() {
+        do {
+            try library.restore()
+            failure = nil
+        } catch { failure = error.localizedDescription }
+        restored = true
     }
 }
 
@@ -85,8 +92,9 @@ struct ConnectView: View {
     @State private var address = ""
     @State private var token = ""
     @State private var busy = false
+    @State private var connecting: Task<Void, Never>?
     @State var error: String?
-    let connected: (Connection) -> Void
+    let connected: (Connection) throws -> Void
 
     private var valid: Bool {
         !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
@@ -120,7 +128,7 @@ struct ConnectView: View {
                             SecureField("HTTP 令牌", text: $token)
                                 .textContentType(.oneTimeCode)
                                 .submitLabel(.go)
-                                .onSubmit { Task { await connect() } }
+                                .onSubmit { startConnecting() }
                         }
                     }
                     .autocorrectionDisabled()
@@ -135,7 +143,7 @@ struct ConnectView: View {
                     }
 
                     Button {
-                        Task { await connect() }
+                        startConnecting()
                     } label: {
                         HStack {
                             if busy { ProgressView().tint(Color(uiColor: .systemBackground)) }
@@ -160,7 +168,14 @@ struct ConnectView: View {
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
             .scrollDismissesKeyboard(.interactively)
+            .interactiveDismissDisabled(busy)
+            .onDisappear { connecting?.cancel() }
         }
+    }
+
+    private func startConnecting() {
+        guard !busy else { return }
+        connecting = Task { await connect() }
     }
 
     private func connect() async {
@@ -172,9 +187,9 @@ struct ConnectView: View {
         do {
             let config = try Connection(address: address, token: token)
             let _: [Conversation] = try await CloudAPI(connection: config).get("sessions")
-            try config.save()
+            try Task.checkCancellation()
+            try connected(config)
             token = ""
-            connected(config)
         } catch {
             self.error = error.localizedDescription
         }

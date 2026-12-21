@@ -3,7 +3,8 @@ import SwiftUI
 struct CloudSettings: View {
     @AppStorage("appearance") private var appearance = AppAppearance.system
     let api: CloudAPI
-    let disconnect: () -> Void
+    @Environment(HostLibrary.self) private var library
+    @Environment(ChatWindow.self) private var window
     @Environment(\.dismiss) private var dismiss
     @State private var confirm = false
     @State private var error: String?
@@ -37,6 +38,10 @@ struct CloudSettings: View {
                     .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
                 }
                 Section {
+                    HostPicker()
+                    NavigationLink { BotSettings(host: window.host) } label: {
+                        SettingsLabel("日常助手", "sparkles")
+                    }
                     CloudMenu(title: "外观", options: AppAppearance.allCases.map { ($0, $0.title) },
                               selection: $appearance, symbol: "circle.lefthalf.filled")
                 }
@@ -64,7 +69,7 @@ struct CloudSettings: View {
                 }
                 Section {
                     Button(role: .destructive) { confirm = true } label: {
-                        Text("断开云端连接").frame(maxWidth: .infinity, minHeight: 34)
+                        Text("移除此主机").frame(maxWidth: .infinity, minHeight: 34)
                     }
                     if let error { Text(error).foregroundStyle(.red) }
                 }
@@ -80,9 +85,8 @@ struct CloudSettings: View {
             .confirmationDialog("移除本机保存的令牌？云端任务会继续运行。", isPresented: $confirm, titleVisibility: .visible) {
                 Button("断开连接", role: .destructive) {
                     do {
-                        try Connection.forget()
+                        try library.remove(window.host)
                         dismiss()
-                        disconnect()
                     } catch { self.error = error.localizedDescription }
                 }
             }

@@ -81,6 +81,15 @@ func (m *Manager) offerMCPTools(st *loopState) []provider.ToolDefinition {
 	deferred := canSearch && count > mcpCatalogThreshold
 	var out []provider.ToolDefinition
 	for _, spec := range specs {
+		if isBotTool(spec.Name) && !botToolAllowed(st.botSession, spec.Name) {
+			continue
+		}
+		if BotTopic(st.botSession) && spec.Name == "save_memory" {
+			spec.Description = "Save, update or delete a preference across this Bot's topics only on explicit user request."
+		}
+		if BotTopic(st.botSession) && spec.Name == "retrieve_history" {
+			spec.Description = "Search this conversation. Only if the user refers to another topic, use scope=all with a verbatim keyword from their current request. Cite the matching source."
+		}
 		if spec.Name == searchMCPName && !deferred {
 			continue
 		}

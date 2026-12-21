@@ -2,6 +2,8 @@ import Foundation
 
 struct SessionView: Codable, Identifiable, Hashable {
     let id: String
+    var bot: Bool?
+    var createdAt: String?
     var title: String?
     var workspace: String?
     var projectWorkspace: String?
@@ -12,7 +14,8 @@ struct SessionView: Codable, Identifiable, Hashable {
     var latestRunStatus: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, workspace
+        case id, title, workspace, bot
+        case createdAt = "created_at"
         case projectWorkspace = "project_workspace"
         case updatedAt = "updated_at", archivedAt = "archived_at"
         case runCount = "run_count", latestRunStatus = "latest_run_status"
@@ -128,11 +131,13 @@ struct RunView: Codable, Identifiable, Hashable {
     var question: String?
     var pendingInvocation: PendingInvocation?
     var planMode: Bool?
+    var finalAnswer: String?
     var error: RunError?
 
     enum CodingKeys: String, CodingKey {
         case id, status, question, error
         case sessionId = "session_id", parentId = "parent_id", waitReason = "wait_reason"
+        case finalAnswer = "final_answer"
         case pendingInvocation = "pending_invocation", planMode = "plan_mode"
     }
 

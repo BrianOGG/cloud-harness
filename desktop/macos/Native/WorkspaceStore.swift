@@ -6,7 +6,18 @@ import Observation
 @Observable
 final class WorkspaceStore {
     let api: APIClient
-    let workspace: URL
+    let hosts: Hosts
+    let host: ServiceHost
+    let isBot: Bool
+    var workspace: URL { host.workspace }
+    var scope: String { (isBot ? "bot." : "") + host.id }
+    let feed: BotFeed
+    var botSettings: BotSettings?
+    var botIssue: String?
+    var botDetails = false
+    var botReady: Bool { botSettings?.enabled == true && botIssue == nil }
+    var botChat: Bool { isBot && !botDetails }
+    @ObservationIgnored private var settingsRequest = 0
 
     var sessions: [SessionView] = []
     var selection: String?
@@ -84,12 +95,43 @@ final class WorkspaceStore {
     @ObservationIgnored private var sessionRequest = 0
     @ObservationIgnored private var appliedSessionRequest = 0
     @ObservationIgnored private let defaults = UserDefaults.standard
-    @ObservationIgnored private var titlesKey: String { "nativeTitles." + workspace.path }
+    @ObservationIgnored private var titlesKey: String { "nativeTitles." + scope }
 
-    init(api: APIClient, workspace: URL) {
+    init(api: APIClient, host: ServiceHost, hosts: Hosts, bot: Bool) {
         self.api = api
-        self.workspace = workspace
-        titles = UserDefaults.standard.dictionary(forKey: "nativeTitles." + workspace.path) as? [String: String] ?? [:]
+        self.host = host
+        self.hosts = hosts
+        self.isBot = bot
+        feed = BotFeed(hosts: hosts, origin: host.id)
+        titles = [:]
+        titles = defaults.dictionary(forKey: titlesKey) as? [String: String] ?? [:]
+    }
+
+    func refreshBot(sync: Bool = false) async {
+        settingsRequest += 1
+        let revision = settingsRequest
+        do {
+            let settings = try await api.bot()
+            guard revision == settingsRequest, !Task.isCancelled else { return }
+            try hosts.observe(settings, for: host, sync: sync && !isBot)
+            botSettings = settings
+            botIssue = nil
+        } catch {
+            guard revision == settingsRequest, !isCancellation(error) else { return }
+            botSettings = nil
+            botIssue = Self.hostError(error)
+        }
+    }
+
+    static func hostError(_ error: Error) -> String {
+        switch (error as? APIError)?.status {
+        case 401, 403: return "连接令牌无效或权限不足，请重新配对。"
+        case 404, 405: return "当前服务暂不支持此功能，请更新服务。"
+        default:
+            if error is DecodingError { return "服务返回的格式不兼容，请检查版本。" }
+            if error is URLError { return "无法连接主机，请检查网络和服务地址。" }
+            return error.localizedDescription
+        }
     }
 
     func reportSidebarWidth(_ width: CGFloat) {
@@ -113,6 +155,7 @@ final class WorkspaceStore {
     }
 
     func shutdown() {
+        settingsRequest += 1
         stream?.cancel()
         refresh?.cancel()
         api.invalidate()
@@ -160,23 +203,43 @@ final class WorkspaceStore {
     private var runningRun: RunView? { runs.last { $0.status == "RUNNING" } }
 
     var opensNewChat = false
+    var restoredSelection: String?
 
     func start() async {
+        if isBot {
+            loadingSessions = true
+            await refreshBot()
+            guard botReady else { loadingSessions = false; return }
+        } else {
+            Task { await refreshBot(sync: true) }
+        }
         await reloadSessions()
+        if let restoredSelection, !opensNewChat, selection == nil,
+           sessions.contains(where: { $0.id == restoredSelection && $0.archivedAt == nil }) {
+            selection = restoredSelection
+        }
+        restoredSelection = nil
+        if isBot, selection == nil, !opensNewChat {
+            selection = sessions.filter { $0.archivedAt == nil }.min {
+                (SettingsFormat.date($0.createdAt ?? $0.updatedAt) ?? .distantFuture)
+                    < (SettingsFormat.date($1.createdAt ?? $1.updatedAt) ?? .distantFuture)
+            }?.id
+        }
         if let options = try? await api.models() {
             models = options
             needsProvider = options.isEmpty
         }
         let hasNewDraft = drafts[""] != nil || WorkspacePanels.state(for: self)?.attachments.drafts[""] != nil
-        if selection == nil && !hasNewDraft && !opensNewChat { selection = visibleSessions.first?.id }
+        if !isBot && selection == nil && !hasNewDraft && !opensNewChat { selection = visibleSessions.first?.id }
     }
 
     func reloadSessions(silent: Bool = false) async {
+        guard !isBot || botReady else { return }
         sessionRequest += 1
         let request = sessionRequest
         let previous = Set(sessions.map(\.id))
         do {
-            let rows = try await api.sessions()
+            let rows = try await api.sessions().filter { ($0.bot == true) == isBot }
             guard request > appliedSessionRequest, !Task.isCancelled else { return }
             appliedSessionRequest = request
             let removed = previous.subtracting(rows.map(\.id))
@@ -211,6 +274,11 @@ final class WorkspaceStore {
     }
 
     func newChat() {
+        if isBot {
+            botDetails = false
+            WorkspacePanels.state(for: self)?.close()
+        }
+        opensNewChat = true
         selection = nil
         planMode = false
     }
@@ -290,7 +358,7 @@ final class WorkspaceStore {
     @discardableResult
     func send(_ text: String) async -> Bool {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty, !sending else { return false }
+        guard !message.isEmpty, !sending, !isBot || botReady else { return false }
         if needsProvider && blockedRun == nil {
             showSettings(pane: NativeSettings.providers)
             return false
@@ -302,7 +370,7 @@ final class WorkspaceStore {
             var id = selection
             var createdSession = false
             if id == nil {
-                let created = try await api.createSession(isolated: isolateNewSession)
+                let created = try await api.createSession(isolated: isolateNewSession && !isBot, bot: isBot)
                 isolateNewSession = false
                 await reloadSessions()
                 selection = created
@@ -311,7 +379,7 @@ final class WorkspaceStore {
                 if titles[created] == nil { rename(created, to: Self.suggestedTitle(message)) }
             }
             guard let id else { return false }
-            if let run = blockedRun, run.waitReason == "USER" {
+            if !createdSession, let run = blockedRun, run.waitReason == "USER" {
                 _ = try await api.respond(run.id, answer: message)
                 await reloadConversation(id)
                 follow(run.id, in: id)
@@ -471,6 +539,6 @@ final class WorkspaceStore {
 
     func report(_ error: Error) {
         if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
-        errorMessage = error.localizedDescription
+        errorMessage = api.local ? error.localizedDescription : Self.hostError(error)
     }
 }

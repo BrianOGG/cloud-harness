@@ -109,19 +109,8 @@ export const workspaceFileApi = {
 
   downloadFile: async (options: WorkspaceScope & { path: string }): Promise<void> => {
     const blob = await workspaceFileApi.fetchBlob({ ...options, download: true });
-    const objectUrl = URL.createObjectURL(blob);
     const name = options.path.split('/').filter(Boolean).at(-1) || 'download';
-    try {
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = name;
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-    } finally {
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-    }
+    saveDownload(blob, name);
   },
 
   mkdir: (options: WorkspaceScope & { path: string }) =>
@@ -178,4 +167,19 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function saveDownload(blob: Blob, name: string) {
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = name;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  }
 }

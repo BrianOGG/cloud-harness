@@ -167,6 +167,9 @@ func (db *DB) SearchHistoryByScopeFiltered(ctx context.Context, scope, sessionID
 		args = append(args, sessionID, projectID)
 	}
 	filterWhere, filterArgs := historyMetadataFilter(filter)
+	if scope != "session" {
+		where += " AND d.session_id NOT GLOB 'ses_bot_*'"
+	}
 	where += filterWhere
 	args = append(args, filterArgs...)
 

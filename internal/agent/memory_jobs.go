@@ -288,6 +288,9 @@ func (m *Manager) ApplyMemoryConsolidation(ctx context.Context, jobID string, op
 // maybeScheduleMemoryConsolidation creates preview-only jobs after the active
 // memory count crosses the configured threshold. It never applies operations.
 func (m *Manager) maybeScheduleMemoryConsolidation(ctx context.Context, run storage.Run) {
+	if BotTopic(run.SessionID) || BotJob(run.SessionID) {
+		return
+	}
 	if m.Store == nil || run.ParentRunID != "" || m.Depth > 0 || m.DisableMemoryConsolidation {
 		return
 	}

@@ -58,7 +58,7 @@ struct Connection: Codable, Equatable {
          kSecAttrAccount as String: "endpoint"]
     }
 
-    static func load() throws -> Connection? {
+    static func load() throws -> HostList? {
         var query = key
         query[kSecReturnData as String] = true
         var value: CFTypeRef?
@@ -67,13 +67,13 @@ struct Connection: Codable, Equatable {
         guard status == errSecSuccess, let data = value as? Data else {
             throw CloudError("无法读取钥匙串，请解锁设备后重试。")
         }
-        let saved = try JSONDecoder().decode(Self.self, from: data)
-        return try Self(address: saved.endpoint.absoluteString, token: saved.token)
+        return try HostList.restore(data)
     }
 
-    func save() throws {
+    static func save(_ list: HostList) throws {
+        if list.hosts.isEmpty { return try forget() }
         let attributes: [String: Any] = [
-            kSecValueData as String: try JSONEncoder().encode(self),
+            kSecValueData as String: try JSONEncoder().encode(list),
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
         var status = SecItemUpdate(Self.key as CFDictionary, attributes as CFDictionary)
@@ -84,7 +84,7 @@ struct Connection: Codable, Equatable {
         guard status == errSecSuccess else { throw CloudError("无法保存到钥匙串。") }
     }
 
-    static func forget() throws {
+    private static func forget() throws {
         let status = SecItemDelete(key as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw CloudError("无法从钥匙串移除连接。")

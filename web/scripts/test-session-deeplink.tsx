@@ -62,6 +62,7 @@ globalThis.fetch = async (input, init) => {
     status = sessionListStatus;
     body = status === 200 ? sessionRows : { error: { message: 'session list unavailable' } };
   } else if (path === '/healthz') body = { status: 'ok', provider: 'fixture' };
+  else if (path === '/v1/bot') body = { id: 'local', name: '本机', enabled: false, peers: [], main_id: '', auto_fetch_mb: 0 };
   else if (path === '/v1/models') body = [{ id: 'default', name: 'Default', model: 'fixture', provider: 'fixture' }];
   else if (path === '/v1/approvals' || path === '/v1/providers') body = [];
   else if (path === '/v1/settings/model-roles') body = {

@@ -80,7 +80,7 @@ struct ComposerView: View {
         .onReceive(NotificationCenter.default.publisher(for: .skillCatalogChanged)) { _ in skillRevision += 1 }
         .task(id: "\(key):\(skillRevision):\(store.settingsVisible)") {
             skills = []
-            guard !store.settingsVisible else { return }
+            guard !store.settingsVisible, !store.botChat else { return }
             let path = "/v1/skills" + APIClient.query([("session_id", store.selection)])
             do {
                 let rows: [SettingsSkillSummary] = try await store.api.fetch(path)
@@ -173,47 +173,49 @@ struct ComposerView: View {
                     if menuVisible { hideActions() }
                     else { focused = true; showActions = true }
                 }
-                if store.planMode {
+                if !store.botChat {
+                    if store.planMode {
+                        Button {
+                            store.planMode = false
+                        } label: {
+                            Image(systemName: "list.bullet.clipboard.fill")
+                                .font(.system(size: 15)).frame(width: 30, height: 30)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(NativeQuietButtonStyle())
+                        .accessibilityLabel("关闭计划模式")
+                        .fixedSize()
+                        .help("计划模式已开启；点击关闭")
+                    }
                     Button {
-                        store.planMode = false
+                        showingApproval.toggle()
                     } label: {
-                        Image(systemName: "list.bullet.clipboard.fill")
-                            .font(.system(size: 15)).frame(width: 30, height: 30)
+                        Image(systemName: approvalMode.symbol)
+                            .font(.system(size: 15))
+                            .foregroundStyle(approvalMode.id == "full-auto" ? Color.orange : .secondary)
+                            .frame(width: 30, height: 30)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(NativeQuietButtonStyle())
-                    .accessibilityLabel("关闭计划模式")
-                    .fixedSize()
-                    .help("计划模式已开启；点击关闭")
-                }
-                Button {
-                    showingApproval.toggle()
-                } label: {
-                    Image(systemName: approvalMode.symbol)
-                        .font(.system(size: 15))
-                        .foregroundStyle(approvalMode.id == "full-auto" ? Color.orange : .secondary)
-                        .frame(width: 30, height: 30)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(NativeQuietButtonStyle()).fixedSize()
-                .popover(isPresented: $showingApproval) {
-                    NativeChoiceList(options: ApprovalMode.all.map { ($0.id, $0.label) }, selection: approvalMode.id,
-                                     detail: { id in ApprovalMode.all.first { $0.id == id }?.detail }) { id in
-                        showingApproval = false
-                        requestApprovalMode(id)
+                    .buttonStyle(NativeQuietButtonStyle()).fixedSize()
+                    .popover(isPresented: $showingApproval) {
+                        NativeChoiceList(options: ApprovalMode.all.map { ($0.id, $0.label) }, selection: approvalMode.id,
+                                         detail: { id in ApprovalMode.all.first { $0.id == id }?.detail }) { id in
+                            showingApproval = false
+                            requestApprovalMode(id)
+                        }
+                    }
+                    .accessibilityLabel("审批方式")
+                    .accessibilityValue(approvalMode.label)
+                    .help(approvalMode.label + " · " + approvalMode.detail)
+                    .confirmationDialog("启用完全自主？", isPresented: $confirmingFullAuto) {
+                        Button("我了解风险，启用", role: .destructive) { setApprovalMode("full-auto") }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("之后的对话将自动执行原本需要你确认的命令和文件写入；拒绝规则仍然生效。仅在你信任当前任务时使用。")
                     }
                 }
-                .accessibilityLabel("审批方式")
-                .accessibilityValue(approvalMode.label)
-                .help(approvalMode.label + " · " + approvalMode.detail)
-                .confirmationDialog("启用完全自主？", isPresented: $confirmingFullAuto) {
-                    Button("我了解风险，启用", role: .destructive) { setApprovalMode("full-auto") }
-                    Button("取消", role: .cancel) {}
-                } message: {
-                    Text("之后的对话将自动执行原本需要你确认的命令和文件写入；拒绝规则仍然生效。仅在你信任当前任务时使用。")
-                }
                 Spacer(minLength: 0)
-                ModelControl(store: store)
+                if !store.botChat { ModelControl(store: store) }
                 if store.activeRun?.status == "RUNNING" {
                     ComposerRoundButton(systemImage: "stop.fill", help: "停止当前运行（⌘.）") {
                         Task { await store.cancelActiveRun() }
@@ -260,7 +262,7 @@ struct ComposerView: View {
             }
         }
         .background {
-            Button("回滚上一轮") { perform(.rewind) }
+            Button("回滚上一轮") { if !store.botChat { perform(.rewind) } }
                 .keyboardShortcut("z", modifiers: [.command, .shift, .option])
                 .hidden()
         }
@@ -269,7 +271,7 @@ struct ComposerView: View {
     private var runs: RunsStore { RunsStore.of(store) }
 
     private var slashActions: [ComposerAction] {
-        guard dismissedSlash != draft.wrappedValue else { return [] }
+        guard !store.botChat, dismissedSlash != draft.wrappedValue else { return [] }
         let text = draft.wrappedValue
         let commands = ComposerAction.matches(text)
         guard store.activeRun == nil, text.hasPrefix("/") else { return commands }
@@ -280,6 +282,7 @@ struct ComposerView: View {
 
     private var actions: [ComposerAction] {
         guard showActions else { return slashActions }
+        if store.botChat { return [.file, .upload, .image, .paste] }
         let commands = ComposerAction.builtins.filter { item in
             if item.prompt != nil { return store.selection == nil && draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             return store.selection != nil || (item != .compact && item != .rewind)
@@ -401,12 +404,13 @@ struct ComposerView: View {
 
     private var placeholder: String {
         if let run = store.blockedRun, run.waitReason == "USER" { return "输入自定义回答…" }
+        if store.botChat { return "发消息给助手…" }
         return store.planMode ? "描述要规划的任务…" : "输入任务或问题"
     }
 
     private var exactCommand: ComposerAction? {
         let text = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.hasPrefix("/") else { return nil }
+        guard !store.botChat, text.hasPrefix("/") else { return nil }
         return ComposerAction.builtins.first { $0.prompt == nil && $0.shortcut == text.lowercased() }
     }
 

@@ -32,6 +32,11 @@ var (
 
 var redactionRules = []redactionRule{
 	{
+		pattern:     regexp.MustCompile(`chd_[a-f0-9]{64}`),
+		replacement: Redacted,
+		detect:      func(string) bool { return true },
+	},
+	{
 		pattern:     regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`),
 		replacement: "[REDACTED PRIVATE KEY]",
 		detect:      func(string) bool { return true },

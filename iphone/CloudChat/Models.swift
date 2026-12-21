@@ -8,6 +8,8 @@ struct Conversation: Codable, Hashable, Identifiable {
     let archivedAt: String?
     let updatedAt: String
     let latestRunStatus: String?
+    var bot: Bool? = nil
+    var createdAt: String? = nil
 
     var updatedDate: Date? {
         (try? Date(updatedAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
@@ -164,6 +166,7 @@ struct Run: Decodable, Identifiable {
     let version: Int
     var waitKind: String?
     var budget: Budget?
+    var finalAnswer: String?
 
     var active: Bool { status == "RUNNING" || status == "WAITING" }
     var waiting: Bool { status == "WAITING" }

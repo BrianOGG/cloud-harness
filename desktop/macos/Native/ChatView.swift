@@ -206,6 +206,7 @@ private struct WelcomeView: View {
                 }
                 .buttonStyle(NativeQuietButtonStyle())
                 .fixedSize(horizontal: false, vertical: true)
+                .disabled(!store.api.local)
                 .accessibilityLabel("切换工作区，当前为" + store.workspace.path)
                 .help(store.workspace.path)
                 if !store.needsProvider { worktreeToggle }
@@ -217,7 +218,7 @@ private struct WelcomeView: View {
     private var worktreeToggle: some View {
         let isolated = store.isolateNewSession
         return Button {
-            if !isolated && !FileManager.default.fileExists(atPath: store.workspace.appendingPathComponent(".git").path) {
+            if store.api.local && !isolated && !FileManager.default.fileExists(atPath: store.workspace.appendingPathComponent(".git").path) {
                 store.errorMessage = "隔离工作树需要有提交记录的 Git 仓库。请打开仓库根目录，或直接在当前文件夹中开始对话。"
                 return
             }
@@ -301,7 +302,7 @@ struct InlineErrorCard: View {
 
 /// Only user scrolling changes the follow preference. New text also changes
 /// the document bounds, so measuring its height alone would stop streaming.
-private struct TranscriptScrollObserver: NSViewRepresentable {
+struct TranscriptScrollObserver: NSViewRepresentable {
     @Binding var readingEarlier: Bool
 
     final class Probe: NSView {

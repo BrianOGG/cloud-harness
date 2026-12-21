@@ -474,7 +474,7 @@ struct Inbox: View {
     }
 
     let api: CloudAPI
-    let titles: [String: String]
+    @State private var titles: [String: String] = [:]
     let open: (String) -> Void
     @State private var entries: [Entry]?
     @State private var runs: [String: Run] = [:]
@@ -611,7 +611,11 @@ struct Inbox: View {
 
     private func load() async {
         do {
-            let queue: [Entry] = try await api.get("approvals")
+            let rows: [Conversation] = try await api.get("sessions")
+            let sessions = rows.filter { $0.bot != true }
+            titles = Dictionary(sessions.map { ($0.id, $0.label) }, uniquingKeysWith: { first, _ in first })
+            let items: [Entry] = try await api.get("approvals")
+            let queue = items.filter { titles[$0.sessionId] != nil }
             var details: [String: Run] = [:]
             try await withThrowingTaskGroup(of: Run.self) { group in
                 for entry in queue { group.addTask { try await api.get("runs/\(entry.runId)") } }

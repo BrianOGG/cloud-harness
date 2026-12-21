@@ -55,13 +55,13 @@ struct RemoteAccessPane: View {
             Button("取消", role: .cancel) {}
             Button("重置", role: .destructive) { Task { await perform("rotate") } }
         } message: {
-            Text("所有已连接的设备都需要填写新令牌。")
+            Text("使用此 HTTP 令牌的设备需要填写新令牌。")
         }
     }
 
     private func setup(_ status: Status) -> some View {
         SettingsCard {
-            SettingsSectionTitle("连接手机与 iPad", detail: "持有令牌的设备可操作当前工作区。退出应用或切换工作区时自动关闭。")
+            SettingsSectionTitle("连接其他设备", detail: "持有令牌的设备可操作当前工作区。切换工作区后继续运行，退出应用时关闭。")
             Picker("连接方式", selection: $mode) {
                 Text("Tailscale").tag("tailscale")
                 Text("反向代理").tag("proxy")
@@ -119,8 +119,10 @@ struct RemoteAccessPane: View {
                 Button("关闭连接") { Task { await perform("stop") } }
             }
             Divider()
-            Text(proxy ? "在 Cloud Harness 手机端填写以下两项。" : "手机加入同一 Tailscale 网络后，在 Cloud Harness 手机端填写以下两项。")
+            Text(proxy ? "在客户端填写服务地址和专属令牌。" : "设备加入同一 Tailscale 网络后，在客户端填写服务地址和专属令牌。")
                 .foregroundStyle(.secondary)
+            Button("为设备生成独立令牌…") { store.showSettings(pane: NativeSettings.hosts) }
+                .buttonStyle(.link)
             if let url = status.address {
                 HStack {
                     Text("服务地址").frame(width: 76, alignment: .leading)
@@ -186,7 +188,8 @@ struct RemoteAccessPane: View {
             }
             if action == "token", let token {
                 if reveal { visibleToken = token }
-                else { copy(token, label: "令牌") }
+                else if copyConnectionToken(token) { notice = "令牌已复制" }
+                else { error = "无法写入剪贴板，请重试。" }
             }
             if action == "rotate" { notice = "令牌已重置，请重新复制" }
         } catch {

@@ -3,8 +3,11 @@ import UniformTypeIdentifiers
 
 struct ChatScreen: View {
     let api: CloudAPI
-    let disconnect: () -> Void
-    @State private var chat: Chat
+    let desk: DevDesk
+    @Environment(HostLibrary.self) private var library
+    @Environment(ChatWindow.self) private var window
+    private var chat: Chat { desk.chat }
+    @State private var assistant = false
     @State private var history = false
     @State private var searching = false
     @State private var columns = NavigationSplitViewVisibility.all
@@ -18,7 +21,6 @@ struct ChatScreen: View {
     @State private var palette = false
     @State private var inbox = false
     @State private var tasks = false
-    @State private var titles: [String: String] = [:]
     @Environment(\.supportsMultipleWindows) private var multipleWindows
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var restoreSidebar = false
@@ -32,16 +34,9 @@ struct ChatScreen: View {
     @State private var catalogRequest = UUID()
     @State private var confirmSwitch = false
     @State private var destination: Conversation?
-    @State private var drafts: [String: String] = [:]
     @FocusState private var focused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var phase
-
-    init(api: CloudAPI, conversation: Conversation? = nil, disconnect: @escaping () -> Void) {
-        self.api = api
-        self.disconnect = disconnect
-        _chat = State(initialValue: Chat(api: api, conversation: conversation))
-    }
 
     var body: some View {
         Group {
@@ -115,8 +110,9 @@ struct ChatScreen: View {
         .sheet(isPresented: $settings, onDismiss: {
             Task { await loadModels() }
         }) {
-            CloudSettings(api: api, disconnect: disconnect)
+            CloudSettings(api: api)
         }
+        .fullScreenCover(isPresented: $assistant) { BotScreen() }
         .sheet(isPresented: $choosingModel) {
             ModelChooser(chat: chat, models: models, selected: selected, failure: catalogFailure,
                          refresh: loadModels)
@@ -124,11 +120,7 @@ struct ChatScreen: View {
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $inbox) {
-            Inbox(api: api, titles: titles) { openSession($0) }
-                .task {
-                    let rows: [Conversation] = (try? await api.get("sessions")) ?? []
-                    titles = Dictionary(rows.map { ($0.id, $0.label) }, uniquingKeysWith: { first, _ in first })
-                }
+            Inbox(api: api) { openSession($0) }
         }
         .sheet(isPresented: $tasks) { TaskCenter(api: api) { openSession($0) } }
         .overlay {
@@ -152,8 +144,8 @@ struct ChatScreen: View {
 
     private func conversations(sidebar: Bool) -> some View {
         History(api: api, chat: chat, sidebar: sidebar, searching: $searching,
-                drafts: drafts, select: open, inbox: { inbox = true }, tasks: { tasks = true }) { id in
-            drafts[id] = nil
+                drafts: desk.drafts, select: open, inbox: { inbox = true }, tasks: { tasks = true }) { id in
+            desk.drafts[id] = nil
             if chat.id == id { switchTo(nil, preserveDraft: false) }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -201,6 +193,10 @@ struct ChatScreen: View {
                         Button("历史对话", systemImage: "line.3.horizontal") { history = true }
                             .disabled(chat.busy || chat.importing)
                     }
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("日常助手", systemImage: "sparkles") { assistant = true }
+                        .disabled(chat.busy || chat.importing)
                 }
                 ToolbarItem(placement: .principal) { modelMenu }
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -284,7 +280,7 @@ struct ChatScreen: View {
     private func openSession(_ id: String) {
         Task {
             let rows: [Conversation] = (try? await api.get("sessions")) ?? []
-            if let row = rows.first(where: { $0.id == id }) { open(row) }
+            if let row = rows.first(where: { $0.id == id && $0.bot != true }) { open(row) }
         }
     }
 
@@ -370,7 +366,7 @@ struct ChatScreen: View {
         focused = false
         options = false
         showDetail()
-        chat = chat.switching(to: row, workspace: workspace, drafts: &drafts, preserveDraft: preserveDraft)
+        desk.chat = chat.switching(to: row, workspace: workspace, drafts: &desk.drafts, preserveDraft: preserveDraft)
     }
 
     private func startInWorkspace(_ path: String, discard: Bool) {
@@ -391,10 +387,15 @@ struct ChatScreen: View {
                         .font(.headline)
                     Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
                 }
-                if let selected, !selected.efforts.isEmpty && chat.effort != .standard {
-                    Text("思考 · \(selected.effortLabel(chat.effort))")
-                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    if library.list.hosts.count > 1, let current = library.host(window.host) {
+                        Text(current.label)
+                    }
+                    if let selected, !selected.efforts.isEmpty && chat.effort != .standard {
+                        Text("思考 · \(selected.effortLabel(chat.effort))")
+                    }
                 }
+                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
             }
             .lineLimit(1)
             .truncationMode(.middle)
@@ -427,7 +428,7 @@ struct ChatScreen: View {
     }
 }
 
-private struct Timeline: View {
+struct Timeline: View {
     let chat: Chat
     @FocusState.Binding var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -437,11 +438,11 @@ private struct Timeline: View {
     @State private var contentTop: CGFloat?
 
     private var hasConversation: Bool {
-        !chat.transcript.messages.isEmpty || chat.root != nil
+        !chat.transcript.messages.isEmpty || chat.root != nil || !chat.feed.isEmpty
     }
 
     private var streamKey: String {
-        guard chat.ready, let run = chat.root, !run.waiting, phase != .background else { return "" }
+        guard !chat.bot, chat.ready, let run = chat.root, !run.waiting, phase != .background else { return "" }
         return "\(run.id)-\(chat.revision)"
     }
 
@@ -454,7 +455,12 @@ private struct Timeline: View {
                             if let error = chat.error {
                                 RetryNotice(message: error, retry: chat.refresh).padding(24)
                             } else if chat.ready && !chat.busy {
-                                if bounds.size.height > 210 {
+                                if chat.bot {
+                                    VStack(spacing: 12) {
+                                        HarnessMark(size: 48)
+                                        Text("今天聊点什么？").font(.title2.weight(.medium))
+                                    }
+                                } else if bounds.size.height > 210 {
                                     let hasDraft = !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                     ConversationStart(compact: focused || hasDraft || chat.importing ||
                                                       !chat.attachments.isEmpty || chat.skill != nil)
@@ -466,30 +472,20 @@ private struct Timeline: View {
                         .frame(maxWidth: .infinity, minHeight: max(0, bounds.size.height - 26))
                     }
                     LazyVStack(alignment: .leading, spacing: 22) {
-                        let intermediate = chat.transcript.intermediateReplyIDs(runs: chat.runs)
-                        ForEach(chat.transcript.displayMessages(runs: chat.runs)) { message in
-                            if intermediate.contains(message.id) {
-                                DisclosureGroup("查看过程回复") {
-                                    MessageRow(message: message, chat: chat)
+                        if chat.bot {
+                            ForEach(chat.transcript.botRows(runs: chat.runs, feed: chat.feed)) { row in
+                                switch row.content {
+                                case .message(let message):
+                                    if !coveredByApproval(message) { MessageRow(message: message, chat: chat) }
+                                case .post(let post):
+                                    BotPostRow(post: post, chat: chat)
                                 }
-                                .font(.subheadline)
-                            } else if !coveredByApproval(message) {
-                                MessageRow(message: message, chat: chat)
                             }
-                        }
-                        if chat.root == nil, let run = chat.runs.last(where: { $0.parentId == nil }),
-                           run.planMode == true, run.status == "COMPLETED" {
-                            Button("批准并实施计划", systemImage: "checkmark.circle") {
-                                Task { await chat.implement(run) }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.primary)
-                            .foregroundStyle(Color.cloudPaper)
-                            .controlSize(.large)
-                            .disabled(chat.busy || !chat.ready)
+                        } else {
+                            developmentRows
                         }
                         if let run = chat.pending {
-                            if run.waiting {
+                            if run.waiting && (!chat.bot || run.waitReason != "CHILD") {
                                 WaitingView(run: run, chat: chat)
                             } else if chat.live.isEmpty {
                                 HStack(spacing: 10) {
@@ -523,7 +519,7 @@ private struct Timeline: View {
                 .onTapGesture {
                     if focused { focused = false }
                 }
-                .refreshable { chat.refresh() }
+                .refreshable { chat.refresh(); chat.refreshFeed() }
                 .simultaneousGesture(DragGesture().onChanged { value in
                     if value.translation.height > 8 { following = false }
                 })
@@ -568,6 +564,9 @@ private struct Timeline: View {
                 .onChange(of: chat.transcript.cursor) { _, _ in
                     if following && hasConversation { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
+                .onChange(of: chat.feed) { _, _ in
+                    if following && hasConversation { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
                 .onChange(of: chat.live.count) { _, _ in
                     if following { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
@@ -582,8 +581,36 @@ private struct Timeline: View {
         .task(id: phase == .background ? -1 : chat.revision) {
             if phase != .background { await chat.observe() }
         }
+        .task(id: phase == .background ? -1 : chat.feedRevision) {
+            if phase != .background { await chat.observeFeed() }
+        }
         .task(id: streamKey) {
             if !streamKey.isEmpty { await chat.listen() }
+        }
+    }
+
+    @ViewBuilder private var developmentRows: some View {
+        let intermediate = chat.transcript.intermediateReplyIDs(runs: chat.runs)
+        ForEach(chat.transcript.displayMessages(runs: chat.runs)) { message in
+            if intermediate.contains(message.id) {
+                DisclosureGroup("查看过程回复") {
+                    MessageRow(message: message, chat: chat)
+                }
+                .font(.subheadline)
+            } else if !coveredByApproval(message) {
+                MessageRow(message: message, chat: chat)
+            }
+        }
+        if chat.root == nil, let run = chat.runs.last(where: { $0.parentId == nil }),
+           run.planMode == true, run.status == "COMPLETED" {
+            Button("批准并实施计划", systemImage: "checkmark.circle") {
+                Task { await chat.implement(run) }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.primary)
+            .foregroundStyle(Color.cloudPaper)
+            .controlSize(.large)
+            .disabled(chat.busy || !chat.ready)
         }
     }
 
@@ -594,7 +621,7 @@ private struct Timeline: View {
     }
 }
 
-private struct Composer: View {
+struct Composer: View {
     @Bindable var chat: Chat
     @Binding var options: Bool
     let supportsImages: Bool
@@ -624,7 +651,7 @@ private struct Composer: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if let error = chat.error, chat.root != nil || !chat.transcript.messages.isEmpty {
+            if let error = chat.error, chat.root != nil || !chat.transcript.messages.isEmpty || !chat.feed.isEmpty {
                 HStack(spacing: 8) {
                     Button { showingError = true } label: {
                         Label(error, systemImage: "exclamationmark.circle")
@@ -645,9 +672,12 @@ private struct Composer: View {
                 } message: { Text(error) }
             }
             FollowUpStrip(chat: chat)
-            GoalBar(chat: chat)
+            if let error = chat.feedError {
+                RetryNotice(message: error, retry: chat.refreshFeed)
+            }
+            if !chat.bot { GoalBar(chat: chat) }
             if chat.root == nil {
-                if chat.approval != .ask || chat.preferences?.workMode == "plan" {
+                if !chat.bot && (chat.approval != .ask || chat.preferences?.workMode == "plan") {
                     HStack {
                         if chat.preferences?.workMode == "plan" {
                             Label("计划模式", systemImage: "list.bullet.clipboard")
@@ -694,11 +724,11 @@ private struct Composer: View {
             let empty = (chat.answering ? chat.answer : chat.draft).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let compact = verticalSize == .compact || locked ||
                 (empty && !focused && !typeSize.isAccessibilitySize && chat.attachments.isEmpty && chat.skill == nil)
-            let inline = compact || (phone && chat.root == nil && !typeSize.isAccessibilitySize)
+            let inline = chat.bot || compact || (phone && chat.root == nil && !typeSize.isAccessibilitySize)
             let layout = inline ? AnyLayout(HStackLayout(spacing: 2)) : AnyLayout(VStackLayout(spacing: 4))
             HStack(alignment: .bottom, spacing: 2) {
                 if chat.root == nil {
-                    AttachmentMenu(chat: chat, supportsImages: supportsImages, openWorkspace: phone ? {
+                    AttachmentMenu(chat: chat, supportsImages: supportsImages, openWorkspace: phone && !chat.bot ? {
                         focused = false
                         options = true
                     } : nil, focusDraft: { focused = true })
@@ -738,7 +768,7 @@ private struct Composer: View {
                             .disabled(chat.busy || !chat.ready)
                     }
                     HStack(spacing: 2) {
-                        if !phone || chat.root != nil {
+                        if !chat.bot && (!phone || chat.root != nil) {
                             Button { focused = false; options.toggle() } label: {
                                 HStack(spacing: 6) {
                                     Image(systemName: "folder")

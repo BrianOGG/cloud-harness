@@ -195,6 +195,7 @@ func (s *Server) startRemote(ctx context.Context, api http.Handler, input remote
 	session := &remoteSession{status: status, stopServe: stop}
 	session.rotate()
 	session.server = s.httpServer(listener.Addr().String(), s.remoteHandler(session, api))
+	session.server.BaseContext = func(net.Listener) context.Context { return life }
 	var exited <-chan struct{}
 	if input.Mode == "tailscale" {
 		exited, err = ts.serve(ctx, life, input.Port, status.Address, listener.Addr().String())
@@ -228,19 +229,24 @@ func (s *Server) remoteHandler(session *remoteSession, api http.Handler) http.Ha
 	guard := Server{LoopbackBind: true, AllowedHosts: []string{host}}
 	return guard.guard(withUI(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.remote.mu.Lock()
-		valid := s.remote.active == session && checkBearerToken(r.Header.Get("Authorization"), session.token)
+		active := s.remote.active == session
+		legacy := len(r.Header.Values("Authorization")) == 1 && checkBearerToken(r.Header.Get("Authorization"), session.token)
 		access := session.access
 		s.remote.mu.Unlock()
-		if !valid {
+		if active && !legacy && s.serveDevice(api, w, r) {
+			return
+		}
+		if !active || !legacy {
 			writeJSON(w, http.StatusUnauthorized, map[string]*domain.Error{"error": domain.E(domain.CodeAuthDenied, "远程令牌无效或已重置。")})
 			return
 		}
-		// A loopback reverse proxy must not confer local-only settings access.
-		request, cancel := context.WithCancel(context.WithValue(r.Context(), remoteRequestKey{}, true))
+		// Rotation cancels legacy requests only. The listener's BaseContext
+		// also cancels paired requests when remote access is stopped.
+		request, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		detach := context.AfterFunc(access, cancel)
 		defer detach()
-		s.serveAPI(api, w, r.WithContext(request))
+		s.serveAPI(api, w, withDevice(r.WithContext(request), deviceInfo{Scope: "client"}))
 	})))
 }
 

@@ -86,6 +86,64 @@ async function enter(selector: string, value: string) {
 }
 
 try {
+  await test('cross-origin assistant entry verifies the local ID and never creates a new topic from the URL', async t => {
+    const { botApi } = await import('../src/botApi');
+    const topic = { ...session, bot: true };
+    const config = { id: 'expected', name: '日常', enabled: true, main_id: '', peers: [], auto_fetch_mb: 0 };
+    t.mock.method(api, 'listSessions', async () => [topic]);
+    t.mock.method(botApi, 'config', async () => config);
+    t.mock.method(botApi, 'feed', async () => []);
+    const create = t.mock.method(botApi, 'createTopic', async () => topic);
+    for (const target of ['unexpected', 'expected']) {
+      await reset();
+      window.history.replaceState(null, '', '/ui/#bot=' + target);
+      localStorage.setItem(key, 'dev');
+      await mount();
+      assert.equal(container.querySelector('[aria-label="助手对话"]') !== null, target === 'expected');
+      assert.equal(localStorage.getItem(key), 'dev');
+      assert.equal(create.mock.callCount(), 0);
+      await unmount();
+    }
+  });
+
+  await test('assistant isolates topics, opens the oldest, keeps task replies separate, and restores the development draft', async t => {
+    await reset();
+    const { botApi } = await import('../src/botApi');
+    const other = { ...session, id: 'recent', title: '最新助手话题', bot: true, created_at: '2026-12-02T01:00:00Z' };
+    const first = { ...session, bot: true, title: '日常聊天' };
+    const dev = { ...session, id: 'dev', title: '开发工作' };
+    t.mock.method(api, 'listSessions', async () => [other, dev, first]);
+    t.mock.method(botApi, 'config', async () => ({ id: 'local', name: '工作机', enabled: true, main_id: '', peers: [], auto_fetch_mb: 5 }));
+    const feed = t.mock.method(botApi, 'feed', async () => [
+      { id: 'task-card', created_at: session.created_at, text: '打包项目', task: { id: 't', host_id: 'local', project: 'repo', host: '本机', status: 'RUNNING' } },
+      { id: 'completion', created_at: other.created_at, text: '打包完成', reply_to: 't' },
+    ]);
+    const action = t.mock.method(botApi, 'task', async () => new Response(null, { status: 204 }));
+    localStorage.setItem(key, dev.id);
+    await mount();
+    assert.equal(container.querySelectorAll('[data-session-id]').length, 1);
+    await enter('textarea', '开发草稿');
+    await click('button[title="工作机"]');
+    assert.equal(window.location.search, '?session=' + first.id);
+    assert.equal(localStorage.getItem(key), dev.id);
+    assert.ok(container.querySelector('[aria-label="助手对话"]'));
+    assert.equal(container.querySelector('.work-toggle'), null);
+    assert.equal(container.querySelector('.reasoning-trigger'), null);
+    assert.match(container.querySelector('blockquote')!.textContent!, /打包项目/);
+    assert.equal(container.querySelector('textarea')?.value, '');
+    await act(async () => [...container.querySelectorAll('button')].find(el => el.textContent === '补充要求')!.click());
+    await enter('[aria-label="补充任务要求"]', '也要 arm64');
+    await act(async () => [...container.querySelectorAll('button')].find(el => el.textContent === '发送补充')!.click());
+    assert.deepEqual(action.mock.calls[0].arguments[1], { action: 'append', text: '也要 arm64' });
+    assert.ok(feed.mock.callCount() >= 2);
+    await click('[aria-label="查看工作台"]');
+    assert.ok(container.querySelector('.work-toggle'));
+    await click('[aria-label="返回助手"]');
+    await click('[data-session-id="dev"]');
+    assert.equal(container.querySelector('textarea')?.value, '开发草稿');
+    await unmount();
+  });
+
   await test('restored completed history renders the durable final reply exactly once', async () => {
     await reset();
     localStorage.setItem(key, id);
@@ -134,7 +192,7 @@ try {
     } as RunView;
     const later = { ...question, id: 'question_b', turn_id: 'turn_b', question: '第二条问题' };
     t.mock.method(api, 'getRun', async (runId: string) => {
-      if (!localStorage.getItem('cloud-harness.http-token')) throw new Error('401');
+      if (!(await import('../src/credentials')).clientToken()) throw new Error('401');
       return runId === question.id ? question : later;
     });
     t.mock.method(api, 'listRuns', async () => [question, later]);

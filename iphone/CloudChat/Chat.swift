@@ -4,6 +4,30 @@ import Observation
 @MainActor @Observable
 final class Chat {
     let api: CloudAPI
+    let bot: Bool
+    private(set) var feed: [BotPost] = []
+    private(set) var feedError: String?
+    private(set) var feedRevision = 0
+
+    func refreshFeed() { feedRevision += 1 }
+
+    func observeFeed() async {
+        guard bot, let id else { return }
+        let generation = feedRevision
+        while !Task.isCancelled && generation == feedRevision {
+            do {
+                let posts: [BotPost] = try await api.get("sessions/\(id)/bot-feed")
+                guard !Task.isCancelled, generation == feedRevision else { return }
+                if posts != feed { feed = posts }
+                feedError = nil
+            } catch {
+                guard !Task.isCancelled, generation == feedRevision else { return }
+                feedError = "后台动态暂不可用。\(error.localizedDescription)"
+                if !CloudError.canRetryRead(after: error) { return }
+            }
+            try? await Task.sleep(for: .seconds(feedError == nil ? 4 : 10))
+        }
+    }
     private(set) var id: String?
     var workspace: String?
     let projectWorkspace: String?
@@ -69,6 +93,7 @@ final class Chat {
 
     init(api: CloudAPI, conversation: Conversation? = nil) {
         self.api = api
+        bot = conversation?.bot == true
         id = conversation?.id
         workspace = conversation?.workspace
         projectWorkspace = conversation?.projectWorkspace
@@ -124,7 +149,7 @@ final class Chat {
                 let rows = try await api.runs(id)
                 let messages = try await api.sync(id, previous: transcript)
                 let queue: [FollowUp] = (try? await api.get("sessions/\(id)/follow-ups")) ?? []
-                let target: Goal? = try? await api.get("sessions/\(id)/goal")
+                let target: Goal? = bot ? nil : try? await api.get("sessions/\(id)/goal")
                 let links: [GoalTurn] = target == nil ? [] : (try? await api.get("sessions/\(id)/goal/runs")) ?? []
                 guard generation == revision, !Task.isCancelled else { return }
                 followUps = queue

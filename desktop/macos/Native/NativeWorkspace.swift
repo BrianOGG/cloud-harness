@@ -7,14 +7,15 @@ final class NativeWorkspace {
     let store: WorkspaceStore
     let contentView: NSView
     private var live = true
-    private let makeWorkbench: () -> WebWorkbench
+    private let makeWorkbench: () -> WebWorkbench?
     private var workbench: WebWorkbench?
 
-    init(origin: HelperOrigin, token: String, workspace: URL) {
-        makeWorkbench = { WebWorkbench(origin: origin, token: token) }
+    init(host: ServiceHost, hosts: Hosts, bot: Bool, origin: HelperOrigin?, token: String) {
+        makeWorkbench = { origin.map { WebWorkbench(origin: $0, token: token) } }
         NativeSettings.register()
         RunsFeature.register()
-        store = WorkspaceStore(api: APIClient(origin: origin.url, token: token), workspace: workspace)
+        let api = APIClient(origin: origin?.url ?? host.remote!, token: token, local: origin != nil)
+        store = WorkspaceStore(api: api, host: host, hosts: hosts, bot: bot)
         WorkspacePanels.register(store)
         let host = NSHostingView(rootView: RootView(store: store))
         host.sizingOptions = []

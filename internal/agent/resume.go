@@ -214,10 +214,13 @@ func SummarizeArgs(_ string, args json.RawMessage) string {
 
 // ResumeInput is how a caller continues a waiting run. It never creates a run.
 type ResumeInput struct {
-	Decision        string
-	Answer          string
-	Images          []provider.Image
-	ExtraModelCalls int
+	// Forwarded decisions must still address the displayed operation after
+	// acquiring the lease. A second client might have advanced the run.
+	ExpectedInvocation string
+	Decision           string
+	Answer             string
+	Images             []provider.Image
+	ExtraModelCalls    int
 	// ExtraTokens and ExtraCostUSD raise a run's token and cost limits when
 	// it waits for budget. They have no effect on a run without that limit.
 	ExtraTokens  int64
@@ -357,6 +360,15 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 			return storage.Run{}, err
 		}
 	case domain.WaitApproval:
+		if in.ExpectedInvocation != "" {
+			info, err := m.WaitInfo(ctx, run)
+			if err != nil {
+				return run, err
+			}
+			if info.PendingInvocation == nil || info.PendingInvocation.InvocationID != in.ExpectedInvocation {
+				return run, domain.E(domain.CodeConflict, "审批已变更，请刷新")
+			}
+		}
 		if in.Decision != "approve" && in.Decision != "deny" {
 			return run, domain.E(domain.CodeInvalidArgument, "approval resume requires decision approve or deny").WithRef(run.ID)
 		}

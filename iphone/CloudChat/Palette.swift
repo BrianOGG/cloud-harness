@@ -81,7 +81,7 @@ struct Palette: View {
         .task {
             focused = true
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { shown = true }
-            rows = ((try? await api.get("sessions")) ?? []).filter { $0.archivedAt == nil }
+            rows = ((try? await api.get("sessions")) ?? []).filter { $0.archivedAt == nil && $0.bot != true }
                 .sorted { $0.updatedAt > $1.updatedAt }
         }
         .accessibilityAddTraits(.isModal)

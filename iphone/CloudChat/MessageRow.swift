@@ -75,7 +75,7 @@ struct MessageRow: View {
                 if !input.text.isEmpty {
                     Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = input.text }
                 }
-                if !delegated, message.kind == "input", chat.root == nil, let run = chat.runs.first(where: { run in
+                if !chat.bot, !delegated, message.kind == "input", chat.root == nil, let run = chat.runs.first(where: { run in
                     run.parentId == nil && (run.id == message.runId || (run.turnId != nil && run.turnId == message.turnId))
                 }) {
                     Button("回滚到这里", systemImage: "arrow.uturn.backward") { rewinding = run.id }
@@ -119,7 +119,7 @@ struct MessageRow: View {
                 if !rendered.isEmpty {
                     Reply(text: rendered)
                 }
-                if message.kind != "question" {
+                if !chat.bot, message.kind != "question" {
                     HStack(spacing: 0) {
                         CopyControl(label: "复制回复", value: message.content)
                         ShareLink(item: message.content) {
@@ -163,6 +163,7 @@ struct MessageRow: View {
 
     private var status: String? {
         switch message.kind {
+        case "error": return message.content
         case "approval_decision": return decision(message.content)
         case "approval_requested":
             let prefix = "Approval requested for "

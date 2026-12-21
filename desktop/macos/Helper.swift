@@ -21,7 +21,7 @@ struct HelperOrigin {
     }
 }
 
-private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+final class NoRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
@@ -46,7 +46,6 @@ final class Helper {
     private var reported = false
     private var receivedOrigin = false
     private var verified = false
-    private var switchAvailable = true
     private var launched = false
     private var onFailure: ((String, Bool) -> Void)?
 
@@ -123,46 +122,6 @@ final class Helper {
     }
 
     private var active: Bool { !stopping && !reported && launched && process.isRunning }
-
-    // The caller serializes workspace selections. An idle reply has already
-    // reserved shutdown inside the helper, so no run can start in the gap.
-    enum SwitchState { case idle, busy, unavailable }
-    func prepareSwitch(_ completion: @escaping (SwitchState) -> Void) {
-        guard active, verified, switchAvailable else { completion(.unavailable); return }
-        do {
-            try stdinPipe.fileHandleForWriting.write(contentsOf: Data([63])) // "?"
-        } catch {
-            completion(.unavailable)
-            return
-        }
-        let output = stdoutPipe.fileHandleForReading
-        DispatchQueue.global(qos: .userInitiated).async {
-            let deadline = ProcessInfo.processInfo.systemUptime + 5
-            var channel = pollfd(fd: output.fileDescriptor, events: Int16(POLLIN), revents: 0)
-            var data = Data()
-            var reply: String?
-            while data.count < 32 {
-                let remaining = Int32((deadline - ProcessInfo.processInfo.systemUptime) * 1000)
-                guard remaining > 0, poll(&channel, 1, remaining) > 0,
-                      let byte = try? output.read(upToCount: 1)?.first else { break }
-                if byte == 10 {
-                    reply = String(data: data, encoding: .utf8)
-                    break
-                }
-                data.append(byte)
-            }
-            let response = reply
-            DispatchQueue.main.async {
-                switch response {
-                case "idle": completion(.idle)
-                case "busy": completion(.busy)
-                default:
-                    self.switchAvailable = false
-                    completion(.unavailable)
-                }
-            }
-        }
-    }
 
     private func verify(origin: HelperOrigin, token: String, ready: @escaping () -> Void) {
         let endpoint = origin.url.appendingPathComponent("v1/sessions")

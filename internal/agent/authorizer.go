@@ -47,6 +47,9 @@ func (m *Manager) authorizer() *Authorizer {
 func (a *Authorizer) Authorize(ctx context.Context, run storage.Run, st *loopState, inv domain.Invocation) (AuthDecision, error) {
 	m := a.manager
 	child := m.isChildRun(run)
+	if isBotTool(inv.Name) && !botToolAllowed(run.SessionID, inv.Name) {
+		return AuthDecision{Gate: domain.GateDeny, Source: AuthSourceChildLimit, Reason: "Bot tool unavailable for this session"}, nil
+	}
 
 	if isGoalTool(inv.Name) {
 		if st == nil || st.goalID == "" {

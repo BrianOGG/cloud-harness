@@ -337,3 +337,67 @@ struct CloudAPI {
         }
     }
 }
+
+extension CloudAPI {
+    static func component(_ id: String) throws -> String {
+        guard !id.isEmpty, id != ".", id != "..",
+              id.allSatisfy({ $0.isLetter || $0.isNumber || "-_.:".contains($0) }) else {
+            throw CloudError("无效的服务标识。")
+        }
+        return id
+    }
+
+    func patchBot(_ changes: BotPatch) async throws -> BotConfig {
+        try decoder.decode(BotConfig.self, from: await write("PATCH", "bot", body: changes))
+    }
+
+    func createTopic() async throws -> String {
+        struct Created: Decodable { let id: String }
+        let created: Created = try await post("sessions", body: ["bot": true])
+        return try Self.component(created.id)
+    }
+
+    func taskRequest(_ task: BotPost.Job, action: JobAction, text: String, approvalToken: String?) throws -> URLRequest {
+        var body = ["action": action.rawValue]
+        if action == .answer || action == .append { body["text"] = text }
+        if action.needsApproval {
+            guard let approval = task.approval, !approval.id.isEmpty else { throw CloudError("审批已更新，请刷新。") }
+            body["approval_id"] = approval.id
+        }
+        var request = try request("bot/tasks/\(Self.component(task.id))", post: body)
+        if action.needsApproval, task.hostId != "local" {
+            guard let token = approvalToken, !token.isEmpty, token != connection.token,
+                  token.utf8.allSatisfy({ (33...126).contains($0) }) else {
+                throw CloudError("请填写执行主机的专用审批令牌。")
+            }
+            request.setValue(token, forHTTPHeaderField: "X-Approval-Token")
+        }
+        return request
+    }
+
+    // Do not present arbitrary server error text for requests carrying a dedicated secret.
+    func sendPrivate(_ request: URLRequest) async throws {
+        let (_, response) = try await Self.session.data(for: request)
+        try validate(response)
+    }
+
+    func download(_ post: BotPost) async throws -> URL {
+        guard let file = post.file, file.state == "ready" else { throw CloudError("文件尚未就绪。") }
+        let request = try request("bot/files/\(Self.component(post.id))")
+        let (source, response) = try await Self.session.download(for: request)
+        defer { try? FileManager.default.removeItem(at: source) }
+        try validate(response)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let name = (file.name as NSString).lastPathComponent
+        guard !["", "/", ".", ".."].contains(name) else { throw CloudError("文件名无效。") }
+        let destination = folder.appending(component: name)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.moveItem(at: source, to: destination)
+            return destination
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+}

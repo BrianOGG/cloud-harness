@@ -7,6 +7,8 @@ import { errorText } from './format';
 import { Icon, type IconName } from './Icon';
 import { ProjectMemories } from './ProjectMemory';
 import { HostConnection } from './HostConnection';
+import { BotSettings } from './BotSettings';
+import type { Hosts } from './useHosts';
 import { RemoteAccess } from './RemoteAccess';
 import { SkillSettings } from './SkillSettings';
 import { SkillSettingsContext, skillSettingsFor } from './skillSettingsApi';
@@ -76,7 +78,8 @@ function serviceOrigin(base: string) {
   catch { return undefined; }
 }
 
-export function Settings({ sessionId, workspace, connectionRevision = 0, section: controlledSection, onSectionChange, onModelsChanged, onConnected, onOpenRun, onBack }: {
+export function Settings({ hosts, sessionId, workspace, connectionRevision = 0, section: controlledSection, onSectionChange, onModelsChanged, onConnected, onOpenRun, onBack }: {
+  hosts?: Hosts;
   sessionId?: string;
   workspace?: string;
   section?: SettingsSection;
@@ -144,6 +147,7 @@ export function Settings({ sessionId, workspace, connectionRevision = 0, section
         <SettingsPanel active={section === '模型用量'}><ModelUsage /></SettingsPanel>
         <SettingsPanel active={section === '项目记忆'}><ProjectMemories /></SettingsPanel>
         <SettingsPanel active={section === '服务连接'}><HostConnection onConnected={() => onConnected?.()} /></SettingsPanel>
+        {section === '服务连接' && hosts && <BotSettings key={connectionRevision} state={hosts} />}
         {section === '远程连接' && <RemoteAccess key={connectionRevision} />}
         <SettingsPanel active={section === 'Skills'}>
           <SkillSettingsContext.Provider value={projectSkills}>

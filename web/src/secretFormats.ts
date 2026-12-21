@@ -23,6 +23,7 @@ interface Candidate extends SecretRange {
 const PRIVATE_KEY = /-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g;
 const JWT = /\beyJ[A-Za-z0-9_-]{4,}={0,2}\.[A-Za-z0-9_-]+={0,2}\.[A-Za-z0-9_-]+={0,2}(?![A-Za-z0-9_-])/g;
 const KNOWN_API_KEYS = [
+  /chd_[a-f0-9]{64}/g,
   /(?<![A-Za-z0-9_-])(?:sk|rk)-(?:proj-|svcacct-|live-|test-)?[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g,
   /(?<![A-Za-z0-9_-])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{12,}(?![A-Za-z0-9_-])/g,
   /(?<![A-Za-z0-9_-])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])/g,

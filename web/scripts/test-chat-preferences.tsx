@@ -349,7 +349,8 @@ try {
     assert.equal(localStorage.getItem('cloud-harness.http-token'), null);
     assert.match(container.textContent || '', /凭据无效/);
     await type('#host-token', 'accepted-test-value'); await submitProvider();
-    assert.equal(localStorage.getItem('cloud-harness.http-token'), 'accepted-test-value');
+    assert.equal(localStorage.getItem('cloud-harness.http-token'), null);
+    assert.equal((await import('../src/credentials')).clientToken(), 'accepted-test-value');
     assert.equal(container.querySelector<HTMLInputElement>('#host-token')!.value, '');
     await clickText('返回会话');
     assert.equal(container.querySelector('textarea')?.value, '继续当前对话');

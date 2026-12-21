@@ -5,6 +5,7 @@ struct TranscriptRow: View {
     let runs: RunsStore
     let message: SessionMessage
     let sameRun: [SessionMessage]
+    var showRewind = true
     @State private var copiedAt: Date?
     @State private var hovering = false
     @FocusState private var actionFocused: Bool
@@ -74,7 +75,7 @@ struct TranscriptRow: View {
                         if let date = SettingsFormat.date(message.createdAt) {
                             Text(date.formatted(date: .abbreviated, time: .shortened))
                         }
-                        if let run, run.parentId == nil, sameRun.first(where: { $0.role == "user" })?.id == message.id {
+                        if showRewind, let run, run.parentId == nil, sameRun.first(where: { $0.role == "user" })?.id == message.id {
                             Button("回滚", systemImage: "arrow.uturn.backward") {
                                 runs.rewind = RewindRequest(run: run, retry: false)
                             }

@@ -26,6 +26,9 @@ struct SidebarView: View {
                 brandRow
                     .padding(.top, -12)
             }
+            HostNavigation(store: store)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
             newChatButton
                 .padding(.horizontal, 10)
                 .padding(.top, 2)
@@ -49,7 +52,7 @@ struct SidebarView: View {
                 closeSearch()
                 store.showArchived = session.archivedAt != nil
             }
-            collapsedWorkspaces.remove(canonicalWorkspace(session.groupPath ?? store.workspace.path))
+            collapsedWorkspaces.remove(store.groupPath(session.groupPath ?? store.workspace.path))
             draft = store.title(for: session)
             renaming = id
             store.renameRequestID = nil
@@ -109,7 +112,7 @@ struct SidebarView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "square.and.pencil")
                         .font(.system(size: 13, weight: .medium))
-                    Text("新对话")
+                    Text(store.isBot ? "新话题" : "新对话")
                         .font(.system(size: 14, weight: .medium))
                 }
                 HStack {
@@ -141,7 +144,7 @@ struct SidebarView: View {
             if searchExpanded || !store.search.isEmpty {
                 expandedSearch
             } else {
-                Text(store.showArchived ? "已归档" : "工作区")
+                Text(store.showArchived ? "已归档" : store.isBot ? "话题" : "工作区")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -167,8 +170,9 @@ struct SidebarView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(NativeQuietButtonStyle())
-                .accessibilityLabel("打开工作区")
-                .help("打开工作区")
+                .accessibilityLabel("打开本地工作区")
+                .help("打开本地工作区")
+                .disabled(store.isBot || !store.api.local)
             }
             viewOptions
         }
@@ -231,8 +235,8 @@ struct SidebarView: View {
     }
 
     private var sessionRegion: some View {
-        let grouped = Dictionary(grouping: store.visibleSessions) { canonicalWorkspace($0.groupPath ?? store.workspace.path) }
-        let paths = [canonicalWorkspace(store.workspace.path)] + grouped.keys.filter { $0 != canonicalWorkspace(store.workspace.path) }.sorted()
+        let grouped = Dictionary(grouping: store.visibleSessions) { store.groupPath($0.groupPath ?? store.workspace.path) }
+        let paths = [store.groupPath(store.workspace.path)] + grouped.keys.filter { $0 != store.groupPath(store.workspace.path) }.sorted()
         return List(selection: selectionBinding) {
             ForEach(paths, id: \.self) { path in
                 let expanded = Binding(
@@ -242,11 +246,13 @@ struct SidebarView: View {
                         else { collapsedWorkspaces.insert(path) }
                     }
                 )
-                SidebarWorkspaceRow(store: store, workspace: URL(fileURLWithPath: path), expanded: expanded)
-                    .background(ListSelectionHider())
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
-                    .listRowBackground(Color.clear)
+                if !store.isBot {
+                    SidebarWorkspaceRow(store: store, workspace: URL(fileURLWithPath: path), expanded: expanded)
+                        .background(ListSelectionHider())
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+                        .listRowBackground(Color.clear)
+                }
                 if expanded.wrappedValue {
                     ForEach(grouped[path] ?? []) { session in
                         SidebarSessionRow(
@@ -420,7 +426,14 @@ private struct SidebarNavigationRow: View {
 
 /// Sessions report the server's resolved path; the app may hold an alias such as /tmp.
 @MainActor private var canonicalWorkspaces: [String: String] = [:]
-@MainActor func canonicalWorkspace(_ path: String) -> String {
+extension WorkspaceStore {
+    func groupPath(_ path: String) -> String {
+        if isBot { return workspace.path }
+        return api.local ? canonicalWorkspace(path) : path
+    }
+}
+
+@MainActor private func canonicalWorkspace(_ path: String) -> String {
     if let known = canonicalWorkspaces[path] { return known }
     let resolved = realpath(path, nil).map { pointer -> String in
         defer { free(pointer) }
@@ -457,7 +470,7 @@ private struct SidebarWorkspaceRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if hovered && expanded {
+            if store.api.local && hovered && expanded {
                 workspaceActions
                     .padding(.trailing, 8)
             }
@@ -467,8 +480,10 @@ private struct SidebarWorkspaceRow: View {
         .onHover { hovered = $0 }
         .help(workspace.path)
         .contextMenu {
-            Button("在 Finder 中显示") {
-                NSWorkspace.shared.activateFileViewerSelecting([workspace])
+            if store.api.local {
+                Button("在 Finder 中显示") {
+                    NSWorkspace.shared.activateFileViewerSelecting([workspace])
+                }
             }
             Button("拷贝路径") {
                 NSPasteboard.general.clearContents()
@@ -514,20 +529,20 @@ private struct SidebarWorkspaceRow: View {
             .menuIndicator(.hidden)
             .fixedSize()
             Button {
-                if workspace.path == canonicalWorkspace(store.workspace.path) {
+                if workspace.path == store.groupPath(store.workspace.path) {
                     store.newChat()
                 } else {
                     (NSApp.delegate as? DesktopApp)?.open(workspace)
                 }
             } label: {
-                Image(systemName: workspace.path == canonicalWorkspace(store.workspace.path) ? "plus" : "arrow.up.forward")
+                Image(systemName: workspace.path == store.groupPath(store.workspace.path) ? "plus" : "arrow.up.forward")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 20, height: 20)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(workspace.path == canonicalWorkspace(store.workspace.path) ? "新建对话" : "打开此工作区")
+            .help(workspace.path == store.groupPath(store.workspace.path) ? "新建对话" : "打开此工作区")
         }
     }
 }

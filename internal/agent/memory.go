@@ -43,6 +43,9 @@ const compactKeepTurns = 3
 // re-walk the workspace AST or invalidate the prompt prefix cache. The underlying
 // messages slice stays map-free.
 func (m *Manager) withRepoMap(ctx context.Context, run storage.Run, messages []provider.Message, st *loopState) []provider.Message {
+	if BotTopic(run.SessionID) {
+		return messages
+	}
 	if m.DisableRepoMap || m.Workspace == "" || st == nil || st.prefixN < 0 || st.prefixN > len(messages) {
 		return messages
 	}

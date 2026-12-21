@@ -8,6 +8,7 @@ import './RemoteAccess.css';
 import { ToastProvider } from './components/ui/toast';
 import { ContextMenuRegistryProvider } from './ContextMenuRegistry';
 import App from './App.tsx';
+import { restoreClientToken } from './credentials';
 
 class AppBoundary extends Component<{ children: ReactNode }> {
   state = { failed: false };
@@ -24,6 +25,7 @@ class AppBoundary extends Component<{ children: ReactNode }> {
   }
 }
 
+await restoreClientToken();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AppBoundary><ToastProvider>

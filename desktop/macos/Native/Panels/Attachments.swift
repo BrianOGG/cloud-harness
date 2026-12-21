@@ -188,6 +188,7 @@ struct AttachmentControl: View {
             model.addImages([url])
             return
         }
+        guard store.api.local else { model.notice = "请先上传到远程工作区，再引用文件"; return }
         let root = store.currentDirectory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         if path.hasPrefix(root) {
@@ -259,6 +260,7 @@ struct AttachmentsBar: View {
             model.addImages([url])
             return
         }
+        guard store.api.local else { model.notice = "请先上传到远程工作区，再引用文件"; return }
         let root = store.currentDirectory.standardizedFileURL.resolvingSymlinksInPath().path + "/"
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         if path.hasPrefix(root) {

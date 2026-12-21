@@ -528,7 +528,7 @@ function DurationBudgetForm({ run, acting, actions }: { run: RunView; acting: bo
   );
 }
 
-function WaitCard({ run, acting, actions, docked = false, questionVisible = false }: { run: RunView; acting: boolean; actions: TurnActions; docked?: boolean; questionVisible?: boolean }) {
+export function WaitCard({ run, acting, actions, docked = false, questionVisible = false }: { run: RunView; acting: boolean; actions: TurnActions; docked?: boolean; questionVisible?: boolean }) {
   const pending = run.pending_invocation;
   if (run.wait_reason === 'APPROVAL') {
     if (!pending) return <div className="wait-card" role="status">正在同步待批操作…</div>;
@@ -713,7 +713,8 @@ export function PendingTurn({ text }: { text: string }) {
   );
 }
 
-export function Composer({ session, draftWorkspace, context, onContext, followUp, mcpPicker, hasMCPInput, workModeControl, modeActions, suggestions, onResume, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approval, onApprovalDecision, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+export function Composer({ assistant, session, draftWorkspace, context, onContext, followUp, mcpPicker, hasMCPInput, workModeControl, modeActions, suggestions, onResume, inputRef, previousPrompt, value, onChange, onSubmit, onStop, busy, stopping, placeholder, skillsEnabled = true, hint, autoFocus, approval, onApprovalDecision, approvalMode, onApprovalModeChange, preferencesBusy, models, selectedModel, modelsLoading, modelSelectionDisabled, onModelChange, reasoningEffort, onReasoningChange }: {
+  assistant?: boolean;
   suggestions?: WelcomeSuggestion[];
   onResume?: (id: string) => void;
   mcpPicker?: ReactNode;
@@ -756,7 +757,7 @@ export function Composer({ session, draftWorkspace, context, onContext, followUp
   const ref = inputRef ?? localRef;
   const picker = useRef<ReasoningPickerHandle>(null);
   const followUpState = useFollowUps(followUp, value);
-  const command = skillsEnabled ? pickerCommand(value) : null;
+  const command = skillsEnabled && !assistant ? pickerCommand(value) : null;
   const followUpActive = Boolean(followUp?.targets.length);
   const contextProps = !followUpActive && skillsEnabled && context && onContext ? { context, onContext, imagesAllowed: selectedModel?.supports_images !== false, disabled: busy } : undefined;
   const menuContextProps = context && onContext
@@ -837,10 +838,10 @@ export function Composer({ session, draftWorkspace, context, onContext, followUp
             window.requestAnimationFrame(() => ref.current?.setSelectionRange(next.length, next.length));
           }} />}
           {workModeControl}
-          <ApprovalModeMenu value={approvalMode} onChange={onApprovalModeChange} disabled={preferencesBusy} />
+          {!assistant && <ApprovalModeMenu value={approvalMode} onChange={onApprovalModeChange} disabled={preferencesBusy} />}
           {hint && <span className="composer-hint">{hint}</span>}
           <div className="composer-controls-right">
-            <ReasoningEffortPicker ref={picker} models={models} selectedModel={selectedModel} modelsLoading={modelsLoading} modelSelectionDisabled={modelSelectionDisabled} value={reasoningEffort} onModelChange={onModelChange} onChange={onReasoningChange} disabled={preferencesBusy} />
+            {!assistant && <ReasoningEffortPicker ref={picker} models={models} selectedModel={selectedModel} modelsLoading={modelsLoading} modelSelectionDisabled={modelSelectionDisabled} value={reasoningEffort} onModelChange={onModelChange} onChange={onReasoningChange} disabled={preferencesBusy} />}
             {showFollowUpActions && followUpState?.target && <>
               {busy && followUpState.target.running && (
                 <button type="button" className="follow-up-pill" aria-label="插话发送" title="插话发送（立即加入本轮，⌘↵）" disabled={followUpState.sending} onClick={() => void followUpState.send('steer')}>

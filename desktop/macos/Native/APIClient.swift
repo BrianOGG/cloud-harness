@@ -7,34 +7,46 @@ struct APIError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// Talks to the bundled helper over its validated loopback origin.
+/// Authenticated client for one validated origin.
 final class APIClient: Sendable {
     private let origin: URL
     private let token: String
+    let local: Bool
     let session: URLSession
     private let closed = OSAllocatedUnfairLock(initialState: false)
 
-    init(origin: URL, token: String) {
+    init(origin: URL, token: String, local: Bool) {
+        self.local = local
         self.origin = origin
         self.token = token
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
-        config.connectionProxyDictionary = [:]
+        if local { config.connectionProxyDictionary = [:] }
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 60 * 60 * 24
-        session = URLSession(configuration: config)
+        session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }
 
-    /// Views of a closed workspace may still ask; an invalidated session would raise on those, so requests are refused here instead.
+    deinit { session.invalidateAndCancel() }
+
+    /// Refuse late requests without invalidating a session still held by a disappearing view.
+
     func invalidate() {
         closed.withLock { $0 = true }
         session.getAllTasks { $0.forEach { $0.cancel() } }
     }
 
     func request(_ path: String, method: String = "GET", body: Data? = nil) -> URLRequest {
-        var request = URLRequest(url: URL(string: path, relativeTo: origin)!.absoluteURL)
+        guard path.hasPrefix("/"), !path.hasPrefix("//"),
+              let url = URL(string: path, relativeTo: origin)?.absoluteURL,
+              url.scheme == origin.scheme, url.host == origin.host, url.port == origin.port,
+              url.user == nil, url.password == nil else {
+            // Never construct a credentialed request for a different origin.
+            return URLRequest(url: URL(string: "about:blank")!)
+        }
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         if let body {
@@ -58,7 +70,11 @@ final class APIClient: Sendable {
         if closed.withLock({ $0 }) { throw CancellationError() }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw APIError(status: 0, message: "服务没有响应") }
-        guard (200..<300).contains(http.statusCode) else { throw Self.failure(http, data) }
+        guard (200..<300).contains(http.statusCode) else {
+            let failure = Self.failure(http, data)
+            let message = failure.message.replacingOccurrences(of: token, with: "•••")
+            throw APIError(status: failure.status, message: message)
+        }
         return data
     }
 
@@ -77,9 +93,10 @@ final class APIClient: Sendable {
 
     func sessions() async throws -> [SessionView] { try await get("/v1/sessions") }
 
-    func createSession(isolated: Bool = false) async throws -> String {
+    func createSession(isolated: Bool = false, bot: Bool = false) async throws -> String {
         struct Created: Decodable { let id: String }
-        let created: Created = try await post(isolated ? "/v1/sessions?workspace_mode=isolated" : "/v1/sessions")
+        let path = isolated && !bot ? "/v1/sessions?workspace_mode=isolated" : "/v1/sessions"
+        let created: Created = try await post(path, bot ? ["bot": true] : [:])
         return created.id
     }
 

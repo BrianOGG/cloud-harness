@@ -18,6 +18,9 @@ func (m *Manager) registerPlanTools() planToolRegistry {
 		return registry
 	}
 	for _, spec := range m.Broker.Descriptors() {
+		if isBotTool(spec.Name) {
+			continue
+		}
 		switch spec.Name {
 		// Existing permission metadata treats these as readonly. They can
 		// still execute commands, start runs, or replace a run's plan.

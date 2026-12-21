@@ -13,6 +13,7 @@ enum NativeSettings {
     nonisolated static let tasks = "settings.tasks"
     nonisolated static let observability = "settings.observability"
     nonisolated static let appearance = "settings.appearance"
+    nonisolated static let hosts = "settings.hosts"
     nonisolated static let remote = "settings.remote"
 
     nonisolated static let updates = "settings.updates"
@@ -22,7 +23,7 @@ enum NativeSettings {
         ("模型", [providers, usage, memory]),
         ("扩展", [skills, mcp]),
         ("运行", [tasks, observability]),
-        ("通用", [appearance, remote, updates]),
+        ("通用", [hosts, appearance, remote, updates]),
     ]
 
     static func register() {
@@ -34,6 +35,7 @@ enum NativeSettings {
             SettingsPane(id: mcp, title: "MCP 服务", systemImage: "powerplug") { AnyView(MCPPane(store: $0)) },
             SettingsPane(id: tasks, title: "任务中心", systemImage: "calendar.badge.clock") { AnyView(TasksPane(store: $0)) },
             SettingsPane(id: observability, title: "观测", systemImage: "waveform.path.ecg") { AnyView(ObservabilityPane(store: $0)) },
+            SettingsPane(id: hosts, title: "主机与 Bot", systemImage: "server.rack") { AnyView(HostsPane(store: $0)) },
             SettingsPane(id: appearance, title: "外观", systemImage: "circle.lefthalf.filled") { _ in AnyView(AppearancePane()) },
             SettingsPane(id: remote, title: "远程连接", systemImage: "network") { AnyView(RemoteAccessPane(store: $0)) },
             SettingsPane(id: updates, title: "版本更新", systemImage: "arrow.triangle.2.circlepath") { _ in AnyView(UpdatesPane()) },
@@ -63,6 +65,10 @@ enum NativeSettings {
             }
             guard let target, !target.isEmpty else { store.errorMessage = "找不到运行 " + run + " 所在的会话。"; return }
             await store.reloadSessions()
+            guard store.sessions.contains(where: { $0.id == target }) else {
+                store.errorMessage = store.isBot ? "请切回开发工作台查看此运行。" : "请在日常助手中查看此话题。"
+                return
+            }
             store.closeSettings()
             store.selection = target
             if let main = NSApp.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
@@ -77,7 +83,9 @@ struct SettingsView: View {
     @Bindable var store: WorkspaceStore
     @State private var query = ""
     @State private var showNavigation = false
-    private var panes: [SettingsPane] { NativeRegistry.settingsPanes }
+    private var panes: [SettingsPane] {
+        NativeRegistry.settingsPanes.filter { store.api.local || $0.id != NativeSettings.remote }
+    }
 
     var body: some View {
         GeometryReader { proxy in

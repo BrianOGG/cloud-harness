@@ -1,6 +1,6 @@
 # Cloud Harness Web UI 应用台账（APP_MAP.md）
 
-> 最后同步：M8 运行时长上限（预算等待卡支持增加运行时长、运行详情展示时长上限、预算与恢复 API 契约）
+> 最后同步：开发主机切换、日常助手话题与后台任务、设备令牌管理
 > 变更页面、核心入口或公共组件后，必须按 `web/FRONTEND_RULES.md` 同步更新本文件。
 
 ---
@@ -12,10 +12,11 @@
 | 视图 Key | Hash / 路径 | 入口位置（单一入口） | 核心组件 | 职责 |
 | :--- | :--- | :--- | :--- | :--- |
 | `chat` | `/ui/`（无 hash） | 左侧栏「新对话」/ 会话列表 / ⌘K | `App.tsx`（编排）, `sessionState.ts`, `SessionRow.tsx`, `SessionDialogs.tsx`, `RunDrawerPanels.tsx`, `Chat.tsx`, `SessionHistory.tsx` | 欢迎页、多轮对话转录、内联审批/提问/补预算（含增加运行时长）/对账、Goal 灵动岛、单层 Codex 风格底部输入框与顶栏单一「压缩上下文」入口（状态轮询、失败重试、409 冲突提示、摘要查看） |
+| `chat`（日常助手） | `#bot=<服务 ID>` 或 `?session=<话题 ID>` | 侧栏「日常助手」和话题菜单 | `BotNavigation.tsx`, `BotHistory.tsx`, `botTimeline.ts`, `botApi.ts` | 主助手最早活跃话题、新建话题、对话与后台消息合并、任务操作与文件取回、切换工作台 |
 | `settings`（模型服务） | `#settings` | 左侧栏页脚「设置（含服务连接状态）」/ ⌘K | `Settings.tsx`, `ModelRoleSettings.tsx` | 自定义模型服务（Providers）与模型发现配置；executor / fast / planner 角色路由主模型及 fallback 模型选择、同 provider 非自身 fallback 过滤与联动清理、长列表搜索、未配置状态、版本化保存与冲突重试 |
 | `settings`（模型用量） | `#usage` | 设置 → 核心配置 → 模型用量 / ⌘K | `ModelUsage.tsx`, `usageHeatmap.ts` | Codex/Magpie 风格日历活动热力图、Token 消耗总览、缓存命中率、平均输出速度与按模型筛选分布 |
 | `settings`（记忆中心） | `#memory` | 设置 → 记忆中心 / ⌘K | `ProjectMemory.tsx` | 统一管理跨项目的全局偏好/约束与当前项目记忆，支持全部/全局/当前项目筛选、手动添加、置顶优先注入、自动学习/命中次数展示、一键项目↔全局升降级、编辑与删除；「AI 整理记忆」单一入口支持范围选择、后台任务轮询、可审计 before/after 预览、勾选应用、applied 结果、409 冲突刷新与失败重试；有效/归档列表切换，归档展示原因并支持恢复 |
-| `settings`（服务连接） | `#connection` | 设置 → 服务连接 | `HostConnection.tsx` | 同源服务连接状态与 HTTP Token 配置 |
+| `settings`（服务连接） | `#connection` | 设置 → 服务连接 | `HostConnection.tsx`, `BotSettings.tsx`, `useHosts.ts`, `credentials.ts` | 同源凭据、开发主机书签与侧栏切换、主助手选择与执行主机关联、本机设备令牌生成与撤销 |
 | `settings`（Skills） | `#skills` | 设置 → 扩展 → Skills / ⌘K | `SkillSettings.tsx`, `ExtensionDiscovery.tsx`, `ClawHubReview.tsx` | 项目级与全局 Skills 管理、`SKILL.md` 导入与扩展发现 |
 | `settings`（MCP 服务） | `#mcp` | 设置 → 扩展 → MCP 服务 / ⌘K | `MCPSettings.tsx`, `MCPConnectorForm.tsx` | MCP 连接器列表、配置与管理 |
 | `settings`（任务中心） | `#tasks` | 设置 → 运行状态 → 任务中心 / ⌘K | `TaskCenter.tsx` | 定时 Skill 列表、新建/编辑、启用/停用、删除确认、固定间隔与下次运行展示、运行收件箱与失败原因；当前后端无 Cron、独立时区或立即运行 API |
@@ -55,6 +56,7 @@
 
 ## 3. 业务模块清单一览（`web/src/`）
 
+- `components/shared/ConfirmAction.tsx`：通过 AlertDialog 确认移除主机、解除关联、撤销令牌和停止后台任务。
 - `SettingsEmpty.tsx`：扩展设置共用空状态与悬停/键盘提示图标操作。技能和 MCP 配置编辑时替换列表，取消后返回列表。
 
 ### 对话与输入（Chat & Composer）

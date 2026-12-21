@@ -76,7 +76,7 @@ struct AttachmentMenu: View {
 
     var body: some View {
         Button {
-            panelSize = typeSize >= .xxLarge ? .large : Self.compactPanel
+            panelSize = typeSize >= .xxLarge ? .large : chat.bot ? .height(158) : Self.compactPanel
             choices = true
         } label: { trigger }
         .buttonStyle(CloudPress())
@@ -114,7 +114,7 @@ struct AttachmentMenu: View {
             .onChange(of: destination) { _, option in
                 if option == nil && typeSize < .xxLarge { panelSize = Self.compactPanel }
             }
-            .presentationDetents(typeSize >= .xxLarge || destination != nil ? [.large] : [Self.compactPanel, .large],
+            .presentationDetents(typeSize >= .xxLarge || destination != nil ? [.large] : [chat.bot ? .height(158) : Self.compactPanel, .large],
                                  selection: $panelSize)
             .presentationDragIndicator(.visible)
         }
@@ -137,109 +137,113 @@ struct AttachmentMenu: View {
                         .disabled(!supportsImages || photoSlots == 0)
                         .opacity(supportsImages && photoSlots > 0 ? 1 : 0.4)
                     shortcut("文件", symbol: "doc", option: .files)
-                    shortcut("技能", symbol: "wand.and.stars", option: .skills)
+                    if !chat.bot { shortcut("技能", symbol: "wand.and.stars", option: .skills) }
                 }
                 if !supportsImages || photoSlots == 0 {
                     Text(!supportsImages ? "当前模型不支持图片" : "已添加 10 张图片")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Divider()
-                if chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if typeSize.isAccessibilitySize {
-                        DisclosureGroup {
-                            VStack(alignment: .leading, spacing: 12) { examples }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 8)
-                        } label: {
-                            Label("示例任务", systemImage: "lightbulb")
-                        }
-                        .tint(.primary)
-                    } else {
-                        Menu { examples } label: {
-                            HStack {
-                                Label("示例任务", systemImage: "lightbulb")
-                                Spacer()
-                                Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
-                            }
-                            .frame(minHeight: 46).contentShape(Rectangle())
-                        }
-                        .tint(.primary)
-                    }
-                }
-                if openWorkspace != nil {
-                    Button { select(.workspace) } label: {
-                        HStack {
-                            let row = typeSize.isAccessibilitySize
-                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                                : AnyLayout(HStackLayout())
-                            row {
-                                Label(typeSize.isAccessibilitySize ? "工作区" : "工作区与文件", systemImage: "folder")
-                                    .layoutPriority(1).accessibilityLabel("工作区与文件")
-                                if !typeSize.isAccessibilitySize { Spacer() }
-                                Text(chat.workspaceLabel).font(typeSize.isAccessibilitySize ? .footnote : .subheadline)
-                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }
-                        .frame(minHeight: 46).contentShape(Rectangle())
-                    }
-                    .buttonStyle(CloudPress())
-                }
-                let planning = chat.preferences?.workMode == "plan"
-                Toggle(isOn: planning ? .constant(true) : $chat.plan) {
-                    Label("只做计划", systemImage: "list.bullet.clipboard")
-                }
-                .tint(.cloudBlue)
-                .frame(minHeight: 46)
-                .disabled(planning)
-                Button { select(.approval) } label: {
-                    HStack {
-                        let row = typeSize.isAccessibilitySize
-                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                            : AnyLayout(HStackLayout())
-                        row {
-                            Label("审批", systemImage: chat.approval.icon)
-                            if !typeSize.isAccessibilitySize { Spacer() }
-                            Text(chat.approval.label).foregroundStyle(.secondary)
-                        }
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "chevron.right").font(.footnote.bold())
-                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(.tertiary)
-                    }
-                    .frame(minHeight: 46)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(CloudPress())
-                Button { goal = true } label: {
-                    HStack {
-                        Label("持久目标", systemImage: "scope")
-                        Spacer()
-                        if let current = chat.goal, current.open {
-                            Text(current.label).foregroundStyle(.secondary)
-                        }
-                        Image(systemName: "chevron.right").font(.footnote.bold())
-                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(.tertiary)
-                    }
-                    .frame(minHeight: 46)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(CloudPress())
-                .sheet(isPresented: $goal) {
-                    GoalSheet(chat: chat) {
-                        goal = false
-                        choices = false
-                    }
-                }
+                if !chat.bot { taskOptions }
             }
             .padding(.horizontal, 22).padding(.top, 28)
             .padding(.bottom, 16)
         }
         .scrollBounceBehavior(.basedOnSize)
         .accessibilityAction(.escape) { choices = false }
+    }
+
+    @ViewBuilder private var taskOptions: some View {
+        Divider()
+        if chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if typeSize.isAccessibilitySize {
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 12) { examples }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                } label: {
+                    Label("示例任务", systemImage: "lightbulb")
+                }
+                .tint(.primary)
+            } else {
+                Menu { examples } label: {
+                    HStack {
+                        Label("示例任务", systemImage: "lightbulb")
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 46).contentShape(Rectangle())
+                }
+                .tint(.primary)
+            }
+        }
+        if openWorkspace != nil {
+            Button { select(.workspace) } label: {
+                HStack {
+                    let row = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                        : AnyLayout(HStackLayout())
+                    row {
+                        Label(typeSize.isAccessibilitySize ? "工作区" : "工作区与文件", systemImage: "folder")
+                            .layoutPriority(1).accessibilityLabel("工作区与文件")
+                        if !typeSize.isAccessibilitySize { Spacer() }
+                        Text(chat.workspaceLabel).font(typeSize.isAccessibilitySize ? .footnote : .subheadline)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle)
+                            .foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 46).contentShape(Rectangle())
+            }
+            .buttonStyle(CloudPress())
+        }
+        let planning = chat.preferences?.workMode == "plan"
+        Toggle(isOn: planning ? .constant(true) : $chat.plan) {
+            Label("只做计划", systemImage: "list.bullet.clipboard")
+        }
+        .tint(.cloudBlue)
+        .frame(minHeight: 46)
+        .disabled(planning)
+        Button { select(.approval) } label: {
+            HStack {
+                let row = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                    : AnyLayout(HStackLayout())
+                row {
+                    Label("审批", systemImage: chat.approval.icon)
+                    if !typeSize.isAccessibilitySize { Spacer() }
+                    Text(chat.approval.label).foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.footnote.bold())
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(.tertiary)
+            }
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CloudPress())
+        Button { goal = true } label: {
+            HStack {
+                Label("持久目标", systemImage: "scope")
+                Spacer()
+                if let current = chat.goal, current.open {
+                    Text(current.label).foregroundStyle(.secondary)
+                }
+                Image(systemName: "chevron.right").font(.footnote.bold())
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(.tertiary)
+            }
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CloudPress())
+        .sheet(isPresented: $goal) {
+            GoalSheet(chat: chat) {
+                goal = false
+                choices = false
+            }
+        }
     }
 
     @ViewBuilder private var examples: some View {

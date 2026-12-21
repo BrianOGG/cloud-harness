@@ -144,7 +144,7 @@ private struct WorktreeSessionView: View {
                 Text("位置").foregroundStyle(.secondary)
                 HStack(spacing: 6) {
                     Text(status.worktreePath ?? "—").lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                    if let path = status.worktreePath, !status.closed {
+                    if model.api.local, let path = status.worktreePath, !status.closed {
                         Button("在访达中显示", systemImage: "arrow.up.forward.app") {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path, isDirectory: true)])
                         }

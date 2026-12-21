@@ -229,6 +229,18 @@ struct TasksPane: View {
                     .keyboardShortcut("n", modifiers: [.command, .shift])
             }
         }) {
+            LabeledContent("任务主机") {
+                Menu(store.host.label) {
+                    ForEach(store.hosts.known) { host in
+                        Button(host.label) {
+                            (NSApp.delegate as? DesktopApp)?.present(host, settingsPane: NativeSettings.tasks)
+                        }
+                        .disabled(host.id == store.host.id && !store.isBot)
+                    }
+                }
+                .frame(maxWidth: 280)
+                .disabled(model.mutating)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text("按计划运行技能，在「运行记录」中查看结果。").font(.body).foregroundStyle(.secondary)
                 Text("时间显示为本机时区（\(TaskTime.zone)）。Cron 按任务时区触发。").font(.callout).foregroundStyle(.secondary)

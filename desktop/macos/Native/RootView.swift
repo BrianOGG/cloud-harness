@@ -191,6 +191,9 @@ struct RootView: View {
             Task { await store.reloadSessions(silent: true) }
         }
         .task(id: store.selection) { await store.open(store.selection) }
+        .task(id: store.selection) {
+            if store.isBot { await store.feed.watch(store, id: store.selection) }
+        }
         .alert("操作失败", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("好") { store.errorMessage = nil }
         } message: { Text(store.errorMessage ?? "") }
@@ -243,13 +246,15 @@ private struct CenterColumnView: View {
                     .accessibilityLabel("展开侧栏")
                     .help("展开侧栏")
                 }
-                let title = store.selectedSession.map(store.title(for:)) ?? "新对话"
+                let title = store.selectedSession.map(store.title(for:)) ?? (store.isBot ? "日常助手" : "新对话")
                 Text(title)
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(title)
-                if let project = store.selectedSession?.projectWorkspace {
+                if store.isBot {
+                    Text(store.host.label).foregroundStyle(.secondary).font(.callout).lineLimit(1)
+                } else if let project = store.selectedSession?.projectWorkspace {
                     Text("隔离工作树 · " + URL(fileURLWithPath: project).lastPathComponent)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         .help(store.currentDirectory.path)
@@ -263,7 +268,17 @@ private struct CenterColumnView: View {
                         .accessibilityLabel("会话工作区 " + store.currentDirectory.path)
                 }
                 Spacer(minLength: 8)
-                if !panelVisible {
+                if store.isBot && store.botReady && store.selection != nil {
+                    Button(store.botDetails ? "返回助手" : "查看工作台详情", systemImage: store.botDetails ? "bubble.left" : "list.bullet.rectangle") {
+                        store.botDetails.toggle()
+                        if !store.botDetails {
+                            WorkspacePanels.state(for: store)?.close()
+                            store.planMode = false
+                        }
+                    }
+                    .help(store.botDetails ? "返回助手" : "查看工作台详情")
+                }
+                if !panelVisible && !store.botChat {
                     Button("工作台", systemImage: "sidebar.right", action: openPanel)
                         .labelStyle(.iconOnly)
                         .frame(width: 28, height: 28)
@@ -282,8 +297,11 @@ private struct CenterColumnView: View {
             .overlay(alignment: .bottom) {
                 Rectangle().fill(NativeDesign.hairline.opacity(0.55)).frame(height: 0.5)
             }
-            ChatView(store: store)
-                .environment(\.messageRoot, store.currentDirectory)
+            Group {
+                if store.botChat || (store.isBot && !store.botReady) { BotChatView(store: store) }
+                else { ChatView(store: store) }
+            }
+            .environment(\.messageRoot, store.api.local ? store.currentDirectory : nil)
         }
     }
 }

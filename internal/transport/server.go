@@ -73,6 +73,9 @@ type Server struct {
 	Terminals         *TerminalManager
 	WorkspaceRoots    *workspaceroot.Roots
 	MCPFile           config.MCPFile
+	// StateDir holds the service identity and device credentials for this DB.
+	// An empty StateDir keeps them in memory for embedded servers.
+	StateDir string
 	// DesktopAddr is the bound native helper socket, supplied after Listen.
 	DesktopAddr string
 	// LoopbackBind is set when the listener is bound to a loopback address.
@@ -85,7 +88,9 @@ type Server struct {
 	WriteTimeout time.Duration
 
 	fileCommitMu sync.Mutex
+	bot          botService
 	remote       remoteAccess
+	devices      deviceStore
 	uploads      imageUploads
 	streamOnce   sync.Once
 	termOnce     sync.Once
@@ -200,6 +205,7 @@ func (s *Server) Handler() http.Handler {
 		http.Redirect(w, r, "/ui", http.StatusFound)
 	})
 	s.taskRoutes(mux)
+	s.botRoutes(mux)
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /v1/models", s.models)
 	mux.HandleFunc("GET /v1/project-files", s.projectFiles)
@@ -310,6 +316,9 @@ func (s *Server) Handler() http.Handler {
 	// Only the primary listener can administer the mobile listener.
 	primary := http.NewServeMux()
 	primary.Handle("/", mux)
+	primary.HandleFunc("GET /v1/devices", s.manageDevices)
+	primary.HandleFunc("POST /v1/devices", s.manageDevices)
+	primary.HandleFunc("DELETE /v1/devices/{id}", s.manageDevices)
 	primary.HandleFunc("/v1/settings/remote", func(w http.ResponseWriter, r *http.Request) {
 		s.remoteSettings(w, r, mux)
 	})
@@ -324,16 +333,28 @@ func (s *Server) Handler() http.Handler {
 			s.mcpCallback(w, r)
 			return
 		}
-		if tok := s.token(); tok != "" && r.URL.Path != "/healthz" && r.URL.Path != "/approval" {
-			if !checkBearerToken(r.Header.Get("Authorization"), tok) {
-				w.Header().Set("WWW-Authenticate", `Bearer realm="cloud-harness"`)
-				writeJSON(w, http.StatusUnauthorized, map[string]*domain.Error{
-					"error": domain.E(domain.CodeAuthDenied, "missing or invalid bearer token"),
-				})
-				return
-			}
+		auth := r.Header.Values("Authorization")
+		if len(auth) == 0 && (r.URL.Path == "/healthz" || r.URL.Path == "/approval") {
+			s.serveAPI(primary, w, r)
+			return
 		}
-		s.serveAPI(primary, w, r)
+		tok := s.token()
+		if (tok == "" && len(auth) == 0) || (len(auth) == 1 && checkBearerToken(auth[0], tok)) {
+			s.serveAPI(primary, w, withDevice(r, deviceInfo{Scope: "owner"}))
+			return
+		}
+		// Older clients may send an unrelated credential to an open API.
+		// Never grant management routes or downgrade a paired credential.
+		if tok == "" && len(auth) == 1 && !strings.Contains(strings.ToLower(auth[0]), deviceTokenPrefix) {
+			s.serveAPI(mux, w, withDevice(r, deviceInfo{Scope: "client"}))
+			return
+		}
+		if !s.serveDevice(mux, w, r) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="cloud-harness"`)
+			writeJSON(w, http.StatusUnauthorized, map[string]*domain.Error{
+				"error": domain.E(domain.CodeAuthDenied, "missing or invalid bearer token"),
+			})
+		}
 	})))
 }
 
@@ -410,6 +431,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Workspace *string `json:"workspace"`
+		Bot       bool    `json:"bot"`
 	}
 	if len(bytes.TrimSpace(raw)) != 0 {
 		dec := json.NewDecoder(bytes.NewReader(raw))
@@ -452,6 +474,17 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.E(domain.CodeInvalidArgument, "无效的工作区模式"))
 		return
 	}
+	if body.Bot {
+		if mode == "isolated" || body.Workspace != nil {
+			writeErr(w, domain.E(domain.CodeInvalidArgument, "日常助手使用本机默认目录"))
+			return
+		}
+		if err := s.requireBot(r.Context()); err != nil {
+			writeErr(w, err)
+			return
+		}
+		create = func(ctx context.Context) (storage.Session, error) { return s.Manager.CreateBotTopic(ctx, workspace) }
+	}
 	ses, err := create(r.Context())
 	if err != nil {
 		writeErr(w, err)
@@ -461,6 +494,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 }
 
 type sessionView struct {
+	Bot              bool             `json:"bot,omitempty"`
 	Isolated         bool             `json:"isolated,omitempty"`
 	ProjectWorkspace string           `json:"project_workspace,omitempty"`
 	ID               string           `json:"id"`
@@ -489,6 +523,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 			project = s.workspaceForSessionRecord(session.WorkspacePath, "")
 		}
 		out = append(out, sessionView{
+			Bot:              agent.BotTopic(session.ID),
 			ProjectWorkspace: project,
 			Isolated:         session.WorktreePath != "",
 			ID:               session.ID, Title: session.Title, Workspace: workspace, WorkspaceExists: workspaceDirExists(workspace),
@@ -601,6 +636,11 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) prepareRunRequest(ctx context.Context, sessionID string, body runRequest) (string, agent.RunOptions, error) {
+	if agent.BotTopic(sessionID) {
+		if err := s.requireBot(ctx); err != nil {
+			return "", agent.RunOptions{}, err
+		}
+	}
 	// Runs started off the HTTP path (goal, follow-up, schedule) must not race the lazy hub wiring.
 	s.stream()
 	if stringsTrim(body.Message) == "" && body.Skill == "" && len(body.ImageIDs) == 0 && len(body.Files) == 0 && len(body.MCPContext) == 0 && body.PlanRunID == "" {
