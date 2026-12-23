@@ -2,6 +2,7 @@ package transport
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/workspaceroot"
@@ -75,7 +77,7 @@ func TestWorkspaceConcurrentUploadAndSave(t *testing.T) {
 
 	save := make(chan error, 1)
 	go func() {
-		save <- server.commitWorkspaceFile(staged, path, expected[:])
+		save <- server.commitWorkspaceFile(t.Context(), staged, path, expected[:])
 	}()
 	uploadErr := server.writeWorkspaceChunk(path, workspaceFileUploadRequest{Data: []byte("upload")})
 	saveErr := <-save
@@ -409,5 +411,71 @@ func TestWorkspaceFilesBrowsePreviewDownloadAndCRUD(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(ws, "artifacts", "renamed.txt")); !os.IsNotExist(err) {
 		t.Fatalf("expected file deleted, err=%v", err)
+	}
+}
+
+func TestLargeWorkspaceTextRetainsCompleteUnicodePreview(t *testing.T) {
+	root := canonicalWorkspacePath(t.TempDir())
+	s := Server{WorkspaceRoots: &workspaceroot.Roots{Default: root}}
+	data := strings.Repeat("界", maxWorkspacePreviewBytes/3+2)
+	if err := os.WriteFile(filepath.Join(root, "unicode.txt"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	s.workspaceFileContent(rec, httptest.NewRequest(http.MethodGet, "/v1/workspace-files/content?path=unicode.txt", nil))
+	var got WorkspaceFileContentResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || got.Kind != "text" || got.Binary || !got.Truncated || !utf8.ValidString(got.Content) || got.Content != data[:maxWorkspacePreviewBytes/3*3] {
+		t.Fatalf("status=%d kind=%s binary=%t truncated=%t preview bytes=%d", rec.Code, got.Kind, got.Binary, got.Truncated, len(got.Content))
+	}
+}
+
+func TestInterruptedAtomicWorkspaceUploadKeepsExistingFile(t *testing.T) {
+	root := canonicalWorkspacePath(t.TempDir())
+	s := Server{WorkspaceRoots: &workspaceroot.Roots{Default: root}}
+	path := filepath.Join(root, "chapter.txt")
+	if err := os.WriteFile(path, []byte("previous complete file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	send := func(ctx context.Context, chunk workspaceFileUploadRequest) int {
+		raw, err := json.Marshal(chunk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/workspace-files/upload", bytes.NewReader(raw))
+		rec := httptest.NewRecorder()
+		s.workspaceFileUpload(rec, req)
+		return rec.Code
+	}
+	part := workspaceFileUploadRequest{Path: "chapter.txt", TotalSize: 8, Data: []byte("new "), Atomic: true, WriteID: "starter_upload_01"}
+	if status := send(t.Context(), part); status != http.StatusAccepted {
+		t.Fatalf("partial upload status=%d", status)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "previous complete file" {
+		t.Fatalf("partial upload changed target: %q %v", data, err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	final := part
+	final.Offset, final.Data = 4, []byte("text")
+	if status := send(cancelled, final); status != http.StatusConflict {
+		t.Fatalf("cancelled final request status=%d", status)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "previous complete file" {
+		t.Fatalf("cancelled upload changed target: %q %v", data, err)
+	}
+	// A new upload may finish after the earlier upload/client is gone.
+	part.WriteID = "starter_upload_02"
+	if status := send(t.Context(), part); status != http.StatusAccepted {
+		t.Fatalf("new upload start status=%d", status)
+	}
+	part.Offset, part.Data = 4, []byte("text")
+	if status := send(t.Context(), part); status != http.StatusOK {
+		t.Fatalf("new upload completion status=%d", status)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "new text" {
+		t.Fatalf("completed upload: %q %v", data, err)
 	}
 }

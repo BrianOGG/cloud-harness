@@ -25,6 +25,12 @@ func (m *Manager) driveDelegates(ctx context.Context, run storage.Run, batch *do
 }
 
 func (m *Manager) concurrentDelegatesEligible(ctx context.Context, run storage.Run, batch *domain.Batch, st *loopState) bool {
+	// A limited parent's ledger settles tokens and cost after responses.
+	// Use the serial delegation path, including when one child has to pause.
+	current, err := m.Store.GetRun(ctx, run.ID)
+	if err != nil || current.Budget.MaxTokens > 0 || current.Budget.MaxCostUSD > 0 {
+		return false
+	}
 	if m.Depth != 0 || st == nil || st.planTools != nil || batch == nil || len(batch.Invocations) < 2 || !batch.Accepted() {
 		return false
 	}

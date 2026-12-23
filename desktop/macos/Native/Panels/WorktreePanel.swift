@@ -9,7 +9,10 @@ final class WorktreeModel {
     var status: SessionWorktreeStatus?
     var diff: WorktreeDiff?
     var error: String?
-    var busy = false
+    private var refreshID = 0
+    private var refreshing = false
+    private var applying = false
+    var busy: Bool { refreshing || applying }
 
     init(api: APIClient, session: String) {
         self.api = api
@@ -20,18 +23,29 @@ final class WorktreeModel {
     var disabled: Bool { busy || status?.active == true || status?.closed == true }
 
     func reload(keepingError: Bool = false) async {
-        busy = true
-        defer { busy = false }
+        guard !applying else { return }
+        refreshID += 1
+        let request = refreshID
+        refreshing = true
+        defer { if refreshID == request { refreshing = false } }
         do {
             let next = try await api.worktree(session)
+            guard request == refreshID, !Task.isCancelled else { return }
             status = next
             if !keepingError { error = nil }
-            if next.mode == "isolated", !next.closed { diff = try await api.worktreeDiff(session) } else { diff = nil }
-        } catch { self.error = panelMessage(error) }
+            if next.mode == "isolated", !next.closed, next.active != true {
+                let update = try await api.worktreeDiff(session)
+                guard request == refreshID, !Task.isCancelled else { return }
+                diff = update
+            } else { diff = nil }
+        } catch {
+            if request == refreshID, !Task.isCancelled { self.error = panelMessage(error) }
+        }
     }
 
     func apply(_ action: String) async {
-        busy = true
+        guard !busy else { return }
+        applying = true
         var failed = false
         do {
             status = try await api.changeWorktree(session, action: action)
@@ -40,7 +54,7 @@ final class WorktreeModel {
             self.error = panelMessage(error)
             failed = true
         }
-        busy = false
+        applying = false
         // The refresh must not wipe the reason the merge or discard was refused.
         await reload(keepingError: failed)
     }
@@ -49,18 +63,20 @@ final class WorktreeModel {
 struct WorktreePanel: View {
     let api: APIClient
     let session: String?
+    let run: RunDetail?
 
     var body: some View {
         if let session {
-            WorktreeSessionView(model: WorktreeModel(api: api, session: session))
+            WorktreeSessionView(model: WorktreeModel(api: api, session: session), run: run?.sessionId == session ? run : nil)
         } else {
-            ContentUnavailableView("没有选中的对话", systemImage: "arrow.triangle.branch", description: Text("在新对话中勾选“新建隔离工作树”，发送后即可审阅更改。"))
+            ContentUnavailableView("在新对话中启用隔离工作树", systemImage: "arrow.triangle.branch", description: Text("在新对话中勾选“新建隔离工作树”，发送后即可审阅更改。"))
         }
     }
 }
 
 private struct WorktreeSessionView: View {
     @State var model: WorktreeModel
+    let run: RunDetail?
     @State private var confirming: String?
     @State private var showingFiles = false
 
@@ -116,7 +132,16 @@ private struct WorktreeSessionView: View {
                 Spacer()
             }
         }
-        .task { await model.reload() }
+        .task(id: (run?.id ?? "") + ":" + (run?.status ?? "")) {
+            await model.reload()
+            // The run event can precede checkout unlock. Keep polling only
+            // the lock while held; never repeatedly compute the working diff.
+            while !Task.isCancelled, model.status?.active == true {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                await model.reload()
+            }
+        }
         .confirmationDialog(confirming == "merge" ? "合并此工作树？" : "丢弃此工作树？",
                             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { action in
             Button(action == "merge" ? "确认合并" : "确认丢弃", role: action == "merge" ? nil : .destructive) { Task { await model.apply(action) } }
@@ -129,7 +154,9 @@ private struct WorktreeSessionView: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
             GridRow {
                 Text("状态").foregroundStyle(.secondary)
-                Text(model.busy || status.active == true ? "运行中" : Self.states[status.state ?? ""] ?? "未知")
+                Text(status.active == true
+                     ? (run?.active == true ? "当前对话正在使用" : "工作树正在使用")
+                     : Self.states[status.state ?? ""] ?? "未知")
             }
             GridRow {
                 Text("分支").foregroundStyle(.secondary)
@@ -191,6 +218,9 @@ private struct WorktreeSessionView: View {
             if diff.truncated == true {
                 Text("仅显示前 64 KiB。").font(.caption).foregroundStyle(.secondary).padding(12)
             }
+        } else if model.status?.active == true {
+            Label("操作结束后自动显示最新差异", systemImage: "clock")
+                .font(.callout).foregroundStyle(.secondary).padding(12)
         } else if model.status?.closed == true {
             ContentUnavailableView("工作树已结束", systemImage: "checkmark.circle", description: Text("没有可审阅的差异。"))
         } else {

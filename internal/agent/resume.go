@@ -231,7 +231,7 @@ type ResumeInput struct {
 }
 
 // Resume continues the same waiting run after a lease is acquired.
-// A live lease held by another owner is rejected. An expired lease can be taken.
+// A live lease held by any execution is rejected. An expired lease can be taken.
 func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (result storage.Run, err error) {
 	run, err := m.Store.GetRun(ctx, runID)
 	if err != nil {
@@ -283,6 +283,23 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 	if run.Status != domain.RunWaiting {
 		return run, domain.E(domain.CodeNotWaiting, "run is not waiting").WithRef(runID)
 	}
+	now := m.now()
+	lease, err := m.Store.AcquireLease(ctx, run.ID, m.owner(), now, now.Add(m.leaseFor()))
+	if err != nil {
+		return run, err
+	}
+	defer func(releaseCtx context.Context) {
+		_ = m.Store.ReleaseLease(context.WithoutCancel(releaseCtx), run.ID, m.owner(), lease.LeaseVersion)
+	}(ctx)
+	current, err := m.Store.GetRun(ctx, run.ID)
+	if err != nil {
+		return run, err
+	}
+	if current.Version != run.Version || current.Status != domain.RunWaiting || current.WaitReason != run.WaitReason {
+		return current, domain.E(domain.CodeConflict, "run changed before resume").WithRef(run.ID)
+	}
+	run = current
+	ctx = storage.WithExecutionLease(ctx, lease, m.now)
 	checkpoint, err := m.loadCheckpoint(ctx, run.ID)
 	if err != nil {
 		return run, err
@@ -323,21 +340,24 @@ func (m *Manager) Resume(ctx context.Context, runID string, in ResumeInput) (res
 			return run, domain.E(domain.CodeInvalidArgument, "images exceed the 20 MB per-turn limit")
 		}
 	}
+
 	defer m.releaseRunSnapshotter(ctx, run.ID)
-	now := m.now()
-	lease, err := m.Store.AcquireLease(ctx, run.ID, m.owner(), now, now.Add(m.leaseFor()))
-	if err != nil {
-		return run, err
-	}
-	defer func(releaseCtx context.Context) {
-		_ = m.Store.ReleaseLease(releaseCtx, run.ID, m.owner(), lease.LeaseVersion)
-	}(ctx)
 	ctx, cancel := context.WithCancel(ctx)
-	m.trackCancel(run.ID, cancel)
+	untrack := m.trackCancel(run.ID, cancel)
 	defer func() {
 		cancel()
-		m.untrackCancel(run.ID)
+		untrack()
 	}()
+	stopHeartbeat := m.startLeaseHeartbeat(ctx, run.ID, lease.LeaseVersion)
+	defer stopHeartbeat()
+	defer func() {
+		if err != nil && !domain.IsCode(err, domain.CodeLease) && ctx.Err() == nil {
+			if failed, ok := m.failStranded(ctx, run.ID, err); ok {
+				result = failed
+			}
+		}
+	}()
+
 	m.ensureTools()
 	switch run.WaitReason {
 	case domain.WaitBudget:
@@ -917,12 +937,13 @@ func (m *Manager) recoverBatches(ctx context.Context, run storage.Run) (storage.
 	if err != nil {
 		return run, err
 	}
-	defer func() { _ = m.Store.ReleaseLease(ctx, run.ID, m.owner(), lease.LeaseVersion) }()
+	defer func() { _ = m.Store.ReleaseLease(context.WithoutCancel(ctx), run.ID, m.owner(), lease.LeaseVersion) }()
+	ctx = storage.WithExecutionLease(ctx, lease, m.now)
 	current, err := m.Store.GetRun(ctx, run.ID)
 	if err != nil {
 		return run, err
 	}
-	if run.Status == domain.RunRunning && current.Status != domain.RunRunning {
+	if current.Version != run.Version || (run.Status == domain.RunRunning && current.Status != domain.RunRunning) {
 		return current, nil // Another worker finished before we acquired the lease.
 	}
 	run = current

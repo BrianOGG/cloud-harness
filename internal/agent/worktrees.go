@@ -59,7 +59,7 @@ func (m *Manager) finishWorktreeExecution(ctx context.Context, run storage.Run, 
 		*runErr = errors.Join(*runErr, err)
 		return
 	}
-	if *runErr != nil && current.Status == domain.RunRunning {
+	if *runErr != nil && !domain.IsCode(*runErr, domain.CodeLease) && current.Status == domain.RunRunning {
 		event := domain.EventFatal
 		if errors.Is(*runErr, context.Canceled) || errors.Is(*runErr, context.DeadlineExceeded) {
 			event = domain.EventCancel

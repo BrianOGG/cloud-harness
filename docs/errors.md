@@ -1,6 +1,6 @@
 # Error codes
 
-Every failure the harness returns is a `domain.Error`: a stable `code`, a short message, and an optional `ref` (run, invocation, or response id). HTTP maps these to 4xx or 409. The CLI prints the same value.
+Every failure the harness returns is a `domain.Error`: a stable `code`, a short message, and an optional `ref` (run, invocation, or response id). The CLI prints these codes. HTTP uses 4xx for client errors (for example 400 for invalid arguments, 403 for denied actions and 409 for state or budget conflicts), 501 for explicit `not_implemented`, and 500 for unmapped/server errors. Unexpected Go errors become a generic `internal` response; HTTP middleware may also return statuses such as 401 (authentication) and 413 (oversized body).
 
 | Code | When |
 | --- | --- |

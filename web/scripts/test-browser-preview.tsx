@@ -819,6 +819,66 @@ try {
     await act(async () => new Promise(resolve => setTimeout(resolve, 15)));
     assert.deepEqual(sentInputs, ['\x03']);
   });
+  await test('terminal EOF offers to reconnect the same PTY without creating or restarting it', async t => {
+    const { WorkspaceTerminalPanel } = await import('../src/WorkspaceTerminalPanel');
+    let ensures = 0;
+    let streams = 0;
+    t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.startsWith('/v1/terminal/sessions?') || path === '/v1/terminal/sessions') {
+        ensures++;
+        return json({ id: 'same-pty', workspace: '/work', shell: 'sh', cols: 80, rows: 24, running: true, exit_code: 0 });
+      }
+      if (path.endsWith('/same-pty/stream')) {
+        const open = ++streams === 2;
+        const bytes = Buffer.from(open ? 'new output' : 'previous output').toString('base64');
+        const frame = 'event: terminal.snapshot\ndata: ' + JSON.stringify({ running: true, data: bytes }) + '\n\n';
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(frame));
+            if (!open) controller.close();
+          },
+        }));
+      }
+      throw new Error('unexpected ' + path);
+    });
+    await act(async () => root.render(<WorkspaceTerminalPanel sessionId="terminal-reconnect-fixture" />));
+    assert.match(document.querySelector('.ws-term-shell [role="alert"]')?.textContent || '', /输出连接已断开/);
+    assert.match(document.querySelector('.ws-term-screen')?.textContent || '', /previous output/);
+    assert.equal(document.querySelector<HTMLTextAreaElement>('.ws-term-input')?.readOnly, true);
+    await clickText('重新连接输出');
+    assert.equal(ensures, 1);
+    assert.equal(streams, 2);
+    assert.equal(document.querySelector('.ws-term-shell [role="alert"]'), null);
+    assert.match(document.querySelector('.ws-term-screen')?.textContent || '', /new output/);
+    assert.equal(document.querySelector<HTMLTextAreaElement>('.ws-term-input')?.readOnly, false);
+  });
+
+  await test('partial workspace upload refreshes the tree and reports what succeeded', async t => {
+    const { WorkspaceFilesPanel } = await import('../src/WorkspaceFilesPanel');
+    const { workspaceFileApi } = await import('../src/workspaceFileApi');
+    const { ToastContext } = await import('../src/components/ui/toastContext');
+    const items: Array<{ name: string; path: string; kind: 'text'; size: number }> = [];
+    const notices: string[] = [];
+    const tree = t.mock.method(workspaceFileApi, 'listTree', async () => ({ entries: [...items], path: '' }));
+    t.mock.method(workspaceFileApi, 'uploadFile', async ({ file }: { file: File }) => {
+      if (file.name === 'second.txt') throw new Error('模拟第二份失败');
+      const entry = { name: file.name, path: file.name, kind: 'text' as const, size: file.size };
+      items.push(entry);
+      return entry;
+    });
+    await act(async () => root.render(<ToastContext.Provider value={{ show: message => { notices.push(message); return 'toast'; }, dismiss: () => {} }}>
+      <WorkspaceFilesPanel sessionId="upload-fixture" />
+    </ToastContext.Provider>));
+    const upload = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const files = ['first.txt', 'second.txt', 'third.txt'].map(name => new dom.window.File(['fixture'], name));
+    Object.defineProperty(upload, 'files', { value: files });
+    await act(async () => upload.dispatchEvent(new Event('change', { bubbles: true })));
+    assert.equal(tree.mock.callCount(), 2);
+    assert.match(document.querySelector('.ws-file-panel')?.textContent || document.body.textContent || '', /first.txt/);
+    assert.match(notices.join(' '), /已上传 1 个 · second.txt 失败 · 未上传 1 个/);
+    assert.deepEqual(items.map(file => file.name), ['first.txt']);
+  });
 } finally {
   await act(async () => root.unmount());
   dom.window.close();

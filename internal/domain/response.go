@@ -77,10 +77,12 @@ type ToolResultView struct {
 // stream has finished and arguments have been validated; an incomplete
 // response is not a tool batch.
 type ModelResponse struct {
-	Provider           string         `json:"provider"`
-	ProviderResponseID string         `json:"provider_response_id,omitempty"`
-	Complete           bool           `json:"complete"`
-	Items              []ResponseItem `json:"items"`
+	Provider           string `json:"provider"`
+	ProviderResponseID string `json:"provider_response_id,omitempty"`
+	Complete           bool   `json:"complete"`
+	// IncompleteReason is a normalized, user-safe explanation supplied by the adapter.
+	IncompleteReason string         `json:"incomplete_reason,omitempty"`
+	Items            []ResponseItem `json:"items"`
 }
 
 // ToolCalls returns tool-call items in response order.

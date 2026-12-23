@@ -5,7 +5,6 @@ import (
 	"errors"
 	"sort"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
@@ -106,21 +105,14 @@ func (m *Manager) start(ctx context.Context, execute func(context.Context) (stor
 	ex := &Execution{done: make(chan struct{})}
 	started := make(chan storage.Run, 1)
 	var runID string
-	// stopped is set when Cancel stops this execution. Cancel then records
-	// the run as CANCELLED, possibly after the execution has returned.
-	var stopped atomic.Bool
-	runCtx := context.WithValue(context.WithoutCancel(ctx), startedKey, func(execCtx context.Context, run storage.Run) {
+	runCtx := context.WithValue(context.WithoutCancel(ctx), startedKey, func(_ context.Context, run storage.Run) {
 		m.bgMu.Lock()
 		if m.bgRuns == nil {
-			m.bgRuns = map[string]struct{}{}
+			m.bgRuns = map[string]int{}
 		}
 		runID = run.ID
-		m.bgRuns[runID] = struct{}{}
+		m.bgRuns[runID]++
 		m.bgMu.Unlock()
-		m.onStop(runID, func() { stopped.Store(true) })
-		if execCtx.Err() != nil {
-			stopped.Store(true)
-		}
 		select {
 		case started <- run:
 		default:
@@ -129,13 +121,13 @@ func (m *Manager) start(ctx context.Context, execute func(context.Context) (stor
 	go func() {
 		defer m.bgWG.Done()
 		ex.result, ex.err = execute(runCtx)
-		if ex.err != nil && runID != "" && !stopped.Load() {
-			if failed, ok := m.failStranded(runCtx, runID, ex.err); ok {
-				ex.result = failed
+
+		m.bgMu.Lock()
+		if runID != "" {
+			if m.bgRuns[runID]--; m.bgRuns[runID] == 0 {
+				delete(m.bgRuns, runID)
 			}
 		}
-		m.bgMu.Lock()
-		delete(m.bgRuns, runID)
 		m.bgActive--
 		m.bgMu.Unlock()
 		close(ex.done)

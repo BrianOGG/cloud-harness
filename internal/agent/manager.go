@@ -122,8 +122,9 @@ type Manager struct {
 	priceOnce    sync.Once
 	loadedPrices map[string]config.ModelPrice
 
-	cancelMu sync.Mutex
-	cancels  map[string]context.CancelFunc
+	cancelMu     sync.Mutex
+	cancels      map[string]context.CancelFunc
+	cancelTokens map[string]*byte
 	// cancelling counts the Cancel calls still recording each run's outcome.
 	cancelling  map[string]int
 	cancelOwner *Manager
@@ -133,7 +134,7 @@ type Manager struct {
 	bgMu     sync.Mutex
 	bgActive int // includes accepted work before its run ID is available
 	bgClosed bool
-	bgRuns   map[string]struct{}
+	bgRuns   map[string]int
 	bgWG     sync.WaitGroup
 
 	reflectWG sync.WaitGroup
@@ -419,22 +420,38 @@ func (m *Manager) RunMessageWithOptions(ctx context.Context, sessionID, message 
 		// leave project memory unbound rather than loading another scope.
 		run.ProjectID, _ = executor.MemoryProjectID(ctx)
 	}
+	ctx = executor.withInitialRunLease(ctx, run.ID)
+	created, err := trace.Persistent(run.ID, "run.created", map[string]string{"session_id": sessionID}, executor.now())
+	if err != nil {
+		return storage.Run{}, err
+	}
+	atomicCreated := false
 	if opts.queued != nil {
 		err = m.Store.CreateQueuedRun(ctx, *opts.queued, turn, run)
-	} else if err = m.Store.CreateTurn(ctx, turn); err == nil {
+	} else {
 		blobs := make(map[string][]byte)
 		for _, image := range images {
 			if image.Uploaded {
 				blobs[image.SHA256] = image.Data
 			}
 		}
-		err = m.Store.CreateRunWithImages(ctx, run, opts.PreferencesUpdate, blobs)
+		if atomic, ok := m.Store.(interface {
+			CreateTurnAndRunWithImages(context.Context, storage.Turn, storage.Run, *storage.SessionPreferencesUpdate, map[string][]byte, storage.Event) error
+		}); ok {
+			err = atomic.CreateTurnAndRunWithImages(ctx, turn, run, opts.PreferencesUpdate, blobs, created)
+			atomicCreated = true
+		} else if err = m.Store.CreateTurn(ctx, turn); err == nil {
+			err = m.Store.CreateRunWithImages(ctx, run, opts.PreferencesUpdate, blobs)
+		}
 	}
 	if err != nil {
 		return storage.Run{}, err
 	}
-	if err := m.event(ctx, run.ID, "run.created", map[string]string{"session_id": sessionID}); err != nil {
-		return storage.Run{}, err
+	defer executor.releaseInitialRunLease(ctx, run.ID)
+	if !atomicCreated {
+		if _, err := m.Store.AppendEvent(ctx, created); err != nil {
+			return storage.Run{}, err
+		}
 	}
 	if opts.Plan {
 		if err := m.event(ctx, run.ID, "plan.mode", map[string]bool{"enabled": true}); err != nil {
@@ -489,16 +506,42 @@ func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, m
 		}
 		_ = m.maybeWakeParentAndWait(persist, run.ParentRunID)
 	}()
+	lease, err := m.acquireExecutionLease(ctx, run.ID)
+	if err != nil {
+		return storage.Run{}, err
+	}
+	defer func() {
+		_ = m.Store.ReleaseLease(context.WithoutCancel(ctx), run.ID, lease.OwnerID, lease.LeaseVersion)
+	}()
+	ctx = storage.WithExecutionLease(ctx, lease, m.now)
+	current, err := m.Store.GetRun(ctx, run.ID)
+	if err != nil {
+		return storage.Run{}, err
+	}
+	if current.Status != domain.RunRunning || current.Version != run.Version {
+		return current, domain.E(domain.CodeConflict, "run changed before execution started").WithRef(run.ID)
+	}
 	defer m.finishWorktreeExecution(ctx, run, &result, &err)
 	defer m.releaseRunSnapshotter(ctx, run.ID)
 	// Cancel must be able to stop this execution from the moment a caller
 	// can learn the run id.
 	ctx, cancel := context.WithCancel(ctx)
-	m.trackCancel(run.ID, cancel)
+	untrack := m.trackCancel(run.ID, cancel)
 	defer func() {
 		cancel()
-		m.untrackCancel(run.ID)
+		untrack()
 	}()
+	stopHeartbeat := m.startLeaseHeartbeat(ctx, run.ID, lease.LeaseVersion)
+	defer stopHeartbeat()
+	// Record startup/runtime errors before releasing the lease.
+	defer func() {
+		if err != nil && !domain.IsCode(err, domain.CodeLease) && ctx.Err() == nil {
+			if failed, ok := m.failStranded(ctx, run.ID, err); ok {
+				result = failed
+			}
+		}
+	}()
+
 	if run.ParentRunID == "" {
 		signalStarted(ctx, run)
 	}
@@ -517,16 +560,7 @@ func (m *Manager) runPreparedWithOptions(ctx context.Context, run storage.Run, m
 	}
 	engine := hooks.New(hookConfig)
 	ctx = withHooks(ctx, run, engine)
-	now := m.now()
-	lease, err := m.Store.AcquireLease(ctx, run.ID, m.owner(), now, now.Add(m.leaseFor()))
-	if err != nil {
-		return storage.Run{}, err
-	}
-	// The context is taken here, as the direct defer did: a closure reading
-	// ctx when it runs would see whatever ctx has become by then.
-	defer func(releaseCtx context.Context) {
-		_ = m.Store.ReleaseLease(releaseCtx, run.ID, m.owner(), lease.LeaseVersion)
-	}(ctx)
+
 	m.ensureTools()
 	if err := m.installGrants(ctx, run); err != nil {
 		return storage.Run{}, err
@@ -840,6 +874,14 @@ func (m *Manager) finishWithCheckpoint(ctx context.Context, run storage.Run, eve
 }
 
 func (m *Manager) finishTransition(ctx context.Context, run storage.Run, event domain.RunEvent, answer string, cause *domain.Error, checkpoint []byte) (storage.Run, error) {
+	if cause != nil && cause.Code == domain.CodeLease {
+		return storage.Run{}, cause
+	}
+	if lease, now, ok := storage.ExecutionLease(ctx, run.ID); ok {
+		if err := m.Store.RequireLease(ctx, run.ID, lease.OwnerID, lease.LeaseVersion, now); err != nil {
+			return storage.Run{}, err
+		}
+	}
 	current, err := m.Store.GetRun(ctx, run.ID)
 	if err != nil {
 		return storage.Run{}, err
@@ -870,6 +912,9 @@ func (m *Manager) finishTransition(ctx context.Context, run storage.Run, event d
 	expected := current.Version
 	kind := "run.completed"
 	payload := map[string]any{"status": next.Status}
+	if next.Status == domain.RunCancelled {
+		kind = "run.cancelled"
+	}
 	if next.Status == domain.RunFailed || next.Status == domain.RunWaiting {
 		kind = "run." + string(next.Status)
 		if cause != nil {
@@ -1033,29 +1078,42 @@ func (m *Manager) event(ctx context.Context, runID, typ string, payload any) err
 	return err
 }
 
-func (m *Manager) trackCancel(id string, cancel context.CancelFunc) {
+func (m *Manager) trackCancel(id string, cancel context.CancelFunc) func() {
 	if m.cancelOwner != nil {
-		m.cancelOwner.trackCancel(id, cancel)
-		return
+		return m.cancelOwner.trackCancel(id, cancel)
 	}
 	m.cancelMu.Lock()
 	defer m.cancelMu.Unlock()
 	if m.cancels == nil {
 		m.cancels = map[string]context.CancelFunc{}
 	}
+	if m.cancelTokens == nil {
+		m.cancelTokens = map[string]*byte{}
+	}
+	token := new(byte)
+	m.cancelTokens[id] = token
 	m.cancels[id] = cancel
+	return func() { m.untrackCancelToken(id, token) }
 }
 
 func (m *Manager) untrackCancel(id string) {
+	m.untrackCancelToken(id, nil)
+}
+
+func (m *Manager) untrackCancelToken(id string, token *byte) {
 	if m.cancelOwner != nil {
-		m.cancelOwner.untrackCancel(id)
+		m.cancelOwner.untrackCancelToken(id, token)
 		return
 	}
 	m.cancelMu.Lock()
+	if token != nil && m.cancelTokens[id] != token {
+		m.cancelMu.Unlock()
+		return
+	}
 	delete(m.cancels, id)
+	delete(m.cancelTokens, id)
 	m.cancelMu.Unlock()
 	m.notifyStopped(id)
-	// An execution that stopped may have freed its session for queued work.
 	m.WakeQueues()
 }
 
@@ -1135,22 +1193,6 @@ func (m *Manager) notifyStopped(id string) {
 	}
 }
 
-// onStop arranges for fn to run when Cancel stops id's tracked execution.
-func (m *Manager) onStop(id string, fn func()) {
-	if m.cancelOwner != nil {
-		m.cancelOwner.onStop(id, fn)
-		return
-	}
-	m.cancelMu.Lock()
-	defer m.cancelMu.Unlock()
-	if cancel := m.cancels[id]; cancel != nil {
-		m.cancels[id] = func() {
-			fn()
-			cancel()
-		}
-	}
-}
-
 func (m *Manager) stopRun(id string) bool {
 	if m.cancelOwner != nil {
 		return m.cancelOwner.stopRun(id)
@@ -1167,6 +1209,11 @@ func (m *Manager) stopRun(id string) bool {
 // Cancel moves a running or waiting run to CANCELLED and cancels in-flight work.
 // Cancelling twice is success.
 func (m *Manager) Cancel(ctx context.Context, runID string) (storage.Run, error) {
+	if lease, now, ok := storage.ExecutionLease(ctx, runID); ok {
+		if err := m.Store.RequireLease(ctx, runID, lease.OwnerID, lease.LeaseVersion, now); err != nil {
+			return storage.Run{}, err
+		}
+	}
 	defer m.beginCancel(runID)()
 	active := m.stopRun(runID)
 	run, err := m.Store.GetRun(ctx, runID)
@@ -1196,16 +1243,19 @@ func (m *Manager) Cancel(ctx context.Context, runID string) (storage.Run, error)
 	run.WaitReason = next.Reason
 	run.UpdatedAt = m.now()
 	expected := run.Version
-	if err := m.Store.CompareAndSwapRun(ctx, run, expected); err != nil {
+	run.FinalAnswer = ""
+	run.Error = nil
+	event, err := trace.Persistent(run.ID, "run.cancelled", map[string]string{"status": string(domain.RunCancelled)}, run.UpdatedAt)
+	if err != nil {
+		return storage.Run{}, err
+	}
+	if err := m.Store.CommitRunTransition(ctx, run, expected, event); err != nil {
 		// The model call may also reach Cancel when it wakes from backoff.
 		if domain.IsCode(err, domain.CodeConflict) {
 			if current, readErr := m.Store.GetRun(ctx, runID); readErr == nil && current.Status == domain.RunCancelled {
 				return current, m.cancelChildRuns(ctx, current)
 			}
 		}
-		return storage.Run{}, err
-	}
-	if err := m.event(ctx, run.ID, "run.cancelled", map[string]string{"status": string(domain.RunCancelled)}); err != nil {
 		return storage.Run{}, err
 	}
 	m.notifyTransition(ctx, run, nil)

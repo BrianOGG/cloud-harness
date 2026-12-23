@@ -117,6 +117,9 @@ final class TasksModel {
     let api: APIClient
     var schedules: [SkillSchedule]?
     var inbox: [SkillOccurrence]?
+    // nil = loading/unknown; never treat a failed request as an empty catalog.
+    var hasSkills: Bool?
+    var skillsError: String?
     var schedulesLoading = true
     var inboxLoading = true
     var schedulesError: String?
@@ -148,7 +151,18 @@ final class TasksModel {
     func loadAll() async {
         async let first: Void = loadSchedules()
         async let second: Void = loadInbox()
-        _ = await (first, second)
+        async let third: Void = loadSkills()
+        _ = await (first, second, third)
+    }
+
+    private func loadSkills() async {
+        do {
+            let catalog = try await api.settingsSkills()
+            hasSkills = !catalog.isEmpty
+            skillsError = nil
+        } catch {
+            if !isCancellation(error) { hasSkills = nil; skillsError = settingsErrorText(error) }
+        }
     }
 
     private func mutate(_ schedule: SkillSchedule, failure: String, _ work: () async throws -> String) async {
@@ -224,8 +238,8 @@ struct TasksPane: View {
                 .disabled(model.loading || model.mutating)
                 .keyboardShortcut("r")
             if model.schedules?.isEmpty != true {
-                SettingsHeaderButton("新建定时任务", systemImage: "plus", help: "新建定时任务") { editor = ScheduleEditorTarget(schedule: nil) }
-                    .disabled(model.mutating)
+                SettingsHeaderButton(createTitle, systemImage: model.hasSkills == false ? "wand.and.stars" : "plus", action: beginCreation)
+                    .disabled(model.mutating || model.hasSkills == nil)
                     .keyboardShortcut("n", modifiers: [.command, .shift])
             }
         }) {
@@ -249,6 +263,9 @@ struct TasksPane: View {
                 ("schedules", "定时任务 (\(model.schedules.map { String($0.count) } ?? "…"))"),
                 ("inbox", "运行记录 (\(model.inbox.map { String($0.count) } ?? "…"))")
             ])
+            if let error = model.skillsError {
+                SettingsBanner(kind: .error, text: "技能列表加载失败：" + error) { Task { await model.loadAll() } }
+            }
             if let notice = model.notice { SettingsBanner(kind: .notice, text: notice) }
             if tab == "schedules" { schedules } else { inbox }
         }
@@ -264,6 +281,13 @@ struct TasksPane: View {
                             item: $deleting) { item in Task { await model.remove(item) } }
     }
 
+    private var createTitle: String { model.hasSkills == false ? "先安装技能" : "新建定时任务" }
+
+    private func beginCreation() {
+        if model.hasSkills == false { NativeSettings.show(store, pane: NativeSettings.skills) }
+        else if model.hasSkills == true { editor = ScheduleEditorTarget(schedule: nil) }
+    }
+
     @ViewBuilder private var schedules: some View {
         if let error = model.schedulesError {
             SettingsBanner(kind: .error, text: (model.schedules == nil ? "定时任务加载失败：" : "定时任务刷新失败：") + error) { Task { await model.loadSchedules() } }
@@ -273,11 +297,11 @@ struct TasksPane: View {
                 SettingsEmptyState(
                     title: "还没有定时任务",
                     systemImage: "calendar.badge.clock",
-                    detail: "选择已安装的技能，设置运行间隔或 Cron 表达式。"
+                    detail: model.hasSkills == false ? "定时任务需要已安装的技能。先去技能页添加一个，再回来设置时间。" : "选择已安装的技能，设置运行间隔或 Cron 表达式。"
                 ) {
-                    Button("新建定时任务") { editor = ScheduleEditorTarget(schedule: nil) }
+                    Button(createTitle, action: beginCreation)
                         .buttonStyle(.borderedProminent)
-                        .disabled(model.mutating)
+                        .disabled(model.mutating || model.hasSkills == nil)
                         .keyboardShortcut("n", modifiers: [.command, .shift])
                 }
             }

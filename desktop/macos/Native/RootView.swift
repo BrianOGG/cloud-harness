@@ -194,6 +194,17 @@ struct RootView: View {
         .task(id: store.selection) {
             if store.isBot { await store.feed.watch(store, id: store.selection) }
         }
+        .confirmationDialog("停止任务并归档？", isPresented: Binding(
+            get: { store.pendingArchive != nil },
+            set: { if !$0 { store.pendingArchive = nil } }
+        ), presenting: store.pendingArchive) { session in
+            Button("停止并归档", role: .destructive) {
+                Task { await store.setArchived(session.id, true, stop: true) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { session in
+            Text("「\(store.title(for: session))」中运行或等待处理的任务会停止，排队中的补充消息会撤回。历史记录会保留。")
+        }
         .alert("操作失败", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("好") { store.errorMessage = nil }
         } message: { Text(store.errorMessage ?? "") }
@@ -280,11 +291,16 @@ private struct CenterColumnView: View {
                     .help(store.botDetails ? "返回助手" : "查看工作台详情")
                 }
                 if !panelVisible && !store.botChat {
-                    Button("工作台", systemImage: "sidebar.right", action: openPanel)
-                        .labelStyle(.iconOnly)
-                        .frame(width: 28, height: 28)
+                    Button(action: openPanel) {
+                        ViewThatFits(in: .horizontal) {
+                            Label("工作台", systemImage: "rectangle.split.2x1")
+                                .labelStyle(.titleAndIcon).font(.callout).fixedSize()
+                            Image(systemName: "rectangle.split.2x1")
+                        }
+                        .padding(.horizontal, 6).frame(height: 28)
+                    }
+                        .accessibilityLabel("打开工作台")
                         .buttonStyle(NativeQuietButtonStyle())
-                        .fixedSize()
                         .keyboardShortcut("0", modifiers: [.command, .option])
                         .help("打开工作台（⌥⌘0）")
                 }

@@ -191,11 +191,12 @@ struct ComposerView: View {
                     Button {
                         showingApproval.toggle()
                     } label: {
-                        Image(systemName: approvalMode.symbol)
-                            .font(.system(size: 15))
+                        Label(approvalMode.label, systemImage: approvalMode.symbol)
+                            .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(approvalMode.id == "full-auto" ? Color.orange : .secondary)
-                            .frame(width: 30, height: 30)
-                            .contentShape(Rectangle())
+                            .padding(.horizontal, 7).frame(height: 28)
+                            .background(.quaternary.opacity(0.5), in: Capsule())
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(NativeQuietButtonStyle()).fixedSize()
                     .popover(isPresented: $showingApproval) {

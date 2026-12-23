@@ -55,9 +55,11 @@ export function WorkspaceTerminalPanel({ sessionId, draftWorkspace, onRunningCha
   const [snapshot, setSnapshot] = useState<TerminalSnapshot>(() => initialEmulator.snapshot());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [streamError, setStreamError] = useState('');
   const [focused, setFocused] = useState(false);
   const [bootNonce, setBootNonce] = useState(0);
   const restartFlagRef = useRef(false);
+  const reattachRef = useRef<{ id: string; sessionId?: string; draftWorkspace?: string } | undefined>(undefined);
 
   const scheduleRender = useCallback(() => {
     if (rafRenderRef.current !== undefined) return;
@@ -126,37 +128,51 @@ export function WorkspaceTerminalPanel({ sessionId, draftWorkspace, onRunningCha
     const controller = new AbortController();
     const shouldRestart = restartFlagRef.current;
     restartFlagRef.current = false;
+    const requested = reattachRef.current;
+    reattachRef.current = undefined;
+    const reattachId = !shouldRestart && requested && requested.sessionId === sessionId
+      && requested.draftWorkspace === draftWorkspace ? requested.id : '';
     let disposed = false;
 
     async function connect() {
-      setLoading(true);
       setError('');
-      const { cols, rows } = measureGridSize();
-      sizeRef.current = { cols, rows };
-      emulatorRef.current = new TerminalEmulator(cols, rows);
-      setSnapshot(emulatorRef.current.snapshot());
+      setStreamError('');
+      if (!reattachId) {
+        setLoading(true);
+        setTerm(undefined);
+        const { cols, rows } = measureGridSize();
+        sizeRef.current = { cols, rows };
+        emulatorRef.current = new TerminalEmulator(cols, rows);
+        setSnapshot(emulatorRef.current.snapshot());
+      } else {
+        setStreamError('正在重新连接终端输出…');
+      }
       try {
-        const created = await terminalApi.ensure({
-          sessionId,
-          draftWorkspace,
-          cols,
-          rows,
-          restart: shouldRestart,
-        });
-        if (disposed || controller.signal.aborted) return;
-        terminalIdRef.current = created.id;
-        setTerm(created);
-        setLoading(false);
-        window.setTimeout(() => inputRef.current?.focus(), 0);
+        let id = reattachId;
+        if (!id) {
+          const created = await terminalApi.ensure({
+            sessionId,
+            draftWorkspace,
+            ...sizeRef.current,
+            restart: shouldRestart,
+          });
+          if (disposed || controller.signal.aborted) return;
+          id = created.id;
+          setTerm(created);
+          setLoading(false);
+        }
+        terminalIdRef.current = id;
 
-        await terminalApi.stream(created.id, controller.signal, {
+        await terminalApi.stream(id, controller.signal, {
           onSnapshot: (bytes, running, exitCode) => {
             if (disposed) return;
+            setStreamError('');
             emulatorRef.current.reset();
             emulatorRef.current.resize(sizeRef.current.cols, sizeRef.current.rows);
             if (bytes.byteLength > 0) emulatorRef.current.writeBytes(bytes);
             setSnapshot(emulatorRef.current.snapshot());
             setTerm(prev => prev ? { ...prev, running, exit_code: exitCode } : prev);
+            if (!reattachId) window.setTimeout(() => { if (!disposed) inputRef.current?.focus(); }, 0);
           },
           onOutput: (bytes) => {
             if (disposed) return;
@@ -165,17 +181,20 @@ export function WorkspaceTerminalPanel({ sessionId, draftWorkspace, onRunningCha
           },
           onExit: (exitCode) => {
             if (disposed) return;
+            setStreamError('');
             setTerm(prev => prev ? { ...prev, running: false, exit_code: exitCode } : prev);
             scheduleRender();
           },
           onError: (msg) => {
-            if (!disposed) setError(msg);
+            if (!disposed) setStreamError(msg);
           },
         });
       } catch (reason) {
         if (!disposed && !controller.signal.aborted) {
           setLoading(false);
-          setError(reason instanceof Error ? reason.message : '无法启动终端会话。');
+          const message = reason instanceof Error ? reason.message : '无法启动终端会话。';
+          if (reattachId) setStreamError(message);
+          else setError(message);
         }
       }
     }
@@ -198,21 +217,27 @@ export function WorkspaceTerminalPanel({ sessionId, draftWorkspace, onRunningCha
 
   const sendRaw = useCallback((data: string) => {
     const id = terminalIdRef.current;
-    if (!id || !data) return;
+    if (!id || !data || streamError || !term?.running) return;
     stickBottomRef.current = true;
     pendingInputRef.current += data;
     inputChainRef.current = inputChainRef.current.then(async () => {
+      if (terminalIdRef.current !== id) return;
       const payload = pendingInputRef.current;
       pendingInputRef.current = '';
-      const activeId = terminalIdRef.current;
-      if (!activeId || !payload) return;
+      if (!payload) return;
       try {
-        await terminalApi.sendInput(activeId, payload);
+        await terminalApi.sendInput(id, payload);
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : '发送终端输入失败。');
       }
     });
-  }, []);
+  }, [streamError, term?.running]);
+
+  const handleReconnect = () => {
+    if (!term?.id) return;
+    reattachRef.current = { id: term.id, sessionId, draftWorkspace };
+    setBootNonce(n => n + 1);
+  };
 
   const handleRestart = () => {
     restartFlagRef.current = true;
@@ -279,7 +304,7 @@ export function WorkspaceTerminalPanel({ sessionId, draftWorkspace, onRunningCha
   return <div className="ws-term-shell">
     <div className="ws-term-bar">
       <div className="ws-term-status" title={term?.workspace || ''}>
-        <span className="ws-term-dot" data-running={term?.running ? 'true' : undefined} aria-hidden="true" />
+        <span className="ws-term-dot" data-running={term?.running && !streamError ? 'true' : undefined} aria-hidden="true" />
         <span className="ws-term-shell-name">{term?.shell || 'shell'}</span>
         <span className="ws-term-cwd">{baseNameOf(term?.workspace)}</span>
         <span className="ws-term-dim-meta">{snapshot.cols}×{snapshot.rows}</span>
@@ -288,7 +313,7 @@ export function WorkspaceTerminalPanel({ sessionId, draftWorkspace, onRunningCha
         <button
           type="button"
           className="browser-source-btn"
-          disabled={!term?.running}
+          disabled={!term?.running || Boolean(streamError)}
           title="发送中断信号 (Ctrl+C)"
           onClick={() => { sendRaw('\x03'); inputRef.current?.focus(); }}
         >
@@ -320,6 +345,12 @@ export function WorkspaceTerminalPanel({ sessionId, draftWorkspace, onRunningCha
     {error && <div className="browser-preview-error-row" role="alert">
       <span>{error}</span>
       <button type="button" className="button small" onClick={() => setBootNonce(n => n + 1)}>重试</button>
+    </div>}
+
+
+    {streamError && <div className="browser-preview-error-row" role="alert">
+      <span>{streamError}</span>
+      <button type="button" className="button small" onClick={handleReconnect}>重新连接输出</button>
     </div>}
 
     {term && !term.running && !loading && <div className="ws-term-exit-banner" role="status">
@@ -370,6 +401,7 @@ export function WorkspaceTerminalPanel({ sessionId, draftWorkspace, onRunningCha
         autoCorrect="off"
         spellCheck={false}
         defaultValue=""
+        readOnly={Boolean(streamError)}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         onKeyDown={handleKeyDown}
@@ -394,7 +426,7 @@ export function WorkspaceTerminalPanel({ sessionId, draftWorkspace, onRunningCha
           key={item.label}
           type="button"
           className="ws-term-key"
-          disabled={!term?.running}
+          disabled={!term?.running || Boolean(streamError)}
           onMouseDown={e => e.preventDefault()}
           onClick={() => { sendRaw(item.data); inputRef.current?.focus(); }}
         >

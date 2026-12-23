@@ -167,93 +167,21 @@ func readFileSpec(abs string) Spec {
 			if hasStart && hasEnd && endLine < startLine {
 				return nil, domain.E(domain.CodeInvalidArgument, "end_line must be >= start_line")
 			}
-			body, err := os.ReadFile(p)
+			file, err := os.Open(p)
 			if err != nil {
 				return nil, domain.E(domain.CodeToolError, err.Error())
 			}
-			lines := splitFileLines(string(body))
-			totalLines := len(lines)
-			var (
-				content     string
-				actualStart int
-				actualEnd   int
-				truncated   bool
-				notice      string
-			)
-			if !hasStart && !hasEnd {
-				outBody := body
-				if len(outBody) > maxFileBytes {
-					outBody = outBody[:maxFileBytes]
-					truncated = true
-					notice = fmt.Sprintf("truncated: content capped at %d bytes (1MiB limit) out of %d bytes (%d total lines)", maxFileBytes, len(body), totalLines)
-				}
-				content = string(outBody)
-				if totalLines > 0 {
-					actualStart = 1
-					actualEnd = totalLines
-				}
-			} else {
-				reqStart := 1
-				if hasStart {
-					reqStart = startLine
-				}
-				reqEnd := totalLines
-				if hasEnd {
-					reqEnd = endLine
-				}
-				if totalLines == 0 {
-					content = ""
-					if hasStart && startLine > 1 {
-						truncated = true
-						notice = fmt.Sprintf("truncated: requested start_line %d exceeds total_lines 0", reqStart)
-					}
-				} else if reqStart > totalLines {
-					content = ""
-					actualStart = reqStart
-					actualEnd = 0
-					truncated = true
-					notice = fmt.Sprintf("truncated: requested start_line %d exceeds total_lines %d", reqStart, totalLines)
-				} else {
-					actualStart = reqStart
-					actualEnd = reqEnd
-					if actualEnd > totalLines {
-						actualEnd = totalLines
-					}
-					if actualEnd < actualStart {
-						actualEnd = actualStart
-					}
-					selected := strings.Join(lines[actualStart-1:actualEnd], "\n")
-					rangeTruncated := actualStart > 1 || actualEnd < totalLines
-					sizeTruncated := false
-					if len(selected) > maxFileBytes {
-						selected = selected[:maxFileBytes]
-						sizeTruncated = true
-					}
-					content = selected
-					truncated = rangeTruncated || sizeTruncated
-					switch {
-					case rangeTruncated && sizeTruncated:
-						notice = fmt.Sprintf("truncated: showing lines %d-%d of %d total lines and capped at %d bytes (1MiB limit)", actualStart, actualEnd, totalLines, maxFileBytes)
-					case rangeTruncated:
-						notice = fmt.Sprintf("truncated: showing lines %d-%d of %d total lines", actualStart, actualEnd, totalLines)
-					case sizeTruncated:
-						notice = fmt.Sprintf("truncated: content capped at %d bytes (1MiB limit); file has %d total lines", maxFileBytes, totalLines)
-					}
-				}
+			defer file.Close()
+			if !hasStart {
+				startLine = 1
+			}
+			view, err := readTextWindow(ctx, file, startLine, endLine, hasStart || hasEnd)
+			if err != nil {
+				return nil, domain.E(domain.CodeToolError, err.Error())
 			}
 			rel, _ := filepath.Rel(abs, p)
-			out := map[string]any{
-				"path":        filepath.ToSlash(rel),
-				"content":     content,
-				"total_lines": totalLines,
-				"start_line":  actualStart,
-				"end_line":    actualEnd,
-				"truncated":   truncated,
-			}
-			if notice != "" {
-				out["notice"] = notice
-			}
-			return json.Marshal(out)
+			view.Path = filepath.ToSlash(rel)
+			return json.Marshal(view)
 		},
 	}
 }

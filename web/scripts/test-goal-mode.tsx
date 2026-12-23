@@ -113,6 +113,33 @@ try {
     assert.equal(container.querySelector('.goal-editor'), null);
   });
 
+  await test('goal retry keeps the allocated conversation and visible editor after initial preferences fail', async t => {
+    requests = []; goal = null;
+    localStorage.clear(); window.history.replaceState(null, '', '/ui/');
+    const save = api.savePreferences;
+    let attempts = 0;
+    t.mock.method(api, 'savePreferences', async (id: string, value: Parameters<typeof save>[1]) => {
+      if (++attempts === 1) throw new Error('写入偏好失败');
+      return save(id, value);
+    });
+    await mount(<App />);
+    await click(container.querySelector('[aria-label="添加上下文"]'));
+    await click(textButton('持久目标', container));
+    await type('.goal-editor label:nth-of-type(1) textarea', '保留目标草稿');
+    const submit = async () => act(async () => {
+      container.querySelector('.goal-editor')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await submit();
+    assert.match(container.querySelector('.goal-editor')!.textContent!, /对话已创建，但保存会话偏好失败/);
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.goal-editor textarea')?.value, '保留目标草稿');
+    assert.equal(requests.some(x => x.method === 'POST' && x.path.endsWith('/goal')), false);
+    await submit();
+    assert.equal(requests.filter(x => x.method === 'POST' && x.path === '/v1/sessions').length, 1);
+    assert.equal(requests.filter(x => x.method === 'POST' && x.path === '/v1/sessions/ses_new/goal').length, 1);
+    assert.equal(attempts, 2);
+    assert.equal(container.querySelector('.goal-editor'), null);
+  });
+
   await test('an existing session without a goal stays empty without requesting goal runs', async () => {
     goal = null; goalRuns = []; requests = [];
     function Probe() {

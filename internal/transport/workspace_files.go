@@ -445,6 +445,12 @@ func (s *Server) workspaceFileContent(w http.ResponseWriter, r *http.Request) {
 		// encoding, without mistaking a truncated final rune for a bad file.
 		resp.InvalidUTF8 = !truncated && !utf8.Valid(buf)
 		sample := buf[:min(len(buf), 8192)]
+		if len(sample) < len(buf) || truncated {
+			sample = trimIncompleteUTF8(sample)
+		}
+		if truncated {
+			buf = trimIncompleteUTF8(buf)
+		}
 		if kind == "text" && (bytes.IndexByte(sample, 0) >= 0 || resp.InvalidUTF8 || (truncated && !utf8.Valid(sample))) {
 			resp.Kind = "binary"
 			resp.Binary = true
@@ -458,6 +464,20 @@ func (s *Server) workspaceFileContent(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// A byte limit may bisect the last rune. Keep malformed complete bytes so
+// callers can still distinguish binary data from valid multibyte text.
+func trimIncompleteUTF8(buf []byte) []byte {
+	for i := len(buf) - 1; i >= 0 && len(buf)-i < utf8.UTFMax; i-- {
+		if utf8.RuneStart(buf[i]) {
+			if !utf8.FullRune(buf[i:]) {
+				return buf[:i]
+			}
+			break
+		}
+	}
+	return buf
 }
 
 func (s *Server) workspaceFileRaw(w http.ResponseWriter, r *http.Request) {
@@ -640,7 +660,7 @@ func (s *Server) workspaceFileUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Atomic {
-		s.workspaceFileAtomicUpload(w, absPath, cleanRel, resolvedParent, body)
+		s.workspaceFileAtomicUpload(r.Context(), w, absPath, cleanRel, resolvedParent, body)
 		return
 	}
 
@@ -701,7 +721,7 @@ func (s *Server) writeWorkspaceChunk(path string, body workspaceFileUploadReques
 // workspaceFileAtomicUpload stages every chunk beside the destination and only
 // renames the completed temporary file over it. This keeps application-level
 // text edits from leaving a truncated destination when a save is interrupted.
-func (s *Server) workspaceFileAtomicUpload(w http.ResponseWriter, absPath, cleanRel, resolvedParent string, body workspaceFileUploadRequest) {
+func (s *Server) workspaceFileAtomicUpload(ctx context.Context, w http.ResponseWriter, absPath, cleanRel, resolvedParent string, body workspaceFileUploadRequest) {
 	if !validAtomicWriteID(body.WriteID) {
 		writeErr(w, domain.E(domain.CodeInvalidArgument, "原子写入标识无效"))
 		return
@@ -762,7 +782,7 @@ func (s *Server) workspaceFileAtomicUpload(w http.ResponseWriter, absPath, clean
 		return
 	}
 
-	err = s.commitWorkspaceFile(tempPath, absPath, body.ExpectedSHA256)
+	err = s.commitWorkspaceFile(ctx, tempPath, absPath, body.ExpectedSHA256)
 	if err != nil {
 		_ = os.Remove(tempPath)
 	}
@@ -789,7 +809,7 @@ func (s *Server) workspaceFileAtomicUpload(w http.ResponseWriter, absPath, clean
 	})
 }
 
-func (s *Server) commitWorkspaceFile(tempPath, absPath string, expected []byte) error {
+func (s *Server) commitWorkspaceFile(ctx context.Context, tempPath, absPath string, expected []byte) error {
 	// Serialize the version check and rename across editors sharing a workspace.
 	s.fileCommitMu.Lock()
 	defer s.fileCommitMu.Unlock()
@@ -812,6 +832,11 @@ func (s *Server) commitWorkspaceFile(tempPath, absPath string, expected []byte) 
 	}
 	if err := os.Chmod(tempPath, mode); err != nil {
 		return domain.E(domain.CodeToolError, "设置文件权限失败")
+	}
+	// If the client stopped before the commit point, leave the original
+	// alone. Once rename succeeds, a lost response does not undo the save.
+	if ctx.Err() != nil {
+		return domain.E(domain.CodeConflict, "上传已取消，原文件未更改")
 	}
 	if err := os.Rename(tempPath, absPath); err != nil {
 		return domain.E(domain.CodeToolError, "替换目标文件失败")

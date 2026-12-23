@@ -802,33 +802,38 @@ func (m *Manager) janitor() {
 		case <-m.stop:
 			return
 		case now := <-ticker.C:
-			m.mu.Lock()
-			type victim struct {
-				id string
-				e  *sessionEntry
-			}
-			var victims []victim
-			for id, e := range m.sessions {
-				select {
-				case <-e.ready:
-				default:
-					continue
-				}
-				e.mu.Lock()
-				e.expireControlLocked(now)
-				idle := !e.closed && e.startErr == nil && e.subscribers == 0 && now.Sub(e.lastActive) >= m.opts.IdleTimeout
-				e.mu.Unlock()
-				if idle {
-					victims = append(victims, victim{id, e})
-					delete(m.sessions, id)
-				}
-			}
-			m.mu.Unlock()
-			for _, victim := range victims {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				victim.e.close(ctx)
-				cancel()
-			}
+			m.reapIdle(now)
 		}
+	}
+}
+
+func (m *Manager) reapIdle(now time.Time) {
+	m.mu.Lock()
+	var victims []*sessionEntry
+	for id, e := range m.sessions {
+		select {
+		case <-e.ready:
+		default:
+			continue
+		}
+		// A navigation or input can hold the entry's lock for its entire
+		// operation. Busy sessions are not idle and must not hold up other
+		// sessions through the supervisor lock.
+		if !e.mu.TryLock() {
+			continue
+		}
+		e.expireControlLocked(now)
+		idle := !e.closed && e.startErr == nil && e.subscribers == 0 && now.Sub(e.lastActive) >= m.opts.IdleTimeout
+		if idle {
+			victims = append(victims, e)
+			delete(m.sessions, id)
+		}
+		e.mu.Unlock()
+	}
+	m.mu.Unlock()
+	for _, e := range victims {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		e.close(ctx)
+		cancel()
 	}
 }

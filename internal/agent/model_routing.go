@@ -51,7 +51,10 @@ func (m *Manager) withRunProvider(ctx context.Context, runID string) (context.Co
 		return ctx, err
 	}
 	var snap snapshot
-	if json.Unmarshal(raw, &snap) != nil || snap.ProviderID == "" {
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return ctx, domain.E(domain.CodeCorrupt, "model routing checkpoint is invalid").WithRef(runID)
+	}
+	if snap.ProviderID == "" {
 		return ctx, nil
 	}
 	if m.ProviderResolver == nil {
@@ -104,6 +107,9 @@ func (m *Manager) profiledModel(ctx context.Context, runID string, leaseVersion 
 		resolved, err := m.ProviderResolver(profile.ProviderID)
 		if err != nil {
 			return nil, err
+		}
+		if resolved == nil {
+			return nil, domain.E(domain.CodeProviderConfig, "selected model role provider is unavailable")
 		}
 		inner = resolved
 	}

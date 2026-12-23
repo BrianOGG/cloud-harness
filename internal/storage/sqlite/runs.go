@@ -261,6 +261,14 @@ func (db *DB) DeleteSession(ctx context.Context, id string) (err error) {
 	return nil
 }
 
+// CompactionTurnInput is the canonical fallback for turns recorded in the
+// conversation but never copied to history (e.g. cancelled during setup).
+func (db *DB) CompactionTurnInput(ctx context.Context, sessionID, turnID string) (string, error) {
+	var input string
+	err := db.sql.QueryRowContext(ctx, "SELECT user_input FROM turns WHERE session_id=? AND id=?", sessionID, turnID).Scan(&input)
+	return redactHistoryText(input), mapErr(err, turnID, db.path)
+}
+
 func (db *DB) CreateTurn(ctx context.Context, t storage.Turn) error {
 	tx, err := db.sql.BeginTx(ctx, nil)
 	if err != nil {
@@ -299,11 +307,25 @@ func (db *DB) RunImage(ctx context.Context, runID, hash string) ([]byte, error) 
 }
 
 func (db *DB) CreateRunWithImages(ctx context.Context, r storage.Run, change *storage.SessionPreferencesUpdate, images map[string][]byte) error {
+	return db.createRunWithTurn(ctx, nil, r, change, images, nil)
+}
+
+// CreateTurnAndRunWithImages publishes the user input and run together.
+func (db *DB) CreateTurnAndRunWithImages(ctx context.Context, turn storage.Turn, run storage.Run, change *storage.SessionPreferencesUpdate, images map[string][]byte, created storage.Event) error {
+	return db.createRunWithTurn(ctx, &turn, run, change, images, &created)
+}
+
+func (db *DB) createRunWithTurn(ctx context.Context, turn *storage.Turn, r storage.Run, change *storage.SessionPreferencesUpdate, images map[string][]byte, event *storage.Event) error {
 	tx, err := db.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if turn != nil {
+		if err := insertTurn(ctx, tx, *turn); err != nil {
+			return err
+		}
+	}
 	if err := insertRun(ctx, tx, r); err != nil {
 		return err
 	}
@@ -323,7 +345,20 @@ func (db *DB) CreateRunWithImages(ctx context.Context, r storage.Run, change *st
 			}
 		}
 	}
-	return tx.Commit()
+	var seq int64
+	if event != nil {
+		seq, err = insertEvent(ctx, tx, *event)
+		if err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if event != nil {
+		db.eventCommitted(r.ID, seq)
+	}
+	return nil
 }
 
 func insertRun(ctx context.Context, tx *sql.Tx, r storage.Run) error {
@@ -348,6 +383,12 @@ func insertRun(ctx context.Context, tx *sql.Tx, r storage.Run) error {
 	}
 	if r.ParentRunID == "" && r.TurnID != "" {
 		if _, err := tx.ExecContext(ctx, "UPDATE messages SET run_id = COALESCE((SELECT root.id FROM runs root WHERE root.turn_id = ? AND root.session_id = ? AND root.parent_run_id = '' ORDER BY root.created_at, root.id LIMIT 1), '') WHERE id = ? AND session_id = ? AND turn_id = ?", r.TurnID, r.SessionID, "msg_user_"+r.TurnID, r.SessionID, r.TurnID); err != nil {
+			return err
+		}
+	}
+	if lease, ok := storage.InitialRunLease(ctx, r.ID); ok {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO run_leases(run_id,owner_id,lease_version,expires_at,heartbeat_at)
+			VALUES(?,?,?,?,?)`, r.ID, lease.OwnerID, lease.LeaseVersion, formatTime(lease.ExpiresAt), formatTime(lease.HeartbeatAt)); err != nil {
 			return err
 		}
 	}
@@ -470,6 +511,9 @@ func (db *DB) CreateChild(ctx context.Context, turn storage.Turn, child storage.
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkExecutionLease(ctx, tx, child.ParentRunID); err != nil {
+		return err
+	}
 	var ancestor string
 	if err := tx.QueryRowContext(ctx, "SELECT parent_run_id FROM runs WHERE id = ?", child.ParentRunID).Scan(&ancestor); err != nil {
 		return mapErr(err, child.ParentRunID, db.path)
@@ -526,6 +570,9 @@ func (db *DB) Charge(ctx context.Context, runID string, kind domain.ChargeKind, 
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkExecutionLease(ctx, tx, runID); err != nil {
+		return err
+	}
 	var raw string
 	if err := tx.QueryRowContext(ctx, `SELECT budget_json FROM runs WHERE id = ?`, runID).Scan(&raw); err != nil {
 		return mapErr(err, runID, db.path)
@@ -556,6 +603,9 @@ func (db *DB) ChargePair(ctx context.Context, parentID, childID string, kind dom
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkExecutionLease(ctx, tx, childID); err != nil {
+		return err
+	}
 	load := func(id string) (domain.Budget, error) {
 		var raw string
 		if err := tx.QueryRowContext(ctx, `SELECT budget_json FROM runs WHERE id = ?`, id).Scan(&raw); err != nil {
@@ -610,7 +660,7 @@ func (db *DB) AcquireLease(ctx context.Context, runID, owner string, now, expire
 	version := int64(1)
 	if err == nil {
 		cur.ExpiresAt, _ = parseTime(exp)
-		if cur.OwnerID != owner && cur.ExpiresAt.After(now) {
+		if cur.ExpiresAt.After(now) {
 			return storage.Lease{}, domain.E(domain.CodeLease, "run lease is held").WithRef(runID)
 		}
 		version = cur.LeaseVersion + 1
@@ -665,6 +715,23 @@ func (db *DB) RequireLease(ctx context.Context, runID, owner string, version int
 	return nil
 }
 
+func checkExecutionLease(ctx context.Context, tx *sql.Tx, runID string) error {
+	lease, now, ok := storage.ExecutionLease(ctx, runID)
+	if !ok {
+		return nil
+	}
+	var valid int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM run_leases
+		WHERE run_id=? AND owner_id=? AND lease_version=? AND expires_at>?`,
+		runID, lease.OwnerID, lease.LeaseVersion, formatTime(now)).Scan(&valid); err != nil {
+		return err
+	}
+	if valid != 1 {
+		return domain.E(domain.CodeLease, "execution lost its lease").WithRef(runID)
+	}
+	return nil
+}
+
 func (db *DB) CommitRunTransition(ctx context.Context, next storage.Run, expectedVersion int64, ev storage.Event) error {
 	return db.commitRunTransition(ctx, next, expectedVersion, ev, nil)
 }
@@ -680,10 +747,6 @@ func (db *DB) commitRunTransition(ctx context.Context, next storage.Run, expecte
 	if !ev.Persistent {
 		return domain.E(domain.CodeInvalidArgument, "run transition requires a persistent event")
 	}
-	budget, err := json.Marshal(next.Budget)
-	if err != nil {
-		return err
-	}
 	errJSON, err := marshalError(next.Error)
 	if err != nil {
 		return err
@@ -693,11 +756,31 @@ func (db *DB) commitRunTransition(ctx context.Context, next storage.Run, expecte
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkExecutionLease(ctx, tx, next.ID); err != nil {
+		return err
+	}
+	var reply any
+	if next.Status == domain.RunCompleted {
+		// Counters may have advanced since the agent read the run. Capture
+		// the accepted answer's usage from the same transaction as its status.
+		b, err := loadBudget(ctx, tx, next.ID, db.path)
+		if err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(domain.ReplyUsage{Captured: true, Input: b.UsedInputTokens, Output: b.UsedOutputTokens,
+			Cached: b.UsedCachedInputTokens, Reasoning: b.UsedReasoningTokens, LatencyMS: b.UsedModelLatencyMS,
+			CacheReported: b.CacheReported})
+		if err != nil {
+			return err
+		}
+		reply = string(encoded)
+	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE runs
-		SET status = ?, wait_reason = ?, budget_json = ?, final_answer = ?, error_json = ?, version = ?, updated_at = ?
+		SET status = ?, wait_reason = ?, budget_json = CASE WHEN ? IS NULL THEN budget_json ELSE json_set(budget_json, '$.reply_usage', json(?)) END,
+			final_answer = ?, error_json = ?, version = ?, updated_at = ?
 		WHERE id = ? AND version = ?`,
-		next.Status, next.WaitReason, string(budget), next.FinalAnswer, errJSON, expectedVersion+1, formatTime(next.UpdatedAt), next.ID, expectedVersion)
+		next.Status, next.WaitReason, reply, reply, next.FinalAnswer, errJSON, expectedVersion+1, formatTime(next.UpdatedAt), next.ID, expectedVersion)
 	if err != nil {
 		return err
 	}
@@ -759,6 +842,18 @@ func insertTransitionMessages(ctx context.Context, tx *sql.Tx, run storage.Run, 
 		}
 		return insertTerminalStatusMessage(ctx, tx, run, ev, created)
 	case domain.RunFailed, domain.RunCancelled:
+		// A Stop-vetoed final candidate remains in the run trace, but isn't
+		// a published chat answer. Other responses and other failure/cancel
+		// paths preserve the chat's recorded history.
+		if responseID, ok := storage.ProvisionalAnswer(ctx, run.ID); ok &&
+			run.Status == domain.RunFailed && run.Error != nil && run.Error.Code == "hook_blocked" {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE run_id=? AND id=?", run.ID, "msg_response_"+responseID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE runs SET final_answer_response_id='' WHERE id=? AND final_answer_response_id=?", run.ID, responseID); err != nil {
+				return err
+			}
+		}
 		return insertTerminalStatusMessage(ctx, tx, run, ev, created)
 	default:
 		return nil
@@ -783,11 +878,22 @@ func insertTerminalStatusMessage(ctx context.Context, tx *sql.Tx, run storage.Ru
 }
 
 func (db *DB) SaveCheckpoint(ctx context.Context, runID string, version int64, snapshot []byte, now time.Time) error {
-	_, err := db.sql.ExecContext(ctx, `
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := checkExecutionLease(ctx, tx, runID); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO checkpoints(id, run_id, version, snapshot_json, event_seq, created_at)
 		VALUES(?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) FROM events WHERE run_id = ?), ?)`,
 		domain.NewID("ckp_"), runID, version, string(snapshot), runID, formatTime(now))
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (db *DB) LatestCheckpoint(ctx context.Context, runID string) ([]byte, error) {
@@ -893,6 +999,9 @@ func (db *DB) ExtendBudget(ctx context.Context, runID string, x domain.BudgetExt
 		return domain.Budget{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkExecutionLease(ctx, tx, runID); err != nil {
+		return domain.Budget{}, err
+	}
 	b, err := loadBudget(ctx, tx, runID, db.path)
 	if err != nil {
 		return domain.Budget{}, err
@@ -1076,6 +1185,9 @@ func (db *DB) CommitInvocation(ctx context.Context, runID string, inv domain.Inv
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkExecutionLease(ctx, tx, runID); err != nil {
+		return err
+	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE tool_invocations
 		SET status = ?, result_json = ?, version = ?, dispatched = ?, args_json = ?
@@ -1324,6 +1436,13 @@ func (db *DB) PruneRuns(ctx context.Context, before time.Time) (storage.PruneRun
 		return result, err
 	}
 
+	// Row deletion is not the same as reclaiming a shadow Git ref. Record
+	// the exact refs in the same transaction so a restart can retry safely.
+	if result.SnapshotsToDelete > 0 {
+		if err = enqueuePrunedSnapshots(ctx, tx); err != nil {
+			return result, err
+		}
+	}
 	// 1. Delete child rows of model_responses (provider_continuations, model_response_items)
 	if err = del("workspace_snapshots", `DELETE FROM workspace_snapshots WHERE id IN (SELECT id FROM _prune_snapshot_ids)`); err != nil {
 		return result, err

@@ -245,7 +245,7 @@ func TestSessionWorktreeGatedMergeAndMainActivity(t *testing.T) {
 	shouldFail = false
 	modelConfigRequest(t, h, "POST", base, body, 200, "")
 	merged := getSessionTree(t, h, id)
-	if merged.State != "merged" || merged.TestResult != "合并测试通过" || merged.CleanupPending || len(gates) != 3 || gates[2] != m.Workspace {
+	if merged.State != "merged" || merged.TestResult != "合并测试通过" || merged.CleanupPending || len(gates) != 3 || !strings.HasPrefix(filepath.Base(gates[2]), ".merge-gate-") {
 		t.Fatalf("merged: %+v %v", merged, gates)
 	}
 	data, err := os.ReadFile(filepath.Join(m.Workspace, "merged.txt"))

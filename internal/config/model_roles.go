@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/security"
@@ -46,8 +46,6 @@ type ModelRoleModel struct {
 // the runtime. Implementations must not perform inference.
 type ModelRoleResolver func(id string) (ModelRoleModel, bool)
 
-var modelRoleMu sync.Mutex
-
 func modelRolePath() (string, error) {
 	dir, err := security.ConfigDirectory()
 	if err != nil {
@@ -63,6 +61,10 @@ func LoadModelRoleSettings() (ModelRoleSettings, error) {
 	if err != nil {
 		return ModelRoleSettings{}, err
 	}
+	return loadModelRoleSettings(path)
+}
+
+func loadModelRoleSettings(path string) (ModelRoleSettings, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return ModelRoleSettings{}, nil
@@ -99,9 +101,16 @@ func SaveModelRoleSettings(input ModelRoleSettings, resolve ModelRoleResolver) (
 	if resolve == nil {
 		return ModelRoleSettings{}, domain.E(domain.CodeInvalidArgument, "model resolver is required")
 	}
-	modelRoleMu.Lock()
-	defer modelRoleMu.Unlock()
-	current, err := LoadModelRoleSettings()
+	path, err := modelRolePath()
+	if err != nil {
+		return ModelRoleSettings{}, err
+	}
+	unlock, err := security.LockSettingsFile(path)
+	if err != nil {
+		return ModelRoleSettings{}, err
+	}
+	defer unlock()
+	current, err := loadModelRoleSettings(path)
 	if err != nil {
 		return ModelRoleSettings{}, err
 	}
@@ -117,10 +126,6 @@ func SaveModelRoleSettings(input ModelRoleSettings, resolve ModelRoleResolver) (
 		}
 	}
 	input.Version = current.Version + 1
-	path, err := modelRolePath()
-	if err != nil {
-		return ModelRoleSettings{}, err
-	}
 	if err := writeModelRoleSettings(path, input); err != nil {
 		return ModelRoleSettings{}, err
 	}
@@ -182,24 +187,14 @@ func validateStoredModelRoleBinding(role ModelRole, binding ModelRoleBinding) er
 // Apply returns a copy of base with Web-selected roles applied. Existing
 // process/file/environment roles remain in place for unbound roles.
 func (s ModelRoleSettings) Apply(base ModelRouting) (ModelRouting, error) {
+	if base.webBase != nil {
+		base = *base.webBase
+	}
+	base.ModelProfiles = maps.Clone(base.ModelProfiles)
 	out := base
+	out.webBase = &base
 	out.ModelProfiles = make(map[string]ModelProfile, len(base.ModelProfiles)+3)
-	for name, profile := range base.ModelProfiles {
-		out.ModelProfiles[name] = profile
-	}
-	for name := range out.ModelProfiles {
-		if strings.HasPrefix(name, "web-") {
-			delete(out.ModelProfiles, name)
-		}
-	}
-	clearWebRole := func(role ModelRole, current *string) {
-		if strings.HasPrefix(*current, "web-") {
-			*current = ""
-		}
-	}
-	clearWebRole(RolePlanner, &out.ModelRoles.Planner)
-	clearWebRole(RoleExecutor, &out.ModelRoles.Executor)
-	clearWebRole(RoleFast, &out.ModelRoles.Fast)
+	maps.Copy(out.ModelProfiles, base.ModelProfiles)
 	for _, item := range []struct {
 		role    ModelRole
 		binding ModelRoleBinding
@@ -210,7 +205,14 @@ func (s ModelRoleSettings) Apply(base ModelRouting) (ModelRouting, error) {
 		if err := validateStoredModelRoleBinding(item.role, item.binding); err != nil {
 			return ModelRouting{}, err
 		}
-		name := "web-" + string(item.role)
+		stem := "web-" + string(item.role)
+		name := stem
+		for suffix := 2; ; suffix++ {
+			if _, exists := out.ModelProfiles[name]; !exists {
+				break
+			}
+			name = fmt.Sprintf("%s-%d", stem, suffix)
+		}
 		out.ModelProfiles[name] = ModelProfile{
 			Model:         item.binding.Model,
 			FallbackModel: item.binding.FallbackModel,

@@ -11,7 +11,6 @@ import {
 
 type Props = {
   archiveOpen: boolean;
-  activeRunCount: number;
   onArchiveClose: () => void;
   onArchiveConfirm: () => void;
   deleteOpen: boolean;
@@ -21,7 +20,7 @@ type Props = {
   onDeleteConfirm: () => void;
 };
 
-export function SessionDialogs({ archiveOpen, activeRunCount, onArchiveClose, onArchiveConfirm, deleteOpen, deleteTitle, deleting, onDeleteClose, onDeleteConfirm }: Props) {
+export function SessionDialogs({ archiveOpen, onArchiveClose, onArchiveConfirm, deleteOpen, deleteTitle, deleting, onDeleteClose, onDeleteConfirm }: Props) {
   return (
     <>
       <AlertDialog open={archiveOpen} onOpenChange={(open) => { if (!open) onArchiveClose(); }}>
@@ -29,7 +28,7 @@ export function SessionDialogs({ archiveOpen, activeRunCount, onArchiveClose, on
           <AlertDialogHeader>
             <AlertDialogTitle>停止运行并归档？</AlertDialogTitle>
             <AlertDialogDescription>
-              该对话仍有 {activeRunCount} 个运行中的任务。归档前会请求停止这些任务；已经完成的历史记录会保留。
+              归档前会停止该对话中运行或等待处理的任务，并撤回排队中的补充消息。历史记录会保留。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

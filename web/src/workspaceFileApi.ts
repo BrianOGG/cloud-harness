@@ -37,6 +37,7 @@ export interface WorkspaceFileContentResponse {
 }
 
 const UPLOAD_CHUNK_BYTES = 512 * 1024;
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -119,33 +120,34 @@ export const workspaceFileApi = {
       body: JSON.stringify({ session_id: options.sessionId || undefined, path: options.path }),
     }),
 
-  uploadFile: async (options: WorkspaceScope & { dir?: string; file: File; onProgress?: (ratio: number) => void }): Promise<WorkspaceFileEntry> => {
-    const buffer = new Uint8Array(await options.file.arrayBuffer());
+  uploadFile: async (options: WorkspaceScope & { dir?: string; file: File; signal?: AbortSignal; onProgress?: (ratio: number) => void }): Promise<WorkspaceFileEntry> => {
     const targetPath = options.dir ? `${options.dir.replace(/\/+$/u, '')}/${options.file.name}` : options.file.name;
-    const total = buffer.byteLength;
-    if (total === 0) {
-      options.onProgress?.(1);
-      return req<WorkspaceFileEntry>(workspaceUrl('/v1/workspace-files/upload', options), {
+    const total = options.file.size;
+    if (total > MAX_UPLOAD_BYTES) throw new Error('单文件上传大小不能超过 20 MiB');
+    const writeId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    let offset = 0;
+    let result: WorkspaceFileEntry;
+    do {
+      options.signal?.throwIfAborted();
+      const end = Math.min(offset + UPLOAD_CHUNK_BYTES, total);
+      const chunk = new Uint8Array(await options.file.slice(offset, end).arrayBuffer());
+      result = await req<WorkspaceFileEntry>(workspaceUrl('/v1/workspace-files/upload', options), {
         method: 'POST',
-        body: JSON.stringify({ session_id: options.sessionId || undefined, path: targetPath, offset: 0, total_size: 0, data: '' }),
-      });
-    }
-    let last: WorkspaceFileEntry | undefined;
-    for (let offset = 0; offset < total; offset += UPLOAD_CHUNK_BYTES) {
-      const slice = buffer.subarray(offset, Math.min(total, offset + UPLOAD_CHUNK_BYTES));
-      last = await req<WorkspaceFileEntry>(workspaceUrl('/v1/workspace-files/upload', options), {
-        method: 'POST',
+        signal: options.signal,
         body: JSON.stringify({
           session_id: options.sessionId || undefined,
           path: targetPath,
           offset,
           total_size: total,
-          data: bytesToBase64(slice),
+          data: bytesToBase64(chunk),
+          atomic: true,
+          write_id: writeId,
         }),
       });
-      options.onProgress?.(Math.min(1, (offset + slice.byteLength) / total));
-    }
-    return last!;
+      offset = end;
+      options.onProgress?.(total === 0 ? 1 : offset / total);
+    } while (offset < total);
+    return result;
   },
 
   rename: (options: WorkspaceScope & { from: string; to: string }) =>

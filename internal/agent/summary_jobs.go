@@ -61,7 +61,7 @@ func (m *Manager) scheduleBackgroundSummary(ctx context.Context, jobID string, e
 		owner.summaryMu.Unlock()
 		return false
 	}
-	jobCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), summaryJobTimeout)
+	jobCtx, cancel := context.WithTimeout(storage.WithoutExecutionLease(context.WithoutCancel(ctx)), summaryJobTimeout)
 	owner.summaryJobs[jobID] = cancel
 	owner.summaryWG.Add(1)
 	owner.summaryMu.Unlock()

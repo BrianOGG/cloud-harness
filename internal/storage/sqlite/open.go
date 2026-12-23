@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"sync"
 	"time"
@@ -61,19 +62,26 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	// Reserve the writer before reading a budget, lease or sequence. This
 	// lets SQLite's busy handler wait on competing writers without a stale
 	// snapshot upgrade. Explicitly read-only transactions remain deferred.
-	dsn := "file:" + path + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=synchronous(NORMAL)"
+	query := url.Values{
+		"_txlock": {"immediate"},
+		"_pragma": {"busy_timeout(5000)", "journal_mode(WAL)", "foreign_keys(ON)", "synchronous(NORMAL)"},
+	}
+	displayPath := path
+	dsn := "file:" + path + "?" + query.Encode()
+	if path != "" && path != ":memory:" {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return nil, err
+		}
+		displayPath = abs
+		dsn = sqliteFileURI(abs, query)
+	}
 	sqlDB, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	sqlDB.SetMaxOpenConns(1)
 	imageRoot, imageErr := defaultToolImageRoot()
-	displayPath := path
-	if path != "" && path != ":memory:" {
-		if abs, err := filepath.Abs(path); err == nil {
-			displayPath = abs
-		}
-	}
 	db := &DB{sql: sqlDB, path: displayPath, now: time.Now, toolImageRoot: imageRoot, toolImageErr: imageErr}
 	if err := db.configure(ctx); err != nil {
 		_ = sqlDB.Close()

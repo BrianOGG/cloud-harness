@@ -180,6 +180,7 @@ type usageBucket struct {
 	cacheReportedInput int64
 	modelCalls         int
 	latencyMS          int64
+	timedOutputTokens  int64
 	cost               float64
 	costKnown          bool
 	provider           string
@@ -207,6 +208,7 @@ func (b *usageBucket) add(rec sqlite.UsageRecord, model string) {
 	}
 	if rec.Usage.LatencyMS > 0 {
 		b.latencyMS += rec.Usage.LatencyMS
+		b.timedOutputTokens += out
 	}
 	if b.provider == "" && strings.TrimSpace(rec.Provider) != "" {
 		b.provider = strings.TrimSpace(rec.Provider)
@@ -248,10 +250,10 @@ func (b *usageBucket) cacheRatePtr() *float64 {
 }
 
 func (b *usageBucket) tokPerSecPtr() *float64 {
-	if b.outputTokens <= 0 || b.latencyMS <= 0 {
+	if b.timedOutputTokens <= 0 || b.latencyMS <= 0 {
 		return nil
 	}
-	v := float64(b.outputTokens) / (float64(b.latencyMS) / 1000.0)
+	v := float64(b.timedOutputTokens) / (float64(b.latencyMS) / 1000.0)
 	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
 		return nil
 	}

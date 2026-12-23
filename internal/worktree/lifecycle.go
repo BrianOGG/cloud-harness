@@ -112,12 +112,14 @@ func List(ctx context.Context, workspace string) ([]Entry, error) {
 }
 
 type MergeOptions struct {
-	// Test is required and runs both before and after integration into main.
+	// Test is required and checks both the source worktree and a detached
+	// candidate containing the exact result to be integrated into main.
 	Test func(context.Context, string) error
 	// Resolve may edit files only in info.Path. Git staging/commits remain here.
 	Resolve func(context.Context, Info, []string, string) error
 	// Record executes after both test gates, before cleanup. Failure rolls main
-	// back and retains the agent branch, so the run remains pending/retryable.
+	// back only while it still matches our clean published candidate, and
+	// retains the agent branch so the run remains pending/retryable.
 	Record func(context.Context) error
 }
 
@@ -190,56 +192,95 @@ func Merge(ctx context.Context, workspace string, info Info, opts MergeOptions) 
 	if err := requireClean(ctx, info.Path); err != nil {
 		return fmt.Errorf("worktree changed during tests: %w", err)
 	}
-	// Recheck before touching main: a human or test gate may have changed it.
-	head, err := git(ctx, workspace, nil, "rev-parse", "HEAD")
+	// Test the exact merge commit in a disposable checkout. Test commands may
+	// themselves edit files or take a long time; neither belongs in user main.
+	source, err := git(ctx, info.Path, nil, "rev-parse", "HEAD")
 	if err != nil {
 		return err
 	}
-	branch, err := git(ctx, workspace, nil, "symbolic-ref", "--short", "HEAD")
-	if err != nil || strings.TrimSpace(string(head)) != beforeSHA || strings.TrimSpace(string(branch)) != main {
-		return errors.New("main workspace HEAD changed while preparing merge")
+	sourceSHA := strings.TrimSpace(string(source))
+	candidate, err := os.MkdirTemp(filepath.Dir(info.Path), ".merge-gate-")
+	if err != nil {
+		return err
 	}
-	if err := requireClean(ctx, workspace); err != nil {
+	if _, err := git(ctx, workspace, nil, "worktree", "add", "--detach", candidate, beforeSHA); err != nil {
+		_ = os.Remove(candidate) // only if nothing was checked out
+		return fmt.Errorf("prepare merge test checkout: %w", err)
+	}
+	defer func() {
+		cleanupCtx, cancel := recoveryContext(ctx)
+		defer cancel()
+		_, _ = git(cleanupCtx, workspace, nil, "worktree", "remove", "--force", candidate)
+	}()
+	if _, err := identityGit(ctx, candidate, "merge", "--no-ff", "--no-edit", sourceSHA); err != nil {
+		return fmt.Errorf("merge into main failed during candidate preparation: %w", err)
+	}
+	candidateHead, err := git(ctx, candidate, nil, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	candidateSHA := strings.TrimSpace(string(candidateHead))
+	if err := opts.Test(ctx, candidate); err != nil {
+		return fmt.Errorf("merged checkout test gate (main was not updated): %w", err)
+	}
+	if err := verifyMergeCheckout(ctx, candidate, "", candidateSHA); err != nil {
+		return fmt.Errorf("merged checkout changed during tests (main was not updated): %w", err)
+	}
+	if err := verifyMergeCheckout(ctx, info.Path, info.Branch, sourceSHA); err != nil {
+		return fmt.Errorf("worktree changed while testing the merge: %w", err)
+	}
+	if err := verifyMergeCheckout(ctx, workspace, main, beforeSHA); err != nil {
 		return fmt.Errorf("main workspace changed while preparing merge: %w", err)
 	}
-	if _, err := identityGit(ctx, workspace, "merge", "--no-ff", "--no-edit", info.Branch); err != nil {
-		recoverCtx, cancel := recoveryContext(ctx)
-		defer cancel()
-		var abortErr error
-		if merging(recoverCtx, workspace) {
-			_, abortErr = git(recoverCtx, workspace, nil, "merge", "--abort")
-		}
-		var resetErr error
-		head, readErr := git(recoverCtx, workspace, nil, "rev-parse", "HEAD")
-		if abortErr != nil || (readErr == nil && strings.TrimSpace(string(head)) != beforeSHA) {
-			_, resetErr = git(recoverCtx, workspace, nil, "reset", "--hard", beforeSHA)
-		}
-		return errors.Join(fmt.Errorf("merge into main failed: %w", err), abortErr, readErr, resetErr)
+	if _, err := git(ctx, workspace, nil, "merge", "--ff-only", "--no-overwrite-ignore", candidateSHA); err != nil {
+		return fmt.Errorf("publish tested merge failed; main was not forcibly reset and the worktree was retained: %w", err)
 	}
-	rollback := func(cause error) error {
-		recoverCtx, cancel := recoveryContext(ctx)
-		defer cancel()
-		_, resetErr := git(recoverCtx, workspace, nil, "reset", "--hard", beforeSHA)
-		if resetErr != nil {
-			return errors.Join(fmt.Errorf("merge failed; rollback to %s failed: %w", beforeSHA, cause), resetErr)
-		}
-		return fmt.Errorf("merge rolled back to %s: %w", beforeSHA, cause)
+	if err := verifyMergeCheckout(ctx, workspace, main, candidateSHA); err != nil {
+		return fmt.Errorf("main changed after publishing the tested merge %s; kept your changes and retained %s: %w", candidateSHA, info.Branch, err)
 	}
-	if err := opts.Test(ctx, workspace); err != nil {
-		return rollback(fmt.Errorf("main test gate: %w", err))
-	}
-	if err := requireClean(ctx, workspace); err != nil {
-		return rollback(fmt.Errorf("main changed during tests: %w", err))
-	}
+
 	if opts.Record != nil {
 		if err := opts.Record(ctx); err != nil {
-			return rollback(fmt.Errorf("record merged state: %w", err))
+			return recoverMergeRecord(ctx, workspace, main, beforeSHA, candidateSHA, info.Branch, err)
 		}
 	}
 	if err := Remove(ctx, workspace, info); err != nil {
 		return fmt.Errorf("merged successfully; cleanup pending (use discard): %w", err)
 	}
 	return nil
+}
+
+// An empty branch is the detached candidate. Compare the commit as well as
+// the worktree: a clean checkout alone does not tell us whose commit it is.
+func verifyMergeCheckout(ctx context.Context, path, branch, sha string) error {
+	if branch != "" {
+		name, err := git(ctx, path, nil, "symbolic-ref", "--short", "HEAD")
+		if err != nil || strings.TrimSpace(string(name)) != branch {
+			return errors.New("checkout branch changed")
+		}
+	}
+	head, err := git(ctx, path, nil, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(head)) != sha || merging(ctx, path) {
+		return errors.New("checkout HEAD or merge state changed")
+	}
+	return requireClean(ctx, path)
+}
+
+func recoverMergeRecord(ctx context.Context, workspace, branch, before, candidate, sourceBranch string, cause error) error {
+	recoverCtx, cancel := recoveryContext(ctx)
+	defer cancel()
+	if err := verifyMergeCheckout(recoverCtx, workspace, branch, candidate); err != nil {
+		return errors.Join(fmt.Errorf("record merged state: %w; preserved main and retained %s; compare %s and %s before retrying", cause, sourceBranch, before, candidate), err)
+	}
+	// Unlike --hard, --keep refuses to discard edits on files it would change,
+	// even if an editor saves after the cleanliness check.
+	if _, err := git(recoverCtx, workspace, nil, "reset", "--keep", before); err != nil {
+		return errors.Join(fmt.Errorf("record merged state: %w; could not cleanly return to %s; retained %s", cause, before, sourceBranch), err)
+	}
+	return fmt.Errorf("merge rolled back to %s: record merged state: %w", before, cause)
 }
 
 func resolveMerge(ctx context.Context, info Info, opts MergeOptions, attemptsLeft *int) error {

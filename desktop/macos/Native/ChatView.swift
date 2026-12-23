@@ -196,7 +196,7 @@ private struct WelcomeView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "folder")
-                        Text(store.workspace.lastPathComponent)
+                        Text("项目：" + store.workspace.lastPathComponent)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Image(systemName: "chevron.down").font(.caption2)

@@ -100,8 +100,10 @@ final class APIClient: Sendable {
         return created.id
     }
 
-    func setArchived(_ id: String, _ archived: Bool) async throws {
-        let data = try JSONSerialization.data(withJSONObject: ["archived": archived])
+    func setArchived(_ id: String, _ archived: Bool, stop: Bool = false) async throws {
+        var body: [String: Any] = ["archived": archived]
+        if archived { body["run_policy"] = stop ? "stop_active" : "require_idle" }
+        let data = try JSONSerialization.data(withJSONObject: body)
         try await send(request("/v1/sessions/" + Self.escape(id), method: "PATCH", body: data))
     }
 

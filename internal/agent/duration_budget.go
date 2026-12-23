@@ -30,7 +30,20 @@ func (m *Manager) requireRunDuration(ctx context.Context, runID string) error {
 	if domain.TerminalRun(run.Status) {
 		return nil
 	}
-	if err := run.Budget.DurationErr(run.CreatedAt, m.now()); err != nil {
+	now := m.now()
+	if run.ParentRunID != "" {
+		parent, err := m.Store.GetRun(ctx, run.ParentRunID)
+		if err != nil {
+			return err
+		}
+		if domain.TerminalRun(parent.Status) {
+			return domain.E(domain.CodeCancelled, "parent run is no longer active").WithRef(parent.ID)
+		}
+		if err := parent.Budget.DurationErr(parent.CreatedAt, now); err != nil {
+			return asDomain(err).WithRef(parent.ID)
+		}
+	}
+	if err := run.Budget.DurationErr(run.CreatedAt, now); err != nil {
 		return asDomain(err).WithRef(run.ID)
 	}
 	return nil
@@ -78,5 +91,11 @@ func batchDurationBudgetError(batch domain.Batch) error {
 // tool-phase wait drops the just-proposed continuation: no tool result exists
 // for it yet, and replaying that continuation would leave an unpaired call.
 func (m *Manager) waitForDurationBudget(ctx context.Context, run storage.Run, cause error, messages []provider.Message, continuation []domain.ResponseItem, contProvider string, st *loopState) (storage.Run, error) {
+	reason := asDomain(cause)
+	if run.ParentRunID != "" && reason.Ref == run.ParentRunID {
+		// Extending this child cannot move its parent's deadline. Settle
+		// the delegation so the parent can present its own budget wait.
+		return m.finish(context.WithoutCancel(ctx), run, domain.EventFatal, "", reason)
+	}
 	return m.finishWithCheckpoint(context.WithoutCancel(ctx), run, domain.EventBudgetExhausted, "", asDomain(cause).WithRef(run.ID), messages, continuation, contProvider, st)
 }

@@ -194,9 +194,10 @@ enum WorkspacePanels {
         // Only the current workspace has panels; the previous one's window goes with it.
         states.values.forEach { $0.close() }
         states = [ObjectIdentifier(store): state]
-        store.runStarter = { [weak state] session, message, preferences in
+        store.runStarter = { [weak state] session, message, preferences, plan, origin in
             guard let state else { throw CancellationError() }
-            return try await state.attachments.startRun(session: session, message: message, preferences: preferences)
+            return try await state.attachments.startRun(session: session, message: message, preferences: preferences,
+                                                        plan: plan, draftSession: origin)
         }
         guard !registered else { return }
         registered = true
@@ -258,7 +259,7 @@ struct EmbeddedPanelsView: View {
                 }
                 case .terminal: TerminalPanel(api: store.api, session: store.selection)
                 case .browser: BrowserPanel(api: store.api, session: store.selection, destination: $panels.browserDestination)
-                case .changes: WorktreePanel(api: store.api, session: store.selection)
+                case .changes: WorktreePanel(api: store.api, session: store.selection, run: RunsStore.of(store).latestRoot)
                 case .file:
                     if let openedFile = panels.openedFile {
                         FilesPanel(api: store.api, session: store.selection, attachments: panels.attachments,
@@ -289,10 +290,11 @@ struct EmbeddedPanelsView: View {
 
     private var toolPicker: some View {
         let available = PanelTab.allCases.filter { $0 != .file || panels.openedFile != nil }
-        return HStack {
-            NativeChoice(title: "切换工具", options: available.map { ($0, $0.title) },
+        return HStack(spacing: 2) {
+            Image(systemName: panels.tab.systemImage).foregroundStyle(.secondary).accessibilityHidden(true)
+            NativeChoice(title: "工作台 · " + panels.tab.title, options: available.map { ($0, $0.title) },
                          selection: Binding(get: { panels.tab }, set: { panels.show($0) }),
-                         showsTitle: false, compact: true)
+                         showsTitle: false, compact: true, display: panels.tab.title)
             .background {
                 ForEach(available) { tab in
                     Button(tab.title) { panels.show(tab) }

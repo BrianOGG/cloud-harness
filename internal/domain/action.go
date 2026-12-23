@@ -44,6 +44,9 @@ func IsRetrieve(name string) bool {
 // Text alongside tool calls is non-terminal and does not change the action.
 func Classify(resp ModelResponse) (Action, error) {
 	if !resp.Complete {
+		if resp.IncompleteReason != "" {
+			return ActionProtocol, E(CodeProtocol, resp.IncompleteReason)
+		}
 		return ActionProtocol, E(CodeProtocol, "incomplete response is not dispatched")
 	}
 	if len(resp.Items) == 0 {

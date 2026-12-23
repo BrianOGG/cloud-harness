@@ -80,6 +80,43 @@ a cross-site request or DNS rebinding.
 }
 ```
 
+## Workspace files and preview
+
+Workspace file requests and terminal creation can target a session (its current
+workspace or worktree), an explicit workspace with the `workspace` query
+parameter, or the server's default workspace when neither is supplied. Specify
+only one. File paths are relative to that workspace; URL-encode query values.
+All routes below require the same authorization as other `/v1/` routes.
+
+| Method and path | Parameters and result |
+| --- | --- |
+| `GET /v1/workspace-files/tree` | Query: `session_id`, `path` (optional, default root), `q` (optional search); returns a directory or search result with `entries` and any `truncated` flag. |
+| `GET /v1/workspace-files/content` | Query: `session_id`, `path`; returns metadata and inline text when available (2 MiB preview limit). |
+| `GET /v1/workspace-files/raw` | Query: `session_id`, `path`, optional `download=1`; returns the file bytes. |
+| `POST /v1/workspace-files/mkdir` | JSON: `{session_id, path}`; creates a directory and returns its metadata. |
+| `POST /v1/workspace-files/upload` | JSON: `{session_id, path, offset, total_size, data}`, with base64 data and a 20 MiB single-file cap. To commit a complete file atomically, also pass `atomic: true` and a per-write `write_id` shared by all chunks. Optional base64 `expected_sha256` makes the atomic write conditional on the current file version. |
+| `PATCH /v1/workspace-files/rename` | JSON: `{session_id, from, to}`; renames a file or directory. |
+| `DELETE /v1/workspace-files` | Query: `session_id`, `path`; removes a file or directory and returns 204. |
+| `GET /v1/preview/ports` | Optional query: `session_id`; returns preview availability and detected ports. |
+| `PUT /v1/preview/target` | JSON: `{session_id, port, path}`; changes the active preview proxy target when the host has the separate preview listener enabled. |
+
+For uploads and editor saves, handle permission and conflict errors rather than
+automatically retrying a write against a changed file.
+
+## Interactive workspace terminal
+
+| Method and path | Parameters and result |
+| --- | --- |
+| `POST /v1/terminal/sessions` | JSON: `{session_id, cols, rows, restart}`; creates or reuses a PTY session for that workspace and returns its ID and current state. |
+| `GET /v1/terminal/sessions/{id}/stream` | SSE: `terminal.snapshot` with buffered output and running state, followed by `terminal.output` and `terminal.exit`. The output `data` fields are base64 bytes. |
+| `POST /v1/terminal/sessions/{id}/input` | JSON: `{data}` (input string); returns 204. |
+| `POST /v1/terminal/sessions/{id}/resize` | JSON: `{cols, rows}`; returns updated state. |
+| `DELETE /v1/terminal/sessions/{id}` | Stops and removes the terminal; returns 204. |
+
+A terminal is a host capability, not a model tool. Clients should handle
+unavailable PTY support as a platform condition rather than substituting a
+different shell endpoint.
+
 ## Session browser
 
 The built-in web preview uses the same session-scoped Chromium runtime as the agent. All routes use the normal `/v1` bearer authentication and request checks.
@@ -682,6 +719,24 @@ workspace, loads that directory's own trusted policy/hooks/project files, and
 copies the binding onto the run so approval resume after a restart uses the
 same directory. If the directory is missing when a run starts or resumes, the
 API returns 409 with `工作区目录不存在：<path>`.
+
+## PATCH /v1/sessions/{id}
+
+Archives or restores a conversation without deleting its history. The legacy
+body `{"archived":true}` changes visibility only; it never stops work.
+`{"archived":false}` restores the conversation to the active list.
+
+To require that the conversation has no active runs at the time of archiving,
+send `{"archived":true,"run_policy":"require_idle"}`. If it has active runs or
+queued follow-ups, the server returns HTTP 409 instead of changing its archive
+state. After the user confirms, send `{"archived":true,"run_policy":"stop_active"}`
+to cancel running and waiting runs in that conversation first and withdraw
+queued follow-ups atomically with the archive. If a new run starts before
+the archive write, the operation returns HTTP 409 and does not archive or
+automatically stop that new run. Previously cancelled work stays cancelled.
+Other conversations are not affected. A transport error can leave the result
+unknown; refresh the conversation before retrying. Servers that do not support
+`run_policy` reject the unknown field rather than performing a plain archive.
 
 ## GET /v1/sessions
 

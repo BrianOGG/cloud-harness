@@ -130,7 +130,7 @@ extension Transcript {
                 break
             case ("assistant", "response"), ("assistant", "final_answer"):
                 guard let run = row.runId, finalIDs[run] == row.id else { continue }
-            case (_, "run_status") where row.status == "failed", (_, "error"): break
+            case (_, "run_status") where row.status == "failed" || row.status == "cancelled", (_, "error"): break
             default: continue
             }
             items[row.id] = BotRow(id: row.id, date: serverDate(row.createdAt), content: .message(row))

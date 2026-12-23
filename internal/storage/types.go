@@ -348,6 +348,7 @@ type Store interface {
 	GetSession(ctx context.Context, id string) (Session, error)
 	ListSessions(ctx context.Context) ([]SessionSummary, error)
 	SetSessionArchived(ctx context.Context, id string, archived bool) (Session, error)
+	ArchiveSessionIfIdle(ctx context.Context, id string, cancelQueued bool) (time.Time, error)
 	DeleteSession(ctx context.Context, id string) error
 	PreviewSessionRewind(ctx context.Context, sessionID, runID string) (SessionRewindPlan, error)
 	RewindSessionToRun(ctx context.Context, sessionID, runID string) (SessionRewindResult, error)

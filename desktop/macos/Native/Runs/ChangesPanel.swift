@@ -1,11 +1,40 @@
 import AppKit
 import SwiftUI
 
+// Shared by the inspector summary and its Changes tab. Only dispatch-scoped
+// review pairs are counted; the whole-session worktree diff is not equivalent.
+@MainActor
+@Observable
+final class InspectorChangeReview {
+    var list: RunChangeList?
+    var error: String?
+    private var generation = 0
+
+    func load(_ api: APIClient, run: RunDetail) async {
+        generation += 1
+        let request = generation
+        for attempt in 0..<3 {
+            do {
+                let result = try await api.changes(run.id)
+                guard !Task.isCancelled, request == generation else { return }
+                list = result
+                error = nil
+                guard attempt < 2, run.active || (result.fileCount == 0 && result.incomplete == true) else { return }
+                try await Task.sleep(for: .milliseconds(700))
+            } catch {
+                guard !Task.isCancelled, request == generation else { return }
+                self.error = error.localizedDescription
+                return
+            }
+        }
+    }
+}
+
 /// Files a run changed, per snapshot batch, with a unified diff and a guarded restore.
 struct ChangesPanel: View {
     let store: WorkspaceStore
     let run: RunDetail
-    @State private var list: RunChangeList?
+    let review: InspectorChangeReview
     @State private var failure = ""
     @State private var selected: ReviewedPath?
     @State private var patch: FilePatch?
@@ -19,16 +48,16 @@ struct ChangesPanel: View {
         VStack(spacing: 0) {
             if let selected { diff(selected) } else { files }
         }
-        .task(id: run.status) { await load() }
     }
 
     @ViewBuilder private var files: some View {
-        if let list {
+        if let list = review.list {
             let batches = list.batches.filter { !$0.files.isEmpty }
             List {
                 if list.incomplete == true {
                     Label("部分快照不完整或与其他运行重叠。", systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
                 }
+                if let error = review.error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
                 if !receipt.isEmpty { Label(receipt, systemImage: "checkmark.shield").font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
                 if !failure.isEmpty { Label(failure, systemImage: "xmark.octagon").font(.callout).foregroundStyle(.red) }
                 ForEach(batches) { batch in
@@ -47,16 +76,21 @@ struct ChangesPanel: View {
             }
             .listStyle(.inset)
             .overlay {
-                if batches.isEmpty && failure.isEmpty {
-                    ContentUnavailableView("暂无可审查的文件更改", systemImage: "doc.badge.ellipsis")
+                if batches.isEmpty && failure.isEmpty && review.error == nil && list.incomplete != true {
+                    ContentUnavailableView("此轮未记录文件改动", systemImage: "doc.badge.ellipsis",
+                                           description: Text("这里只显示本轮工具产生的更改；工作树会包含其他轮次和已有改动。"))
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                HStack { Spacer(); Button("刷新", systemImage: "arrow.clockwise") { Task { await load() } }.controlSize(.small) }
+                HStack { Spacer(); Button("刷新", systemImage: "arrow.clockwise") { Task { await review.load(store.api, run: run) } }.controlSize(.small) }
                     .padding(8).background(.bar)
             }
-        } else if !failure.isEmpty {
-            ContentUnavailableView("无法读取文件更改", systemImage: "exclamationmark.triangle", description: Text(failure))
+        } else if let error = review.error {
+            ContentUnavailableView {
+                Label("无法读取文件更改", systemImage: "exclamationmark.triangle")
+            } description: { Text(error) } actions: {
+                Button("重试") { Task { await review.load(store.api, run: run) } }
+            }
         } else {
             VStack(spacing: 8) { ProgressView(); Text("正在读取快照…").font(.callout).foregroundStyle(.secondary) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -129,22 +163,6 @@ struct ChangesPanel: View {
         status == "A" ? "删除新增文件" : status == "D" ? "重新创建文件" : "还原文件"
     }
 
-    private func load(retry: Int = 0) async {
-        do {
-            let loaded = try await store.api.changes(run.id)
-            list = loaded
-            failure = ""
-            let empty = loaded.batches.allSatisfy(\.files.isEmpty)
-            // Snapshot publication and run-state polling can arrive one poll apart.
-            // Give an empty or conservative review a few short chances before asking
-            // the user to press refresh, without polling forever when overlap is real.
-            if retry < 2, run.active || (empty && loaded.incomplete == true) {
-                try? await Task.sleep(for: .milliseconds(700))
-                if !Task.isCancelled { await load(retry: retry + 1) }
-            }
-        } catch { failure = error.localizedDescription }
-    }
-
     private func open(_ file: ReviewedPath) {
         selected = file
         patch = nil
@@ -170,7 +188,7 @@ struct ChangesPanel: View {
             selected = nil
             patch = nil
             selectedHunks = []
-            await load()
+            await review.load(store.api, run: run)
         } catch { failure = error.localizedDescription }
     }
 }

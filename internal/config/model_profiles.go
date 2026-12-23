@@ -37,6 +37,7 @@ type ModelRoles struct {
 type ModelRouting struct {
 	ModelProfiles map[string]ModelProfile `json:"model_profiles,omitempty"`
 	ModelRoles    ModelRoles              `json:"model_roles,omitzero"`
+	webBase       *ModelRouting           // original fallback routing, never written to JSON
 }
 
 // Profile returns the named profile for the role. Unmapped roles use the

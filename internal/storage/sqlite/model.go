@@ -25,6 +25,9 @@ func (db *DB) SaveModelResponse(ctx context.Context, rec storage.StoredResponse)
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkExecutionLease(ctx, tx, rec.RunID); err != nil {
+		return err
+	}
 	if rec.StepID == "" {
 		rec.StepID = domain.NewID("stp_")
 	}
@@ -183,6 +186,9 @@ func (db *DB) SaveBatch(ctx context.Context, batch storage.StoredBatch) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkExecutionLease(ctx, tx, batch.RunID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO tool_batches(batch_id, model_response_id, run_id, status, action, next_ordinal, protocol_json)
 		VALUES(?, ?, ?, ?, ?, ?, ?)`,
@@ -253,6 +259,9 @@ func (db *DB) UpdateBatch(ctx context.Context, batch storage.StoredBatch) error 
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkExecutionLease(ctx, tx, batch.RunID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE tool_batches SET status = ?, action = ?, next_ordinal = ?, protocol_json = ? WHERE batch_id = ?`,
 		batch.Status, batch.Action, batch.NextOrdinal, proto, batch.ID); err != nil {
 		return err

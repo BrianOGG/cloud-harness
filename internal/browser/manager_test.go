@@ -290,3 +290,55 @@ func TestSubscribeFramesDoesNotStartBrowser(t *testing.T) {
 		t.Fatalf("frame subscription started Chromium %d times", got)
 	}
 }
+
+type blockedNavigationRuntime struct {
+	leaseTestRuntime
+	entered chan struct{}
+	resume  chan struct{}
+}
+
+func (r *blockedNavigationRuntime) Navigate(ctx context.Context, url string) (Page, error) {
+	close(r.entered)
+	select {
+	case <-r.resume:
+		return r.leaseTestRuntime.Navigate(ctx, url)
+	case <-ctx.Done():
+		return Page{}, ctx.Err()
+	}
+}
+
+func TestReapIdleDoesNotBlockAnUnrelatedSession(t *testing.T) {
+	slow := &blockedNavigationRuntime{leaseTestRuntime: leaseTestRuntime{ready: true}, entered: make(chan struct{}), resume: make(chan struct{})}
+	fast := &leaseTestRuntime{ready: true}
+	manager := NewManagerWithFactory(Options{BaseDir: t.TempDir(), IdleTimeout: time.Hour, JanitorInterval: time.Hour},
+		func(_ context.Context, id string, _ SessionOptions) (Runtime, error) {
+			if id == "ses_slow" {
+				return slow, nil
+			}
+			return fast, nil
+		})
+	defer manager.Close()
+	defer close(slow.resume)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := manager.Navigate(ctx, "ses_fast", "https://example.com/"); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = manager.Navigate(ctx, "ses_slow", "https://example.com/") }()
+	select {
+	case <-slow.entered:
+	case <-ctx.Done():
+		t.Fatal("navigation did not start")
+	}
+
+	reaped := make(chan struct{})
+	go func() { manager.reapIdle(time.Now()); close(reaped) }()
+	select {
+	case <-reaped:
+	case <-ctx.Done():
+		t.Fatal("reaper waited for in-flight navigation")
+	}
+	if got, err := manager.Status(ctx, "ses_fast"); err != nil || !got.Ready {
+		t.Fatalf("unrelated session status = %+v, %v", got, err)
+	}
+}

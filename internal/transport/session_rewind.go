@@ -25,6 +25,7 @@ type sessionRewindPreview struct {
 	TruncatedTurns    int                 `json:"truncated_turns"`
 	TruncatedRuns     int                 `json:"truncated_runs"`
 	IsLatestTurn      bool                `json:"is_latest_turn"`
+	CodeUnavailable   bool                `json:"code_unavailable,omitempty"`
 	HasCodeChanges    bool                `json:"has_code_changes"`
 	ChangedFiles      []rewindChangedFile `json:"changed_files,omitempty"`
 	ChangedFilesTotal int                 `json:"changed_files_total,omitempty"`
@@ -43,28 +44,32 @@ type sessionRewindResponse struct {
 	SafetySnapshotID string `json:"safety_snapshot_id,omitempty"`
 }
 
-func (s *Server) openRewindSnapshotter(ctx context.Context, targetRun storage.Run) (*snapshot.Snapshotter, string, error) {
+func (s *Server) openRewindSnapshotter(targetRun storage.Run) (*snapshot.Snapshotter, string, error) {
 	wsPath := s.workspaceForRun(targetRun)
 	if wsPath == "" {
-		return nil, "", nil
+		return nil, "", codeRewindUnavailable()
 	}
 	absPath, err := filepath.Abs(wsPath)
 	if err != nil {
-		return nil, "", nil
+		return nil, "", codeRewindUnavailable()
 	}
 	idForPath, err := snapshot.WorkspaceIDForPath(absPath)
 	if err != nil || (targetRun.WorkspaceID != "" && idForPath != targetRun.WorkspaceID) {
-		return nil, "", nil
+		return nil, "", codeRewindUnavailable()
 	}
 	store, ok := s.Manager.Store.(snapshot.RecordStore)
 	if !ok {
-		return nil, "", nil
+		return nil, "", codeRewindUnavailable()
 	}
 	snapper, err := snapshot.OpenExisting(absPath, store)
 	if err != nil || snapper.Status().State != snapshot.StateEnabled {
-		return nil, "", nil
+		return nil, "", codeRewindUnavailable()
 	}
 	return snapper, absPath, nil
+}
+
+func codeRewindUnavailable() error {
+	return domain.E(domain.CodeConflict, "无法核对或还原工作区快照；代码和对话均未回滚。请恢复工作区连接，或明确选择只回滚对话。")
 }
 
 func (s *Server) previewSessionRewind(w http.ResponseWriter, r *http.Request) {
@@ -90,10 +95,14 @@ func (s *Server) previewSessionRewind(w http.ResponseWriter, r *http.Request) {
 		IsLatestTurn:   plan.IsLatestTurn,
 	}
 	if plan.TargetSnapshot != nil {
-		if snapper, _, err := s.openRewindSnapshotter(ctx, plan.TargetRun); err == nil && snapper != nil {
-			if diff, diffErr := snapper.DiffCurrent(ctx, *plan.TargetSnapshot); diffErr == nil && len(diff.Changes) > 0 {
+		out.SnapshotID = plan.TargetSnapshot.ID
+		snapper, _, openErr := s.openRewindSnapshotter(plan.TargetRun)
+		out.CodeUnavailable = openErr != nil
+		if openErr == nil {
+			diff, diffErr := snapper.DiffCurrent(ctx, *plan.TargetSnapshot)
+			out.CodeUnavailable = diffErr != nil
+			if diffErr == nil && len(diff.Changes) > 0 {
 				out.HasCodeChanges = true
-				out.SnapshotID = plan.TargetSnapshot.ID
 				out.ChangedFilesTotal = len(diff.Changes)
 				limit := min(len(diff.Changes), 50)
 				out.ChangedFiles = make([]rewindChangedFile, 0, limit)
@@ -153,38 +162,53 @@ func (s *Server) rewindSession(w http.ResponseWriter, r *http.Request) {
 	var restoredFiles int
 	var safetySnapshot storage.WorkspaceSnapshot
 	var snapper *snapshot.Snapshotter
-	if mode == "all" && plan.TargetSnapshot != nil {
+	if mode == "all" {
+		if plan.TargetSnapshot == nil {
+			writeErr(w, codeRewindUnavailable())
+			return
+		}
 		var wsPath string
-		snapper, wsPath, _ = s.openRewindSnapshotter(ctx, plan.TargetRun)
-		if snapper != nil && wsPath != "" {
-			if err := retainedBinding(ctx, s.Manager.Workspace, plan.TargetRun); err != nil {
-				writeErr(w, err)
-				return
-			}
-			unlock, lockErr := worktree.LockCheckout(wsPath, true)
-			if lockErr != nil {
-				writeErr(w, lockErr)
-				return
-			}
-			defer unlock()
+		snapper, wsPath, err = s.openRewindSnapshotter(plan.TargetRun)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if err := retainedBinding(ctx, s.Manager.Workspace, plan.TargetRun); err != nil {
+			writeErr(w, err)
+			return
+		}
+		unlock, lockErr := worktree.LockCheckout(wsPath, true)
+		if lockErr != nil {
+			writeErr(w, lockErr)
+			return
+		}
+		defer unlock()
 
-			if diff, diffErr := snapper.DiffCurrent(ctx, *plan.TargetSnapshot); diffErr == nil && len(diff.Changes) > 0 {
-				restoredFiles = len(diff.Changes)
-				label := "rewind-safety/" + plan.TargetRun.ID + "/" + time.Now().UTC().Format("20060102T150405.000000000Z")
-				safetySnapshot, err = snapper.Snapshot(ctx, label)
-				if err != nil {
-					writeErr(w, domain.E(domain.CodeConflict, "创建回滚保护快照失败："+err.Error()))
-					return
-				}
-				if finisher, ok := s.Manager.Store.(interface {
-					FinishSnapshotRestore(context.Context, string) error
-				}); ok {
-					defer func() { _ = finisher.FinishSnapshotRestore(context.WithoutCancel(ctx), safetySnapshot.ID) }()
-				}
-				if err := snapper.Restore(ctx, *plan.TargetSnapshot); err != nil {
-					writeErr(w, domain.E(domain.CodeConflict, "还原工作区代码失败："+err.Error()))
-					return
-				}
+		diff, diffErr := snapper.DiffCurrent(ctx, *plan.TargetSnapshot)
+		if diffErr != nil {
+			writeErr(w, codeRewindUnavailable())
+			return
+		}
+		if len(diff.Changes) > 0 {
+			restoredFiles = len(diff.Changes)
+			label := "rewind-safety/" + plan.TargetRun.ID + "/" + time.Now().UTC().Format("20060102T150405.000000000Z")
+			safetySnapshot, err = snapper.Snapshot(ctx, label)
+			if err != nil {
+				writeErr(w, domain.E(domain.CodeConflict, "创建回滚保护快照失败："+err.Error()))
+				return
+			}
+			if finisher, ok := s.Manager.Store.(interface {
+				FinishSnapshotRestore(context.Context, string) error
+			}); ok {
+				defer func() {
+					finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+					defer cancel()
+					_ = finisher.FinishSnapshotRestore(finishCtx, safetySnapshot.ID)
+				}()
+			}
+			if err := snapper.Restore(ctx, *plan.TargetSnapshot); err != nil {
+				writeErr(w, domain.E(domain.CodeConflict, "还原工作区代码失败，未回滚对话。保护快照 "+safetySnapshot.ID+"："+err.Error()))
+				return
 			}
 		}
 	}
@@ -192,7 +216,12 @@ func (s *Server) rewindSession(w http.ResponseWriter, r *http.Request) {
 	res, err := s.Manager.Store.RewindSessionToRun(ctx, sessionID, plan.TargetRun.ID)
 	if err != nil {
 		if safetySnapshot.ID != "" && snapper != nil {
-			_ = snapper.Restore(context.WithoutCancel(ctx), safetySnapshot)
+			recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			if recoverErr := snapper.Restore(recoverCtx, safetySnapshot); recoverErr != nil {
+				writeErr(w, domain.E(domain.CodeConflict, "未能回滚对话，自动复原工作区也失败。请检查保护快照 "+safetySnapshot.ID+"："+recoverErr.Error()))
+				return
+			}
 		}
 		writeErr(w, err)
 		return

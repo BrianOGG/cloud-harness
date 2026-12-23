@@ -49,7 +49,7 @@ struct Schedule: Decodable, Identifiable {
 struct TaskCenter: View {
     private enum Tab { case schedules, history }
     let api: CloudAPI
-    let open: (String) -> Void
+    let open: @MainActor (String) async throws -> Void
     @State private var tab = Tab.schedules
     @State private var schedules: [Schedule]?
     @State private var history: [Schedule.Occurrence] = []
@@ -180,8 +180,8 @@ struct TaskCenter: View {
             action.run {
                 struct Owner: Decodable { let sessionId: String }
                 let detail: Owner = try await api.get("runs/\(run)")
+                try await open(detail.sessionId)
                 dismiss()
-                open(detail.sessionId)
             }
         } label: {
             HStack(spacing: 12) {

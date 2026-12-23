@@ -235,15 +235,17 @@ func (m *Manager) ensureTools() {
 }
 
 type loopState struct {
-	botSession      string
-	responseItems   []domain.ResponseItem
-	ruleScope       *rules.Scope
-	modelID         string
-	model           string
-	fallbackModel   string
-	providerID      string
-	approvalMode    string
-	reasoningEffort string
+	botSession          string
+	responseItems       []domain.ResponseItem
+	ruleScope           *rules.Scope
+	modelID             string
+	model               string
+	fallbackModel       string
+	providerID          string
+	executionProviderID string
+	executionModel      string
+	approvalMode        string
+	reasoningEffort     string
 	// summaryOff stops summary attempts for this stretch of the run after one
 	// fails, so a broken summary model costs one model call, not one per step.
 	summaryOff             bool
@@ -404,6 +406,16 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 				}
 				model = profiled
 			}
+			st.executionProviderID, st.executionModel = st.providerID, st.model
+			if profiled != nil {
+				st.executionModel = profiled.Model
+				if selected, _ := ctx.Value(runModelKey{}).(string); selected == "" {
+					routing, _ := ctx.Value(modelRoutingKey{}).(config.ModelRouting)
+					if _, profile, ok := routing.Profile(config.RoleExecutor); ok && profile.ProviderID != "" {
+						st.executionProviderID = profile.ProviderID
+					}
+				}
+			}
 			reloadExecutor = false
 		}
 		repeatThreshold := m.repeatWarningThreshold()
@@ -426,17 +438,23 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		// call of its own, and the step must not run on a budget it used up.
 		compacted, err := m.compactContext(ctx, run, leaseVersion, messages, st)
 		if err != nil {
+			if isDurationBudgetErr(err) {
+				return m.waitForDurationBudget(ctx, run, err, messages, continuation, contProvider, st)
+			}
 			if cause := asDomain(err); cause.LimitKind == goalTokenLimit {
 				return m.finish(ctx, run, domain.EventFatal, "", cause)
 			}
 			return m.finishWithCheckpoint(ctx, run, domain.EventBudgetExhausted, "", asDomain(err), messages, continuation, contProvider, st)
 		}
 		messages = compacted
-		if err := m.Store.Charge(ctx, run.ID, domain.ChargeModel, 1); err != nil {
-			return m.finishWithCheckpoint(ctx, run, domain.EventBudgetExhausted, "", asDomain(err), messages, continuation, contProvider, st)
-		}
 		if err := m.Store.RequireLease(ctx, run.ID, m.owner(), leaseVersion, m.now()); err != nil {
 			return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
+		}
+		if err := m.Store.Charge(ctx, run.ID, domain.ChargeModel, 1); err != nil {
+			if !domain.IsCode(err, domain.CodeBudget) {
+				return m.finish(ctx, run, domain.EventFatal, "", asDomain(err))
+			}
+			return m.finishWithCheckpoint(ctx, run, domain.EventBudgetExhausted, "", asDomain(err), messages, continuation, contProvider, st)
 		}
 		var prefix []provider.Message
 		if st.prefixN > 0 && st.prefixN <= len(messages) {
@@ -463,6 +481,10 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		})
 		m.endDeltas(run.ID, err == nil)
 		usage := m.annotateUsage(model, m.Model, resp)
+		if err == nil && usage.Model != "" {
+			// Complete may have switched a profiled provider to its backup.
+			st.executionModel = usage.Model
+		}
 		if usage.LatencyMS == 0 {
 			usage.LatencyMS = time.Since(started).Milliseconds()
 		}
@@ -502,7 +524,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 			return storage.Run{}, err
 		}
 		st.responseItems = resp.Items
-		if text := domain.IndexableText(resp.Items); text != "" && !domain.ContainsOpaqueBytes([]byte(text), resp.Items) {
+		if text := domain.IndexableText(resp.Items); batch.Action != domain.ActionAnswer && text != "" && !domain.ContainsOpaqueBytes([]byte(text), resp.Items) {
 			m.indexDoc(ctx, responseID, run.SessionID, text, "model")
 		}
 		event := map[string]any{
@@ -570,7 +592,7 @@ func (m *Manager) loopFrom(ctx context.Context, run storage.Run, leaseVersion in
 		}
 		corrections = 0
 		if batch.Action == domain.ActionAnswer && batch.Status == domain.BatchComplete {
-			return m.commitAnswer(ctx, run, resp, batch)
+			return m.commitAnswer(ctx, run, resp, batch, responseID, messages, st)
 		}
 		if batch.Action == domain.ActionAskUser && len(batch.Invocations) == 1 {
 			if err := batch.BeginUserWait(batch.Invocations[0].ID); err != nil {
@@ -695,7 +717,7 @@ func hasImages(messages []provider.Message) bool {
 	return false
 }
 
-func (m *Manager) commitAnswer(ctx context.Context, run storage.Run, resp domain.ModelResponse, batch domain.Batch) (storage.Run, error) {
+func (m *Manager) commitAnswer(ctx context.Context, run storage.Run, resp domain.ModelResponse, batch domain.Batch, responseID string, messages []provider.Message, st *loopState) (storage.Run, error) {
 	answer := resp.Text()
 	summary := ""
 	refs := "[]"
@@ -716,31 +738,36 @@ func (m *Manager) commitAnswer(ctx context.Context, run storage.Run, resp domain
 			deltas = parsed
 		}
 	}
-	if text := domain.IndexableText(resp.Items); text != "" && !domain.ContainsOpaqueBytes([]byte(text), resp.Items) {
-		m.indexDoc(ctx, "ans_"+run.TurnID, run.SessionID, text, "answer")
+	finishCtx := storage.WithProvisionalAnswer(ctx, run.ID, responseID)
+	var finished storage.Run
+	var err error
+	if st != nil && st.goalID != "" {
+		// The initial checkpoint may precede sensitive reads or a change of
+		// execution model. Preserve the actual routing alongside completion
+		// before letting the independent goal worker read the run.
+		finished, err = m.finishWithCheckpoint(finishCtx, run, domain.EventFinalAnswer, answer, nil, messages, nil, "", st)
+	} else {
+		finished, err = m.finish(finishCtx, run, domain.EventFinalAnswer, answer, nil)
 	}
-	if answer != "" && !strings.Contains(domain.IndexableText(resp.Items), answer) {
+	if err != nil || finished.Status != domain.RunCompleted {
+		return finished, err
+	}
+	answer = finished.FinalAnswer
+	if text := domain.IndexableText(resp.Items); text != "" && !domain.ContainsOpaqueBytes([]byte(text), resp.Items) {
+		m.indexDoc(ctx, responseID, run.SessionID, text, "model")
+	}
+	if answer != "" && !domain.ContainsOpaqueBytes([]byte(answer), resp.Items) {
 		m.indexDoc(ctx, "ans_"+run.TurnID, run.SessionID, answer, "answer")
 	}
 	if syncSummary {
-		run.FinalAnswer = answer
 		if strings.TrimSpace(summary) == "" {
 			summary = generatedSummary(answer)
 		}
-		if err := m.persistSummary(ctx, run, summary, refs, deltas); err != nil {
-			return storage.Run{}, err
-		}
-		finished, err := m.finish(ctx, run, domain.EventFinalAnswer, answer, nil)
-		if err == nil {
-			m.scheduleMemoryReflection(ctx, finished, answer)
-			m.scheduleAutoCompaction(ctx, finished)
-			m.maybeScheduleMemoryConsolidation(ctx, finished)
-		}
-		return finished, err
-	}
-	finished, err := m.finish(ctx, run, domain.EventFinalAnswer, answer, nil)
-	if err != nil {
-		return storage.Run{}, err
+		summaryErr := m.persistSummary(ctx, finished, summary, refs, deltas)
+		m.scheduleMemoryReflection(ctx, finished, answer)
+		m.scheduleAutoCompaction(ctx, finished)
+		m.maybeScheduleMemoryConsolidation(ctx, finished)
+		return finished, summaryErr
 	}
 	m.scheduleMemoryReflection(ctx, finished, answer)
 	now := m.now()

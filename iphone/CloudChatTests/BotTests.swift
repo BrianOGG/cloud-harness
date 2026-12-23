@@ -66,6 +66,23 @@ final class BotTests: XCTestCase {
         XCTAssertEqual(Conversation.topics(rows).map(\.id), ["z", "a"])
     }
 
+    func testTimelineShowsStoppedRootButHidesStoppedChild() throws {
+        let runs: [Run] = try decode("""
+        [{"id":"root","status":"CANCELLED","version":2},
+         {"id":"child","parent_id":"root","status":"CANCELLED","version":2}]
+        """)
+        let at = "2026-12-21T01:00:00Z"
+        let transcript = Transcript(messages: [
+            Message(id: "prompt", sessionId: "s", createdAt: at, runId: "root",
+                    role: "user", kind: "input", content: "hello", status: "recorded"),
+            Message(id: "stopped-child", sessionId: "s", createdAt: at, runId: "child",
+                    role: "system", kind: "run_status", content: "CANCELLED", status: "cancelled"),
+        ])
+        let rows = transcript.botRows(runs: runs, feed: [])
+        XCTAssertEqual(Set(rows.map(\.id)), ["prompt", "cancelled-root"])
+        XCTAssertEqual(rows.count, 2)
+    }
+
     func testTimelineHidesIntermediateToolChildAndPlanActivityButKeepsDistinctFeed() throws {
         let runs: [Run] = try decode("""
         [{"id":"run","status":"COMPLETED","version":2,"final_answer":"最终"},

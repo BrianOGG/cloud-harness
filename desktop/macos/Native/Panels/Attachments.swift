@@ -106,17 +106,18 @@ final class AttachmentsModel {
     }
 
     /// Starts the run with the session's attachments, and clears them once the server has accepted it.
-    func startRun(session: String, message: String, preferences: SessionPreferences?) async throws -> RunView {
+    func startRun(session: String, message: String, preferences: SessionPreferences?, plan: Bool,
+                  draftSession: String?) async throws -> RunView {
         // A first message is drafted before its session exists, under the empty key.
         let fresh = store.selection == session && store.messages.isEmpty && store.runs.isEmpty
-        let source = drafts[session] == nil && fresh ? "" : session
+        let source = draftSession == nil || (drafts[session] == nil && fresh) ? "" : session
         let draft = drafts[source] ?? Draft()
         var extra: [String: Any] = [:]
         if !draft.files.isEmpty { extra["files"] = draft.files }
         var uploaded: [String] = []
         if !draft.images.isEmpty {
             if noImages == nil { noImages = await store.api.modelsWithoutImages() }
-            if let model = store.preferences?.modelId, noImages?.contains(model) == true {
+            if let model = preferences?.modelId, noImages?.contains(model) == true {
                 throw APIError(status: 0, message: "当前模型不支持图片输入，请移除图片或更换模型")
             }
             do {
@@ -128,7 +129,7 @@ final class AttachmentsModel {
             extra["image_ids"] = uploaded
         }
         do {
-            let run = try await store.api.createRun(session, message: message, preferences: preferences, plan: store.planMode, extra: extra)
+            let run = try await store.api.createRun(session, message: message, preferences: preferences, plan: plan, extra: extra)
             if !draft.images.isEmpty {
                 sentThumbnails.countLimit = 8
                 let images = draft.images.map { image in
@@ -139,7 +140,10 @@ final class AttachmentsModel {
                 }
                 sentThumbnails.setObject(images as NSArray, forKey: run.id as NSString)
             }
-            drafts[source] = nil
+            if let current = drafts[source], current.files == draft.files,
+               current.images.map(\.id) == draft.images.map(\.id) {
+                drafts[source] = nil
+            }
             return run
         } catch {
             for id in uploaded { await store.api.discardImage(session: session, id: id) }

@@ -13,6 +13,7 @@ import (
 	"github.com/BrianOGG/cloud-harness/internal/config"
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/provider"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -126,6 +127,9 @@ func parseGoalVerifierOutput(text string) (goalVerifierOutput, error) {
 	if out.Verdict != "met" && out.Verdict != "not_met" && out.Verdict != "impossible" {
 		return goalVerifierOutput{}, fmt.Errorf("invalid verdict %q", out.Verdict)
 	}
+	if out.Verdict == "met" && len(out.Missing) != 0 {
+		return goalVerifierOutput{}, fmt.Errorf("met verdict requires an empty missing list")
+	}
 	if strings.TrimSpace(out.Reason) == "" {
 		return goalVerifierOutput{}, fmt.Errorf("missing reason")
 	}
@@ -154,15 +158,32 @@ func (m *Manager) verifyGoalCompletion(ctx context.Context, goal storage.Goal, l
 	if err != nil {
 		return goalVerifierOutput{}, domain.Usage{}, domain.ModelResponse{}, err
 	}
-	snap, snapErr := m.loadCheckpoint(ctx, run.ID)
-	runModel := ""
-	// Without checkpoint metadata the run's sensitive-read state is unknown, so
-	// stay on the run's own provider rather than widening egress.
-	sensitive := true
-	if snapErr == nil {
-		runModel = snap.Model
-		sensitive = snap.SensitiveRead
+	snap, err := m.loadCheckpoint(routed, run.ID)
+	if err != nil {
+		return goalVerifierOutput{}, domain.Usage{}, domain.ModelResponse{}, fmt.Errorf("load goal verification routing: %w", err)
 	}
+	routed, err = m.withRunProvider(routed, run.ID)
+	if err != nil {
+		return goalVerifierOutput{}, domain.Usage{}, domain.ModelResponse{}, err
+	}
+	runModel := snap.Model
+	if snap.ExecutionModel != "" {
+		runModel = snap.ExecutionModel
+	}
+	if snap.ExecutionProviderID != "" && snap.ExecutionProviderID != snap.ProviderID {
+		if m.ProviderResolver == nil {
+			return goalVerifierOutput{}, domain.Usage{}, domain.ModelResponse{}, domain.E(domain.CodeProviderConfig, "goal execution provider is unavailable")
+		}
+		selected, err := m.ProviderResolver(snap.ExecutionProviderID)
+		if err != nil {
+			return goalVerifierOutput{}, domain.Usage{}, domain.ModelResponse{}, err
+		}
+		if selected == nil {
+			return goalVerifierOutput{}, domain.Usage{}, domain.ModelResponse{}, domain.E(domain.CodeProviderConfig, "goal execution provider is unavailable")
+		}
+		routed = context.WithValue(routed, runProviderKey{}, selected)
+	}
+	sensitive := snap.SensitiveRead || snap.ObservedClassification == security.ClassSensitive || snap.ObservedClassification == security.ClassSecret
 	model := (*provider.ProfileProvider)(nil)
 	if !sensitive {
 		// The oracle consultation path uses the planner profile. A sensitive run is

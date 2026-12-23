@@ -478,11 +478,19 @@ func TestRunChangesCancelledForeignDispatch(t *testing.T) {
 	id := f.interruptedRun(domain.RunCancelled, earlier, earlier, "pre")
 	f.diff("new", 200)
 	// Even an expired lease may have covered this exact review interval.
-	for _, expires := range []time.Time{f.after.CreatedAt, time.Now().Add(time.Minute)} {
-		if _, err := f.db.AcquireLease(t.Context(), id, "worker", earlier, expires); err != nil {
+	for i, expires := range []time.Time{f.after.CreatedAt, time.Now().Add(time.Minute)} {
+		lease, err := f.db.AcquireLease(t.Context(), id, "worker", earlier, expires)
+		if err != nil {
 			t.Fatal(err)
 		}
 		f.diff("new", 409)
+		if i == 0 {
+			// The second fixture is a distinct execution, not a concurrent
+			// takeover of a still-live generation by the same owner.
+			if err := f.db.ReleaseLease(t.Context(), id, lease.OwnerID, lease.LeaseVersion); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	inv := domain.Invocation{ID: "inv_interrupted", Status: domain.InvRunning, Dispatched: true}
 	if err := f.db.SaveBatch(t.Context(), storage.StoredBatch{ID: "batch_foreign", RunID: id, Invocations: []domain.Invocation{inv}}); err != nil {
@@ -671,5 +679,67 @@ func TestRunChangesFromToolDispatch(t *testing.T) {
 	}
 	if contents, err := os.ReadFile(filepath.Join(m.Workspace, "earlier.txt")); err != nil || string(contents) != "earlier" {
 		t.Fatalf("first run's write after restore: %q, %v", contents, err)
+	}
+}
+
+// A linked workspace can retain a lexical alias (/tmp on macOS); snapshot
+// records always use the physical path. Review only this dispatch, not the
+// whole worktree or changes that were already dirty before approval.
+func TestReviewApprovedShellInAliasedIsolatedWorkspace(t *testing.T) {
+	for _, command := range []string{"printf audit >> owned.txt", "printf audit >> owned.txt; false"} {
+		t.Run(command, func(t *testing.T) {
+			ctx := t.Context()
+			m, h := newServer(t)
+			root := t.TempDir()
+			alias := filepath.Join(t.TempDir(), "linked")
+			if err := os.Symlink(root, alias); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+			m.Workspace, m.SkipPlanner = alias, true
+			changesGit(t, root, "init", "-q", "--template=")
+			if err := os.WriteFile(filepath.Join(root, "owned.txt"), []byte("base\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			changesGit(t, root, "add", "owned.txt")
+			changesGit(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+			db := m.Store.(*sqlite.DB)
+			m.Broker = tools.NewBroker(db, db)
+			if err := tools.RegisterLocal(m.Broker, alias); err != nil {
+				t.Fatal(err)
+			}
+			args, _ := json.Marshal(map[string]string{"command": command})
+			m.Provider = &mockprovider.Mock{Responses: []domain.ModelResponse{
+				{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Kind: domain.ItemToolCall, ToolCall: &domain.ToolCall{ProviderCallID: "shell", Name: "run_command", Arguments: args}}}},
+				{Provider: "mock", Complete: true, Items: []domain.ResponseItem{{Kind: domain.ItemText, Text: "done"}}},
+			}}
+			session, err := m.CreateIsolatedSession(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := m.RunMessage(ctx, session.ID, "test review")
+			if err != nil || run.Status != domain.RunWaiting {
+				t.Fatalf("approval: %+v %v", run, err)
+			}
+			if err := os.WriteFile(filepath.Join(session.Worktree.Path, "unrelated.txt"), []byte("before approval"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			run, err = m.Resume(ctx, run.ID, agent.ResumeInput{Decision: "approve"})
+			if err != nil || run.Status != domain.RunCompleted {
+				t.Fatalf("resume: %+v %v", run, err)
+			}
+			if got, err := os.ReadFile(filepath.Join(session.Worktree.Path, "owned.txt")); err != nil || string(got) != "base\naudit" {
+				t.Fatalf("worktree file = %q, %v", got, err)
+			}
+			f := changesFixture{t: t, h: h, run: run}
+			raw := modelConfigRequest(t, h, "GET", f.base(), nil, 200, "").Body
+			var list review
+			if err := json.Unmarshal(raw.Bytes(), &list); err != nil || list.Incomplete || len(list.Batches) != 1 || len(list.Batches[0].Files) != 1 || list.Batches[0].Files[0].Path != "owned.txt" {
+				t.Fatalf("want only this shell dispatch's file, got %s", raw)
+			}
+			f.before.ID, f.after.ID = list.Batches[0].Before, list.Batches[0].After
+			if patch := f.diff("owned.txt", 200); !strings.Contains(patch, "+audit") {
+				t.Fatalf("patch = %s", patch)
+			}
+		})
 	}
 }

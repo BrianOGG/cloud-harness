@@ -127,7 +127,7 @@ func (m *Manager) summarizeWork(ctx context.Context, run storage.Run, leaseVersi
 		return "", err
 	}
 	text := strings.TrimSpace(resp.Text())
-	if text == "" {
+	if !resp.Complete || !contextpkg.HasCompactionSummaryContent(text) {
 		return "", domain.E(domain.CodeProtocol, "compaction returned an empty summary")
 	}
 	return contextpkg.NormalizeCompactionSummary(text), nil

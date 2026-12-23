@@ -24,25 +24,53 @@ func isEventStream(res *http.Response) bool {
 	return strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "text/event-stream")
 }
 
-// readStreamEvents calls handle with the data of each server-sent event until
-// handle reports the last one, the stream ends, or either fails. Both APIs
-// repeat the event name as "type" in the data, so "event:" lines are skipped.
+// readStreamEvents calls handle with each complete event payload. The provider
+// JSON repeats the event name in "type", so other SSE fields are ignored.
 func readStreamEvents(r io.Reader, handle func(data []byte) (done bool, err error)) error {
+	return scanEventStream(r, func(data []byte) (bool, error) {
+		if data = bytes.TrimSpace(data); len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
+			return false, nil
+		}
+		return handle(data)
+	})
+}
+
+func scanEventStream(r io.Reader, handle func([]byte) (bool, error)) error {
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), maxStreamEventBytes)
+	sc.Split(scanEventLine)
+	sc.Buffer(make([]byte, 0, 64*1024), maxStreamEventBytes+8)
+	var event []byte
+	hasData := false
+	first := true
 	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if !bytes.HasPrefix(line, []byte("data:")) {
+		line := sc.Bytes()
+		if first {
+			line = bytes.TrimPrefix(line, []byte("\xef\xbb\xbf"))
+			first = false
+		}
+		if len(line) == 0 {
+			if hasData {
+				done, err := handle(event)
+				if err != nil || done {
+					return err
+				}
+				event, hasData = event[:0], false
+			}
 			continue
 		}
-		data := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
-		if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
+		field, value, _ := bytes.Cut(line, []byte(":"))
+		if !bytes.Equal(field, []byte("data")) {
 			continue
 		}
-		done, err := handle(data)
-		if err != nil || done {
-			return err
+		value = bytes.TrimPrefix(value, []byte(" "))
+		if hasData {
+			event = append(event, '\n')
 		}
+		if len(event)+len(value) > maxStreamEventBytes {
+			return domain.E(domain.CodeProviderHTTP, "server-sent event exceeds the size limit")
+		}
+		event = append(event, value...)
+		hasData = true
 	}
 	if err := sc.Err(); err != nil {
 		var coded *domain.Error
@@ -51,7 +79,34 @@ func readStreamEvents(r io.Reader, handle func(data []byte) (done bool, err erro
 		}
 		return domain.E(domain.CodeProviderHTTP, err.Error())
 	}
+	// Keep compatibility with gateways that omit the last blank line at a
+	// clean EOF. Provider-specific terminal events are still required.
+	if hasData {
+		_, err := handle(event)
+		return err
+	}
 	return nil
+}
+
+// SSE permits CR, LF and CRLF terminators.
+func scanEventLine(data []byte, atEOF bool) (int, []byte, error) {
+	i := bytes.IndexAny(data, "\r\n")
+	if i < 0 {
+		if atEOF && len(data) != 0 {
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	}
+	end := i + 1
+	if data[i] == '\r' {
+		if end == len(data) && !atEOF {
+			return 0, nil, nil
+		}
+		if end < len(data) && data[end] == '\n' {
+			end++
+		}
+	}
+	return end, data[:i], nil
 }
 
 // postDeltaStream posts a stream request and returns the body the API would

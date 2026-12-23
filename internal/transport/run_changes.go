@@ -3,7 +3,6 @@ package transport
 import (
 	"context"
 	"net/http"
-	"path/filepath"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
@@ -80,13 +79,12 @@ func (s *Server) openReview(ctx context.Context, id string) (*changeReview, erro
 	if err := retainedBinding(ctx, controlRoot, binding); err != nil {
 		return nil, err
 	}
+	// Snapshot records store the physical path. A lexical alias (notably
+	// /tmp on macOS) must not silently discard every dispatch below it.
+	path = canonicalWorkspacePath(path)
 	idForPath, err := snapshot.WorkspaceIDForPath(path)
 	if err != nil || idForPath != run.WorkspaceID {
 		return nil, domain.E(domain.CodeConflict, "此运行未绑定当前工作区")
-	}
-	path, err = filepath.Abs(path)
-	if err != nil {
-		return nil, err
 	}
 	store, ok := s.Manager.Store.(snapshot.RecordStore)
 	if !ok {

@@ -112,7 +112,7 @@ func TestMigration004FromExisting001To003Database(t *testing.T) {
 		t.Fatal(err)
 	}
 	version, err := db.SchemaVersion(ctx)
-	if err != nil || version != 40 {
+	if err != nil || version != 43 {
 		t.Fatalf("schema version %d, error %v", version, err)
 	}
 	if _, err := db.CreateWorkspaceSnapshot(ctx, storage.WorkspaceSnapshot{WorkspaceID: "old", TreeOID: "tree"}); err != nil {

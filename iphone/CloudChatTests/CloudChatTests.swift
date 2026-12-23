@@ -3,6 +3,17 @@ import SwiftUI
 @testable import CloudChat
 
 final class CloudChatTests: XCTestCase {
+    func testRetryOfSameFollowUpKeepsIDUntilConfirmed() {
+        let intent = FollowUpSubmission(session: "s", run: "r", mode: "next", content: "more")
+        var attempt = FollowUpAttempt()
+        let first = attempt.requestID(for: intent)
+        XCTAssertEqual(attempt.requestID(for: intent), first)
+        attempt.clear()
+        let second = attempt.requestID(for: intent)
+        XCTAssertNotEqual(second, first)
+        XCTAssertNotEqual(attempt.requestID(for: FollowUpSubmission(session: "s", run: "r2", mode: "next", content: "more")), second)
+    }
+
     @MainActor
     func testWorkspaceSwitchPreservesTextAndProtectsReferencesAndPlan() throws {
         let api = CloudAPI(connection: try Connection(address: "https://example.org", token: "test"))

@@ -201,6 +201,8 @@ export default function App() {
   }, []);
   const [draftPreferences, setDraftPreferences] = useStored<SessionPreferences>(DRAFT_PREFERENCES_KEY, DEFAULT_PREFERENCES);
   const [loadedPreferences, setLoadedPreferences] = useState<{ sessionId: string; value: SessionPreferences } | null>(null);
+  // A successful create owns this session even if its initial preference write fails.
+  const initialPreferences = useRef(new Map<string, SessionPreferences>());
   const [savingPreferences, setSavingPreferences] = useState(false);
   const preferenceRequest = useRef(false);
   const [preferenceError, setPreferenceError] = useState('');
@@ -378,7 +380,8 @@ export default function App() {
   const historyRevision = `${connectionRevision}|${sessionRevision}|${activeRuns.map((run) => `${run.id}:${run.version}:${run.status}:${events[run.id]?.at(-1)?.seq || 0}`).join('|')}`;
   const history = useSessionMessages(loadedSession, historyRevision, forgetMissingSession);
   const goalActivityKey = activeRuns.map((run) => `${run.id}:${run.version}:${run.status}:${events[run.id]?.at(-1)?.seq || 0}`).join('|');
-  const sessionGoal = useSessionGoal(assistant ? null : loadedSession, goalActivityKey);
+  const [goalRevision, setGoalRevision] = useState(0);
+  const sessionGoal = useSessionGoal(assistant ? null : loadedSession, goalActivityKey, goalRevision);
   const openGoal = Boolean(sessionGoal.goal && openGoalStatus(sessionGoal.goal.status));
   const goalBlocksPlan = sessionGoal.goal?.status === 'active' || sessionGoal.goal?.status === 'waiting';
   const previousPrompt = useMemo(() => {
@@ -487,6 +490,11 @@ export default function App() {
   useEffect(() => {
     if (!loadedSession) return;
     const sessionId = loadedSession;
+    const unsaved = initialPreferences.current.get(sessionId);
+    if (unsaved) {
+      setLoadedPreferences({ sessionId, value: unsaved });
+      return;
+    }
     let cancelled = false;
     api.getPreferences(sessionId).then((value) => {
       if (!cancelled) {
@@ -509,6 +517,7 @@ export default function App() {
     setSavingPreferences(true);
     try {
       const saved = await api.savePreferences(sessionId, value);
+      initialPreferences.current.delete(sessionId);
       if (activeSessionRef.current === sessionId) setLoadedPreferences({ sessionId, value: saved });
     } catch (reason) {
       setError('会话偏好保存失败：' + errorText(reason));
@@ -634,7 +643,7 @@ export default function App() {
   useEffect(() => {
     let stopped = false;
     const check = () => {
-      api.health().then(health => {
+      return api.health().then(health => {
         if (stopped) return;
         setPerRunDefault(health?.workspace_mode === 'per_run');
         setOnline(true);
@@ -659,13 +668,14 @@ export default function App() {
         }
       });
     };
-    const stopPolling = startVisiblePolling(() => {
-      check();
-      void refreshSessions();
-    }, 8000, { immediate: true });
+    // Serialize requests within each poller, but a hung health check must not
+    // stop the independently useful session list (and vice versa).
+    const stopHealth = startVisiblePolling(check, 8000, { immediate: true });
+    const stopSessions = startVisiblePolling(refreshSessions, 8000, { immediate: true });
     return () => {
       stopped = true;
-      stopPolling();
+      stopHealth();
+      stopSessions();
     };
   }, [refreshSessions, toast]);
 
@@ -721,20 +731,18 @@ export default function App() {
       }
     };
     for (const runId of ids) void follow(runId);
-    const stopPolling = startVisiblePolling(() => {
-      for (const runId of ids) {
-        if (disconnected.has(runId) || Date.now() - (streamedAt.current[runId] || 0) < 2000) continue;
-        refreshRun(runId).then((run) => {
-          const changed = seenVersion.current[runId] !== run.version;
-          seenVersion.current[runId] = run.version;
-          // A proxy that buffers the stream would hide events until the run ends.
-          if (changed && Date.now() - (streamedAt.current[runId] || 0) > 2000) pullEvents(runId).catch(() => undefined);
-        }).catch(() => undefined);
-      }
-    }, 1000);
+    const pollers = ids.map(runId => startVisiblePolling(async () => {
+      if (disconnected.has(runId) || Date.now() - (streamedAt.current[runId] || 0) < 2000) return;
+      const run = await refreshRun(runId);
+      if (controller.signal.aborted) return;
+      const changed = seenVersion.current[runId] !== run.version;
+      seenVersion.current[runId] = run.version;
+      // A proxy that buffers the stream would hide events until the run ends.
+      if (changed && Date.now() - (streamedAt.current[runId] || 0) > 2000) await pullEvents(runId);
+    }, 1000));
     return () => {
       controller.abort();
-      stopPolling();
+      for (const stop of pollers) stop();
       void refreshSessions();
     };
   }, [followKey, online, connectionRevision, onEvent, pullEvents, refreshRun, refreshSessions, setLiveReply, setEventRead]);
@@ -870,6 +878,52 @@ export default function App() {
     }
     return `创建目标失败：${message}`;
   };
+  const createSessionForDraft = async (preferences: SessionPreferences, originVersion: number, pendingText?: string) => {
+    let workspace = workspaceOverride || sessionSummary?.workspace || workspaceSelection || undefined;
+    if (!workspace && !perRunDefault) {
+      const roots = await api.workspaceRoots().catch(() => undefined);
+      workspace = roots ? preferredWorkspace(roots) || undefined : undefined;
+    }
+    const { id } = await api.createSession(workspace, isolatedDraft);
+    initialPreferences.current.set(id, preferences);
+    const now = new Date().toISOString();
+    const row = { id, workspace, isolated: isolatedDraft, workspace_exists: true, created_at: now, updated_at: now, run_count: 0 };
+    listRequest.current++; // Ignore a list response captured before this create.
+    sessionsRef.current = [row, ...sessionsRef.current.filter(item => item.id !== id)];
+    setSessions(previous => [row, ...previous.filter(item => item.id !== id)]);
+    setRuns(previous => ({ ...previous, [id]: previous[id] ?? [] }));
+
+    // Move the draft only if this is still the compose surface that initiated creation.
+    // A background create must not take over the user's current conversation.
+    if (selectionVersion.current === originVersion) {
+      setDrafts(previous => ({ ...previous, [id]: previous[draftKey] ?? '', [draftKey]: '' }));
+      setDraftContexts(previous => ({ ...previous, [id]: previous[draftKey] ?? emptyContext, [draftKey]: emptyContext }));
+      setGoalDrafts(previous => ({ ...previous, [id]: previous[draftKey] ?? emptyGoalDraft, [draftKey]: emptyGoalDraft }));
+      setGoalEditorModes(previous => ({ ...previous, [id]: Boolean(previous[draftKey]), [draftKey]: false }));
+      if (workspace) setWorkspaceSelection(workspace);
+      setWorkspaceOverride('');
+      setIsolatedDraft(false);
+      selectSession(id);
+      setLoadedPreferences({ sessionId: id, value: preferences });
+    }
+    if (pendingText !== undefined) {
+      setPendingBySession(previous => {
+        const next = { ...previous, [id]: { text: pendingText } };
+        delete next[draftKey];
+        return next;
+      });
+    }
+    return id;
+  };
+
+  const saveInitialPreferences = async (sessionId: string) => {
+    const preferences = initialPreferences.current.get(sessionId);
+    if (!preferences) return;
+    const saved = await api.savePreferences(sessionId, preferences);
+    initialPreferences.current.delete(sessionId);
+    if (activeSessionRef.current === sessionId) setLoadedPreferences({ sessionId, value: saved });
+  };
+
   const startGoal = async () => {
     const sourceKey = draftKey;
     const draftForGoal = goalDraft;
@@ -877,49 +931,34 @@ export default function App() {
     setSubmitError(sourceKey, '');
     setGoalStarting(true);
     const originVersion = selectionVersion.current;
-    let sessionId = loadedSession;
-    let created = false;
+    let target = loadedSession;
+    let phase: 'session' | 'preferences' | 'goal' = 'session';
     try {
-      if (!sessionId) {
-        let workspace = workspaceOverride || sessionSummary?.workspace || workspaceSelection || undefined;
-        if (!workspace && !perRunDefault) {
-          const roots = await api.workspaceRoots().catch(() => undefined);
-          workspace = roots ? preferredWorkspace(roots) || undefined : undefined;
-          if (workspace) setWorkspaceSelection(workspace);
-        }
-        sessionId = (await api.createSession(workspace, isolatedDraft)).id;
-        created = true;
-        const saved = await api.savePreferences(sessionId, { ...effectivePreferences });
-        const now = new Date().toISOString();
-        const row = { id: sessionId, workspace, isolated: isolatedDraft, workspace_exists: true, created_at: now, updated_at: now, run_count: 0 };
-        setSessions((previous) => [row, ...previous.filter(item => item.id !== row.id)]);
-        setRuns((previous) => ({ ...previous, [sessionId as string]: [] }));
-        if (selectionVersion.current === originVersion) {
-          setDrafts(previous => ({ ...previous, [sessionId as string]: previous[draftKey] ?? '', [draftKey]: '' }));
-          setGoalDrafts(previous => ({ ...previous, [sessionId as string]: previous[draftKey] ?? emptyGoalDraft, [draftKey]: emptyGoalDraft }));
-          setWorkspaceOverride('');
-          setIsolatedDraft(false);
-          selectSession(sessionId);
-          setLoadedPreferences({ sessionId, value: saved });
-        }
-      }
-      await api.createGoal(sessionId, goalPayload(draftForGoal));
-      const target = sessionId;
-      setGoalDrafts(previous => ({ ...previous, [target]: emptyGoalDraft, '': emptyGoalDraft }));
-      setGoalEditorModes(previous => ({ ...previous, [target]: false, '': false }));
-      setTitles((previous) => (previous[target] ? previous : { ...previous, [target]: draftForGoal.objective.slice(0, 80) }));
+      if (!target) target = await createSessionForDraft({ ...effectivePreferences }, originVersion);
+      phase = 'preferences';
+      await saveInitialPreferences(target);
+      phase = 'goal';
+      await api.createGoal(target, goalPayload(draftForGoal));
+      const completedSession = target;
+      setGoalDrafts(previous => ({ ...previous, [completedSession]: emptyGoalDraft }));
+      setGoalEditorMode(completedSession, false);
+      setTitles(previous => (previous[completedSession] ? previous : { ...previous, [completedSession]: draftForGoal.objective.slice(0, 80) }));
       toast.show('已启动持久目标');
       if (activeSessionRef.current === target) {
-        void sessionGoal.refresh();
+        setGoalRevision(revision => revision + 1);
         void refreshRuns(target).catch(() => undefined);
       }
-      void refreshSessions();
     } catch (reason) {
-      const key = sessionId ?? sourceKey;
-      if (created && sessionId) setGoalDrafts(previous => ({ ...previous, [sessionId as string]: draftForGoal }));
-      else setGoalDrafts(previous => ({ ...previous, [key]: draftForGoal }));
-      setSubmitError(key, created ? `新建对话后创建目标失败：${goalCreateError(reason)}` : goalCreateError(reason));
+      const key = target ?? sourceKey;
+      if (target && target !== sourceKey) {
+        setGoalDrafts(previous => ({ ...previous, [key]: draftForGoal }));
+        setGoalEditorMode(key, true);
+      }
+      setSubmitError(key, phase === 'session' ? `新建对话失败：${createSessionError(reason)}`
+        : phase === 'preferences' ? `对话已创建，但保存会话偏好失败，请重试：${errorText(reason)}`
+          : goalCreateError(reason));
     } finally {
+      if (target) void refreshSessions();
       setGoalStarting(false);
     }
   };
@@ -935,88 +974,51 @@ export default function App() {
     const selectedPreferences = { ...effectivePreferences };
     const originVersion = selectionVersion.current;
     setPendingBySession(previous => ({ ...previous, [draftKey]: { text } }));
-    let sessionId = loadedSession;
+    let target = loadedSession;
     try {
-      if (!sessionId) {
-        let workspace = workspaceOverride || sessionSummary?.workspace || workspaceSelection || undefined;
-        if (!workspace && !perRunDefault) {
-          const roots = await api.workspaceRoots().catch(() => undefined);
-          workspace = roots ? preferredWorkspace(roots) || undefined : undefined;
-          if (workspace) setWorkspaceSelection(workspace);
-        }
-        sessionId = (await api.createSession(workspace, isolatedDraft)).id;
-        const saved = await api.savePreferences(sessionId, selectedPreferences);
-        const now = new Date().toISOString();
-        const created = { id: sessionId, workspace, isolated: isolatedDraft, workspace_exists: true, created_at: now, updated_at: now, run_count: 0 };
-        setSessions((previous) => [created, ...previous.filter(item => item.id !== created.id)]);
-        setRuns((previous) => ({ ...previous, [created.id]: [] }));
-        if (selectionVersion.current === originVersion) {
-          setDrafts(previous => ({ ...previous, [created.id]: previous[draftKey] ?? '', [draftKey]: '' }));
-          setDraftContexts(previous => ({ ...previous, [created.id]: previous[draftKey] ?? emptyContext, [draftKey]: emptyContext }));
-          setWorkspaceOverride('');
-          setIsolatedDraft(false);
-          selectSession(sessionId);
-          setLoadedPreferences({ sessionId, value: saved });
-        }
-        clearPending(draftKey);
-        setPendingBySession(previous => ({ ...previous, [created.id]: { text } }));
-      }
+      if (!target) target = await createSessionForDraft(selectedPreferences, originVersion, text);
     } catch (reason) {
       clearPending(draftKey);
       mcpDraft.restore(draftKey, mcpInputs);
       setSubmitError(draftKey, `新建对话失败：${createSessionError(reason)}`);
       return;
     }
-    const target = sessionId;
-    const known = new Set((runsRef.current[target] || []).map((run) => run.id));
-    let adopted = false;
-    let finished = false;
-    const adopt = (run: RunView) => {
-      adopted = true;
-      upsertRun(run);
-      setPendingBySession(current => current[target] ? { ...current, [target]: { text, runId: run.id } } : current);
-    };
-    setTitles((previous) => (previous[target] ? previous : { ...previous, [target]: text.slice(0, 80) }));
+    const sessionId = target;
+    setTitles(previous => (previous[sessionId] ? previous : { ...previous, [sessionId]: text.slice(0, 80) }));
     if (activeSessionRef.current === target) stickToBottom.current = true;
-    // Runs this browser has not loaded yet, such as child runs, are not the new one.
-    await api.listRuns(target).then((rows) => rows.forEach((run) => known.add(run.id))).catch(() => undefined);
-    // serve may answer the POST only when the run stops. Until then the new
-    // run is found in the session's run list so its events can be followed.
-    const stopFinder = startVisiblePolling(() => {
-      if (adopted) return;
-      api.listRuns(target).then((rows) => {
-        const fresh = rows.find((run) => !known.has(run.id) && !run.parent_id);
-        if (fresh && !adopted && !finished) adopt(fresh);
-      }).catch(() => undefined);
-    }, 500);
+    let savingInitial = true;
     try {
+      await saveInitialPreferences(target);
+      savingInitial = false;
       const skill = assistant ? null : skillInvocation(text);
-      adopt(await withUploadedImages(target, context.images, ids => api.createRun(target, skill?.task ?? text, {
+      const run = await withUploadedImages(target, context.images, ids => api.createRun(sessionId, skill?.task ?? text, {
         ...runPreferences(selectedPreferences), mcp_context: mcpInputs.length ? mcpInputs : undefined, skill: skill?.name, plan: context.plan || undefined,
         // A revision is a new read-only planning turn; only an approval carries the plan to implement.
         plan_run_id: retryOptions?.planMode ? undefined : planRunId,
         files: context.files.length ? context.files : undefined, image_ids: ids.length ? ids : undefined,
-      })));
+      }));
+      // The non-blocking POST returns the only run we can associate with this send.
+      upsertRun(run);
+      setPendingBySession(previous => ({ ...previous, [sessionId]: { text, runId: run.id } }));
       if (!preserveDraft) {
         clearDraftIfText(target, text);
         clearContextIf(target, context);
       }
-      setLastSubmitted(previous => ({ ...previous, [target]: text }));
+      setLastSubmitted(previous => ({ ...previous, [sessionId]: text }));
       if (planRunId) {
         const saved = await api.getPreferences(target).catch(() => null);
-        if (saved && activeSessionRef.current === target) setLoadedPreferences({ sessionId: target, value: saved });
+        if (saved && activeSessionRef.current === target) setLoadedPreferences({ sessionId, value: saved });
       }
     } catch (reason) {
-      if (adopted) {
-        refreshRuns(target).catch(() => undefined);
-      } else {
-        mcpDraft.restore(target, mcpInputs);
-        if (!planRunId) { setSessionDraft(target, text, true); if (!preserveDraft) setSessionContext(target, context); }
-        setSubmitError(target, sendRunError(reason));
-      }
+      mcpDraft.restore(target, mcpInputs);
+      if (!planRunId) { setSessionDraft(target, text, true); if (!preserveDraft) setSessionContext(target, context); }
+      setSubmitError(target, savingInitial
+        ? `对话已创建，但保存会话偏好失败，请重试：${errorText(reason)}`
+        : sendRunError(reason));
+      // A request can disconnect after acceptance, so refresh without treating
+      // unrelated runs as receipts or silently clearing this draft.
+      void refreshRuns(target).catch(() => undefined);
     } finally {
-      finished = true;
-      stopFinder();
       clearPending(target);
       history.refresh();
       void refreshSessions();
@@ -1431,14 +1433,14 @@ export default function App() {
   const archiveSessionRef = useRef<(session: SessionView, archived: boolean, force?: boolean) => Promise<void>>(async () => {})
   const archiveSession = useCallback(async (session: SessionView, archived: boolean, force = false) => {
     if (sessionBusy[session.id]) return;
-    if (archived && !force && (runs[session.id] || []).some(isActive)) {
+    if (archived && !force && (session.latest_run_status === 'RUNNING' || session.latest_run_status === 'WAITING' || (runs[session.id] || []).some(isActive))) {
       setPendingArchive(session);
       return;
     }
     setError('');
     setSessionBusy(previous => ({ ...previous, [session.id]: true }));
     try {
-      const updated = await api.setSessionArchived(session.id, archived);
+      const updated = await api.setSessionArchived(session.id, archived, archived ? (force ? 'stop_active' : 'require_idle') : undefined);
       setSessions(previous => previous.map(item => (
         item.id === session.id ? { ...item, archived_at: updated.archived ? (updated.archived_at || new Date().toISOString()) : undefined } : item
       )));
@@ -1449,7 +1451,14 @@ export default function App() {
         ? { tone: 'success', durationMs: 0, anchor: 'archive:' + session.id, action: { label: '撤销', onPress: () => archiveSessionRef.current(session, false) } }
         : { tone: 'success' });
     } catch (reason) {
-      setError(`${archived ? '归档' : '取消归档'}对话失败：${errorText(reason)}`);
+      if (archived && !force && reason instanceof ApiError && reason.status === 409) {
+        setPendingArchive(session);
+      } else {
+        const detail = archived && reason instanceof ApiError && reason.status === 400 && reason.message.includes('run_policy')
+          ? '此服务版本不支持安全归档，请先更新服务。'
+          : errorText(reason);
+        setError(`${force ? '未能确认停止并归档' : archived ? '归档对话失败' : '取消归档对话失败'}：${detail}`);
+      }
     } finally {
       setSessionBusy(previous => {
         const next = { ...previous };
@@ -1489,13 +1498,7 @@ export default function App() {
   const stopAndArchiveSession = async () => {
     const target = pendingArchive;
     if (!target) return;
-    const active = (runs[target.id] || []).filter(isActive);
     setPendingArchive(null);
-    await Promise.all(active.map(async run => {
-      setActing(previous => ({ ...previous, [run.id]: true }));
-      try { await api.cancel(run.id); } catch { /* Archive still proceeds; the run may have ended concurrently. */ }
-      finally { setActing(previous => ({ ...previous, [run.id]: false })); }
-    }));
     await archiveSession(target, true, true);
   };
 
@@ -2187,7 +2190,6 @@ export default function App() {
       />
       <SessionDialogs
         archiveOpen={Boolean(pendingArchive)}
-        activeRunCount={pendingArchive ? (runs[pendingArchive.id] || []).filter(isActive).length : 0}
         onArchiveClose={() => setPendingArchive(null)}
         onArchiveConfirm={() => void stopAndArchiveSession()}
         deleteOpen={Boolean(pendingDelete)}

@@ -38,6 +38,30 @@ enum DesktopSmoke {
         if let error = store.errorMessage { return "运行失败：" + error }
         guard store.sessions.contains(where: { $0.id == session }) else { return "新会话未出现在侧栏。" }
         guard capture("02-chat-completed", window: window) else { return "无法保存对话截图。" }
+        guard let panels = WorkspacePanels.state(for: store) else { return "找不到工作台。" }
+        panels.show(.inspector)
+        let runs = RunsStore.of(store)
+        guard await wait("显示已完成的运行详情", until: {
+            runs.inspectedRun?.sessionId == session && runs.inspectedRun?.active == false
+        }), let run = runs.inspectedRun,
+              let changes = try? await store.api.changes(run.id), changes.fileCount == 0
+        else { return "无法确认纯文本回复没有改动文件。" }
+        let command = TraceCall(id: "fixture", name: "run_command", status: "completed",
+                                result: .init(ok: true, data: .object(["exit_code": .number(1)])))
+        guard command.failed else { return "非零退出的命令未标为失败。" }
+        let frame = window.frame
+        defer { window.setFrame(frame, display: true); panels.close() }
+        // Let SwiftUI and AppKit commit the observed inspector and window
+        // geometry before sampling either screenshot in the CI fixture.
+        await Task.yield()
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        guard capture("03-run-summary", window: window) else { return "无法保存运行详情截图。" }
+        window.setContentSize(NSSize(width: 860, height: 580))
+        await Task.yield()
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        guard capture("04-compact-workbench", window: window) else { return "无法保存窄窗工作台截图。" }
         stage = "done"
         return nil
     }

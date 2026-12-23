@@ -1449,8 +1449,16 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	pending, err := db.PendingSnapshotReclamation(ctx)
+	if err != nil {
+		printCLIError(stderr, err)
+		return 1
+	}
 	groups := make(map[string][]storage.WorkspaceSnapshot)
-	for _, rec := range pruneRes.Snapshots {
+	if *dryRun {
+		pending = append(pending, pruneRes.Snapshots...)
+	}
+	for _, rec := range pending {
 		groups[rec.WorkspaceID] = append(groups[rec.WorkspaceID], rec)
 	}
 	workspaceIDs := make([]string, 0, len(groups))
@@ -1480,6 +1488,9 @@ func cmdRetainUnlocked(args []string, stdout, stderr io.Writer) int {
 		} else {
 			stats, reclaimErr := workspacesnapshot.ReclaimWorkspaceSnapshotObjects(ctx, workspacePath, workspaceID, records, *dryRun)
 			report.Objects, report.Bytes = stats.Objects, stats.Bytes
+			if reclaimErr == nil && !*dryRun {
+				reclaimErr = db.FinishSnapshotReclamation(ctx, records)
+			}
 			if reclaimErr != nil {
 				report.Error = reclaimErr.Error()
 			}

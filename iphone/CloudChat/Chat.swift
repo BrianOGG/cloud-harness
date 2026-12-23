@@ -1,6 +1,24 @@
 import Foundation
 import Observation
 
+/// A lost response is not permission to create a second queue item.
+struct FollowUpSubmission: Equatable {
+    let session, run, mode, content: String
+}
+
+struct FollowUpAttempt {
+    private var pending: (submission: FollowUpSubmission, id: String)?
+
+    mutating func requestID(for submission: FollowUpSubmission) -> String {
+        if let pending, pending.submission == submission { return pending.id }
+        let id = UUID().uuidString
+        pending = (submission, id)
+        return id
+    }
+
+    mutating func clear() { pending = nil }
+}
+
 @MainActor @Observable
 final class Chat {
     let api: CloudAPI
@@ -41,6 +59,8 @@ final class Chat {
     private(set) var transcript = Transcript()
     private(set) var runs: [Run] = []
     private(set) var followUps: [FollowUp] = []
+    private(set) var followUpSyncFailed = false
+    @ObservationIgnored private var followUpAttempt = FollowUpAttempt()
     private(set) var goal: Goal?
     /// Turns the goal started by itself, by run; their generated prompts are not shown.
     private(set) var goalTurns: [String: GoalTurn] = [:]
@@ -50,6 +70,7 @@ final class Chat {
     private(set) var ready: Bool
     private(set) var error: String?
     var draft = ""
+    var recoveredFollowUpDraft: String?
     var answer = ""
     var attachments: [Attachment] = []
     var importing = false
@@ -59,12 +80,13 @@ final class Chat {
     private(set) var uploadProgress: Double?
 
     var needsSwitchConfirmation: Bool {
-        !answer.isEmpty || !attachments.isEmpty || skill != nil || plan || (id == nil && !draft.isEmpty)
+        !answer.isEmpty || recoveredFollowUpDraft != nil || !attachments.isEmpty || skill != nil || plan || (id == nil && !draft.isEmpty)
     }
 
     func switching(to row: Conversation?, workspace: String?, drafts: inout [String: String], preserveDraft: Bool = true) -> Chat {
         if preserveDraft, let id, !draft.isEmpty { drafts[id] = draft }
         let next = Chat(api: api, conversation: row)
+        if preserveDraft { next.followUpAttempt = followUpAttempt }
         if let row {
             next.draft = drafts.removeValue(forKey: row.id) ?? ""
         } else if let workspace {
@@ -148,7 +170,7 @@ final class Chat {
                 }
                 let rows = try await api.runs(id)
                 let messages = try await api.sync(id, previous: transcript)
-                let queue: [FollowUp] = (try? await api.get("sessions/\(id)/follow-ups")) ?? []
+                let queue: [FollowUp]? = try? await api.get("sessions/\(id)/follow-ups")
                 // A null response clears the goal. A failed read should keep the last known state.
                 let target: Goal?
                 do {
@@ -156,12 +178,15 @@ final class Chat {
                 } catch {
                     target = goal
                 }
-                let links: [GoalTurn] = target == nil ? [] : (try? await api.get("sessions/\(id)/goal/runs")) ?? []
+                let links: [GoalTurn]? = target == nil ? [] : (try? await api.get("sessions/\(id)/goal/runs"))
                 guard generation == revision, !Task.isCancelled else { return }
-                followUps = queue
+                followUpSyncFailed = queue == nil
+                if let queue { followUps = queue }
                 goal = target
-                goalTurns = Dictionary(links.filter { $0.trigger != "user" }.map { ($0.runId, $0) },
-                                       uniquingKeysWith: { first, _ in first })
+                if let links {
+                    goalTurns = Dictionary(links.filter { $0.trigger != "user" }.map { ($0.runId, $0) },
+                                           uniquingKeysWith: { first, _ in first })
+                }
                 let oldPending = pending
                 runs = rows
                 if oldPending?.waitReason == "USER",
@@ -181,9 +206,11 @@ final class Chat {
                 repeat {
                     try await Task.sleep(for: .seconds(3))
                     if active.waitReason == "CHILD" { break }
-                    if followUps.contains(where: \.open) {
-                        let queue: [FollowUp] = try await api.get("sessions/\(id)/follow-ups")
-                        if queue.filter(\.open).count != followUps.filter(\.open).count { break }
+                    if followUpSyncFailed || followUps.contains(where: \.open) {
+                        let queue: [FollowUp]? = try? await api.get("sessions/\(id)/follow-ups")
+                        guard generation == revision, !Task.isCancelled else { return }
+                        followUpSyncFailed = queue == nil
+                        if let queue { followUps = queue }
                     }
                     let current: Run = try await api.get("runs/\(active.id)")
                     if current.version != active.version || current.status != active.status { break }
@@ -291,23 +318,48 @@ final class Chat {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let id, let run = steerable, !busy, !text.isEmpty else { return }
         busy = true
-        defer { busy = false }
+        revision += 1
+        defer {
+            busy = false
+            revision += 1
+        }
+        let submission = FollowUpSubmission(session: id, run: run.id, mode: mode, content: text)
+        let requestID = followUpAttempt.requestID(for: submission)
         do {
             let item: FollowUp = try await api.post("sessions/\(id)/runs/\(run.id)/follow-ups",
-                                                    body: ["id": UUID().uuidString, "mode": mode, "content": text])
+                                                    body: ["id": requestID, "mode": mode, "content": text])
+            followUpAttempt.clear()
             draft = ""
+            followUps.removeAll { $0.id == item.id && $0.runId == item.runId }
             followUps.append(item)
+            self.error = nil
         } catch {
+            let status = (error as? CloudError)?.status
+            if let status, (400..<500).contains(status), status != 408 { followUpAttempt.clear() }
             self.error = error.localizedDescription
         }
     }
 
     @discardableResult
-    func withdraw(_ item: FollowUp) async -> Bool {
+    func withdraw(_ item: FollowUp, edit: Bool = false) async -> Bool {
+        guard !busy, !edit || (draft.isEmpty && recoveredFollowUpDraft == nil) else { return false }
+        // Do not let the editor/switcher go ahead while a destructive queue
+        // change is pending; the exact withdrawn text can always be recovered.
+        busy = true
+        revision += 1
+        defer {
+            busy = false
+            revision += 1
+        }
         do {
             _ = try await api.write("DELETE", "sessions/\(item.sessionId)/runs/\(item.runId)/follow-ups/\(item.id)",
                                     body: ["revision": item.revision])
-            followUps.removeAll { $0.id == item.id }
+            followUps.removeAll { $0.id == item.id && $0.runId == item.runId }
+            if edit {
+                if draft.isEmpty { draft = item.content }
+                else { recoveredFollowUpDraft = item.content }
+            }
+            self.error = nil
             return true
         } catch {
             self.error = error.localizedDescription

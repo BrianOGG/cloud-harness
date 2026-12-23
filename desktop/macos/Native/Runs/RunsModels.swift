@@ -142,6 +142,16 @@ struct TraceCall: Codable, Identifiable, Hashable {
     var status: String
     var arguments: JSONValue?
     var result: Outcome?
+
+    // run_command can complete transport successfully while the process
+    // itself exits nonzero. Classify the call, never the enclosing turn.
+    var failed: Bool {
+        if result?.ok == false || result?.error != nil ||
+            ["failed", "error", "denied", "rejected"].contains(status.lowercased()) { return true }
+        if name == "run_command", case .object(let fields)? = result?.data,
+           case .number(let code)? = fields["exit_code"] { return code != 0 }
+        return false
+    }
 }
 
 struct TraceBatch: Codable, Identifiable, Hashable {
@@ -215,6 +225,7 @@ struct RunChangeList: Codable, Hashable {
     var incomplete: Bool?
     var terminal: Bool?
     var revisionUnavailable: String?
+    var fileCount: Int { Set(batches.flatMap { $0.files.map(\.path) }).count }
     enum CodingKeys: String, CodingKey { case batches, incomplete, terminal; case revisionUnavailable = "revision_unavailable" }
 }
 
@@ -307,10 +318,12 @@ struct RewindPreview: Codable, Hashable {
     var truncatedTurns: Int?
     var isLatestTurn: Bool?
     var hasCodeChanges: Bool?
+    var codeUnavailable: Bool?
     var changedFiles: [ChangedFile]?
     var changedFilesTotal: Int?
 
     enum CodingKeys: String, CodingKey {
+        case codeUnavailable = "code_unavailable"
         case prompt
         case truncatedTurns = "truncated_turns", isLatestTurn = "is_latest_turn", hasCodeChanges = "has_code_changes"
         case changedFiles = "changed_files", changedFilesTotal = "changed_files_total"

@@ -182,9 +182,9 @@ struct History: View {
         .confirmationDialog("停止任务并归档？", isPresented: Binding(
             get: { pendingArchive != nil }, set: { if !$0 { pendingArchive = nil } }
         ), titleVisibility: .visible, presenting: pendingArchive) { row in
-            Button("停止并归档", role: .destructive) { archive(row) }
+            Button("停止并归档", role: .destructive) { archive(row, stop: true) }
         } message: { row in
-            Text("「\(row.label)」中进行的任务会停止。")
+            Text("「\(row.label)」中进行的任务会停止，排队中的补充消息会撤回。")
         }
         .confirmationDialog("永久删除这条云端对话？", isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
@@ -230,10 +230,25 @@ struct History: View {
             .disabled(row.latestRunStatus == "WAITING" || row.latestRunStatus == "RUNNING")
     }
 
-    private func archive(_ row: Conversation) {
+    private func archive(_ row: Conversation, stop: Bool = false) {
         action.run {
-            _ = try await api.write("PATCH", "sessions/\(row.id)", body: ["archived": row.archivedAt == nil])
-            await load()
+            let archiving = row.archivedAt == nil
+            struct ArchiveRequest: Encodable {
+                let archived: Bool
+                let runPolicy: String?
+            }
+            let body = ArchiveRequest(archived: archiving,
+                                      runPolicy: archiving ? (stop ? "stop_active" : "require_idle") : nil)
+            do {
+                _ = try await api.write("PATCH", "sessions/\(row.id)", body: body)
+                await load()
+            } catch let error as CloudError where archiving && !stop && error.status == 409 {
+                pendingArchive = row
+            } catch let error as CloudError where archiving && error.status == 400 && error.message.contains("run_policy") {
+                throw CloudError("此服务版本不支持安全归档，请先更新服务。")
+            } catch where stop {
+                throw CloudError("未能确认停止并归档：\(error.localizedDescription)")
+            }
         }
     }
 

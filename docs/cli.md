@@ -445,15 +445,15 @@ an explicit error. List and diff do not create a DB or modify the real index.
    and stage (or commit) conflicts there manually, then retry `merge`. A retry
    completes a staged resolution and also integrates the current main branch
    if main has advanced since the original conflict.
-4. Only after the agent branch is clean and its test gate passes, merge it
-   into main with a normal `--no-ff` merge. A failed merge is aborted with
-   `git merge --abort`; recovery also restores the pre-merge SHA if needed.
-   The main workspace keeps its pre-merge content on failure.
-5. Run the test gate again on main. A failing gate (or failure to record the
-   successful decision) runs `git reset --hard <pre-merge-SHA>` using a
-   recovery context independent of cancellation. The run stays pending and
-   its worktree remains retryable. Only after both gates pass is `merged`
-   recorded; then the worktree, agent branch and private metadata are removed.
+4. Only after the agent branch is clean and its test gate passes, prepare
+   the final `--no-ff` merge commit in a disposable detached checkout.
+   Run the second gate there, not in the user's main checkout. If it fails,
+   main is untouched and the agent worktree is retained.
+5. Recheck main's branch, HEAD and clean state, then fast-forward to the
+   exact tested commit. If recording fails, roll back with `git reset --keep`
+   only when main still matches the clean candidate. If main changed, keep
+   the user's work, report the recovery references, and retain the agent
+   worktree. After recording succeeds, remove the worktree, branch and metadata.
 6. Merge requests queue behind a **process-wide in-process lock**, covering
    run reconciliation, Git operations, both gates, DB state and cleanup.
    Discard and retain use the same queue. This does not coordinate separate

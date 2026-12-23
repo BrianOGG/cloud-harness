@@ -13,11 +13,12 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
 // ReclaimStats describes unique Git objects reachable only from the removed
-// snapshot refs. Bytes are the stored sizes Git reports for those objects.
+// snapshot refs. Bytes are logical uncompressed sizes, not on-disk savings.
 type ReclaimStats struct {
 	Objects int64 `json:"objects"`
 	Bytes   int64 `json:"bytes"`
@@ -31,11 +32,10 @@ func ReclaimWorkspaceSnapshotObjects(ctx context.Context, workspacePath, workspa
 	if len(records) == 0 {
 		return stats, nil
 	}
-	abs, err := filepath.Abs(workspacePath)
+	abs, err := canonicalWorkspacePath(workspacePath)
 	if err != nil {
 		return stats, err
 	}
-	abs = filepath.Clean(abs)
 	if got := workspaceIDFor(abs); got != workspaceID {
 		return stats, fmt.Errorf("workspace path %q identifies %q, not %q", abs, got, workspaceID)
 	}
@@ -58,33 +58,48 @@ func ReclaimWorkspaceSnapshotObjects(ctx context.Context, workspacePath, workspa
 	lock.Lock()
 	defer lock.Unlock()
 
+	if !dryRun {
+		unlock, err := security.LockSettingsFile(snapshotWriteLockPath(shadowDir))
+		if err != nil {
+			return stats, err
+		}
+		defer unlock()
+	}
+
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
 		return stats, err
 	}
-	deletedRefs := make(map[string]struct{}, len(records))
-	var candidateTrees []string
+	wanted := make(map[string]string, len(records))
 	for _, rec := range records {
-		deletedRefs["refs/cloud-harness/snapshots/"+rec.ID] = struct{}{}
-		if rec.TreeOID != "" {
-			candidateTrees = append(candidateTrees, rec.TreeOID)
-		}
+		wanted["refs/cloud-harness/snapshots/"+rec.ID] = rec.TreeOID
 	}
 
 	allRefs, err := runShadowGit(ctx, gitBin, abs, shadowDir, nil, "for-each-ref", "--format=%(refname) %(objectname)", "refs/cloud-harness/snapshots/")
 	if err != nil {
 		return stats, err
 	}
-	var liveTrees []string
+	type refTarget struct{ name, tree string }
+	var liveTrees, candidateTrees []string
+	var deletedRefs []refTarget
 	for _, line := range strings.Split(strings.TrimSpace(string(allRefs)), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 2 {
 			continue
 		}
-		if _, remove := deletedRefs[fields[0]]; !remove {
-			liveTrees = append(liveTrees, fields[1])
+		ref, tree := fields[0], fields[1]
+		if recorded, remove := wanted[ref]; remove {
+			if tree != recorded {
+				return stats, fmt.Errorf("snapshot ref %q changed before reclamation; refusing to delete it", ref)
+			}
+			deletedRefs = append(deletedRefs, refTarget{ref, tree})
+			candidateTrees = append(candidateTrees, tree)
+		} else {
+			liveTrees = append(liveTrees, tree)
 		}
 	}
+	// On a retry a ref may already be gone, and its object may already be
+	// pruned. Inspect only surviving candidate refs, then run Git GC again.
 	candidateObjects, err := reachableObjects(ctx, gitBin, abs, shadowDir, candidateTrees)
 	if err != nil {
 		return stats, err
@@ -121,8 +136,8 @@ func ReclaimWorkspaceSnapshotObjects(ctx context.Context, workspacePath, workspa
 	if dryRun {
 		return stats, nil
 	}
-	for ref := range deletedRefs {
-		if _, err := runShadowGit(ctx, gitBin, abs, shadowDir, nil, "update-ref", "-d", ref); err != nil {
+	for _, ref := range deletedRefs {
+		if _, err := runShadowGit(ctx, gitBin, abs, shadowDir, nil, "update-ref", "-d", ref.name, ref.tree); err != nil {
 			return stats, err
 		}
 	}

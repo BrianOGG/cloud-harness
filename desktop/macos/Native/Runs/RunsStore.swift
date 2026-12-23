@@ -35,6 +35,10 @@ final class RunsStore {
     var goal: SessionGoal?
     var goalRuns: [GoalRunLink] = []
     var followUps: [FollowUpItem] = []
+    private struct FollowUpSubmission: Equatable {
+        let session, run, mode, content: String
+    }
+    @ObservationIgnored private var followUpAttempt: (submission: FollowUpSubmission, id: String)?
     var compaction: CompactionJob?
 
     var busy: Set<String> = []
@@ -230,9 +234,18 @@ final class RunsStore {
         let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !content.isEmpty, mode != "steer" || target.status == "RUNNING" else { return false }
         return await perform("follow-up") {
-            var generator = SystemRandomNumberGenerator()
-            let id = (0..<4).map { _ in String(format: "%08x", UInt32.random(in: .min ... .max, using: &generator)) }.joined()
-            merge(try await api.sendFollowUp(target.sessionId, run: target.id, id: id, mode: mode, content: content))
+            let submission = FollowUpSubmission(session: target.sessionId, run: target.id, mode: mode, content: content)
+            let id = followUpAttempt.flatMap { $0.submission == submission ? $0.id : nil } ?? UUID().uuidString
+            followUpAttempt = (submission, id)
+            do {
+                let item = try await api.sendFollowUp(target.sessionId, run: target.id, id: id, mode: mode, content: content)
+                if session == target.sessionId { merge(item) }
+                followUpAttempt = nil
+            } catch {
+                let status = (error as? APIError)?.status
+                if let status, (400..<500).contains(status), status != 408 { followUpAttempt = nil }
+                throw error
+            }
         }
     }
 

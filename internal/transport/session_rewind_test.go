@@ -21,6 +21,15 @@ import (
 )
 
 func TestSessionRewindPreviewChatAndCodeRestoreAPI(t *testing.T) {
+	testSessionRewind(t, false)
+}
+
+func TestSessionRewindPreservesChatWhenWorkspaceIsUnavailable(t *testing.T) {
+	testSessionRewind(t, true)
+}
+
+func testSessionRewind(t *testing.T, offline bool) {
+	t.Helper()
 	ctx := context.Background()
 	ws := t.TempDir()
 	targetFile := filepath.Join(ws, "note.txt")
@@ -105,6 +114,38 @@ func TestSessionRewindPreviewChatAndCodeRestoreAPI(t *testing.T) {
 	}
 	if preview.Prompt != "update note" || !preview.IsLatestTurn || !preview.HasCodeChanges || len(preview.ChangedFiles) != 1 || preview.ChangedFiles[0].Path != "note.txt" {
 		t.Fatalf("unexpected preview: %+v", preview)
+	}
+
+	if offline {
+		moved := ws + "-moved"
+		if err := os.Rename(ws, moved); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Rename(moved, ws) })
+		unavailable := do(http.MethodGet, "/v1/sessions/ses_1/rewind?run_id=run_1", "", token)
+		var latest sessionRewindPreview
+		if err := json.Unmarshal(unavailable.Body.Bytes(), &latest); err != nil || unavailable.Code != http.StatusOK || !latest.CodeUnavailable || latest.HasCodeChanges {
+			t.Fatalf("unavailable preview: %d %+v %v", unavailable.Code, latest, err)
+		}
+
+		all := do(http.MethodPost, "/v1/sessions/ses_1/rewind", `{"run_id":"run_1","mode":"all"}`, token)
+		if all.Code != http.StatusConflict {
+			t.Fatalf("all rewind must refuse: %d %s", all.Code, all.Body.String())
+		}
+		runs, err := db.ListRuns(ctx, "ses_1")
+		if err != nil || len(runs) != 1 || runs[0].FinalAnswer != "updated" {
+			t.Fatalf("conversation changed: %+v %v", runs, err)
+		}
+
+		chat := do(http.MethodPost, "/v1/sessions/ses_1/rewind", `{"run_id":"run_1","mode":"chat"}`, token)
+		if chat.Code != http.StatusOK {
+			t.Fatalf("explicit chat rewind = %d %s", chat.Code, chat.Body.String())
+		}
+		got, err := os.ReadFile(filepath.Join(moved, "note.txt"))
+		if err != nil || string(got) != "v2 changed\n" {
+			t.Fatalf("workspace changed: %q %v", got, err)
+		}
+		return
 	}
 
 	// Execute mode="all" restores workspace file AND removes run_1

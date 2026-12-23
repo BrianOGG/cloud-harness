@@ -295,13 +295,18 @@ func (m *Manager) startDelegateChild(ctx context.Context, req delegateRequest, p
 	if err != nil {
 		return storage.Run{}, nil, nil, nil, err
 	}
+	ctx = m.withInitialRunLease(ctx, childRun.ID)
 	if err := m.Store.CreateChild(ctx, turn, childRun, created, started); err != nil {
 		return storage.Run{}, nil, nil, nil, err
 	}
 
 	childCtx, cancel := context.WithCancel(ctx)
 	childCtx = context.WithValue(childCtx, inlineChildKey{}, true)
-	m.trackCancel(childRun.ID, cancel)
+	untrack := m.trackCancel(childRun.ID, cancel)
+	cleanup := func() {
+		cancel()
+		untrack()
+	}
 	if req.Definition.Tools != nil {
 		childCtx = context.WithValue(childCtx, childToolLimitKey{}, req.KnownTools)
 	}
@@ -342,7 +347,7 @@ func (m *Manager) startDelegateChild(ctx context.Context, req delegateRequest, p
 		RuntimeLimits:       m.RuntimeLimits,
 		ModelRouting:        routingPtr,
 	}
-	return childRun, childMgr, childCtx, cancel, nil
+	return childRun, childMgr, childCtx, cleanup, nil
 }
 
 func (m *Manager) executeDelegate(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
@@ -371,7 +376,7 @@ func (m *Manager) executeDelegate(ctx context.Context, args json.RawMessage) (js
 	}
 	defer func() {
 		cancel()
-		m.untrackCancel(childRun.ID)
+		m.releaseInitialRunLease(childCtx, childRun.ID)
 	}()
 	concurrent, _ := ctx.Value(concurrentDelegateKey{}).(bool)
 	if !concurrent {

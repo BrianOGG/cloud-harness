@@ -126,22 +126,37 @@ struct FollowUpStrip: View {
     let chat: Chat
 
     var body: some View {
+        if let recovered = chat.recoveredFollowUpDraft {
+            HStack(spacing: 12) {
+                Button("恢复已撤回的草稿") {
+                    guard chat.draft.isEmpty else { return }
+                    chat.draft = recovered
+                    chat.recoveredFollowUpDraft = nil
+                }
+                .disabled(!chat.draft.isEmpty || chat.busy)
+                CopyControl(label: "复制已撤回的草稿", value: recovered)
+            }
+            .font(.footnote)
+        }
+        if chat.followUpSyncFailed {
+            Label("补充消息暂未同步", systemImage: "arrow.clockwise")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
         ForEach(chat.followUps.filter(\.open)) { item in
             HStack(spacing: 10) {
                 Image(systemName: item.mode == "next" ? "clock" : "arrow.turn.down.right")
                     .font(.footnote.weight(.semibold)).foregroundStyle(Color.cloudBlue)
                     .accessibilityLabel(item.mode == "next" ? "下一轮发送" : "插话")
                 Button {
-                    Task {
-                        guard chat.draft.isEmpty, await chat.withdraw(item) else { return }
-                        chat.draft = item.content
-                    }
+                    Task { await chat.withdraw(item, edit: true) }
                 } label: {
                     Text(verbatim: item.content).font(.subheadline).lineLimit(1)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("撤回并重新编辑")
+                .disabled(!chat.draft.isEmpty || chat.recoveredFollowUpDraft != nil)
                 Button("撤回", systemImage: "xmark") { Task { await chat.withdraw(item) } }
                     .labelStyle(.iconOnly).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -149,6 +164,7 @@ struct FollowUpStrip: View {
             .padding(.leading, 14)
             .background(Color.cloudSurface, in: RoundedRectangle(cornerRadius: 16))
             .transition(.move(edge: .bottom).combined(with: .opacity))
+            .disabled(chat.busy)
         }
     }
 }
@@ -489,7 +505,7 @@ struct Inbox: View {
 
     let api: CloudAPI
     @State private var titles: [String: String] = [:]
-    let open: (String) -> Void
+    let open: @MainActor (String) async throws -> Void
     @State private var entries: [Entry]?
     @State private var runs: [String: Run] = [:]
     @State private var answers: [String: String] = [:]
@@ -538,7 +554,12 @@ struct Inbox: View {
         let run = runs[entry.runId]
         let question = entry.waitReason == "ask_user"
         return VStack(alignment: .leading, spacing: 12) {
-            Button { dismiss(); open(entry.sessionId) } label: {
+            Button {
+                action.run {
+                    try await open(entry.sessionId)
+                    dismiss()
+                }
+            } label: {
                 HStack(spacing: 8) {
                     Image(systemName: question ? "bubble.left.fill" : "hand.raised.fill").foregroundStyle(Color.cloudBlue)
                     Text(titles[entry.sessionId] ?? "对话").font(.subheadline.weight(.semibold)).lineLimit(1)

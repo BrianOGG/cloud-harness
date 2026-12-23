@@ -52,13 +52,19 @@ Downgrading or replacing release assets is not treated as an update. Checksum ve
 
 Build and verify each batch locally, merge it into local `dev`, then push `dev` once. Keep working branches local. Each push to `dev` starts one CI run for the whole batch. Version selection, tagging and publishing run inside that same run after all selected checks pass. Releases are serialized. If a newer release already includes the commit, the queued run skips publication. A retry of the latest tagged commit reuses its version.
 
-Client-only changes run the corresponding platform checks, including Go embed tests for the Web UI. Go changes run standard tests and race tests for changed packages and their transitive importers. Shared runtime, storage, schema, dependency and unclassified changes trigger the full race suite. The validation range includes earlier unreleased code. Manual CI runs include all checks.
+Client-only changes run the corresponding platform checks, including Go embed tests for the Web UI. Go changes run standard tests and race tests for changed packages and their transitive importers. Shared runtime, storage, schema, dependency and unclassified changes trigger the full race suite. The validation range includes earlier unreleased code. Manual CI runs include all checks on the selected ref and never publish, even on `dev`. CI files named `Cloud-Harness-macOS-smoke-test-only` are for debugging, not installation.
 
 Changes confined to CI selection and dev release coordination run the scope tests and result check only. Packaging changes in `release.yml` still require platform checks.
 
 The tag job compares the unreleased `dev` range since the latest reachable semver tag before choosing a version. It skips releases for changes confined to CI coordination, documentation, `iphone/` and `scripts/test-ios.sh`. Documentation includes Markdown/reStructuredText documents, `README`/`CHANGELOG`/`LICENSE`/`NOTICE`/`CONTRIBUTING`/`SECURITY` files, and files under `docs/`. Any other changed path triggers a release, including earlier unreleased code from superseded pushes.
 
-The `release` workflow also runs on manually pushed `v*` tags and through `workflow_dispatch` for validation. Only tag refs publish GitHub release assets or push container images.
+The `release` workflow also runs on manually pushed `v*` tags and through `workflow_dispatch` for validation. Tag pushes publish release assets and container images; the verified `dev` release job can also invoke the workflow to publish CLI and macOS assets. A manual dispatch is validation-only even when opened on a tag.
+
+### CloudChat for iOS
+
+A `dev` push can publish CloudChat only when iOS source, tests or packaging files differ from the version in the AltStore feed. The IPA job requires successful simulator tests and all other selected checks from **that same workflow run**, with both iOS jobs checking out the pushed commit. A failed, cancelled, or skipped simulator job does not permit publication. The desktop release tag is not the iOS testing baseline.
+
+To recover from a cancelled simulator or IPA job, open the **original dev push** under Actions → ci and choose **Re-run failed jobs**. A successful simulator gate for that push may be reused; a failed or cancelled gate must first succeed. Rerunning the original publishing job reuses that run's iOS version. Starting a fresh manual CI run only validates.
 
 ## Binaries
 
@@ -116,18 +122,26 @@ docker build -t cloud-harness .
 
 The runtime image uses Alpine 3.22 and includes Chromium for the built-in browser tools. If you build a custom image without Chromium, install a Chromium/Chrome executable on `PATH` or set `CLOUD_HARNESS_CHROMIUM` to its absolute path; otherwise browser tools report an explicit prerequisite error.
 
-Run the HTTP server with a workspace and persistent data directory mounted:
+Run the HTTP server with persistent volumes. Docker listens on all interfaces **inside** the container, so an HTTP management token is mandatory even when the published host port is loopback-only. The token is separate from any model API key. Generate it once and keep it in private local storage to reuse it on later starts:
 
 ```bash
-docker run --rm -p 19421:19421 \
-  -v "$PWD:/workspace" \
+export CLOUD_HARNESS_HTTP_TOKEN="$(openssl rand -hex 32)"
+docker run --rm -p 127.0.0.1:19421:19421 \
+  -v cloud-harness-workspace:/workspace \
   -v cloud-harness-data:/data \
-  -e CLOUD_HARNESS_PROVIDER=openai \
-  -e OPENAI_API_KEY=sk-... \
-  -e OPENAI_MODEL=gpt-4.1-mini \
+  -e CLOUD_HARNESS_HTTP_TOKEN \
   cloud-harness
 ```
 
-The image starts without a configured provider and an empty model list, listens on `0.0.0.0:19421`, stores SQLite in `/data/harness.db`, and serves the embedded Web UI. Set `CLOUD_HARNESS_PROVIDER` and the matching API key environment variables, or configure a compatible API in the Web UI. Override command arguments after the image name when needed, for example `docker run cloud-harness version`.
+In another terminal, check the public health endpoint and, with the **same** token made available in that terminal, verify the authenticated API:
+
+```bash
+curl -fsS http://127.0.0.1:19421/healthz
+curl -fsS -H "Authorization: Bearer $CLOUD_HARNESS_HTTP_TOKEN" http://127.0.0.1:19421/v1/models
+```
+
+Open `http://127.0.0.1:19421/ui`, enter the management token under **设置 → 服务连接**, then configure a model under Model Services. The image ships with no model provider configured by default. Alternatively, export `CLOUD_HARNESS_PROVIDER` and the matching provider variables on the host and forward them with Docker's `-e NAME` option. Do not put live tokens or provider credentials in your Dockerfile, shell history, or repository.
+
+The data volume holds SQLite in `/data/harness.db` and user configuration (including saved model services) in `/data/config/cloud-harness`. Reuse it across container replacements and treat its contents/backups as private. This layout does not migrate configuration from an older container's unmounted home directory; save any such settings before removing it. To work on an existing host directory instead, replace the workspace volume with `-v "/absolute/local/path:/workspace"` and ensure the container user (UID 10001) can access it. Override command arguments after the image name when needed, for example `docker run --rm cloud-harness version`.
 
 The same `release` workflow builds and pushes `ghcr.io/brianogg/cloud-harness` for `linux/amd64` and `linux/arm64` on manually pushed `v*` tags, with semver, major.minor, sha, and latest tags. Automatic dev patch releases publish the CLI, installer, and macOS app assets but do not move mutable container tags, so rerunning an older dev workflow cannot roll back `latest`.

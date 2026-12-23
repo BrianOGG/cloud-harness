@@ -3,7 +3,7 @@ name: ci
 on:
   push:
     branches: [dev]
-  workflow_dispatch:
+  workflow_dispatch: # Verification only, on any selected ref.
 
 permissions:
   contents: read
@@ -16,13 +16,20 @@ jobs:
       jobs: ${{ steps.plan.outputs.jobs }}
       modes: ${{ steps.plan.outputs.modes }}
       packages: ${{ steps.plan.outputs.packages }}
+      publish_ios: ${{ steps.plan.outputs.publish_ios }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check CI selection rules
-        run: python3 -B scripts/test_ci_scope.py
+      - name: Check release helpers, CI selection rules and build toolchain
+        run: |
+          python3 -B scripts/test_ci_scope.py
+          python3 -B scripts/test_release_helpers.py
+          go_version="$(awk '$1 == "go" { print $2 }' go.mod)"
+          test -n "$go_version"
+          grep -Fx "FROM golang:${go_version}-alpine AS build" Dockerfile
+          grep -F -- "- Go $go_version, pinned by \`go.mod\`." README.md
       - name: Select checks for the pushed changes
         id: plan
         env:
@@ -157,10 +164,10 @@ jobs:
           workspace="$(mktemp -d)/Workspace without snapshots"
           mkdir -p "$workspace"
           env -u CLOUD_HARNESS_SMOKE_EVIDENCE "bin/macos/Cloud Harness.app/Contents/MacOS/CloudHarness" --smoke-test "$workspace"
-      - name: Upload desktop app
+      - name: Upload smoke-only desktop bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Cloud-Harness-macOS
+          name: Cloud-Harness-macOS-smoke-test-only
           path: bin/macos/Cloud-Harness-*.zip
           if-no-files-found: error
           retention-days: 1
@@ -231,12 +238,20 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Build and test Cloud Chat on an iPhone simulator
-        run: scripts/test-ios.sh
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build and test CloudChat on an iPhone simulator
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          scripts/test-ios.sh
 
   ios-ipa:
-    needs: verified
-    if: "!cancelled() && needs.verified.result == 'success' && github.ref == 'refs/heads/dev'"
+    needs: [scope, ios, verified]
+    if: >-
+      !cancelled() && needs.verified.result == 'success' && needs.ios.result == 'success'
+      && needs.scope.outputs.publish_ios == 'true'
+      && github.event_name == 'push' && github.ref == 'refs/heads/dev'
     permissions:
       contents: write
     uses: ./.github/workflows/build-ios-ipa.yml

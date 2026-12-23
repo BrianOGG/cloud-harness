@@ -22,7 +22,7 @@ struct HostNavigation: View {
                 Button("主机与 Bot 设置…") { store.showSettings(pane: NativeSettings.hosts) }
                 if !store.isBot { Button("打开本地项目…") { app?.chooseWorkspace() } }
             } label: {
-                navigationLabel(store.host.sidebarLabel(in: workspaceLabels, group: selectedGroup),
+                navigationLabel("主机：" + store.host.sidebarLabel(in: workspaceLabels, group: selectedGroup),
                                 symbol: store.api.local ? "desktopcomputer" : "server.rack", menu: true)
             }
             .menuStyle(.button)

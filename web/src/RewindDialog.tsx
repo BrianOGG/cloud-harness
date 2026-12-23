@@ -54,6 +54,7 @@ export function RewindDialog({ state, onModeChange, onClose, onConfirm }: {
 
   const confirmLabel = (() => {
     if (state?.busy) return isRetry ? '正在重置并重试…' : '回滚中…';
+    if (preview?.code_unavailable) return isRetry ? '仅回滚对话并重试' : '仅回滚对话';
     if (isRetry) return restoresCode ? '还原代码并重试' : '确认重试';
     return restoresCode ? '还原代码并回滚' : '确认回滚';
   })();
@@ -72,6 +73,8 @@ export function RewindDialog({ state, onModeChange, onClose, onConfirm }: {
             <p className="rewind-prompt-text">{preview.prompt}</p>
           </div>
         )}
+
+        {preview?.code_unavailable && <p role="status">暂时无法核对工作区快照。继续只会回滚对话，不会更改工作区文件。</p>}
 
         {hasCode && state && (
           <div className="rewind-code-section">

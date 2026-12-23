@@ -1,7 +1,7 @@
 name: Publish CloudChat for AltStore
 
 on:
-  # Both dev pushes and manual runs use ci's run_number sequence.
+  # Only the gated dev push job in ci calls this workflow.
   workflow_call:
 
 permissions:
@@ -9,6 +9,8 @@ permissions:
 
 jobs:
   build:
+    # Keep this guard here too: a manual validation may never publish.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     name: Publish CloudChat IPA and AltStore source
     runs-on: macos-latest
     env:
@@ -16,10 +18,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Build CloudChat for iPhone and iPad
         run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           xcodebuild build \
             -project iphone/CloudChat.xcodeproj \
             -scheme CloudChat \

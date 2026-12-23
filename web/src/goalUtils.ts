@@ -116,7 +116,7 @@ export function waitReasonLabel(reason: string) {
   return labels[reason] || reason;
 }
 
-export function useSessionGoal(sessionId: string | null, activityKey: string) {
+export function useSessionGoal(sessionId: string | null, activityKey: string, revision = 0) {
   const [state, setState] = useState<{ session: string | null; goal?: SessionGoal; runs: GoalRunLink[]; loading: boolean; error: string }>({ session: null, runs: [], loading: false, error: '' });
   const request = useRef(0);
   const refresh = useCallback(async () => {
@@ -138,7 +138,7 @@ export function useSessionGoal(sessionId: string | null, activityKey: string) {
     request.current += 1;
     if (!sessionId) return;
     void Promise.resolve().then(refresh);
-  }, [sessionId, refresh]);
+  }, [sessionId, refresh, revision]);
 
   // Run events mean goal accounting, verification, or waiting state may have changed.
   useEffect(() => {
@@ -150,7 +150,7 @@ export function useSessionGoal(sessionId: string | null, activityKey: string) {
   const open = sessionId && state.session === sessionId && state.goal && openGoalStatus(state.goal.status);
   useEffect(() => {
     if (!sessionId || !open) return;
-    return startVisiblePolling(() => void refresh(), 4000);
+    return startVisiblePolling(refresh, 4000);
   }, [sessionId, open, refresh]);
 
   const matches = state.session === sessionId;

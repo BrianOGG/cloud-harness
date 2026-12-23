@@ -4,12 +4,16 @@ import SwiftUI
 @MainActor
 @Observable
 final class TerminalModel {
-    enum Status: Equatable { case connecting, running, exited(Int), failed(String) }
+    enum Status: Equatable {
+        case connecting, running, exited(Int), failed(String)
+        case closing, closeFailed(String), closed
+    }
 
     let api: APIClient
     let session: String?
     var status = Status.connecting
     var shell = ""
+    private(set) var inputFailure: String?
     @ObservationIgnored var emulator = TerminalEmulator(cols: 80, rows: 24)
     @ObservationIgnored weak var view: TerminalNSView?
     @ObservationIgnored private var id: String?
@@ -24,7 +28,11 @@ final class TerminalModel {
     }
 
     func connect(restart: Bool = false) {
+        if case .closing = status { return }
+        if case .closeFailed = status { return }
         stop()
+        id = nil
+        inputFailure = nil
         status = .connecting
         let cols = emulator.cols, rows = emulator.rows
         streaming = Task {
@@ -34,7 +42,7 @@ final class TerminalModel {
                 id = info.id
                 shell = info.shell
                 status = info.running ? .running : .exited(info.exitCode)
-                startWriter(info.id)
+                if info.running { startWriter(info.id) }
                 // Input sent while the stream reconnects is kept by the server; a dropped stream replays a snapshot.
                 while !Task.isCancelled {
                     do {
@@ -66,9 +74,35 @@ final class TerminalModel {
     private func startWriter(_ id: String) {
         let (stream, continuation) = AsyncStream.makeStream(of: String.self)
         input = continuation
-        writer = Task { [api] in
-            // One request at a time keeps keystrokes in order.
-            for await text in stream { try? await api.terminalInput(id, text) }
+        writer = Task { [weak self, api] in
+            // Do not send subsequent bytes after a missing response: some bytes
+            // may already have arrived, and silently replaying them is unsafe.
+            for await text in stream {
+                guard !Task.isCancelled else { return }
+                do {
+                    try await api.terminalInput(id, text)
+                } catch {
+                    guard !Task.isCancelled, let self, self.id == id else { return }
+                    self.input?.finish()
+                    self.input = nil
+                    self.inputFailure = "输入可能未完整送达。已暂停后续输入，不会重放按键："
+                        + panelMessage(error)
+                    return
+                }
+            }
+        }
+    }
+
+    func resumeInput() {
+        guard status == .running, inputFailure != nil, input == nil, let id else { return }
+        inputFailure = nil
+        startWriter(id)
+    }
+
+    var canRestart: Bool {
+        switch status {
+        case .closing, .closeFailed: false
+        default: true
         }
     }
 
@@ -97,11 +131,22 @@ final class TerminalModel {
     }
 
     func end() {
+        guard status != .closing, let id else { return }
         stop()
-        guard let id else { return }
-        self.id = nil
-        status = .exited(0)
-        Task { await api.closeTerminal(id) }
+        status = .closing
+        Task {
+            do {
+                try await api.closeTerminal(id)
+            } catch let error as APIError where error.status == 404 {
+                // A prior DELETE may have succeeded even though its reply was lost.
+            } catch {
+                status = .closeFailed("无法确认 Shell 已关闭：" + panelMessage(error))
+                return
+            }
+            self.id = nil
+            inputFailure = nil
+            status = .closed
+        }
     }
 }
 
@@ -119,7 +164,7 @@ struct TerminalPanel: View {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 Button("重新启动", systemImage: "arrow.clockwise") { model.connect(restart: true) }
-                    .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle()).help("重新启动 Shell")
+                    .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle()).help("重新启动 Shell").disabled(!model.canRestart)
                 Button("结束", systemImage: "xmark.circle") { model.end() }
                     .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle()).help("结束 Shell").disabled(model.status != .running)
             }
@@ -128,6 +173,12 @@ struct TerminalPanel: View {
             Divider()
             switch model.status {
             case .failed(let message): PanelError(message: message) { model.connect() }
+            case .closing:
+                ProgressView("正在关闭 Shell…").controlSize(.small).padding(6)
+            case .closeFailed(let message):
+                PanelError(message: message) { model.end() }
+            case .closed:
+                Label("Shell 已关闭", systemImage: "stop.circle").font(.callout).padding(6)
             case .exited(let code):
                 HStack {
                     Label("Shell 已退出（退出码 \(code)）", systemImage: "stop.circle").font(.callout)
@@ -136,6 +187,14 @@ struct TerminalPanel: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6).background(.bar)
             default: EmptyView()
+            }
+            if model.status == .running, let inputFailure = model.inputFailure {
+                HStack {
+                    Text(inputFailure).font(.callout)
+                    Spacer()
+                    Button("恢复输入") { model.resumeInput() }.controlSize(.small)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6).background(.bar)
             }
             TerminalSurface(model: model)
                 .padding(10)

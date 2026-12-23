@@ -413,3 +413,29 @@ func TestMigrateDatabaseCLI(t *testing.T) {
 		t.Fatalf("stdout=%q", stdout.String())
 	}
 }
+
+func TestMigrateDatabasePreservesDestinationCreatedDuringInstall(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "source.db")
+	destination := filepath.Join(root, "destination.db")
+	createMigrationSourceDB(t, source)
+
+	link := linkMigrationFile
+	t.Cleanup(func() { linkMigrationFile = link })
+	linkMigrationFile = func(stage, target string) error {
+		// Simulate another ordinary writer after the final preflight check,
+		// at the point where the filesystem has to enforce no replacement.
+		if target != destination {
+			t.Fatalf("unexpected destination %q", target)
+		}
+		writeMigrationFile(t, target, "new destination created meanwhile")
+		return os.Link(stage, target)
+	}
+	backup, err := migrateDatabase(source, destination, false)
+	if err == nil || !errors.Is(err, os.ErrExist) || backup != "" {
+		t.Fatalf("backup=%q err=%v", backup, err)
+	}
+	if got := readMigrationFile(t, destination); got != "new destination created meanwhile" {
+		t.Fatalf("new destination changed: %q", got)
+	}
+}

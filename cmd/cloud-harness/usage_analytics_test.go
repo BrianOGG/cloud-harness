@@ -199,3 +199,18 @@ func TestUsageCalendarPeriods(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageThroughputExcludesCallsWithoutLatency(t *testing.T) {
+	b := newUsageBucket()
+	b.add(sqlite.UsageRecord{Usage: domain.Usage{OutputTokens: 100, LatencyMS: 2000}}, "model")
+	b.add(sqlite.UsageRecord{Usage: domain.Usage{OutputTokens: 100}}, "model")
+	rate := b.tokPerSecPtr()
+	if rate == nil || *rate != 50 || b.outputTokens != 200 {
+		t.Fatalf("rate=%v all output=%d", rate, b.outputTokens)
+	}
+	unknown := newUsageBucket()
+	unknown.add(sqlite.UsageRecord{Usage: domain.Usage{OutputTokens: 100}}, "model")
+	if rate := unknown.tokPerSecPtr(); rate != nil {
+		t.Fatalf("expected unmeasured throughput, got %v", *rate)
+	}
+}

@@ -1,4 +1,8 @@
+import json
 import os
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -64,6 +68,70 @@ class ScopeTests(unittest.TestCase):
         with patch.object(ci, "changed_paths", side_effect=changes) as diff:
             self.assertEqual(ci.plan("push", "base"), (ci.ALL, ["./..."]))
         diff.assert_called_with("released", "HEAD")
+
+    def test_workflow_dispatch_and_non_dev_push_cannot_publish_ios(self):
+        with patch.object(ci, "published_ios_revision") as lookup:
+            for event, ref in [
+                ("workflow_dispatch", "refs/heads/dev"),
+                ("workflow_dispatch", "refs/heads/feature"),
+                ("push", "refs/heads/feature"),
+                ("push", "refs/tags/v1.0.1"),
+            ]:
+                self.assertFalse(ci.ios_publish_needed(event, ref))
+            lookup.assert_not_called()
+
+    @patch.object(ci, "published_ios_revision", return_value=None)
+    def test_unavailable_source_baseline_requires_ios_gate(self, _published):
+        self.assertTrue(ci.ios_publish_needed("push", "refs/heads/dev"))
+
+    def test_unpublished_ios_survives_docs_push_and_partial_tag(self):
+        """Exercise real git diff/tag/feed resolution against a local history."""
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*args):
+                return subprocess.check_output(["git", "-C", directory, *args], text=True).strip()
+
+            def commit(path, content, message):
+                file = Path(directory, path)
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(content, encoding="utf-8")
+                git("add", path)
+                git("commit", "-qm", message)
+                return git("rev-parse", "HEAD")
+
+            def feed(version):
+                return json.dumps({"apps": [{"bundleIdentifier": "com.brianogg.cloudharness.chat",
+                                              "versions": [{"version": version}]}]})
+
+            git("init", "--quiet")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            first = commit("iphone/CloudChat/Chat.swift", "// v1", "Initial")
+            git("tag", "-a", "v1.0.1", "-m", "CloudChat iOS v1.0.1")
+            commit("apps.json", feed("1.0.1"), "Published feed")
+            git("tag", "-a", "v0.0.4", "-m", "Cloud Harness v0.0.4")
+            ios_change = commit("iphone/CloudChat/Chat.swift", "// v2", "Not yet published")
+            git("tag", "-a", "v1.0.2", "-m", "CloudChat iOS v1.0.2")
+            docs = commit("docs/info.md", "New docs", "Documentation")
+            # Keep the workflow code outside the fixture repo and forward all
+            # its real git calls to the temporary history.
+            cwd = os.getcwd()
+            try:
+                os.chdir(directory)
+                with patch.dict(os.environ, GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/dev",
+                                BASE_SHA=ios_change, GITHUB_SHA=docs, GITHUB_OUTPUT="scope.out"), \
+                     patch.object(ci.sys, "argv", ["ci_scope.py"]):
+                    self.assertEqual(ci.published_ios_revision(), first)
+                    self.assertEqual(ci.plan("push", ios_change), (set(), []))
+                    ci.main()
+                    output = dict(line.split("=", 1) for line in Path("scope.out").read_text().splitlines())
+                    self.assertEqual(json.loads(output["jobs"]), ["ios"])
+                    self.assertEqual(output["publish_ios"], "true")
+                commit("apps.json", feed("1.0.2"), "Finished publication")
+                commit("docs/info.md", "Docs only since release", "Documentation")
+                self.assertEqual(ci.published_ios_revision(), ios_change)
+                self.assertFalse(ci.ios_publish_needed("push", "refs/heads/dev"))
+            finally:
+                os.chdir(cwd)
 
 
 if __name__ == "__main__":

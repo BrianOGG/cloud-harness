@@ -10,7 +10,7 @@ usage() {
   cat <<'EOF'
 Install Cloud Harness from the latest GitHub release.
 
-Usage: install.sh [--cli] [--app] [--app-only] [--dir PATH]
+Usage: install.sh [--cli | --app | --app-only] [--dir PATH]
 
 Defaults:
   Linux: install the cloud-harness CLI to ~/.local/bin
@@ -21,11 +21,20 @@ Environment:
 EOF
 }
 
+set_install_mode() {
+  if [ "$install_app" != auto ]; then
+    echo "--cli, --app and --app-only are mutually exclusive" >&2
+    exit 2
+  fi
+  install_app="$1"
+  app_only="$2"
+}
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --cli) install_app=no ;;
-    --app) install_app=yes ;;
-    --app-only) install_app=yes; app_only=1 ;;
+    --cli) set_install_mode no 0 ;;
+    --app) set_install_mode yes 0 ;;
+    --app-only) set_install_mode yes 1 ;;
     --dir)
       shift
       [ "$#" -gt 0 ] || { echo "--dir requires a path" >&2; exit 2; }
@@ -53,7 +62,11 @@ if [ "$asset_os" = darwin ] && [ "$asset_arch" != arm64 ]; then
   echo "Cloud Harness requires Apple silicon on macOS. Run the installer from a native arm64 shell." >&2
   exit 1
 fi
-if [ "$asset_os" = linux ] && [ "$install_app" = auto ]; then
+if [ "$asset_os" = linux ]; then
+  if [ "$install_app" = yes ]; then
+    echo "--app and --app-only are only supported on macOS" >&2
+    exit 1
+  fi
   install_app=no
 fi
 if [ "$asset_os" = darwin ] && [ "$install_app" = auto ]; then
@@ -141,7 +154,6 @@ if [ "$app_only" -eq 0 ]; then
   install_cli
 fi
 if [ "$install_app" = yes ]; then
-  [ "$asset_os" = darwin ] || { echo "--app is only supported on macOS" >&2; exit 1; }
   install_macos_app
 fi
 

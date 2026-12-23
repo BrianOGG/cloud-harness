@@ -152,6 +152,106 @@ function assertApprovalMode(mode: string, label: string) {
   assert.equal(button.getAttribute('aria-description'), label + ' · 下一轮生效');
 }
 try {
+  await test('initial preference failure keeps one conversation and retries the first message there', async t => {
+    await reset();
+    await mount();
+    const list = api.listSessions;
+    let created = false;
+    t.mock.method(api, 'listSessions', async () => {
+      const rows = await list();
+      return created ? [...rows, { id: 'ses_created', created_at: now, updated_at: now, run_count: 0 }] : rows;
+    });
+    const create = t.mock.method(api, 'createSession', async () => {
+      created = true;
+      return { id: 'ses_created' };
+    });
+    const originalSave = api.savePreferences;
+    let writes = 0;
+    t.mock.method(api, 'savePreferences', async (id: string, value: SessionPreferences) => {
+      if (++writes === 1) throw new Error('fixture: preferences unavailable');
+      return originalSave(id, value);
+    });
+    await choose('审批模式', 'safe');
+    await type('.composer textarea', '重试发送的同一条消息');
+    const send = async () => act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
+    await send();
+    assert.equal(new URL(window.location.href).searchParams.get('session'), 'ses_created');
+    assert.match(container.textContent!, /对话已创建，但保存会话偏好失败/);
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')?.value, '重试发送的同一条消息');
+    assert.equal(seen.filter(x => x.path.endsWith('/runs?wait=0')).length, 0);
+    await send();
+    assert.equal(create.mock.callCount(), 1);
+    assert.equal(writes, 2);
+    const runs = seen.filter(x => x.path.endsWith('/runs?wait=0'));
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].path, '/v1/sessions/ses_created/runs?wait=0');
+    assert.equal(runs[0].body?.approval_mode, 'safe');
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')?.value, '');
+  });
+
+  await test('image upload failure is shown even if another client creates a run while this send waits', async t => {
+    await reset();
+    localStorage.setItem('cloud-harness.web-session', 'ses_a');
+    const pollCallbacks: Array<() => void> = [];
+    const realSetInterval = globalThis.setInterval;
+    t.mock.method(globalThis, 'setInterval', (cb: () => void, ms: number) => {
+      if (ms === 500) pollCallbacks.push(cb);
+      return realSetInterval(cb, ms);
+    });
+    let other = false;
+    t.mock.method(api, 'listRuns', async () => other ? [{ ...waiting, id: 'other-client-run', status: 'COMPLETED' }] : []);
+    const fetch = globalThis.fetch;
+    const uploaded = Promise.withResolvers<Response>();
+    const uploadStarted = Promise.withResolvers<void>();
+    t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, options?: RequestInit) => {
+      if (String(input).endsWith('/images')) {
+        uploadStarted.resolve();
+        return uploaded.promise;
+      }
+      return fetch(input, options);
+    });
+    await mount();
+    const photo = new dom.window.File(['pixel'], '截图.png', { type: 'image/png' });
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [photo] });
+    await act(async () => fileInput.dispatchEvent(new Event('change', { bubbles: true })));
+    await type('.composer textarea', '包含图片的消息');
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
+    await uploadStarted.promise;
+    other = true;
+    await act(async () => { for (const tick of pollCallbacks) tick(); });
+    await act(async () => uploaded.resolve(new Response(JSON.stringify({ error: '图片未上传' }), { status: 500 })));
+    assert.match(container.textContent!, /图片未上传/);
+    assert.equal(seen.filter(x => x.path.endsWith('/runs?wait=0')).length, 0);
+    assert.equal(container.querySelector<HTMLTextAreaElement>('.composer textarea')?.value, '包含图片的消息');
+    assert.ok(container.querySelector('[aria-label="移除图片 截图.png"]'));
+  });
+
+  await test('slow session list polling shares the first response instead of overlapping it', async t => {
+    await reset();
+    const result = Promise.withResolvers<Awaited<ReturnType<typeof api.listSessions>>>();
+    const pending = t.mock.method(api, 'listSessions', () => result.promise);
+    const health = Promise.withResolvers<Awaited<ReturnType<typeof api.health>>>();
+    t.mock.method(api, 'health', () => health.promise);
+    const callbacks: Array<() => void> = [];
+    const realSetInterval = globalThis.setInterval;
+    t.mock.method(globalThis, 'setInterval', (cb: () => void, ms: number) => {
+      if (ms === 8000) callbacks.push(cb);
+      return realSetInterval(cb, ms);
+    });
+    await mount();
+    // StrictMode also starts/stops the initial effect once. Only the live timer may run here.
+    assert.ok(callbacks.length);
+    const initialCalls = pending.mock.callCount();
+    await act(async () => { for (let i = 0; i < 4; i++) callbacks.at(-1)!(); });
+    assert.equal(pending.mock.callCount(), initialCalls);
+    await act(async () => result.resolve([{ id: 'ses_slow', title: '慢网仍可见的会话', created_at: now, updated_at: now, run_count: 0 }]));
+    assert.ok(container.querySelector('[data-session-id="ses_slow"]'));
+    await act(async () => { for (const tick of callbacks) tick(); });
+    assert.equal(pending.mock.callCount(), initialCalls + 1, 'slow health should not block the next list request');
+    await act(async () => health.resolve({ status: 'ok', provider: 'fixture' }));
+  });
+
   await test('file and photo chips stay with their session and compose with skills and read-only plans', async () => {
     await reset();
     localStorage.setItem('cloud-harness.web-session', 'ses_a');

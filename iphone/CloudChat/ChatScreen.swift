@@ -20,6 +20,8 @@ struct ChatScreen: View {
     @State private var palette = false
     @State private var inbox = false
     @State private var tasks = false
+    @State private var sheetDestination: Conversation?
+    @State private var navigationProblem: String?
     @Environment(\.supportsMultipleWindows) private var multipleWindows
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var restoreSidebar = false
@@ -112,10 +114,17 @@ struct ChatScreen: View {
         .sheet(isPresented: $choosingModel) {
             ModelChooser(chat: chat, catalog: catalog)
         }
-        .sheet(isPresented: $inbox) {
-            Inbox(api: api) { openSession($0) }
+        .sheet(isPresented: $inbox, onDismiss: openSheetDestination) {
+            Inbox(api: api, open: resolveSheetSession)
         }
-        .sheet(isPresented: $tasks) { TaskCenter(api: api) { openSession($0) } }
+        .sheet(isPresented: $tasks, onDismiss: openSheetDestination) {
+            TaskCenter(api: api, open: resolveSheetSession)
+        }
+        .alert("无法打开对话", isPresented: Binding(
+            get: { navigationProblem != nil }, set: { if !$0 { navigationProblem = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: { Text(navigationProblem ?? "") }
         .overlay {
             if palette {
                 Palette(api: api, commands: commands, open: { open($0) }) { palette = false }
@@ -297,10 +306,36 @@ struct ChatScreen: View {
         return list
     }
 
-    private func openSession(_ id: String) {
-        Task {
-            let rows: [Conversation] = (try? await api.get("sessions")) ?? []
-            if let row = rows.first(where: { $0.id == id && $0.bot != true }) { open(row) }
+    private func resolveSheetSession(_ id: String) async throws {
+        let rows: [Conversation] = try await api.get("sessions")
+        guard let row = rows.first(where: { $0.id == id }) else {
+            throw CloudError("找不到该对话，可能已被删除。")
+        }
+        if row.bot == true {
+            let config: BotConfig = try await api.get("bot")
+            guard config.enabled, row.archivedAt == nil else {
+                throw CloudError("该助手话题不可打开。启用该主机的日常助手，并确认话题未归档后重试。")
+            }
+        }
+        guard window.desk === desk, !chat.busy, !chat.importing else {
+            throw CloudError("当前对话正在处理操作，请稍后再打开目标对话。")
+        }
+        sheetDestination = row
+    }
+
+    private func openSheetDestination() {
+        guard let row = sheetDestination else { return }
+        sheetDestination = nil
+        guard window.desk === desk, !chat.busy, !chat.importing else {
+            navigationProblem = "当前对话正在处理操作，请稍后从任务或待办中重试。"
+            return
+        }
+        if row.bot == true {
+            window.assistantOverride = window.host
+            window.selectedTopics[window.host] = row.id
+            window.showingAssistant = true
+        } else {
+            open(row)
         }
     }
 

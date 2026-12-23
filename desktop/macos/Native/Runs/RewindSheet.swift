@@ -23,6 +23,7 @@ struct RewindSheet: View {
 
     private var confirmLabel: String {
         if busy { return retry ? "正在重置并重试…" : "回滚中…" }
+        if preview?.codeUnavailable == true { return retry ? "仅回滚对话并重试" : "仅回滚对话" }
         if retry { return restoresCode ? "还原代码并重试" : "确认重试" }
         return restoresCode ? "还原代码并回滚" : "确认回滚"
     }
@@ -38,6 +39,10 @@ struct RewindSheet: View {
                         Text(prompt).font(.callout).lineLimit(4).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                }
+                if preview.codeUnavailable == true {
+                    Label("暂时无法核对工作区快照。继续只会回滚对话，不会更改工作区文件。", systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
                 if hasCode {
                     Picker("回滚范围", selection: $mode) {

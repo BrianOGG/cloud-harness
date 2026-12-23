@@ -54,26 +54,32 @@ struct TerminalEmulator {
     mutating func resize(cols newCols: Int, rows newRows: Int) {
         let newCols = max(2, newCols), newRows = max(1, newRows)
         guard newCols != cols || newRows != rows else { return }
-        screen = screen.map { row in
-            row.count >= newCols ? Array(row.prefix(newCols)) : row + Array(repeating: Cell(), count: newCols - row.count)
+        func resized(_ cells: [[Cell]], cursor: Int) -> (screen: [[Cell]], overflow: Int) {
+            let overflow = min(max(0, cells.count - newRows), max(0, cursor - (newRows - 1)))
+            var result = cells.dropFirst(overflow).prefix(newRows).map { row in
+                row.count >= newCols ? Array(row.prefix(newCols)) : row + Array(repeating: Cell(), count: newCols - row.count)
+            }
+            while result.count < newRows { result.append(Array(repeating: Cell(), count: newCols)) }
+            return (result, overflow)
         }
-        if newRows < rows {
-            // Keep the cursor line visible by pushing the lines above it into scrollback.
-            let overflow = min(rows - newRows, max(0, cursorRow - (newRows - 1)))
-            if primary == nil { scrollback.append(contentsOf: screen.prefix(overflow)) }
-            screen.removeFirst(overflow)
-            cursorRow -= overflow
-            screen = Array(screen.prefix(newRows))
+
+        let active = resized(screen, cursor: cursorRow)
+        if let main = primary {
+            let resizedMain = resized(main.screen, cursor: main.row)
+            scrollback.append(contentsOf: main.screen.prefix(resizedMain.overflow))
+            primary = (resizedMain.screen, main.row - resizedMain.overflow, min(main.col, newCols - 1))
+        } else {
+            scrollback.append(contentsOf: screen.prefix(active.overflow))
         }
-        while screen.count < newRows { screen.append(Array(repeating: Cell(), count: newCols)) }
+        if scrollback.count > Self.maxScrollback { scrollback.removeFirst(scrollback.count - Self.maxScrollback) }
+        screen = active.screen
         cols = newCols
         rows = newRows
         top = 0
         bottom = rows - 1
-        cursorRow = min(cursorRow, rows - 1)
+        cursorRow = min(cursorRow - active.overflow, rows - 1)
         cursorCol = min(cursorCol, cols - 1)
         wrapPending = false
-        primary = nil
     }
 
     mutating func reset() {

@@ -87,6 +87,18 @@ struct SettingsView: View {
         NativeRegistry.settingsPanes.filter { store.api.local || $0.id != NativeSettings.remote }
     }
 
+    private var search: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func matches(_ pane: SettingsPane, group: String) -> Bool {
+        search.isEmpty || pane.title.localizedCaseInsensitiveContains(search) || group.localizedCaseInsensitiveContains(search)
+    }
+
+    private var matchingPanes: [SettingsPane] {
+        panes.filter { pane in
+            matches(pane, group: NativeSettings.groups.first { $0.panes.contains(pane.id) }?.title ?? "其他")
+        }
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let compact = proxy.size.width < 800
@@ -134,7 +146,6 @@ struct SettingsView: View {
     }
 
     private var navigationRail: some View {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let groups = NativeSettings.groups
         let other = panes.filter { !groups.flatMap(\.panes).contains($0.id) }
         return VStack(spacing: 12) {
@@ -151,9 +162,13 @@ struct SettingsView: View {
             .padding(.horizontal, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
+                    if !search.isEmpty && matchingPanes.isEmpty {
+                        Text("没有匹配的类别").font(.callout).foregroundStyle(.secondary)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                    }
                     ForEach(groups + [(title: "其他", panes: other.map(\.id))], id: \.title) { group in
                         let items = panes.filter { group.panes.contains($0.id) &&
-                            (text.isEmpty || $0.title.localizedCaseInsensitiveContains(text) || group.title.contains(text)) }
+                            matches($0, group: group.title) }
                         if !items.isEmpty {
                             Text(group.title).font(.caption).foregroundStyle(.secondary)
                                 .padding(.leading, 12).padding(.top, 10).padding(.bottom, 3)
@@ -176,7 +191,17 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var content: some View {
-        if let pane = panes.first(where: { $0.id == store.settingsPane }) {
+        if !search.isEmpty && matchingPanes.isEmpty {
+            ContentUnavailableView {
+                Label("没有匹配的设置", systemImage: "magnifyingglass")
+            } description: {
+                Text("没有找到“\(search)”。试试类别名称，或清除搜索返回原页面。")
+            } actions: {
+                Button("清除搜索") { query = "" }
+            }
+        } else if !search.isEmpty, !matchingPanes.contains(where: { $0.id == store.settingsPane }) {
+            ContentUnavailableView("请选择匹配的设置", systemImage: "list.bullet", description: Text("从设置分类中选择一项以查看详情。"))
+        } else if let pane = panes.first(where: { $0.id == store.settingsPane }) {
             pane.content(store)
                 .id(pane.id)
         } else {

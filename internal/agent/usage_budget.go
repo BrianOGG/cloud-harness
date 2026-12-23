@@ -120,7 +120,11 @@ func (m *Manager) recordFailedUsage(ctx context.Context, runID string, resp doma
 // row keeps no items: the summary lives in the context or memory it was
 // written for, not in the run's transcript.
 func (m *Manager) recordMemoryCall(ctx context.Context, runID string, model provider.Provider, resp domain.ModelResponse, callErr error, started time.Time) {
-	usage := m.annotateUsage(model, "", resp)
+	m.recordMemoryCallForModel(ctx, runID, model, "", resp, callErr, started)
+}
+
+func (m *Manager) recordMemoryCallForModel(ctx context.Context, runID string, model provider.Provider, requested string, resp domain.ModelResponse, callErr error, started time.Time) {
+	usage := m.annotateUsage(model, requested, resp)
 	if usage.LatencyMS == 0 {
 		usage.LatencyMS = time.Since(started).Milliseconds()
 	}

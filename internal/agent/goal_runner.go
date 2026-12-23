@@ -221,7 +221,7 @@ func completionClaimed(report storage.GoalRun) bool {
 // verification: a model claim is accepted only after the stored independent
 // verdict is met.
 func acceptGoalCompletion(report storage.GoalRun) bool {
-	return completionClaimed(report) && report.Verdict == "met"
+	return completionClaimed(report) && report.Verdict == "met" && len(report.VerdictMissing) == 0
 }
 
 func goalVerdictText(verdict, reason string, missing []string) string {

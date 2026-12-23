@@ -20,6 +20,7 @@ import (
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
 	"github.com/BrianOGG/cloud-harness/internal/pathutil"
+	"github.com/BrianOGG/cloud-harness/internal/security"
 	"github.com/BrianOGG/cloud-harness/internal/storage"
 )
 
@@ -175,10 +176,19 @@ func (s *Snapshotter) Snapshot(ctx context.Context, label string) (storage.Works
 	return s.snapshotLocked(ctx, label)
 }
 
+func snapshotWriteLockPath(shadowDir string) string {
+	return filepath.Join(shadowDir, "cloud-harness-snapshot-write")
+}
+
 func (s *Snapshotter) snapshotLocked(ctx context.Context, label string) (storage.WorkspaceSnapshot, error) {
 	if err := s.ensureGit(ctx); err != nil {
 		return storage.WorkspaceSnapshot{}, err
 	}
+	unlock, err := security.LockSettingsFile(snapshotWriteLockPath(s.shadowDir))
+	if err != nil {
+		return storage.WorkspaceSnapshot{}, err
+	}
+	defer unlock()
 	started := time.Now().UTC()
 	treeOID, err := s.stageWorktree(ctx)
 	if err != nil {

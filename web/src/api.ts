@@ -399,6 +399,7 @@ export interface SessionRewindPreview {
   truncated_runs: number;
   is_latest_turn: boolean;
   has_code_changes: boolean;
+  code_unavailable?: boolean;
   changed_files?: RewindChangedFile[];
   changed_files_total?: number;
   snapshot_id?: string;
@@ -677,9 +678,9 @@ export const api = {
     method: 'POST',
     body: workspace && !isolated ? JSON.stringify({ workspace }) : undefined,
   }),
-  setSessionArchived: (sessionId: string, archived: boolean) => req<{ id: string; archived: boolean; archived_at?: string }>(
+  setSessionArchived: (sessionId: string, archived: boolean, runPolicy?: 'require_idle' | 'stop_active') => req<{ id: string; archived: boolean; archived_at?: string }>(
     `/v1/sessions/${encodeURIComponent(sessionId)}`,
-    { method: 'PATCH', body: JSON.stringify({ archived }) },
+    { method: 'PATCH', body: JSON.stringify({ archived, run_policy: runPolicy }) },
   ),
   deleteSession: (sessionId: string) => req<void>(
     `/v1/sessions/${encodeURIComponent(sessionId)}`,

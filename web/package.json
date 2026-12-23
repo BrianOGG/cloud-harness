@@ -20,7 +20,7 @@
     "test:memory-consolidation": "tsx --tsconfig tsconfig.app.json scripts/test-memory-consolidation.tsx",
     "test:focus-canvas-ui": "tsx --tsconfig tsconfig.app.json scripts/test-focus-canvas-ui.tsx",
     "test:sse-http": "tsx scripts/test-sse-http.ts",
-    "test:session-history": "tsx scripts/test-session-history.ts",
+    "test:session-history": "tsx scripts/test-session-history.ts && tsx scripts/test-session-archive-api.ts",
     "test:session-history-http": "tsx scripts/test-session-history-http.ts",
     "check:dist": "bash scripts/check-dist.sh",
     "preview": "vite preview",

@@ -6,6 +6,9 @@ final class TerminalLink {
     private(set) var emulator = TerminalEmulator(cols: 80, rows: 24)
     private(set) var running = false
     private(set) var failure: String?
+    private(set) var closing = false
+    private(set) var closed = false
+    private(set) var closeFailure: String?
     private let api: CloudAPI
     private let session: String?
     private var id: String?
@@ -23,17 +26,20 @@ final class TerminalLink {
     private struct Chunk: Decodable { let data: String?; let running: Bool? }
 
     func open(cols: Int, rows: Int, restart: Bool = false) async {
+        guard !closing, closeFailure == nil, !closed || restart else { return }
         stream?.cancel()
         failure = nil
         do {
             let view: View = try await api.post("terminal/sessions", body: Open(sessionId: session, cols: cols, rows: rows,
                                                                                 restart: restart ? true : nil))
+            try Task.checkCancellation()
             id = view.id
+            closed = false
             running = view.running
             emulator = TerminalEmulator(cols: cols, rows: rows)
             stream = Task { [weak self] in await self?.listen(view.id) }
         } catch {
-            failure = error.localizedDescription
+            if !Task.isCancelled { failure = error.localizedDescription }
         }
     }
 
@@ -41,6 +47,7 @@ final class TerminalLink {
         while !Task.isCancelled {
             do {
                 for try await event in api.events("terminal/sessions/\(id)/stream") {
+                    guard !Task.isCancelled, self.id == id else { return }
                     let chunk = try? JSONDecoder().decode(Chunk.self, from: event.data)
                     let bytes = chunk?.data.flatMap { Data(base64Encoded: $0) } ?? Data()
                     switch event.name {
@@ -66,13 +73,13 @@ final class TerminalLink {
     }
 
     func send(_ text: String) {
-        guard id != nil, running, !text.isEmpty else { return }
+        guard id != nil, running, !closing, closeFailure == nil, !text.isEmpty else { return }
         outbox += text
         guard !sending else { return }
         sending = true
         Task {
             defer { sending = false }
-            while !outbox.isEmpty, let id {
+            while !outbox.isEmpty, !closing, closeFailure == nil, let id {
                 let batch = String(outbox.prefix(4096))
                 outbox.removeFirst(batch.count)
                 do {
@@ -100,11 +107,24 @@ final class TerminalLink {
     func disconnect() { stream?.cancel() }
 
     func close() async {
-        guard let id else { return }
+        guard !closing, let id else { return }
+        closing = true
+        closeFailure = nil
+        outbox = ""
+        defer { closing = false }
+        do {
+            try await api.action("DELETE", "terminal/sessions/\(id)")
+        } catch let error as CloudError where error.status == 404 {
+            // An absent terminal also confirms that this session is gone.
+        } catch {
+            closeFailure = "无法确认终端已关闭：" + error.localizedDescription
+            return
+        }
         stream?.cancel()
-        try? await api.action("DELETE", "terminal/sessions/\(id)")
         self.id = nil
         running = false
+        failure = nil
+        closed = true
     }
 }
 
@@ -209,7 +229,13 @@ struct TerminalPane: View {
             }
             .background { KeyCatcher(focused: focused, application: link.emulator.applicationCursor, send: type) }
             .overlay {
-                if let failure = link.failure {
+                if link.closing {
+                    ProgressView("正在关闭终端…")
+                        .padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+                } else if let message = link.closeFailure {
+                    RetryNotice(message: message) { Task { await link.close() } }
+                        .padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22)).padding(20)
+                } else if let failure = link.failure {
                     RetryNotice(message: failure) { Task { await start(restart: false) } }
                         .padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22)).padding(20)
                 }
@@ -223,7 +249,8 @@ struct TerminalPane: View {
             guard grid.width > 60, grid.height > 40 else { return }
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
-            if link.failure == nil, link.emulator.scrollback.isEmpty, !link.running { await start(restart: false) }
+            if link.failure == nil, link.closeFailure == nil, !link.closing, !link.closed,
+               link.emulator.scrollback.isEmpty, !link.running { await start(restart: false) }
             else { await link.resize(cols: size.cols, rows: size.rows) }
         }
         .onDisappear { link.disconnect() }
@@ -252,7 +279,9 @@ struct TerminalPane: View {
         let arrow = link.emulator.applicationCursor ? "\u{1B}O" : "\u{1B}["
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                if link.running {
+                if link.closing || link.closeFailure != nil {
+                    Text(link.closing ? "正在关闭终端…" : "终端关闭未确认").font(.footnote).foregroundStyle(.secondary)
+                } else if link.running {
                     key("esc") { link.send("\u{1B}") }
                     key("tab") { link.send("\t") }
                     Button { control.toggle() } label: {
@@ -275,6 +304,7 @@ struct TerminalPane: View {
                     }
                     symbol("xmark", "结束终端") { Task { await link.close() } }
                 } else if link.failure == nil {
+                    if link.closed { Text("终端已关闭").font(.footnote).foregroundStyle(.secondary) }
                     Button { Task { await start(restart: true) } } label: {
                         Label("重新开始", systemImage: "arrow.clockwise").font(.footnote.weight(.medium))
                             .padding(.horizontal, 14).frame(minHeight: 36)

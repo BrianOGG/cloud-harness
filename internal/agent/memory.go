@@ -172,7 +172,7 @@ func (m *Manager) CompactSession(ctx context.Context, sessionID string) (string,
 	}
 	var latest storage.Run
 	for _, r := range runs {
-		if latest.ID == "" || r.CreatedAt.After(latest.CreatedAt) {
+		if r.ParentRunID == "" && (latest.ID == "" || r.CreatedAt.After(latest.CreatedAt)) {
 			latest = r
 		}
 	}
@@ -187,7 +187,10 @@ func (m *Manager) CompactSession(ctx context.Context, sessionID string) (string,
 	if err != nil {
 		return "", err
 	}
-	turns := m.sessionTurns(ctx, sessionID, "")
+	turns, err := m.readSessionTurns(ctx, runs, "", true)
+	if err != nil {
+		return "", err
+	}
 	beforeCount := 2 * len(turns)
 	if mem.CompactionSummary != "" {
 		beforeCount++
@@ -233,11 +236,11 @@ func (m *Manager) CompactSession(ctx context.Context, sessionID string) (string,
 	if err != nil {
 		return "", err
 	}
-	summary := security.Redact(contextpkg.NormalizeCompactionSummary(resp.Text()))
-	if summary == "" {
+	if !resp.Complete || !contextpkg.HasCompactionSummaryContent(resp.Text()) {
 		return "", domain.E(domain.CodeProtocol, "compaction returned an empty summary")
 	}
-	if err := m.saveCompactionMemory(ctx, sessionID, summary, through, memVersion); err != nil {
+	summary := security.Redact(contextpkg.NormalizeCompactionSummary(resp.Text()))
+	if err := m.saveCompactionMemory(ctx, sessionID, summary, through, memVersion, mem.CompactedThrough); err != nil {
 		return "", err
 	}
 	if latest.ID != "" {
@@ -252,7 +255,7 @@ func (m *Manager) CompactSession(ctx context.Context, sessionID string) (string,
 // saveCompactionMemory serializes only the final read-modify-write, never the
 // model call. If a turn summary committed while the model was running, preserve
 // that newer memory document and attach the compaction fields to it.
-func (m *Manager) saveCompactionMemory(ctx context.Context, sessionID, summary, through string, previousVersion int) error {
+func (m *Manager) saveCompactionMemory(ctx context.Context, sessionID, summary, through string, previousVersion int, previousThrough string) error {
 	memoryLock := m.sessionMemoryLock(sessionID)
 	memoryLock.Lock()
 	defer memoryLock.Unlock()
@@ -265,6 +268,9 @@ func (m *Manager) saveCompactionMemory(ctx context.Context, sessionID, summary, 
 		current, err := contextpkg.ParseMemory(raw)
 		if err != nil {
 			return err
+		}
+		if current.CompactedThrough != previousThrough {
+			return domain.E(domain.CodeConflict, "a newer compaction already advanced the session history")
 		}
 		current.CompactionSummary = summary
 		current.CompactedThrough = through
@@ -323,6 +329,11 @@ func (m *Manager) sessionTurns(ctx context.Context, sessionID, excludeTurn strin
 	if err != nil {
 		return nil
 	}
+	turns, _ := m.readSessionTurns(ctx, runs, excludeTurn, false)
+	return turns
+}
+
+func (m *Manager) readSessionTurns(ctx context.Context, runs []storage.Run, excludeTurn string, strict bool) ([]historyTurn, error) {
 	sort.SliceStable(runs, func(i, j int) bool { return runs[i].CreatedAt.Before(runs[j].CreatedAt) })
 	var turns []historyTurn
 	seen := map[string]bool{}
@@ -331,7 +342,22 @@ func (m *Manager) sessionTurns(ctx context.Context, sessionID, excludeTurn strin
 			continue
 		}
 		doc, err := m.Store.GetHistory(ctx, run.TurnID)
-		if err != nil || doc.SessionID != run.SessionID || strings.TrimSpace(doc.RawText) == "" {
+		if strict && domain.IsCode(err, domain.CodeNotFound) {
+			if reader, ok := m.Store.(interface {
+				CompactionTurnInput(context.Context, string, string) (string, error)
+			}); ok {
+				var input string
+				input, err = reader.CompactionTurnInput(ctx, run.SessionID, run.TurnID)
+				doc = storage.HistoryDoc{SessionID: run.SessionID, RawText: input}
+			}
+		}
+		if strict && err != nil {
+			return nil, fmt.Errorf("read history for turn %s: %w", run.TurnID, err)
+		}
+		if strict && doc.SessionID != run.SessionID {
+			return nil, domain.E(domain.CodeCorrupt, "history does not belong to the session")
+		}
+		if err != nil || doc.SessionID != run.SessionID || (!strict && strings.TrimSpace(doc.RawText) == "") {
 			continue
 		}
 		seen[run.TurnID] = true
@@ -345,6 +371,8 @@ func (m *Manager) sessionTurns(ctx context.Context, sessionID, excludeTurn strin
 		if turn.Answer == "" {
 			if doc, err := m.Store.GetHistory(ctx, turn.AnswerID); err == nil && doc.SessionID == run.SessionID {
 				turn.Answer = doc.RawText
+			} else if strict && err != nil && !domain.IsCode(err, domain.CodeNotFound) {
+				return nil, fmt.Errorf("read answer history for turn %s: %w", run.TurnID, err)
 			}
 		}
 		if strings.TrimSpace(turn.Answer) == "" {
@@ -353,7 +381,7 @@ func (m *Manager) sessionTurns(ctx context.Context, sessionID, excludeTurn strin
 		}
 		turns = append(turns, turn)
 	}
-	return turns
+	return turns, nil
 }
 
 // recentHistory returns the session's latest turns as the conversation they

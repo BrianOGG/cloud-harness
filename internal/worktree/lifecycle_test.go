@@ -26,20 +26,36 @@ func TestLifecycleInventoryAndCleanMerge(t *testing.T) {
 		t.Fatalf("inventory: %+v %v", entries, err)
 	}
 	write(t, a.Path, "file.txt", "agent\ntwo\n")
+	before := testGit(t, root, "rev-parse", "HEAD")
 	calls := []string{}
+	var testedCommit string
 	recorded := false
 	err = Merge(ctx, root, a, MergeOptions{Test: func(_ context.Context, path string) error {
 		calls = append(calls, path)
+		if path == root || testGit(t, root, "rev-parse", "HEAD") != before || read(t, root, "file.txt") != "one\ntwo\n" {
+			t.Error("test gate affected user main")
+		}
 		if read(t, path, "file.txt") != "agent\ntwo\n" {
 			t.Error("gate saw wrong content")
+		}
+		if path != a.Path {
+			if _, err := git(ctx, path, nil, "symbolic-ref", "-q", "HEAD"); err == nil {
+				t.Error("candidate was not detached")
+			}
+			testedCommit = testGit(t, path, "rev-parse", "HEAD")
 		}
 		return nil
 	}, Record: func(context.Context) error { recorded = true; return nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !recorded || !reflect.DeepEqual(calls, []string{a.Path, root}) || read(t, root, "file.txt") != "agent\ntwo\n" {
-		t.Fatalf("merge: calls=%v recorded=%v", calls, recorded)
+	if !recorded || len(calls) != 2 || calls[0] != a.Path || filepath.Dir(calls[1]) != filepath.Dir(a.Path) ||
+		!strings.HasPrefix(filepath.Base(calls[1]), ".merge-gate-") || testedCommit == "" ||
+		testGit(t, root, "rev-parse", "HEAD") != testedCommit || read(t, root, "file.txt") != "agent\ntwo\n" {
+		t.Fatalf("merge: calls=%v recorded=%v tested=%q", calls, recorded, testedCommit)
+	}
+	if _, err := os.Stat(calls[1]); !os.IsNotExist(err) {
+		t.Fatalf("merge candidate not cleaned up: %v", err)
 	}
 	assertRemoved(t, root, a)
 	if _, exists, err := Lookup(ctx, root, b.RunID); err != nil || !exists {
@@ -118,8 +134,8 @@ func TestMergeAbortLeavesMainUnchanged(t *testing.T) {
 	}
 	write(t, info.Path, "file.txt", "agent\ntwo\n")
 	before := testGit(t, root, "rev-parse", "HEAD")
-	// A real pre-merge-commit failure leaves MERGE_HEAD in main. The coordinator
-	// must invoke merge --abort, rather than merely returning Git's error.
+	// A real pre-merge-commit failure affects only the merge candidate;
+	// the coordinator must not open a merge in main.
 	hook := filepath.Join(root, ".git", "hooks", "pre-merge-commit")
 	if err := os.MkdirAll(filepath.Dir(hook), 0755); err != nil {
 		t.Fatal(err)
@@ -132,7 +148,7 @@ func TestMergeAbortLeavesMainUnchanged(t *testing.T) {
 		t.Fatalf("expected main merge failure: %v", err)
 	}
 	if merging(ctx, root) || testGit(t, root, "rev-parse", "HEAD") != before || testGit(t, root, "status", "--porcelain") != "" || read(t, root, "file.txt") != "one\ntwo\n" {
-		t.Fatal("merge --abort failed to restore main")
+		t.Fatal("candidate failure changed main")
 	}
 	if _, exists, err := Lookup(ctx, root, info.RunID); err != nil || !exists {
 		t.Fatal("failed merge lost worktree")
@@ -159,7 +175,10 @@ func TestMergeRollbackTestAndRecordFailure(t *testing.T) {
 			before := testGit(t, root, "rev-parse", "HEAD")
 			recorded := false
 			opts := MergeOptions{Test: func(_ context.Context, path string) error {
-				if path == root && failure != "record" {
+				if path == root {
+					t.Fatal("test gate must never run in user main")
+				}
+				if path != info.Path && failure != "record" {
 					if failure == "cancel" {
 						cancel()
 					}
@@ -168,8 +187,12 @@ func TestMergeRollbackTestAndRecordFailure(t *testing.T) {
 				return nil
 			}, Record: func(context.Context) error { recorded = true; return errors.New("DB unavailable") }}
 			err = Merge(ctx, root, info, opts)
-			if err == nil || !strings.Contains(err.Error(), "rolled back to "+before) || recorded != (failure == "record") {
-				t.Fatalf("rollback: %v recorded=%v", err, recorded)
+			message := "main was not updated"
+			if failure == "record" {
+				message = "rolled back to " + before
+			}
+			if err == nil || !strings.Contains(err.Error(), message) || recorded != (failure == "record") {
+				t.Fatalf("merge recovery: %v recorded=%v", err, recorded)
 			}
 			if testGit(t, root, "rev-parse", "HEAD") != before || read(t, root, "file.txt") != "one\ntwo\n" || testGit(t, root, "status", "--porcelain") != "" {
 				t.Fatal("main not restored")
@@ -178,6 +201,76 @@ func TestMergeRollbackTestAndRecordFailure(t *testing.T) {
 				t.Fatal("rollback lost agent branch")
 			}
 		})
+	}
+}
+
+func TestMergePreservesExternalEditsWhenCandidateTestFinishes(t *testing.T) {
+	for _, outcome := range []string{"passes", "fails"} {
+		t.Run(outcome, func(t *testing.T) {
+			root := testRepo(t)
+			ctx := t.Context()
+			info, err := Create(ctx, root, "run_external_edit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, info.Path, "file.txt", "agent edit\n")
+			before := testGit(t, root, "rev-parse", "HEAD")
+			err = Merge(ctx, root, info, MergeOptions{Test: func(_ context.Context, checkout string) error {
+				if checkout == root {
+					t.Fatal("test gate ran in user main")
+				}
+				if checkout == info.Path {
+					return nil
+				}
+				if got := read(t, checkout, "file.txt"); got != "agent edit\n" {
+					t.Fatalf("candidate is not the integrated tree: %q", got)
+				}
+				write(t, root, "file.txt", "user saved during test\n")
+				testGit(t, root, "add", "file.txt")
+				if outcome == "fails" {
+					return errors.New("test gate failed")
+				}
+				return nil
+			}, Record: func(context.Context) error {
+				t.Fatal("did not have authority to publish a merge")
+				return nil
+			}})
+			if err == nil || testGit(t, root, "rev-parse", "HEAD") != before ||
+				read(t, root, "file.txt") != "user saved during test\n" ||
+				testGit(t, root, "show", ":file.txt") != "user saved during test" {
+				t.Fatalf("main changes lost: %v", err)
+			}
+			if _, exists, err := Lookup(ctx, root, info.RunID); err != nil || !exists {
+				t.Fatalf("agent checkout not retained: %v", err)
+			}
+		})
+	}
+}
+
+func TestMergePreservesEditsOnRecordFailure(t *testing.T) {
+	root := testRepo(t)
+	ctx := t.Context()
+	info, err := Create(ctx, root, "run_record_external")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, info.Path, "file.txt", "agent edit\n")
+	before := testGit(t, root, "rev-parse", "HEAD")
+	err = Merge(ctx, root, info, MergeOptions{
+		Test: func(context.Context, string) error { return nil },
+		Record: func(context.Context) error {
+			write(t, root, "file.txt", "user edit after publish\n")
+			testGit(t, root, "add", "file.txt")
+			return errors.New("store unavailable")
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "preserved main") || testGit(t, root, "rev-parse", "HEAD") == before ||
+		read(t, root, "file.txt") != "user edit after publish\n" ||
+		testGit(t, root, "show", ":file.txt") != "user edit after publish" {
+		t.Fatalf("record failure did not preserve file and index: %v", err)
+	}
+	if _, exists, err := Lookup(ctx, root, info.RunID); err != nil || !exists {
+		t.Fatalf("agent checkout not retained: %v", err)
 	}
 }
 

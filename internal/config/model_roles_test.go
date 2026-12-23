@@ -113,3 +113,37 @@ func TestModelRoleSettingsVersionAndValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestWebModelRolesKeepManualProfilesAndRestoreFallbackOnClear(t *testing.T) {
+	base := ModelRouting{
+		ModelProfiles: map[string]ModelProfile{
+			"web-fast":  {Model: "manual-collision"},
+			"web-cheap": {Model: "manual-model"},
+		},
+		ModelRoles: ModelRoles{Fast: "web-cheap"},
+	}
+	empty := ModelRoleSettings{}
+	noOverride, err := empty.Apply(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, p, ok := noOverride.Profile(RoleFast); !ok || p.Model != "manual-model" {
+		t.Fatalf("manual fast profile disappeared: %+v", noOverride)
+	}
+	override := ModelRoleSettings{Fast: ModelRoleBinding{ModelID: "selected", Model: "web-selected"}}
+	applied, err := override.Apply(noOverride)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, p, ok := applied.Profile(RoleFast)
+	if !ok || name == "web-fast" || p.Model != "web-selected" || applied.ModelProfiles["web-fast"].Model != "manual-collision" {
+		t.Fatalf("overlay collision: name=%q profile=%+v routing=%+v", name, p, applied)
+	}
+	restored, err := empty.Apply(applied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, p, ok := restored.Profile(RoleFast); !ok || p.Model != "manual-model" || len(restored.ModelProfiles) != 2 {
+		t.Fatalf("clear did not restore base: %+v", restored)
+	}
+}

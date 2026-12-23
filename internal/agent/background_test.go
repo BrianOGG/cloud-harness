@@ -100,30 +100,48 @@ type cancelEventStore struct {
 	seen      chan bool
 }
 
-func (s *cancelEventStore) AppendEvent(ctx context.Context, ev storage.Event) (int64, error) {
-	if ev.Type == "run.cancelled" {
-		<-<-s.unwound
-		s.seen <- s.executing(ev.RunID)
+func (s *cancelEventStore) CommitRunTransition(ctx context.Context, next storage.Run, version int64, ev storage.Event) error {
+	_, _, execution := storage.ExecutionLease(ctx, next.ID)
+	if ev.Type == "run.cancelled" && !execution {
+		select {
+		case <-<-s.unwound:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		s.seen <- s.executing(next.ID)
 	}
-	return s.Store.AppendEvent(ctx, ev)
+	return s.Store.CommitRunTransition(ctx, next, version, ev)
 }
 
 // An event stream ends once a terminal run is no longer executing, so a run
 // being cancelled has to stay executing until run.cancelled is stored.
 func TestCancelKeepsRunExecutingUntilItsEventIsStored(t *testing.T) {
-	m, session := backgroundManager(t, newBlockingProvider(nil))
+	prov := newBlockingProvider(nil)
+	m, session := backgroundManager(t, prov)
 	store := &cancelEventStore{Store: m.Store, unwound: make(chan (<-chan struct{}), 1), executing: m.Executing, seen: make(chan bool, 1)}
 	m.Store = store
 	ex, err := m.StartMessage(t.Context(), session.ID, "hello", RunOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	select {
+	case <-prov.blocked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("model call did not start")
+	}
 	store.unwound <- ex.Done()
-	if _, err := m.Cancel(t.Context(), ex.Run.ID); err != nil {
+	cancelCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := m.Cancel(cancelCtx, ex.Run.ID); err != nil {
 		t.Fatal(err)
 	}
-	if !<-store.seen {
-		t.Fatal("run stopped executing before run.cancelled was stored")
+	select {
+	case tracked := <-store.seen:
+		if !tracked {
+			t.Fatal("run stopped executing before run.cancelled was stored")
+		}
+	default:
+		t.Fatal("explicit cancel did not commit the terminal event")
 	}
 	if m.Executing(ex.Run.ID) {
 		t.Fatal("run still executing after Cancel returned")

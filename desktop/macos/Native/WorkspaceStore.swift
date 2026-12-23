@@ -20,7 +20,12 @@ final class WorkspaceStore {
     @ObservationIgnored private var settingsRequest = 0
 
     var sessions: [SessionView] = []
-    var selection: String?
+    var pendingArchive: SessionView?
+    private var archiving: Set<String> = []
+    @ObservationIgnored private var selectionRevision = 0
+    var selection: String? {
+        didSet { if oldValue != selection { selectionRevision += 1 } }
+    }
     var messages: [SessionMessage] = []
     var runs: [RunView] = []
     var models: [ModelOption] = []
@@ -86,7 +91,7 @@ final class WorkspaceStore {
     /// Lets a composer accessory start the run itself so it can add attached files and images.
     /// Sidebar keyboard navigation must not hand focus back to the composer after every row move.
     @ObservationIgnored var focusComposerOnSelection = true
-    @ObservationIgnored var runStarter: ((_ session: String, _ message: String, _ preferences: SessionPreferences?) async throws -> RunView)?
+    @ObservationIgnored var runStarter: ((_ session: String, _ message: String, _ preferences: SessionPreferences?, _ plan: Bool, _ draftSession: String?) async throws -> RunView)?
     @ObservationIgnored private var stream: Task<Void, Never>?
     @ObservationIgnored private var refresh: Task<Void, Never>?
     @ObservationIgnored private var preferenceWrite: Task<Void, Never>?
@@ -285,6 +290,7 @@ final class WorkspaceStore {
             WorkspacePanels.state(for: self)?.close()
         }
         opensNewChat = true
+        if selection == nil { selectionRevision += 1 }
         selection = nil
         planMode = false
     }
@@ -298,11 +304,26 @@ final class WorkspaceStore {
         settingsVisible = false
     }
 
-    func setArchived(_ id: String, _ archived: Bool) async {
+    func setArchived(_ id: String, _ archived: Bool, stop: Bool = false) async {
+        guard !archiving.contains(id) else { return }
+        let session = sessions.first { $0.id == id }
+        if archived, !stop, let session,
+           session.latestRunStatus == "RUNNING" || session.latestRunStatus == "WAITING" {
+            pendingArchive = session
+            return
+        }
+        archiving.insert(id)
+        defer { archiving.remove(id) }
         do {
-            try await api.setArchived(id, archived)
+            try await api.setArchived(id, archived, stop: stop)
             if selection == id { selection = nil }
             await reloadSessions()
+        } catch let error as APIError where archived && !stop && error.status == 409 && session != nil {
+            pendingArchive = session
+        } catch let error as APIError where archived && error.status == 400 && error.localizedDescription.contains("run_policy") {
+            report(APIError(status: 400, message: "此服务版本不支持安全归档，请先更新服务。"))
+        } catch where stop {
+            report(APIError(status: (error as? APIError)?.status ?? 0, message: "未能确认停止并归档：\(error.localizedDescription)"))
         } catch { report(error) }
     }
 
@@ -371,35 +392,44 @@ final class WorkspaceStore {
         }
         sending = true
         defer { sending = false }
+        let origin = selection
+        let originRevision = selectionRevision
+        let draftPlan = planMode
+        let answering = blockedRun
+        let savedWrite = preferenceWrite
+        var runPreferences = preferences
+        if origin != nil, let saved = savedPreferences,
+           models.contains(where: { $0.id == saved.modelId || $0.legacyID == saved.modelId }) {
+            // Existing sessions already store reasoning server-side. Omitting the cached
+            // value lets the server honor a newer preference saved by another client.
+            runPreferences?.reasoningEffort = nil
+        }
         do {
-            let draftPreferences = preferences
-            var id = selection
-            var createdSession = false
-            if id == nil {
-                let created = try await api.createSession(isolated: isolateNewSession && !isBot, bot: isBot)
-                isolateNewSession = false
+            let id: String
+            if let origin {
+                id = origin
+            } else {
+                let isolated = isolateNewSession && !isBot
+                id = try await api.createSession(isolated: isolated, bot: isBot)
                 await reloadSessions()
-                selection = created
-                id = created
-                createdSession = true
-                if titles[created] == nil { rename(created, to: Self.suggestedTitle(message)) }
+                if selectionRevision == originRevision {
+                    isolateNewSession = false
+                    selection = id
+                }
+                if titles[id] == nil { rename(id, to: Self.suggestedTitle(message)) }
             }
-            guard let id else { return false }
-            if !createdSession, let run = blockedRun, run.waitReason == "USER" {
+            if origin != nil, let run = answering, run.waitReason == "USER" {
                 _ = try await api.respond(run.id, answer: message)
                 await reloadConversation(id)
                 follow(run.id, in: id)
                 return true
             }
-            await preferenceWrite?.value
-            var runPreferences = createdSession ? draftPreferences : preferences
-            if !createdSession, let saved = savedPreferences,
-               models.contains(where: { $0.id == saved.modelId || $0.legacyID == saved.modelId }) {
-                // Existing sessions already store reasoning server-side. Omitting the cached
-                // value lets the server honor a newer preference saved by another client.
-                runPreferences?.reasoningEffort = nil
+            await savedWrite?.value
+            let run = if let runStarter {
+                try await runStarter(id, message, runPreferences, draftPlan, origin)
+            } else {
+                try await api.createRun(id, message: message, preferences: runPreferences, plan: draftPlan)
             }
-            let run = if let runStarter { try await runStarter(id, message, runPreferences) } else { try await api.createRun(id, message: message, preferences: runPreferences, plan: planMode) }
             await reloadConversation(id)
             follow(run.id, in: id)
             return true
@@ -452,6 +482,7 @@ final class WorkspaceStore {
 
     /// Follows one run's event stream, reconnecting from the last durable event.
     func follow(_ run: String, in session: String) {
+        guard selection == session else { return }
         // Callers ask again on every poll; restarting would replay the run and drop the text shown so far.
         if following == run, let stream, !stream.isCancelled { return }
         stream?.cancel()

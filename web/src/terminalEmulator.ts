@@ -172,9 +172,16 @@ export class TerminalEmulator {
     this.cols = nextCols;
     this.rows = nextRows;
     for (const buf of [this.main, this.alt]) {
+      // Keep the cursor and recent output visible when the active screen shrinks.
+      // The main buffer can preserve displaced rows without inserting fake PTY output.
+      const top = buf === this.main ? Math.max(0, buf.row - nextRows + 1) : 0;
+      if (top) {
+        buf.scrollback.push(...buf.grid.slice(0, top));
+        if (buf.scrollback.length > MAX_SCROLLBACK) buf.scrollback.splice(0, buf.scrollback.length - MAX_SCROLLBACK);
+      }
       const nextGrid: Cell[][] = [];
       for (let r = 0; r < nextRows; r++) {
-        const old = buf.grid[r];
+        const old = buf.grid[r + top];
         if (old) {
           const row = old.slice(0, nextCols);
           while (row.length < nextCols) row.push({ ch: ' ', style: EMPTY_STYLE });
@@ -184,9 +191,9 @@ export class TerminalEmulator {
         }
       }
       buf.grid = nextGrid;
-      buf.row = Math.min(buf.row, nextRows - 1);
+      buf.row = Math.min(buf.row - top, nextRows - 1);
       buf.col = Math.min(buf.col, nextCols - 1);
-      buf.savedRow = Math.min(buf.savedRow, nextRows - 1);
+      buf.savedRow = Math.max(0, Math.min(buf.savedRow - top, nextRows - 1));
       buf.savedCol = Math.min(buf.savedCol, nextCols - 1);
       buf.scrollTop = 0;
       buf.scrollBottom = nextRows - 1;
@@ -327,16 +334,28 @@ export class TerminalEmulator {
   }
 
   private putPrintable(ch: string) {
-    const wide = isWideCodePoint(ch.codePointAt(0) || 0);
-    const width = wide ? 2 : 1;
+    const cp = ch.codePointAt(0) ?? 0;
+    const line = this.buf.grid[this.buf.row];
+    let previous = (this.buf.pendingWrap ? this.buf.col : this.buf.col - 1);
+    if (line[previous]?.spacer) previous--;
+    const previousCell = line[previous];
+    // Combining marks belong to the preceding cell, also across SSE chunks.
+    // Joiners/modifiers should not move the cursor or push a pending wrap either.
+    const combining = /\p{Mark}/u.test(ch) || cp === 0x200c || cp === 0x200d || (cp >= 0x1f3fb && cp <= 0x1f3ff);
+    const joinedEmoji = previousCell?.ch.endsWith('\u200d') && /\p{Extended_Pictographic}/u.test(ch);
+    if (combining || joinedEmoji) {
+      if (previousCell) previousCell.ch += ch;
+      return;
+    }
+    const width = isWideCodePoint(cp) ? 2 : 1;
     if (this.buf.pendingWrap || (width === 2 && this.buf.col === this.cols - 1)) {
       this.buf.col = 0;
       this.lineFeed();
     }
-    const line = this.buf.grid[this.buf.row];
-    line[this.buf.col] = { ch, style: this.style };
+    const targetLine = this.buf.grid[this.buf.row];
+    targetLine[this.buf.col] = { ch, style: this.style };
     if (width === 2 && this.buf.col + 1 < this.cols) {
-      line[this.buf.col + 1] = { ch: '', style: this.style, spacer: true };
+      targetLine[this.buf.col + 1] = { ch: '', style: this.style, spacer: true };
     }
     if (this.buf.col + width >= this.cols) {
       this.buf.col = this.cols - 1;

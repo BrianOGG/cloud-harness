@@ -118,3 +118,91 @@ func TestStageToolImageHonorsImageLimit(t *testing.T) {
 		t.Fatalf("oversize err=%v, want resource_limit", err)
 	}
 }
+
+func TestToolImageCleanupReclaimsOnlyExpiredUncommittedStages(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	t.Setenv("CLOUD_HARNESS_CONFIG", filepath.Join(dir, "config", "harness.json"))
+	dbPath := filepath.Join(dir, "db.sqlite")
+	db, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, committed := commitImageFixture(t, db)
+	root := filepath.Dir(filepath.Dir(committed.Path))
+	png := storage.ToolImageInput{MediaType: "image/png", Data: testPNG(t), Width: 1, Height: 1}
+
+	// Ensure an invocation's stale mixed result cannot physically remove
+	// an artifact that another observation already sees committed.
+	if err := db.RemoveStagedToolImage(ctx, committed); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.ReadToolImage(ctx, run.ID, committed.ID); err != nil {
+		t.Fatalf("rollback removed a committed image: %v", err)
+	}
+
+	// One stage left after final rename and one left before final rename.
+	db.now = func() time.Time { return time.Now().Add(-2 * toolImageStageGrace) }
+	oldFinal, err := db.StageToolImage(ctx, "run_old", "inv_old_final", png)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldTemp, err := db.StageToolImage(ctx, "run_old", "inv_old_temp", png)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(oldTemp.Path, artifactTempName(oldTemp.Path)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	active := storage.Run{ID: "run_active", SessionID: run.SessionID, Status: domain.RunRunning, Budget: domain.DefaultBudget(), Version: 1, CreatedAt: now, UpdatedAt: now}
+	if err := db.CreateRun(ctx, active); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AcquireLease(ctx, active.ID, "fixture-worker", now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	leased, err := db.StageToolImage(ctx, active.ID, "inv_leased", png)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.now = time.Now
+	fresh, err := db.StageToolImage(ctx, "run_fresh", "inv_fresh", png)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Another DB uses the same image root but owns independent stage keys.
+	other, err := Open(ctx, filepath.Join(dir, "other.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	other.SetToolImageRoot(root)
+	other.now = func() time.Time { return time.Now().Add(-2 * toolImageStageGrace) }
+	foreign, err := other.StageToolImage(ctx, "run_other", "inv_other", png)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetToolImageRoot(root)
+	db.cleanupImages(ctx)
+	for _, path := range []string{oldFinal.Path, artifactTempName(oldTemp.Path)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("abandoned stage still exists: %v", err)
+		}
+	}
+	for _, path := range []string{committed.Path, fresh.Path, leased.Path, foreign.Path} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("cleanup removed live or foreign data: %v", err)
+		}
+	}
+}

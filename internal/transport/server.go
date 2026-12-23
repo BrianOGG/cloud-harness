@@ -537,7 +537,8 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
-		Archived *bool `json:"archived"`
+		Archived  *bool  `json:"archived"`
+		RunPolicy string `json:"run_policy"`
 	}
 	if err := decode(r, &body); err != nil {
 		writeErr(w, err)
@@ -547,7 +548,29 @@ func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.E(domain.CodeInvalidArgument, "archived is required"))
 		return
 	}
-	updated, err := s.Manager.Store.SetSessionArchived(r.Context(), id, *body.Archived)
+	if body.RunPolicy != "" && (!*body.Archived || (body.RunPolicy != "require_idle" && body.RunPolicy != "stop_active")) {
+		writeErr(w, domain.E(domain.CodeInvalidArgument, "run_policy must be require_idle or stop_active when archiving"))
+		return
+	}
+	ctx := r.Context()
+	if body.RunPolicy == "stop_active" {
+		rearm := s.holdOpen(w)
+		err := s.stopSessionRuns(ctx, id)
+		rearm()
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	var updated storage.Session
+	var err error
+	if body.RunPolicy == "" {
+		updated, err = s.Manager.Store.SetSessionArchived(ctx, id, *body.Archived)
+	} else {
+		var at time.Time
+		at, err = s.Manager.Store.ArchiveSessionIfIdle(ctx, id, body.RunPolicy == "stop_active")
+		updated = storage.Session{ID: id, ArchivedAt: &at}
+	}
 	if err != nil {
 		writeErr(w, err)
 		return

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './dialog';
 import { Icon, type IconName } from '../../Icon';
 import { cn } from '../../lib/cn';
@@ -27,6 +27,8 @@ export function CommandDialog({
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const optionId = (index: number) => listId + '-option-' + index;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -57,8 +59,8 @@ export function CommandDialog({
     item.onSelect();
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!filtered.length) return;
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !filtered.length) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setActiveIndex((current) => (current + 1) % filtered.length);
@@ -85,7 +87,6 @@ export function CommandDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         aria-label="全局命令中心"
-        onKeyDown={onKeyDown}
         className="top-[14vh] translate-y-0 w-[min(560px,calc(100vw-32px))] p-0"
       >
         <DialogTitle className="sr-only">全局命令中心</DialogTitle>
@@ -95,6 +96,12 @@ export function CommandDialog({
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded={open}
+            aria-autocomplete="list"
+            aria-controls={listId}
+            aria-activedescendant={safeIndex >= 0 ? optionId(safeIndex) : undefined}
+            onKeyDown={onKeyDown}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -106,7 +113,7 @@ export function CommandDialog({
           />
           <kbd className="rounded-sm bg-surface px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">ESC</kbd>
         </div>
-        <div className="max-h-[360px] overflow-y-auto p-2" role="listbox" aria-label="命令列表">
+        <div className="max-h-[360px] overflow-y-auto p-2" id={listId} role="listbox" aria-label="命令列表">
           {filtered.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground" role="status">
               没有匹配的命令或会话
@@ -122,6 +129,8 @@ export function CommandDialog({
                     key={item.id}
                     type="button"
                     role="option"
+                    id={optionId(index)}
+                    onFocus={() => setActiveIndex(index)}
                     aria-selected={index === safeIndex}
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={() => run(item)}

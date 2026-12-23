@@ -240,14 +240,14 @@ func TestWorktreesRollbackFailingGoTest(t *testing.T) {
 	setDiagnosticEnv(t, "", "")
 	root, db := lifecycleFixture(t)
 	run := lifecycleRun(t, root, db, "run_rollback", domain.RunCompleted)
-	// The fixture's real test passes in the isolated worktree, then fails only
-	// after integration in main. This exercises the post-merge test gate.
+	// The fixture's real test passes in the source worktree, then fails
+	// only in the detached checkout of the final merge commit.
 	writeReviewFile(t, run.WorktreePath, "main_gate_test.go", `package fixture
-import("os";"strings";"testing")
-func TestMainGate(t *testing.T){cwd,e:=os.Getwd();if e!=nil{t.Fatal(e)};if !strings.Contains(cwd,"/worktrees/"){t.Fatal("main integration gate rejected")}}
+import("os";"path/filepath";"strings";"testing")
+func TestMainGate(t *testing.T){cwd,e:=os.Getwd();if e!=nil{t.Fatal(e)};if strings.HasPrefix(filepath.Base(cwd),".merge-gate-"){t.Fatal("main integration gate rejected")}}
 `)
 	before := reviewTestGit(t, root, "rev-parse", "HEAD")
-	if code, _, stderr := callWorktrees(root, "merge", run.ID); code == 0 || !strings.Contains(stderr, "rolled back to") || !strings.Contains(stderr, "main integration gate rejected") {
+	if code, _, stderr := callWorktrees(root, "merge", run.ID); code == 0 || !strings.Contains(stderr, "main was not updated") || !strings.Contains(stderr, "main integration gate rejected") {
 		t.Fatalf("rollback: %d %s", code, stderr)
 	}
 	if reviewTestGit(t, root, "rev-parse", "HEAD") != before || reviewTestGit(t, root, "status", "--porcelain") != "" {

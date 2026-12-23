@@ -67,6 +67,7 @@ export const terminalApi = {
       }
       const reader = response.body.getReader();
       const decoder = new EventStreamDecoder();
+      let exited = false;
       while (!signal.aborted) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -74,15 +75,19 @@ export const terminalApi = {
           try {
             const payload = JSON.parse(event.data) as { data?: string; running?: boolean; exit_code?: number };
             if (event.type === 'terminal.snapshot') {
+              exited = payload.running === false;
               handlers.onSnapshot(base64ToBytes(payload.data || ''), Boolean(payload.running), payload.exit_code || 0);
             } else if (event.type === 'terminal.output') {
               handlers.onOutput(base64ToBytes(payload.data || ''));
             } else if (event.type === 'terminal.exit') {
+              exited = true;
               handlers.onExit(payload.exit_code || 0);
             }
           } catch { /* Ignore malformed SSE frames. */ }
         }
       }
+      reader.releaseLock();
+      if (!signal.aborted && !exited) handlers.onError('终端输出连接已断开，可重新连接当前终端。');
     } catch (reason) {
       if (!signal.aborted) {
         handlers.onError(reason instanceof Error ? reason.message : '终端连接已断开。');

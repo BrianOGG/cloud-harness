@@ -197,18 +197,23 @@ extension APIClient {
     func uploadFile(session: String?, from url: URL, to path: String, progress: @Sendable (Double) -> Void = { _ in }) async throws {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        let total = Int((try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0)
+        guard let total = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let writeID = UUID().uuidString
         var offset = 0
         repeat {
             try Task.checkCancellation()
-            let chunk = total == 0 ? Data() : (try handle.read(upToCount: 512 * 1024) ?? Data())
+            let chunk = total == 0 ? Data() : (try handle.read(upToCount: min(total - offset, 512 * 1024)) ?? Data())
+            guard total == 0 || !chunk.isEmpty else { throw CocoaError(.fileReadUnknown) }
+            try Task.checkCancellation()
             let body = Self.compact(["session_id": session, "path": path]).merging([
                 "offset": offset, "total_size": total, "data": chunk.base64EncodedString(),
+                "atomic": true, "write_id": writeID,
             ]) { $1 }
             try await send(request("/v1/workspace-files/upload", method: "POST", body: try JSONSerialization.data(withJSONObject: body)))
             offset += chunk.count
             progress(total == 0 ? 1 : Double(offset) / Double(total))
-            if chunk.isEmpty { break }
         } while offset < total
     }
 
@@ -310,8 +315,8 @@ extension APIClient {
         try await send(request("/v1/terminal/sessions/" + Self.escape(id) + "/resize", method: "POST", body: data))
     }
 
-    func closeTerminal(_ id: String) async {
-        _ = try? await send(request("/v1/terminal/sessions/" + Self.escape(id), method: "DELETE"))
+    func closeTerminal(_ id: String) async throws {
+        try await send(request("/v1/terminal/sessions/" + Self.escape(id), method: "DELETE"))
     }
 
     func terminalStream(_ id: String) -> AsyncThrowingStream<TerminalStreamEvent, Error> {

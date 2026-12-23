@@ -205,31 +205,31 @@ func shouldReflectTurn(userMessage, answer string) bool {
 	return utf8.RuneCountInString(u) >= 24 && utf8.RuneCountInString(a) >= 120
 }
 
-func (m *Manager) resolveReflector(ctx context.Context) (provider.Provider, string) {
+func (m *Manager) resolveReflector(ctx context.Context, runID string) (provider.Provider, string, bool, error) {
 	if m.Reflector != nil {
-		return m.Reflector, ""
+		return m.Reflector, "", false, nil
 	}
-	// Prefer fast routing profile if configured.
-	if routing, ok := ctx.Value(modelRoutingKey{}).(config.ModelRouting); ok {
-		if _, profile, has := routing.Profile(config.RoleFast); has && profile.Model != "" {
-			prov := m.Summarizer
-			if prov == nil {
-				prov = providerFromContext(ctx, m.Provider)
-			}
-			if prov != nil && prov.Name() != "mock" {
-				return prov, profile.Model
-			}
-		}
+	fast, err := m.profiledModel(ctx, runID, 0, config.RoleFast)
+	if err != nil {
+		return nil, "", false, err
+	}
+	if fast != nil && fast.Provider != nil && fast.Provider.Name() != "mock" {
+		return fast, fast.Model, true, nil
+	}
+	routing, _ := ctx.Value(modelRoutingKey{}).(config.ModelRouting)
+	if _, profile, configured := routing.Profile(config.RoleFast); configured && profile.ProviderID != "" {
+		// Explicit choices must not silently fall back to the default service.
+		return nil, "", false, domain.E(domain.CodeProviderConfig, "the configured fast reflector is unavailable")
 	}
 	prov := providerFromContext(ctx, m.Provider)
 	if prov == nil || prov.Name() == "mock" {
-		return nil, ""
+		return nil, "", false, nil
 	}
 	modelName, _ := ctx.Value(runModelKey{}).(string)
 	if modelName == "" {
 		modelName = m.Model
 	}
-	return prov, modelName
+	return prov, modelName, false, nil
 }
 
 // scheduleMemoryReflection extracts durable cross-project habits/constraints and
@@ -242,7 +242,15 @@ func (m *Manager) scheduleMemoryReflection(ctx context.Context, run storage.Run,
 	if (!m.EnableAutoMemory && m.Reflector == nil) || m.Store == nil || run.ParentRunID != "" || m.Depth > 0 {
 		return
 	}
-	prov, modelName := m.resolveReflector(ctx)
+	// Like asynchronous turn summaries, do not race an active goal ledger.
+	if _, goalLinked, err := m.Store.GoalRunForRun(ctx, run.ID); err != nil || goalLinked {
+		return
+	}
+	prov, modelName, prepaid, err := m.resolveReflector(ctx, run.ID)
+	if err != nil {
+		_ = m.event(ctx, run.ID, "memory.reflection_failed", map[string]string{"error": err.Error()})
+		return
+	}
 	if prov == nil {
 		return
 	}
@@ -269,7 +277,7 @@ func (m *Manager) scheduleMemoryReflection(ctx context.Context, run storage.Run,
 		defer owner.reflectWG.Done()
 		bgCtx, cancel := context.WithTimeout(context.Background(), memoryReflectTimeout)
 		defer cancel()
-		m.reflectTurnMemories(bgCtx, prov, modelName, run, userMessage, answer)
+		m.reflectTurnMemories(bgCtx, prov, modelName, prepaid, run, userMessage, answer)
 	}()
 }
 
@@ -305,7 +313,7 @@ func clipForReflection(s string, maxRunes int) string {
 	return string(rs[:maxRunes]) + "..."
 }
 
-func (m *Manager) reflectTurnMemories(ctx context.Context, prov provider.Provider, modelName string, run storage.Run, userMessage, answer string) {
+func (m *Manager) reflectTurnMemories(ctx context.Context, prov provider.Provider, modelName string, prepaid bool, run storage.Run, userMessage, answer string) {
 	globalRows, err := m.Store.ListScopedMemories(ctx, storage.MemoryScopeGlobal, "", memoryReflectExistingMax)
 	if err != nil {
 		return
@@ -342,6 +350,13 @@ func (m *Manager) reflectTurnMemories(ctx context.Context, prov provider.Provide
 		return
 	}
 
+	if !prepaid {
+		if err := m.Store.Charge(ctx, run.ID, domain.ChargeModel, 1); err != nil {
+			_ = m.event(ctx, run.ID, "memory.reflection_failed", map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	started := time.Now()
 	resp, err := prov.Complete(ctx, provider.Request{
 		Model: modelName,
 		Messages: []provider.Message{
@@ -349,6 +364,7 @@ func (m *Manager) reflectTurnMemories(ctx context.Context, prov provider.Provide
 			{Role: "user", Content: string(payload)},
 		},
 	})
+	m.recordMemoryCallForModel(ctx, run.ID, prov, modelName, resp, err, started)
 	if err != nil {
 		return
 	}

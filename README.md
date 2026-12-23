@@ -104,7 +104,7 @@ The conversation composer exposes approval modes for the next run: `ask`, `safe`
 
 ## Development requirements
 
-- Go 1.27.4, pinned by `go.mod`.
+- Go 1.27.5, pinned by `go.mod`.
 - Node.js 22 (22.12 or later) and npm when rebuilding the Web UI. Go builds use the checked-in `web/dist/` output.
 - No C compiler for the Go build; SQLite uses the pure-Go `modernc.org/sqlite` driver.
 

@@ -8,6 +8,8 @@ final class BrowserModel {
     let session: String
     var status: BrowserPanelStatus?
     var address = ""
+    // A successful address-bar action is not a change in the input-control lease.
+    private(set) var manualDestination: String?
     var error: String?
     var navigating = false
     var hasFrame = false
@@ -163,6 +165,7 @@ final class BrowserModel {
         do {
             let page = try await api.browserNavigate(session, url: target, token: token)
             address = page.url
+            manualDestination = page.url
             error = nil
             await refresh()
             await syncViewport()
@@ -238,7 +241,7 @@ struct BrowserPanel: View {
         if let session {
             BrowserSessionView(model: BrowserModel(api: api, session: session), destination: $destination)
         } else {
-            ContentUnavailableView("没有选中的对话", systemImage: "globe", description: Text("选择对话后即可浏览网页。"))
+            ContentUnavailableView("选择对话开始浏览", systemImage: "globe", description: Text("从侧栏选择一个对话，或发送第一条消息，再输入网址。"))
         }
     }
 }
@@ -345,10 +348,14 @@ private struct BrowserSessionView: View {
             if model.message == nil || model.controlling {
                 HStack(spacing: 6) {
                     Image(systemName: model.controlling || model.controlledElsewhere ? "person" : "cpu")
-                    Text(model.controlledElsewhere ? "其他窗口正在控制，只读预览" : model.controlling ? "你正在控制" : "Agent 正在控制")
+                    Text(model.controlledElsewhere ? "其他窗口正在控制，只读预览" : model.controlling ? "你正在控制" : "Agent 可操作 · 未手动接管")
                         .fixedSize(horizontal: true, vertical: false)
                     Spacer()
-                    if let title = model.status?.title, !title.isEmpty { Text(title).lineLimit(1) }
+                    if let url = model.manualDestination, url == model.status?.url {
+                        Label("手动打开", systemImage: "return").lineLimit(1).help(url)
+                    } else if let title = model.status?.title, !title.isEmpty {
+                        Text(title).lineLimit(1)
+                    }
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 .padding(.horizontal, 12).padding(.vertical, 5).background(.bar)

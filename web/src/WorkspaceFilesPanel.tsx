@@ -242,7 +242,13 @@ export function WorkspaceFilesPanel({
         toast.show(`已上传 ${uploaded} 个文件`);
       }
     } catch (reason) {
-      toast.show(reason instanceof Error ? reason.message : '上传文件失败');
+      const failure = reason instanceof Error ? reason.message : '上传文件失败';
+      const remaining = list.length - uploaded - 1;
+      if (uploaded > 0) refreshTree();
+      toast.show(
+        `已上传 ${uploaded} 个 · ${list[uploaded].name} 失败${remaining ? ` · 未上传 ${remaining} 个` : ''}：${failure}`,
+        { tone: 'error' },
+      );
     } finally {
       setUploadingLabel('');
       setActionBusy(false);

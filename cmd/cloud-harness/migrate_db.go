@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	harnessqlite "github.com/BrianOGG/cloud-harness/internal/storage/sqlite"
@@ -19,6 +20,7 @@ var (
 	copyMigrationFile   = copyFileAtomicallyStable
 	removeMigrationFile = os.Remove
 	renameMigrationFile = os.Rename
+	linkMigrationFile   = os.Link
 )
 
 func cmdMigrateDB(args []string, stdout, stderr io.Writer) int {
@@ -75,7 +77,10 @@ func migrateDatabase(sourcePath, destinationPath string, force bool) (string, er
 		}
 	}
 
-	destinationFiles := existingDatabaseFiles(destination)
+	destinationFiles, err := existingDatabaseFiles(destination)
+	if err != nil {
+		return "", err
+	}
 	if err := validateDestinationDatabaseFiles(destinationFiles); err != nil {
 		return "", err
 	}
@@ -100,15 +105,27 @@ func migrateDatabase(sourcePath, destinationPath string, force bool) (string, er
 
 func installMigratedDatabase(stage, destination string, destinationFiles []string) (string, error) {
 	backupDir := ""
+	if err := checkMigrationDestination(destination, destinationFiles); err != nil {
+		return "", err
+	}
 	if len(destinationFiles) == 0 {
-		if err := renameMigrationFile(stage, destination); err != nil {
-			return "", fmt.Errorf("install migrated database: %w", err)
+		// Stage is beside the destination on the same filesystem. Unlike
+		// Rename, Link fails atomically if another process created the path
+		// after the check, without changing either file.
+		if err := linkMigrationFile(stage, destination); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return "", fmt.Errorf("destination database appeared during migration; not overwritten: %w", err)
+			}
+			return "", fmt.Errorf("install migrated database without replacing a file: %w", err)
 		}
 	} else {
 		var err error
 		backupDir, err = backupDatabaseFiles(destination, destinationFiles)
 		if err != nil {
 			return "", err
+		}
+		if err := checkMigrationDestination(destination, destinationFiles); err != nil {
+			return backupDir, err
 		}
 		if err := removeDatabaseFiles(destinationFiles); err != nil {
 			return backupDir, recoveredMigrationError(backupDir, destinationFiles, fmt.Errorf("remove existing destination database: %w", err))
@@ -151,14 +168,27 @@ func validateDestinationDatabaseFiles(files []string) error {
 	return nil
 }
 
-func existingDatabaseFiles(databasePath string) []string {
+func existingDatabaseFiles(databasePath string) ([]string, error) {
 	paths := make([]string, 0, 4)
 	for _, path := range databaseFileSet(databasePath) {
 		if _, err := os.Lstat(path); err == nil {
 			paths = append(paths, path)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("inspect migration destination %q: %w", path, err)
 		}
 	}
-	return paths
+	return paths, nil
+}
+
+func checkMigrationDestination(path string, expected []string) error {
+	current, err := existingDatabaseFiles(path)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(current, expected) {
+		return fmt.Errorf("destination database or sidecars changed during preparation; stop destination writers and retry")
+	}
+	return validateDestinationDatabaseFiles(current)
 }
 
 func databaseFileSet(databasePath string) []string {
@@ -169,15 +199,14 @@ func backupDatabaseFiles(databasePath string, files []string) (backupDir string,
 	base := databasePath + ".backup-" + time.Now().UTC().Format("20060102T150405")
 	backupDir = base
 	for i := 1; ; i++ {
-		if _, err := os.Lstat(backupDir); errors.Is(err, os.ErrNotExist) {
+		if err := os.Mkdir(backupDir, 0o700); err == nil {
 			break
+		} else if !errors.Is(err, os.ErrExist) {
+			return "", fmt.Errorf("create database backup directory: %w", err)
 		}
 		backupDir = fmt.Sprintf("%s-%d", base, i)
 	}
 	backupPath := backupDir
-	if err := os.Mkdir(backupPath, 0o700); err != nil {
-		return "", err
-	}
 	complete := false
 	defer func() {
 		if !complete {

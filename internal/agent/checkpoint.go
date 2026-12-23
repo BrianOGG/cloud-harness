@@ -20,6 +20,8 @@ type snapshot struct {
 	Model                  string                  `json:"model,omitempty"`
 	FallbackModel          string                  `json:"fallback_model,omitempty"`
 	ProviderID             string                  `json:"provider_id,omitempty"`
+	ExecutionProviderID    string                  `json:"execution_provider_id,omitempty"`
+	ExecutionModel         string                  `json:"execution_model,omitempty"`
 	ApprovalMode           string                  `json:"approval_mode,omitempty"`
 	Messages               []provider.Message      `json:"messages"`
 	Continuation           []domain.ResponseItem   `json:"continuation,omitempty"`
@@ -83,6 +85,8 @@ func marshalCheckpoint(messages []provider.Message, continuation []domain.Respon
 		snap.Model = st.model
 		snap.FallbackModel = st.fallbackModel
 		snap.ProviderID = st.providerID
+		snap.ExecutionProviderID = st.executionProviderID
+		snap.ExecutionModel = st.executionModel
 		snap.ApprovalMode = st.approvalMode
 		snap.ReasoningEffort = st.reasoningEffort
 		snap.Observations = st.obs

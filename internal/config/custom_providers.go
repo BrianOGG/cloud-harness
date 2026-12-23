@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/BrianOGG/cloud-harness/internal/domain"
@@ -113,7 +112,6 @@ type CustomProviderStore struct {
 	NewKeys bool
 }
 
-var customProviderMu sync.Mutex
 var providerIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func NewCustomProviderStore() (CustomProviderStore, error) {
@@ -185,8 +183,11 @@ func (s CustomProviderStore) Get(id string) (CustomProvider, error) {
 }
 
 func (s CustomProviderStore) Save(input CustomProvider) (CustomProviderInfo, error) {
-	customProviderMu.Lock()
-	defer customProviderMu.Unlock()
+	unlock, err := security.LockSettingsFile(s.path())
+	if err != nil {
+		return CustomProviderInfo{}, err
+	}
+	defer unlock()
 	input.ID = strings.TrimSpace(input.ID)
 	input.Name = strings.TrimSpace(input.Name)
 	input.Model = strings.TrimSpace(input.Model)
@@ -274,8 +275,11 @@ func (s CustomProviderStore) Save(input CustomProvider) (CustomProviderInfo, err
 
 // Delete changes only the connection catalog, not session or run preferences.
 func (s CustomProviderStore) Delete(id string) error {
-	customProviderMu.Lock()
-	defer customProviderMu.Unlock()
+	unlock, err := security.LockSettingsFile(s.path())
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	data, err := s.load()
 	if err != nil {
 		return err
@@ -296,7 +300,7 @@ func (s CustomProviderStore) Delete(id string) error {
 	return domain.E(domain.CodeNotFound, "custom provider not found")
 }
 
-// Callers hold customProviderMu. Replacement uses a private temporary file.
+// Callers hold the catalog file lock. Replacement uses a private temporary file.
 func (s CustomProviderStore) write(data customProviderFile) error {
 	if err := os.MkdirAll(s.Directory, 0o700); err != nil {
 		return err
@@ -390,8 +394,11 @@ func (s CustomProviderStore) storeNewKey(p *CustomProvider, hadItem bool, previo
 // MoveKeyToKeychain moves a file-stored key. The file copy is removed only
 // after the Keychain has returned the same key.
 func (s CustomProviderStore) MoveKeyToKeychain(id string) (CustomProviderInfo, error) {
-	customProviderMu.Lock()
-	defer customProviderMu.Unlock()
+	unlock, err := security.LockSettingsFile(s.path())
+	if err != nil {
+		return CustomProviderInfo{}, err
+	}
+	defer unlock()
 	if s.Keys == nil {
 		return CustomProviderInfo{}, domain.E(domain.CodeInvalidArgument, "此系统没有可用的钥匙串")
 	}
@@ -440,8 +447,11 @@ func providerInfo(p CustomProvider) CustomProviderInfo {
 // UpdateCatalog atomically replaces only the cache. Concurrent edits cannot be
 // overwritten by a refresh that started against an earlier URL/key/protocol.
 func (s CustomProviderStore) UpdateCatalog(before CustomProvider, result modelconfig.Detection) (CustomProviderInfo, error) {
-	customProviderMu.Lock()
-	defer customProviderMu.Unlock()
+	unlock, err := security.LockSettingsFile(s.path())
+	if err != nil {
+		return CustomProviderInfo{}, err
+	}
+	defer unlock()
 	data, err := s.load()
 	if err != nil {
 		return CustomProviderInfo{}, err

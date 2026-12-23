@@ -8,12 +8,14 @@ import subprocess
 import sys
 
 ALL = {"go", "web", "macos", "ios"}
+IOS_PUBLISH_PATHS = {"scripts/test-ios.sh", ".github/workflows/build-ios-ipa.yml"}
 # The scope job already tests these rules. Packaging workflows and build
 # scripts can change release artifacts and still need platform checks.
 CI_ONLY = {
     "apps.json",
     ".github/workflows/ci.yml", ".github/workflows/cleanup.yml",
     ".github/workflows/dev-release.yml", "scripts/ci_scope.py", "scripts/test_ci_scope.py",
+    "scripts/test_release_helpers.py",
 }
 SHARED = (
     "internal/agent/", "internal/agents/", "internal/runtime/", "internal/schedule/",
@@ -36,9 +38,7 @@ def select(paths):
             packages.add(str(PurePosixPath(path).parent))
         elif path.startswith("web/"):
             checks.add("web")
-        elif path.startswith(("iphone/", "ios/")) or path in (
-            "scripts/test-ios.sh", ".github/workflows/build-ios-ipa.yml"
-        ):
+        elif path.startswith(("iphone/", "ios/")) or path in IOS_PUBLISH_PATHS:
             checks.add("ios")
         elif path.startswith("desktop/macos/") or path in (
             "scripts/build-macos.sh", "scripts/test-macos-browser.py"
@@ -94,6 +94,37 @@ def harness_tags(*filters):
             yield tag
 
 
+def published_ios_revision():
+    """Use the source feed, not a tag that might exist before upload succeeds."""
+    try:
+        source = json.loads(git("show", "HEAD:apps.json"))
+        for app in source["apps"]:
+            if app.get("bundleIdentifier") != "com.brianogg.cloudharness.chat":
+                continue
+            version = app["versions"][0]["version"]
+            if not re.fullmatch(r"1\.0\.\d+", version):
+                return None
+            tag = f"v{version}"
+            subject = git("tag", "-l", "--merged", "HEAD", "--format=%(subject)", tag)
+            if subject == f"CloudChat iOS {tag}":
+                return git("rev-list", "-1", tag)
+    except (subprocess.CalledProcessError, KeyError, IndexError, AttributeError, TypeError, ValueError):
+        # Missing, damaged or pre-release feed: require simulator validation
+        # rather than using an unrelated desktop tag as a test exemption.
+        pass
+    return None
+
+
+def ios_publish_needed(event, ref):
+    if event != "push" or ref != "refs/heads/dev":
+        return False
+    published = published_ios_revision()
+    if published is None:
+        return True
+    return any(path in IOS_PUBLISH_PATHS or path.startswith(("iphone/", "ios/"))
+               for path in changed_paths(published, "HEAD"))
+
+
 def plan(event, base):
     if event != "push" or not base or base == "0" * 40:
         return ALL, ["./..."]
@@ -143,6 +174,9 @@ def main():
     event = os.environ["GITHUB_EVENT_NAME"]
     base = os.environ.get("BASE_SHA", "")
     checks, packages = plan(event, base)
+    publish_ios = ios_publish_needed(event, os.environ.get("GITHUB_REF", ""))
+    if publish_ios:
+        checks = checks | {"ios"}
     jobs, modes = job_plan(checks, packages)
     print(f"Jobs: {jobs}, Go modes: {modes}, race inputs: {packages}")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
@@ -150,6 +184,7 @@ def main():
         # A skipped job still needs a valid, nonempty matrix.
         print(f"modes={json.dumps(modes or ['standard'])}", file=output)
         print(f"packages={json.dumps(packages)}", file=output)
+        print(f"publish_ios={json.dumps(publish_ios)}", file=output)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -186,12 +185,30 @@ func (a *assembler) response() domain.ModelResponse {
 		u := a.usage
 		add(domain.ResponseItem{Kind: domain.ItemUsage, Usage: &u})
 	}
-	complete := a.finish != ""
+	complete, reason := chatCompletionStatus(a.finish)
 	return domain.ModelResponse{
 		Provider:           "openai",
 		ProviderResponseID: a.id,
 		Complete:           complete,
+		IncompleteReason:   reason,
 		Items:              items,
+	}
+}
+
+// A terminal event says the provider is finished transmitting, not necessarily
+// that the completion can be dispatched. Only successful finish reasons count.
+func chatCompletionStatus(finish string) (bool, string) {
+	switch finish {
+	case "stop", "tool_calls":
+		return true, ""
+	case "length":
+		return false, "model stopped at the output token limit; the response is incomplete"
+	case "content_filter":
+		return false, "provider content filtering interrupted the response"
+	case "":
+		return false, "chat completion arrived without a terminal finish reason"
+	default:
+		return false, "chat completion ended with an unsupported finish reason"
 	}
 }
 
@@ -204,30 +221,15 @@ func parseSSEWithImplicitReasoning(r io.Reader, scrubber func(string) string, im
 	if len(onDelta) > 0 {
 		a.onDelta = onDelta[0]
 	}
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), maxStreamEventBytes)
-	for sc.Scan() {
-		line := sc.Bytes()
-		trim := bytes.TrimSpace(line)
-		if !bytes.HasPrefix(trim, []byte("data:")) {
-			continue
-		}
-		data := bytes.TrimSpace(bytes.TrimPrefix(trim, []byte("data:")))
-		if err := a.consumeData(data); err != nil {
-			if scrubber != nil {
-				return domain.ModelResponse{}, domain.E(domain.CodeProviderHTTP, scrubber(err.Error()))
-			}
-			return domain.ModelResponse{}, err
-		}
-		if a.sawDone {
-			break
-		}
-	}
-	if err := sc.Err(); err != nil {
+	err := scanEventStream(r, func(data []byte) (bool, error) {
+		err := a.consumeData(data)
+		return a.sawDone, err
+	})
+	if err != nil {
 		if scrubber != nil {
 			return domain.ModelResponse{}, domain.E(domain.CodeProviderHTTP, scrubber(err.Error()))
 		}
-		return domain.ModelResponse{}, domain.E(domain.CodeProviderHTTP, err.Error())
+		return domain.ModelResponse{}, err
 	}
 	return a.response(), nil
 }

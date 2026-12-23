@@ -43,7 +43,7 @@
 4. **Skills 与 MCP 扩展体系**
    - 渐进式 Skill 发现与导入（含 ClawHub 审查），本地 stdio 与远程 Streamable HTTP MCP 服务及 OAuth 2.0 PKCE 授权。
 5. **macOS 原生桌面壳（开发版）**
-   - `desktop/macos/` AppKit + WKWebView 封装与 CI 冒烟验证（详见 [macos-desktop-plan.md](macos-desktop-plan.md)）。
+   - `desktop/macos/` 原生 SwiftUI / AppKit 界面、随应用封装的本地 Go helper 与 CI 冒烟验证（详见 [macos-desktop-plan.md](macos-desktop-plan.md)）。
 
 ---
 
@@ -105,7 +105,7 @@
 
 #### P1-3（M7，已完成）：自动化任务中心前端接入（定时 Skill 调度）
 - **原缺口**：后端已完成 `migrations/023_tasks.sql`、`internal/transport/skill_schedules.go`（`/v1/tasks/schedules`）且 `serve` 已启动 `StartSkillScheduler`，但 Web 前端无入口。
-- **已实现**：设置「任务中心」与 `#tasks` 路由，支持固定间隔定时 Skill 新建/编辑、启用/停用、删除确认、下次运行展示与运行收件箱；失败运行复用现有运行详情读取原因。当前后端无 Cron、独立时区或立即运行 API。
+- **已实现**：设置「任务中心」与 `#tasks` 路由，支持固定间隔或五字段 Cron（可选 IANA 时区）定时 Skill 新建/编辑、启用/停用、删除确认、下次运行展示与运行收件箱。可通过「立即运行」发起一次独立运行（`POST /v1/tasks/schedules/{id}/run`）；失败运行可在运行详情查看原因。
 - **涉及模块**：`web/src/TaskCenter.tsx`、`web/src/api.ts`、`web/src/App.tsx`
 
 ---

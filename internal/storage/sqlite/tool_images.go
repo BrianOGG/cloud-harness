@@ -96,9 +96,10 @@ func validateToolImage(image storage.ToolImageInput) error {
 	return nil
 }
 
-// StageToolImage atomically writes one image artifact file. Its database row
-// is not durable until the file is passed to CommitInvocation; callers remove
-// the staged file when that commit fails.
+const toolImageStageGrace = 24 * time.Hour
+
+// StageToolImage records a durable cleanup intent before writing artifact bytes.
+// CommitInvocation turns the staged intent into an artifact row atomically.
 func (db *DB) StageToolImage(ctx context.Context, runID, invocationID string, image storage.ToolImageInput) (storage.ToolImageArtifact, error) {
 	if err := ctx.Err(); err != nil {
 		return storage.ToolImageArtifact{}, err
@@ -123,23 +124,54 @@ func (db *DB) StageToolImage(ctx context.Context, runID, invocationID string, im
 	if err := os.MkdirAll(filepath.Dir(final), 0o700); err != nil {
 		return storage.ToolImageArtifact{}, fmt.Errorf("create tool image directory: %w", err)
 	}
-	if err := writeArtifactFile(final, image.Data); err != nil {
+	now := db.now()
+	if _, err := db.sql.ExecContext(ctx, `INSERT INTO tool_image_staging(storage_key, run_id, invocation_id, started_at)
+		VALUES(?, ?, ?, ?)`, key, runID, invocationID, formatTime(now)); err != nil {
+		return storage.ToolImageArtifact{}, err
+	}
+	if err := db.writeStagedToolImage(ctx, key, final, image.Data); err != nil {
+		// On normal I/O failure, clear the intent only after both names
+		// have been removed. If the process dies, the intent stays durable.
+		_ = db.RemoveStagedToolImage(context.WithoutCancel(ctx), storage.ToolImageArtifact{StorageKey: key})
 		return storage.ToolImageArtifact{}, err
 	}
 	sum := sha256.Sum256(image.Data)
 	return storage.ToolImageArtifact{
 		ID: id, RunID: runID, InvocationID: invocationID, SHA256: hex.EncodeToString(sum[:]),
 		MediaType: image.MediaType, Width: image.Width, Height: image.Height, SizeBytes: len(image.Data),
-		StorageKey: key, Path: final, CreatedAt: db.now(),
+		StorageKey: key, Path: final, CreatedAt: now,
 	}, nil
 }
 
+// Hold the SQLite writer only while completing the bounded local file write.
+// This prevents the reaper from dropping an intent during a stalled write.
+func (db *DB) writeStagedToolImage(ctx context.Context, key, final string, data []byte) error {
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var staged bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tool_image_staging WHERE storage_key=?)`, key).Scan(&staged); err != nil {
+		return err
+	}
+	if !staged {
+		return domain.E(domain.CodeConflict, "tool image staging expired; retry the tool")
+	}
+	if err := writeArtifactFile(final, data); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func artifactTempName(final string) string { return final + ".staging" }
+
 func writeArtifactFile(final string, data []byte) (err error) {
-	tmp, err := os.CreateTemp(filepath.Dir(final), ".artifact-*")
+	tmpName := artifactTempName(final)
+	tmp, err := os.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("create staged tool image: %w", err)
 	}
-	tmpName := tmp.Name()
 	committed := false
 	defer func() {
 		if !committed {
@@ -186,9 +218,37 @@ func (db *DB) artifactPath(key string) (string, error) {
 	return full, nil
 }
 
+// queueExpiredImageStages retires old intents before any filesystem cleanup.
+// A live run lease and the grace period protect in-flight invocations.
+func (db *DB) queueExpiredImageStages(ctx context.Context) error {
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := db.now()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO tool_image_cleanup(storage_key)
+		SELECT s.storage_key FROM tool_image_staging s
+		WHERE s.started_at < ?
+		  AND NOT EXISTS (SELECT 1 FROM run_leases l WHERE l.run_id=s.run_id AND l.expires_at > ?)
+		  AND NOT EXISTS (SELECT 1 FROM tool_image_artifacts a WHERE a.storage_key=s.storage_key)`,
+		formatTime(now.Add(-toolImageStageGrace)), formatTime(now)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tool_image_staging
+		WHERE storage_key IN (SELECT storage_key FROM tool_image_cleanup)`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Drain only keys deleted by this database. Other workspaces share the image
 // directory. A failed unlink remains queued for the next open or prune.
 func (db *DB) cleanupImages(ctx context.Context) {
+	if err := db.queueExpiredImageStages(ctx); err != nil {
+		log.Printf("queue expired tool image staging: %v", err)
+	}
 	rows, err := db.sql.QueryContext(ctx, `SELECT storage_key FROM tool_image_cleanup
     WHERE NOT EXISTS (SELECT 1 FROM tool_image_artifacts a WHERE a.storage_key=tool_image_cleanup.storage_key)`)
 	if err != nil {
@@ -226,7 +286,8 @@ func (db *DB) cleanupImages(ctx context.Context) {
 		if !ok || !validArtifactPart(run) || !strings.HasPrefix(file, "timg_") || strings.ContainsAny(file, "/\\") {
 			continue
 		}
-		if err := root.Remove(filepath.FromSlash(key)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		localKey := filepath.FromSlash(key)
+		if err := errors.Join(removeImageIfPresent(root.Remove, localKey), removeImageIfPresent(root.Remove, artifactTempName(localKey))); err != nil {
 			log.Printf("tool image cleanup deferred: %v", err)
 			continue
 		}
@@ -237,17 +298,37 @@ func (db *DB) cleanupImages(ctx context.Context) {
 	}
 }
 
-// RemoveStagedToolImage rolls back a file whose invocation commit failed. A
-// missing file is already rolled back and is not an error.
-func (db *DB) RemoveStagedToolImage(_ context.Context, artifact storage.ToolImageArtifact) error {
+func removeImageIfPresent(remove func(string) error, name string) error {
+	if err := remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// RemoveStagedToolImage abandons an uncommitted artifact. Never unlink a
+// committed image, even if a caller repeats cleanup after an uncertain error.
+func (db *DB) RemoveStagedToolImage(ctx context.Context, artifact storage.ToolImageArtifact) error {
 	full, err := db.artifactPath(artifact.StorageKey)
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	return nil
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `DELETE FROM tool_image_staging WHERE storage_key=?`, artifact.StorageKey)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	if err := errors.Join(removeImageIfPresent(os.Remove, full), removeImageIfPresent(os.Remove, artifactTempName(full))); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func scanToolImage(row *sql.Row, ref string, path ...string) (storage.ToolImageArtifact, error) {
@@ -314,6 +395,18 @@ func insertToolImageArtifacts(ctx context.Context, tx *sql.Tx, runID, invocation
 	for _, artifact := range artifacts {
 		if err := validStoredArtifact(artifact, runID, invocationID); err != nil {
 			return err
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM tool_image_staging WHERE storage_key=? AND run_id=? AND invocation_id=?`,
+			artifact.StorageKey, runID, invocationID)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return domain.E(domain.CodeConflict, "tool image staging expired; retry the tool")
 		}
 		created := artifact.CreatedAt
 		if created.IsZero() {

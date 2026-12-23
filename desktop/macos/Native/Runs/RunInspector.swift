@@ -4,29 +4,41 @@ import SwiftUI
 struct RunInspector: View {
     let store: WorkspaceStore
     @Bindable var runs: RunsStore
-    @AppStorage("nativeInspectorTab") private var tab = "trace"
-
     var body: some View {
         if let run = runs.inspectedRun {
-            VStack(spacing: 0) {
-                header(run)
-                InspectorTabs(tab: $tab)
-                Divider().opacity(0.5)
-                switch tab {
-                case "budget": BudgetPanel(run: run)
-                case "changes": ChangesPanel(store: store, run: run).id(run.id)
-                case "children": ChildrenPanel(runs: runs, run: run) { id in
-                    runs.inspected = id
-                    tab = "trace"
-                }
-                case "memory": MemoryPanel(store: store, run: run).id(run.id)
-                default: TracePanel(runs: runs, run: run)
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
+            InspectedRunView(store: store, runs: runs, run: run).id(run.id)
         } else {
             ContentUnavailableView("运行详情", systemImage: "list.bullet.rectangle", description: Text("发送消息后，这里显示运行的轨迹、用量与文件更改。"))
         }
+    }
+}
+
+private struct InspectedRunView: View {
+    let store: WorkspaceStore
+    @Bindable var runs: RunsStore
+    let run: RunDetail
+    @State private var review = InspectorChangeReview()
+    @AppStorage("nativeInspectorTab") private var tab = "trace"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header(run)
+            InspectorTabs(tab: $tab)
+            Divider().opacity(0.5)
+            switch tab {
+            case "budget": BudgetPanel(run: run)
+            case "changes": ChangesPanel(store: store, run: run, review: review)
+            case "children": ChildrenPanel(runs: runs, run: run) { id in
+                runs.inspected = id
+                tab = "trace"
+            }
+            case "memory": MemoryPanel(store: store, run: run).id(run.id)
+            default: TracePanel(runs: runs, run: run)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .task(id: run.status) { await review.load(store.api, run: run) }
+        .task(id: run.status) { await runs.loadTrace(run.id, force: true) }
     }
 
     private struct InspectorTabs: View {
@@ -91,6 +103,29 @@ struct RunInspector: View {
                         .labelStyle(.iconOnly).buttonStyle(NativeQuietButtonStyle()).help("停止这次运行")
                 }
             }
+            HStack(spacing: 8) {
+                if let trace = runs.traces[run.id] {
+                    let failures = trace.run.steps.flatMap(\.calls).filter(\.failed).count
+                    Button {
+                        tab = "trace"
+                    } label: {
+                        Label(failures > 0 ? "\(failures) 个工具失败" : "查看轨迹",
+                              systemImage: failures > 0 ? "exclamationmark.triangle.fill" : "list.bullet")
+                            .foregroundStyle(failures > 0 ? Color.orange : .secondary)
+                    }
+                    .help("查看工具调用与结果")
+                }
+                Button {
+                    tab = "changes"
+                } label: {
+                    Label(changeTitle, systemImage: "doc.on.doc")
+                }
+                .help("查看本轮文件差异")
+            }
+            .buttonStyle(.borderless).controlSize(.small)
+            .font(.caption.weight(.medium)).lineLimit(1)
+            .padding(.vertical, 5).padding(.horizontal, 8)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
             if run.id != runs.latestRoot?.id, let message = run.error?.message, !message.isEmpty {
                 InlineErrorCard(message)
             }
@@ -98,6 +133,15 @@ struct RunInspector: View {
         .padding(.horizontal, 12)
         .padding(.top, 12)
         .padding(.bottom, 7)
+    }
+
+    private var changeTitle: String {
+        if review.error != nil { return "更改未能刷新" }
+        guard let list = review.list else { return "正在读取更改…" }
+        if list.incomplete == true {
+            return list.fileCount > 0 ? "至少 \(list.fileCount) 个文件改动" : "更改记录不完整"
+        }
+        return "\(list.fileCount) 个文件改动"
     }
 
     private func title(_ run: RunDetail) -> String {
@@ -142,7 +186,6 @@ private struct TracePanel: View {
                 .scrollContentBackground(.hidden)
             }
         }
-        .task(id: run.id) { await runs.loadTrace(run.id, force: true) }
     }
 }
 
@@ -168,7 +211,7 @@ struct ToolCallRow: View {
         let cancelled = ["CANCELLED", "CANCELED"].contains(runStatus ?? "")
             && ["pending", "waiting", "awaiting_approval", "running", "started", "executing"].contains(call.status.lowercased())
             && call.result?.ok != true
-        let status = RunsFormat.callStatus(cancelled ? "cancelled" : call.result?.ok == false ? "failed" : call.status)
+        let status = RunsFormat.callStatus(cancelled ? "cancelled" : call.failed ? "failed" : call.status)
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(call.name).font(.callout.monospaced()).textSelection(.enabled)
